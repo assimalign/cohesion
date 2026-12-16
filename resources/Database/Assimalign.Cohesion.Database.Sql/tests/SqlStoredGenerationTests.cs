@@ -287,7 +287,7 @@ public sealed partial class SqlStoredGenerationTests
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("legacy"));
 
             failure.Diagnostics.ShouldContain(item => item.Code == "CS06041");
-            failure.Message.ShouldContain("uses data-storage format 42, but this engine supports only format 46");
+            failure.Message.ShouldContain("uses data-storage format 42, but this engine supports only format 47");
             FormatProbeCrash.AssertUnchanged(root, snapshot);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }

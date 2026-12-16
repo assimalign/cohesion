@@ -57,6 +57,7 @@ internal sealed partial class SqlExpressionEvaluator
         for (int index = 0; index < operands.Length; index++)
         {
             operands[index] = BindJsonInput(syntax[index], out _, false, types);
+            CheckCollectionElement(operands[index]);
         }
         return operands;
     }

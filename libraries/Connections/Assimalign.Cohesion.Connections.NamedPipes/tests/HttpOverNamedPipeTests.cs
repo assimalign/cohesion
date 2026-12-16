@@ -37,6 +37,7 @@ public class HttpOverNamedPipeTests
         await using HttpConnectionListener httpListener = HttpConnectionListener.Create(
             options => options.UseHttp1(driverListener));
 
+        await httpListener.BindAsync(cancellationToken);
         Task serverTask = RunServerAsync(httpListener, cancellationToken);
 
         NamedPipeConnectionFactory factory = new();

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http.Connections.Internal;
@@ -236,6 +237,7 @@ public class Http2InterceptorTests
         options.UseHttp2(new TestConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext httpContext = await ReadSingleContextAsync(context);
 
@@ -275,6 +277,7 @@ public class Http2InterceptorTests
         options.UseHttp2(new TestConnectionListener(connection), http2 => http2.Limits.MaxRequestBodySize = 16);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext httpContext = await ReadSingleContextAsync(context);
 
@@ -303,6 +306,7 @@ public class Http2InterceptorTests
         options.UseHttp2(new TestConnectionListener(connection));
 
         HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         return await ReadSingleContextAsync(context);
     }
@@ -322,6 +326,7 @@ public class Http2InterceptorTests
         options.UseHttp2(new TestConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
 
         bool yielded;

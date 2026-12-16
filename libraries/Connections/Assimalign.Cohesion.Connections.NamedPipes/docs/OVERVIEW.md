@@ -43,15 +43,17 @@ Protocol semantics belong to the layers above; this driver only moves an ordered
 await using NamedPipeConnectionListener listener = NamedPipeConnectionListener.Create(
     options => options.EndPoint = new NamedPipeEndPoint("cohesion-local"));
 
-ValueTask<DuplexConnection> accept = listener.AcceptAsync(cancellationToken);
+await listener.BindAsync(cancellationToken);
+ValueTask<IDuplexConnection> accept = listener.AcceptAsync(cancellationToken);
 
 // Client: dial the same pipe.
 NamedPipeConnectionFactory factory = new();
-DuplexConnection dialed = await factory.ConnectAsync(new NamedPipeEndPoint("cohesion-local"), cancellationToken);
-DuplexConnection accepted = await accept;
+await using IDuplexConnection dialed = await factory.ConnectAsync(new NamedPipeEndPoint("cohesion-local"), cancellationToken);
+await using IDuplexConnection accepted = await accept;
 
 // Compose HTTP/1.1 over it, exactly like a socket listener:
 await using HttpConnectionListener http = HttpConnectionListener.Create(o => o.UseHttp1(listener));
+await http.BindAsync(cancellationToken);
 ```
 
 See [DESIGN.md](DESIGN.md) for the stream bridge, accept model, buffer sizing, and access-control design.

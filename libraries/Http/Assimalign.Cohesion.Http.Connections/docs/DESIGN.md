@@ -127,7 +127,7 @@ accepted source/binary breaks against 10.0.0-preview.1; the hierarchy changes ab
 with shape safety enforced at the seam:
 
 ```csharp
-HttpConnectionListener listener = HttpConnectionListener.Create(options =>
+await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
 {
     options.UseHttp1(tcpListener);                 // IDuplexConnectionListener
     options.UseHttp2(tlsTcpListener, http2 =>      // IDuplexConnectionListener (TLS pre-composed)
@@ -139,6 +139,7 @@ HttpConnectionListener listener = HttpConnectionListener.Create(options =>
         http3.QPack.MaxTableCapacity = 4096;
     });
 });
+await listener.BindAsync(cancellationToken);
 ```
 
 - `UseHttp1` / `UseHttp2` accept an `IDuplexConnectionListener` (or a
@@ -204,11 +205,12 @@ releases every materialized listener and rethrows the original failure, so host 
 leave a partially bound endpoint set behind. `DisposeAsync` is the symmetric release boundary and
 is terminal for that listener instance; an in-process restart constructs a fresh host and listener.
 
-`AcceptAsync` retains a compatibility fallback that invokes `BindAsync` before starting the
-accept loops. Hosted servers still call `BindAsync` explicitly from their awaited `StartAsync`, so a
-resource is never reported started while its endpoint remains unbound. Alt-Svc is computed only
-after all transports bind, allowing an HTTP/3 listener configured with port zero to advertise its
-actual assigned port.
+Await `BindAsync` on the HTTP listener before calling `AcceptAsync`, even when every transport
+is already bound. An early accept throws `InvalidOperationException` without binding a transport
+or starting any loops. The first accept after a successful bind starts the loops. Hosted servers
+await binding in `StartAsync` so they report readiness only after acquiring every endpoint.
+Binding also computes Alt-Svc after all transports bind, so an HTTP/3 listener configured with
+port zero advertises its assigned port.
 
 `HttpConnectionListener` runs one accept loop per registered listener.
 The HTTP/1.1 and HTTP/2 loops do `IDuplexConnection connection = await
@@ -485,7 +487,7 @@ any version:
 
 ```csharp
 HttpConnectionListenerOptions options = new();
-options.Interceptors.Add(new HttpMaxRequestBodySizeInterceptor());
+options.Interceptors.Add(new HttpRequestLimitsInterceptor());
 options.Interceptors.Add(new RequestDigestInterceptor(/* parse-time hashing */));
 ```
 
@@ -496,10 +498,11 @@ request's lifecycle hooks in order:
 
 1. Parses the head (request line + headers) under the configured limits, then
    derives host/scheme.
-2. Builds one `HttpExchangeInterceptorRequestContext` — head data, a **read-only**
-   header view (`HttpHeaderCollection.AsReadOnly()`), a fresh feature
-   collection, and the body-size knob seeded from the registration's
-   `Http1Limits.MaxRequestBodySize` — and runs every `AfterRequestHead` hook in
+2. Builds one `HttpExchangeInterceptorRequestContext` with the parsed head, the framing
+   decision (`CanHaveBody`), a **read-only** header view (`HttpHeaderCollection.AsReadOnly()`),
+   a fresh feature collection and the connection metadata. It sets `MaxRequestBodySize`,
+   `MinRequestBodyDataRate` and `MinResponseDataRate` from the listener limits, including
+   explicit `null` values for disabled limits, then runs every `AfterRequestHead` hook in
    registration order.
 3. Runs every `BeforeRequestBody` hook in registration order — the body is about
    to be surfaced (HTTP/1.1 and HTTP/3: as the lazy streamed body, no octet
@@ -715,11 +718,11 @@ the collection to grow as before. The parse-time collection becomes the
 exchange's own, so it is sized for every feature the exchange will carry, not
 only the hooks'.
 
-The seam is generic on purpose (owner decisions 20 and 36): the transport
-learns a number, not which features a host installs. A host that stamps the
-same features onto every exchange sets it; Web.Hosting does, from its
-application features plus the four it always installs. Without it, a
-host stamping eight features onto a collection that grows from three slots
+The transport needs only the count (owner decisions 20 and 36). Web.Hosting
+counts the application features and Web.Server adds its five slots. One of
+those slots holds `Assimalign.Cohesion.Http.RequestLimits`, the single feature
+`HttpRequestLimitsInterceptor` registers for the body-size cap and both data rates.
+Without a capacity hint, a host stamping eight features onto a collection that grows from three slots
 pays for the 3-, 7- and 17-slot dictionaries on every exchange. With it, the
 collection allocates one dictionary of the right size.
 
@@ -1134,10 +1137,10 @@ writes and flushes. Requests still execute sequentially in response order.
   is where the header-commit timing and the wire framing live.
 - **`IHttpExchangeInterceptor`** (core Http) + `HttpConnectionListenerOptions.Interceptors`
   — the symmetric counterpart to the request-interceptor seam, now a **lifecycle-hook
-  set** rather than a single invocation point. At context setup, when any response
-  interceptor is registered, the transport creates the per-protocol sink and exchange
-  control, builds a `HttpExchangeInterceptorResponseContext` exposing them as `ResponseBody` /
-  `Control`, retains that context for the exchange's lifetime, and runs the
+  set** rather than a single invocation point. When the exchange has response
+  interceptors, the transport creates the per-protocol sink and exchange
+  control, supplies both as required members of `HttpExchangeInterceptorResponseContext`
+  (`ResponseBody` and `Control`), retains that context for the exchange's lifetime, and runs the
   `BeforeResponse` hooks. The same context is re-presented to the later hooks:
   `BeforeResponseHeadAsync` fires exactly once immediately before the final head is
   committed (buffered send or streaming first-commit, whichever happens first —
@@ -1151,11 +1154,9 @@ writes and flushes. Requests still execute sequentially in response order.
   frame pump) and must be CPU-only; the two async hooks run on the exchange's send
   path where awaiting is safe.
 
-The response-scoped partition of the single interceptor list is threaded to all
-three protocol connections. **Zero response-scoped interceptors is a true fast
-path**: no sink or control is created, no interception context is retained, the
-later hook invokers are no-ops, and the buffered response path runs exactly as
-before — even when request-scoped interceptors are registered.
+All three protocols combine the listener's response interceptors with any that request
+hooks add to the exchange. If the resulting list is empty, the transport skips the
+response context, sink and control and uses the buffered response path.
 
 ### The `SendAsync` inversion
 
@@ -1684,7 +1685,7 @@ That is the contract of `AcceptAsync` on both listener shapes: a
 listener contains each connection's failure, so whatever escapes it is
 the listener's own. The accept loops rely on it:
 
-- **An exception from `AcceptAsync` is fatal to the `HttpConnectionListener`.**
+- **An exception from a bound transport's `AcceptAsync` is fatal to the `HttpConnectionListener`.**
   The accept loop completes the backlog channel with the listener's
   exception *before* cancelling the internal dispose token (the ordering
   is load-bearing: a pending `AcceptAsync` must observe the
@@ -3383,9 +3384,8 @@ body can fault, which an HTTP/2 or HTTP/3 request need not declare:
   `Transfer-Encoding`, a malformed `Content-Length`, a `Transfer-Encoding` that does not end in `chunked`)
   is refused before any head hook runs, so a hook can no longer answer it first with its own rejection, a
   `403` or a `429`; it used to be refused after the head hooks.
-- *Public API.* `HttpExchangeInterceptorRequestContext.CanHaveBody` (core `Assimalign.Cohesion.Http`): an
-  optional `init` property, `true` when a context built outside a transport does not set it, which every
-  version of this transport sets from the framing it sees (see "The body signal for a host's gate").
+- *Public API.* Every protocol sets the required `HttpExchangeInterceptorRequestContext.CanHaveBody`
+  property from the framing it observes (see "The body signal for a host's gate").
 - *Internal.* `Http2RequestBodyStream` takes its `Http2Stream` instead of a stream id, an abort token and
   a trailer-publishing delegate, which also saves the delegate it allocated per request.
   `Http2Stream.ReceiveData` takes the claim for the `413` itself and reports it.

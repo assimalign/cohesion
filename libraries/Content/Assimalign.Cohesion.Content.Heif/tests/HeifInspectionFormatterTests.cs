@@ -9,6 +9,9 @@ namespace Assimalign.Cohesion.Content.Heif.Tests;
 
 public sealed class HeifInspectionFormatterTests
 {
+    /// <summary>
+    /// Verifies the formatted AVIF tree against the expected box hierarchy and field values.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content.Heif] - Inspection: ISO 23008-12 AVIF tree matches golden text")]
     public void Format_AvifFixture_MatchesGoldenText()
     {
@@ -18,7 +21,7 @@ public sealed class HeifInspectionFormatterTests
         using var document = BmffDocument.Load(source, registry: HeifBoxRegistry.Register(BmffBoxRegistry.CreateBuilder()).Build());
         source.Dispose();
         var expected = """
-            ftyp @0x0 size=20 major=avif minor=0 brands=[mif1]
+            ftyp @0x0 size=20 major=avif minor-version=0 brands=[mif1]
             meta @0x14 size=396 children=6 version=0 flags=0x000000
               hdlr @0x20 size=45 version=0 flags=0x000000 handler=pict
               pitm @0x4D size=14 version=0 flags=0x000000 item-id=1

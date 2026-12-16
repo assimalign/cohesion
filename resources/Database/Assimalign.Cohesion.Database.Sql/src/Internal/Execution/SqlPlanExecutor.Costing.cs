@@ -25,6 +25,7 @@ internal sealed partial class SqlPlanExecutor
         // LockRows requires heap identities and normalized join leaves. Preserve the
         // same relation objects in WITH and its readers across this boundary.
         if (StatementInput(plan) is SqlLockRowsPlan) { return plan; }
+        if (plan is SqlSelectPlan { Access: SqlFullTextPath }) { return plan; }
         if (plan is SqlSelectPlan select)
         {
             if (FindCoveredAccess(select, cancellationToken) is { } covered)
@@ -198,7 +199,7 @@ internal sealed partial class SqlPlanExecutor
 
             bool Covered(SqlBoundExpression term, SqlIndexSeekPath path)
             {
-                int? ordinal = term is SqlBoundBinary binary && !SqlJsonbOperators.IsOperator(binary.Operator) ? ComparisonColumn(binary)
+                int? ordinal = term is SqlBoundBinary binary && !SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ? ComparisonColumn(binary)
                     : term is SqlBoundBetween { IsNegated: false, LowOperand: SqlBoundColumn low, HighOperand: SqlBoundColumn high } && low.Ordinal == high.Ordinal ? low.Ordinal : null;
                 if (ordinal is null) { return false; }
                 string name = select.Table.Columns[ordinal.Value].Name;
@@ -411,7 +412,7 @@ internal sealed partial class SqlPlanExecutor
 
     internal static SqlCatalogIndex? FullRangeIndex(IReadOnlyList<SqlCatalogIndex> indexes)
         => indexes.OrderBy(index => index.IsPrimaryKey ? 0 : index.IsUnique ? 1 : 2)
-            .ThenBy(index => index.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(index => index.Predicate is null);
+            .ThenBy(index => index.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(index => index.Analyzer is null && index.Predicate is null);
 
     // Search saw one full-range observation per scan. The key fixes the table
     // and index descriptions, including the absence of any index. Re-open by

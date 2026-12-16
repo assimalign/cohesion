@@ -165,7 +165,7 @@ structured-carrier messages remain unprefixed.
 | New (#1012, SQ-I1) | CS00012 | Malformed or incomplete transaction isolation mode (42601) |
 | New (#1792) | CS00013 | LATERAL introduces an invalid source, such as a bare table name or a parenthesized join |
 | COHSQLE005 | CS01005 | Invalid column reference in INSERT VALUES or a row count, including a count subquery referencing its owner or an ancestor. Also used for a generated column in a COPY table list (42P10). |
-| COHSQLE006 | CS01006 | Binding/names, including an invalid ARRAY_TO_JSON argument or arity and unresolved polymorphic JSON input |
+| COHSQLE006 | CS01006 | Binding/names, including an invalid ARRAY_TO_JSON argument or arity and unresolved polymorphic JSON input, or a missing search signature such as array `&&` query (42883) |
 | COHSQLE008 | CS01008 | Binding/names |
 | COHSQLE009 | CS01009 | Binding/names |
 | COHSQLE014 | CS01014 | Binding/names |
@@ -414,7 +414,18 @@ structured-carrier messages remain unprefixed.
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
-| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 46. The marker check precedes any file write |
+| New | CS05100 | Expression-only TSVECTOR or TSQUERY in a declaration, array or JSON constructor, or collection aggregate (0A000) |
+| New | CS05101 | Unknown text search configuration (42704) |
+| New | CS05102 | Nonconstant text search configuration (0A000) |
+| New | CS05103 | FULLTEXT requires 1 to 32 distinct character columns. Array, JSONB and enum keys are invalid (42804) |
+| New | CS05104 | Malformed text vector or query (42601) |
+| New | CS05105 | Invalid phrase distance or rank weight (22023) |
+| New | CS05106 | Text vector, query or operand exceeds its representation limit (54000) |
+| New | CS05107 | Text query nesting exceeds 4,096 (54001) |
+| New | CS05108 | Rank weight array has fewer than four entries (2202E) |
+| New | CS05109 | Rank weight array contains NULL (22004) |
+| New | CS05110 | Indexed term exceeds 1,024 UTF-8 bytes (54000) |
+| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 47. The marker check precedes any file write |
 | COHSQLE058 | CS06058 | Storage/durability |
 
 SQLSTATE meanings remain those in [the SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md); the Cohesion identities changed, not ISO/PostgreSQL SQLSTATE values.
@@ -500,6 +511,9 @@ payload accepts rows plus a matching affected count without capability negotiati
 | New (#1805) | CD01055 | A RANGE offset is not a nonnegative numeric literal exactly representable as Decimal |
 | New (#1805) | CD01056 | A GROUPS offset is not a nonnegative Int64 integer literal |
 | New (#1805) | CD01057 | EXCLUDE appears without an explicit window frame |
+| New | CD01058 | SEARCH needs a visible full-text index covering the requested paths and matching the optional index name |
+| New | CD01059 | SEARCH requires a collection source alias or its path in a supported filter |
+| New | CD01060 | SEARCH_SCORE requires a matching SEARCH in this query block and a projection or ordering context |
 | New (#1767) | CD01036 | Binding/names — VALUES references its destination binding without a source row or local declaration |
 | New (#1803, OQ-S1) | CD01037 | Binding/names — ORDER BY over an all-RAW/VALUE compound has no named result members |
 | New (#1803, OQ-S1) | CD01038 | Binding/names — compound ORDER BY uses an unbound result member, source metadata or star |
@@ -511,9 +525,12 @@ payload accepts rows plus a matching affected count without capability negotiati
 | COHDOC018 | CD02018 | Values/types |
 | COHDOC019 | CD02019 | Values/types |
 | COHDOC021 | CD02021 | Values/types |
-| COHDOC026 | CD02026 | Values/types |
+| COHDOC026 | CD02026 | Index key or full-text term including any field tag exceeds 1,024 bytes |
 | New (#1530, OQ-I2) | CD02027 | Values/types — array index WHEN constant is not a supported scalar literal |
 | New (#1732) | CD02028 | Values/types — JOIN/NEST key is neither a string, NULL nor MISSING (arrays unsupported) |
+| New | CD02029 | Invalid search argument or option object for SEARCH or USING FTS |
+| New | CD02030 | Invalid query string, unsupported operator, positional query limit or prefix expansion limit |
+| New | CD02031 | Analyzed document vector exceeds the full-text payload limit |
 | COHDOC010 | CD03010 | Schema/constraints |
 | COHDOC011 | CD03011 | Schema/constraints |
 | COHDOC012 | CD03012 | Schema/constraints |
@@ -524,6 +541,8 @@ payload accepts rows plus a matching affected count without capability negotiati
 | New (#1530) | CD03026 | Schema/constraints — encoded index definition exceeds the 8,092-byte catalog record limit; refused before posting extraction or tree creation |
 | New (#1530, OQ-I2) | CD03027 | Schema/constraints — array key source, projection or WHEN is outside the restricted expression grammar |
 | New (#1530, OQ-I2) | CD03028 | Schema/constraints — array index WHEN exceeds 32 levels or 128 predicate nodes |
+| New | CD03029 | USING FTS conflicts with UNIQUE, DISTINCT ARRAY, INCLUDE MISSING or WHERE |
+| New | CD03030 | Unknown full-text analyzer |
 | COHDOC004 | CD04004 | Transactions/locking |
 | COHDBD001 | CD04101 | Transactions/locking |
 | COHDOC001 | CD05001 | Execution/budgets |
@@ -688,6 +707,13 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK02006 | An array descriptor or cell lacks a supported scalar element type | — |
 | CK02007 | An array exceeds 65,535 elements | — |
 | CK02008 | Malformed array header, bitmap, element payload or wire cell boundary | — |
+| CK02009 | Malformed or unsupported two-dimensional geometry structure or encoding | — |
+| CK02010 | Z or M dimension in spatial input | — |
+| CK02011 | Geometry exceeds 32 levels, 65,536 positions or 4,096 descendants | — |
+| CK02012 | Nonfinite spatial ordinate | — |
+| CK02013 | Invalid or inconsistent spatial reference identifier | — |
+| CK02014 | Unsupported geographic SRID or out-of-range longitude or latitude | — |
+| CK02015 | Length, precision or scale on a spatial type descriptor | — |
 | CK03001 | Logical database or storage already exists | — |
 | CK03002 | Logical database is absent | — |
 | CK04001 | Requested isolation level is unsupported | — |
@@ -712,6 +738,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |
 | CS06059 | Persisted SQL catalog metadata is malformed | XX001 |
 | CS06060 | SQL catalog metadata format/version is unsupported | 0A000 |
+| CS06062 | Recorded text analyzer or version is unavailable | 0A000 |
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |
 | CS07001 | A full COPY window waited 30 seconds without delivery progress | — |
 | CS07002 | A COPY acknowledgment is malformed, decreases, exceeds the frames sent or arrives out of order | — |
@@ -761,8 +788,24 @@ failures use the binding category; return-type failures use the value category.
 | CV01020 | No key-value function overload accepts the exact argument types | — |
 | CV01021 | More than one key-value function overload accepts the NULL-compatible arguments | — |
 | CV02016 | Key-value function result violates its declared return type | — |
-| CV02017 | A key-value parameter, function argument or declaration uses a dense vector or SQL array | — |
+| CV02017 | A key-value parameter, function argument or declaration uses a dense vector, spatial value or SQL array | — |
 | CV05003 | Key-value application function callback failed | — |
+
+## Planar operations
+
+`Database.Spatial` owns `SpatialException.Code`. Models can translate its
+`SpatialErrorCode` independently. `IsValid` reports a `SpatialValidity`
+reason for invalid topology without throwing.
+
+Geometry and geography remain unsupported in model columns and parameters.
+The model refusal codes are `CS05057` for SQL, `CD02008` for Documents,
+`CG03003` for Graph and `CV02017` for KeyValuePair. SQL compiled schemas
+report `UnsupportedType`.
+
+| Condition | Meaning |
+|---|---|
+| `MixedSrid` | The operands have unequal SRIDs, including zero versus a specified identifier |
+| `InvalidDistance` | The comparison threshold is negative or nonfinite |
 
 ## Text analysis conditions
 

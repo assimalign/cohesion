@@ -682,24 +682,19 @@ The source lives in namespace `Assimalign.Cohesion.Web.Internal` and is named `A
 
 | Id | Name | Level | Payload | Raised from | Throttled |
 |---|---|---|---|---|---|
-| 1 | FormLimitExceeded | Verbose | limit (`HttpFormLimitExceededException.Message`), requestId | `src/Internal/FormsMiddleware.cs:58-62` | no |
-| 2 | FormMalformed | Verbose | exceptionType, requestId | `FormsMiddleware.cs:63-66` | no |
-| 3 | RejectionAborted | Warning | statusCode:int, suppressedCount:int | `FormsMiddleware.cs:84-88` | yes |
+| 1 | FormLimitExceeded | Verbose | limit (`HttpFormLimitExceededException.Limit` enum name), requestId | `FormsMiddleware.InvokeAsync` | no |
+| 2 | FormMalformed | Verbose | exceptionType (`System.IO.InvalidDataException`), requestId | `FormsMiddleware.InvokeAsync` | no |
+| 3 | RejectionAborted | Warning | statusCode:int, suppressedCount:int, requestId | `FormsMiddleware.RejectAsync` | yes |
 
 | Counter | Kind | Why it is exact |
 |---|---|---|
 | `form-limit-rejections` | PollingCounter, total | The first catch runs once per request. |
 | `malformed-forms` | PollingCounter, total | The second catch runs once per request. |
 
-Note: **[Certain]** all seven `HttpFormLimitExceededException` messages are built from configured limits
-only:
-- `HttpFormFeature.cs:167`;
-- `BufferedReadStream.cs:235`;
-- `HttpFormReader.cs:249` and `:326`;
-- `HttpMultipartFormReader.cs:153` and `:221`;
-- `HttpMultipartFormReaderStream.cs:133`.
-
-Pin that with a test.
+All three events omit exception messages. A custom feature can include request input in a limit
+message, and the multipart reader can include a malformed header in its error text.
+`ConfiguredFormLimitMessageTests` checks that all eight built-in limit sites use only
+configuration values in messages.
 
 ### 5.19 Assimalign.Cohesion.Web.WebSockets: `WebSocketEventSource`
 
@@ -873,7 +868,7 @@ Notes:
   - **Security.DataProtection:** a source for unknown or revoked keys and an unreadable repository
     (`KeyRing.cs:130-190`).
   - **Hosting.Resources:** a source for command outcomes (501, 409, applied).
-  - **Http.Forms:** a limit-name property on `HttpFormLimitExceededException`.
+  - **Http.Forms:** `HttpFormLimitExceededException.Limit` supplies the limit name (#1435).
   - **Http.Sessions:** store load and commit failures, and `IsModified` on `IHttpStoredSession`.
 
 ## 8. Test strategy

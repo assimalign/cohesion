@@ -145,7 +145,10 @@ CompositionTimeOffset/SampleOffset uses long to represent unsigned v0 and signed
 For tfhd and trun, set both Flags and the corresponding nullable optional fields. Fields outside
 the selected version/width or inconsistent with flags fail with ContentFormatException.
 
-FileTypeBox.CompatibleBrands replaces the old CompatableBrands spelling without an alias.
+In an `ftyp` box, read or set `FileTypeBox.MinorVersion` as a `uint`. The tree formatter displays
+it in decimal, so `0x200` appears as `minor-version=512`. Use `GetMajorBrand()` and
+`GetCompatibleBrands()` for the brand codes as text.
+
 TrackBox's misplaced header/rate properties were removed; use the owning mvhd/tkhd/mdhd box.
 MovieHeaderBox now uses the inherited byte Version and mutable raw/fixed-point properties.
 

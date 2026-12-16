@@ -120,4 +120,7 @@
   <data name="BufferNotArrayBacked" xml:space="preserve">
     <value>Buffer backed by array was expected</value>
   </data>
+  <data name="ListenerNotBound" xml:space="preserve">
+    <value>Call BindAsync before calling AcceptAsync on this listener.</value>
+  </data>
 </root>

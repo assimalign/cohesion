@@ -30,8 +30,9 @@ public interface IConnectionListener : IAsyncDisposable
     /// Binds the listener to its configured local endpoints.
     /// </summary>
     /// <remarks>
-    /// Successful repeated calls are idempotent. Disposing the listener terminally releases the
-    /// endpoints; a resource-owning listener cannot be rebound after disposal.
+    /// Await this operation before accepting connections on a listener that acquires endpoints.
+    /// Listeners that own no external endpoint can be ready at construction. Repeated binds are
+    /// idempotent while active. Disposal releases the endpoints and prevents rebinding.
     /// </remarks>
     /// <param name="cancellationToken">A token to cancel the bind operation.</param>
     /// <returns>A task that completes when all endpoints have been acquired and the listener is ready to accept connections.</returns>
@@ -47,11 +48,14 @@ public interface IConnectionListener : IAsyncDisposable
     /// it. A failure that belongs to one inbound connection, such as a handshake that fails or times out,
     /// is the listener's to contain: it releases that connection and goes on to the next, so one peer can
     /// never stop the listener (see <see cref="ConnectionLayerExtensions"/> for how a layered listener
-    /// does it). An exception from this method therefore means the listener itself can produce no more
-    /// connections (it was disposed or its endpoint failed), or <paramref name="cancellationToken"/> was
-    /// canceled.
+    /// does it). Once bound, a listener reports its own failure or cancellation to the caller.
     /// </remarks>
     /// <param name="cancellationToken">A token to cancel the accept operation.</param>
     /// <returns>The accepted <see cref="IConnection"/>.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when the listener requires an explicit bind and <see cref="BindAsync"/> has not succeeded.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Thrown when the accept operation is canceled.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the listener reports disposal.</exception>
     ValueTask<IConnection> AcceptAsync(CancellationToken cancellationToken = default);
 }

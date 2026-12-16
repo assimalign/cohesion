@@ -369,6 +369,7 @@ public class Http3RequestStreamTests
         options.UseHttp3(new TestMultiplexedConnectionListener(connection), static http3 => http3.Limits.MaxRequestBodySize = 16);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();
 
@@ -549,6 +550,7 @@ public class Http3RequestStreamTests
         });
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();
         (await enumerator.MoveNextAsync()).ShouldBeTrue();
@@ -756,6 +758,7 @@ public class Http3RequestStreamTests
         options.UseHttp3(new TestMultiplexedConnectionListener(connection), static http3 => http3.Limits.MaxRequestHeadersFrameSize = 128);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();
 
@@ -821,6 +824,7 @@ public class Http3RequestStreamTests
         options.UseHttp3(new TestMultiplexedConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();
 
@@ -863,6 +867,7 @@ public class Http3RequestStreamTests
         options.UseHttp3(new TestMultiplexedConnectionListener(connection), configure ?? (static _ => { }));
 
         HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();
@@ -878,6 +883,7 @@ public class Http3RequestStreamTests
         options.UseHttp3(new TestMultiplexedConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         bool yielded;

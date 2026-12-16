@@ -8,7 +8,11 @@ ISchedulerApplicationContext exposes immutable job and provider snapshots. Hosti
 
 ## Occurrences and shutdown
 
-Schedule<TContext> owns schedule identity, observable status, last and next occurrence timestamps, per-provider enablement checks, and sequential execution of the jobs bound to one occurrence. A provider cancellation token stops future waits and prevents another occurrence. Once a job begins, its occurrence is drained without that scheduling token; the host shutdown grace bounds how long StopAsync waits.
+Each `ISchedule.RunAsync` loop uses its own trigger to determine when an occurrence is due. The host runs these loops concurrently, so occurrences on different schedules have no guaranteed relative order.
+
+`Schedule<TContext>` tracks schedule identity, status, and the last and next occurrence times. Within an occurrence, it checks each job's state and the provider's enablement setting, then awaits each enabled job in binding order.
+
+The scheduling token cancels pending waits and prevents new occurrences. An active occurrence drains without that token. The host's shutdown grace period bounds how long `StopAsync` waits.
 
 Provider implementations are internal to trigger packages. IScheduleProvider is the public behavior seam for schedule discovery and per-schedule job enablement.
 

@@ -32,15 +32,15 @@ internal static class KeyValueCommandParser
     /// <param name="parameters">Parameter values keyed by bare name.</param>
     /// <returns>The typed request.</returns>
     /// <exception cref="DatabaseParseException">The text violates the grammar, references a missing parameter, or binds an operand of the wrong type.</exception>
-    /// <exception cref="DatabaseException">A supplied parameter is a vector (CV02017).</exception>
+    /// <exception cref="DatabaseException">A supplied parameter is a vector or spatial value (CV02017).</exception>
     internal static KeyValueRequest Parse(string statement, IReadOnlyDictionary<string, object?>? parameters)
     {
-        // A vector is a valid wire component, including when its name is unused by this command.
+        // Refuse unsupported wire components even when the command does not use them.
         if (parameters is not null)
         {
             foreach (var parameter in parameters)
             {
-                if (parameter.Value is DatabaseVector) { throw DatabaseException.CreateKeyValueVectorFailure(); }
+                if (parameter.Value is DatabaseVector or DatabaseGeometry or DatabaseGeography) { throw DatabaseException.CreateKeyValueVectorFailure(); }
             }
         }
 

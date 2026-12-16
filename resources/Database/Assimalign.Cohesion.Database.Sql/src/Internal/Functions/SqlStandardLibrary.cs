@@ -32,6 +32,23 @@ internal static class SqlStandardLibrary
     /// <summary>The name of <c>COALESCE</c>, the special form the evaluator computes lazily.</summary>
     internal const string Coalesce = "COALESCE";
 
+    private static IEnumerable<SqlFunction> TextFunctions()
+    {
+        foreach (string name in new[] { "TO_TSVECTOR", "TO_TSQUERY", "PLAINTO_TSQUERY", "PHRASETO_TSQUERY", "WEBSEARCH_TO_TSQUERY" })
+        {
+            var type = name == "TO_TSVECTOR" ? SqlType.TsVector : SqlType.TsQuery;
+            yield return new SqlBuiltinScalarFunction(name, [SqlType.Text], type);
+            yield return new SqlBuiltinScalarFunction(name, [SqlType.Text, SqlType.Text], type);
+        }
+        foreach (string name in new[] { "TS_RANK", "TS_RANK_CD" })
+        {
+            yield return new SqlBuiltinScalarFunction(name, [SqlType.TsVector, SqlType.TsQuery], SqlType.Real);
+            yield return new SqlBuiltinScalarFunction(name, [SqlType.TsVector, SqlType.TsQuery, SqlType.Integer], SqlType.Real);
+            yield return new SqlBuiltinScalarFunction(name, [SqlType.RankWeights, SqlType.TsVector, SqlType.TsQuery], SqlType.Real);
+            yield return new SqlBuiltinScalarFunction(name, [SqlType.RankWeights, SqlType.TsVector, SqlType.TsQuery, SqlType.Integer], SqlType.Real);
+        }
+    }
+
     private static readonly DatabaseTypeInfo _textArray = new(DatabaseType.Array, elementType: SqlArrayFunction.TextElement);
     private static readonly DatabaseTypeInfo _integerArray = new(DatabaseType.Array, elementType: SqlArrayFunction.IntegerElement);
 
@@ -39,6 +56,7 @@ internal static class SqlStandardLibrary
     // diagnostic lists overloads in: COUNT(*) before COUNT(value), as before.
     private static readonly SqlFunction[] _functions =
     [
+        .. TextFunctions(),
         new SqlUpperFunction(),
         new SqlLowerFunction(),
         new SqlLengthFunction(),

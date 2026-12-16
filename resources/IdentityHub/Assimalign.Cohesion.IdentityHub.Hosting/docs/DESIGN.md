@@ -40,7 +40,17 @@ The concrete application and IHost route share it. Startup failures still roll b
 
 `Build` closes registration (the container becomes read-only, and a second `Build` throws), creates the provider once, and resolves `IEnumerable<IHostService>` once into the snapshot the host reuses for every start, stop, and rollback pass. The application owns the provider: disposal stops the host, then disposes the provider, which disposes every factory-created service in reverse creation order while instance registrations stay with their callers. A failed `Build` disposes the provider before rethrowing. The concrete context exposes the provider as `ServiceProvider` to hosting-layer factories; the area root and its features never see it.
 
-Each `AddAudience` and `AddClient` declaration is a registration. `IdentityHubRegistrations` resolves and validates them once, before any lifecycle service is created, so an undeclared client audience fails `Build` without running a service factory. Both verbs are explicit `IIdentityHubApplicationBuilder` shims over public concrete counterparts that return the builder for chaining. `IdentityEndpointService` is disposable; the application now disposes it through the provider.
+`AddAudience` and `AddApp` register values with the container. `AddApp` takes the exact app ID
+and a callback that fills `IdentityHubAppOptions`. It captures the configuration in an
+`IdentityHubAppRegistration`. `Build` resolves and validates all declarations before creating
+any lifecycle service, so an undeclared audience fails the build before a service factory runs.
+`IdentityHubRegistrations.Apps` indexes those registrations by app ID. The token endpoint looks
+up the OAuth `client_id` there using ordinal comparison. When an app uses an `IdentityAppId`,
+the value on the wire is the lowercase, hyphenated GUID.
+
+Both verbs implement `IIdentityHubApplicationBuilder` explicitly and forward to public methods
+that return the concrete builder for chaining. The provider disposes `IdentityEndpointService`
+with the application.
 
 ## The store and the directory
 
@@ -48,7 +58,7 @@ The store and the objects defined in code are registrations too, and the directo
 
 ```mermaid
 flowchart TD
-    Clients["Declared audiences and clients, validated"] --> Store["IIdentityHubStore: the registered one, or an in-memory store"]
+    Apps["Declared audiences and apps, validated"] --> Store["IIdentityHubStore: the registered one, or an in-memory store"]
     Store --> Directory["IIdentityHubDirectory: created over the store with every IdentityUser and IdentityGroup registration"]
     Directory --> Context["Context.Directory is set"]
     Context --> Services["IHostService registrations, in registration order"]
@@ -65,13 +75,13 @@ Nothing in the issuer reads the directory yet. The token endpoint serves applica
 
 ## Build-generated resources (#1467)
 
-The builder's and the context's exception messages live in `src/Properties/ErrorMessages.resx`, read through the build-generated internal `ErrorMessages` class. The messages that existed before the move keep their text. `IdentityEndpointService`, `IdentityHubRegistrations`, and `IdentitySigningKey` still carry literal messages: they are rewritten when the issuer moves onto the store, and move to the resource file in that change rather than twice.
+The builder, context, `IdentityHubAppRegistration`, and `IdentityHubRegistrations` read
+exception messages from `src/Properties/ErrorMessages.resx` through the build-generated
+internal `ErrorMessages` class. `IdentityEndpointService` and `IdentitySigningKey` still
+carry literal messages.
 
 
 ## Factory implementation migration (#1465)
 
 Composition uses the public sealed IdentityModel implementation sanctioned by owner
-decision 59 (`JsonWebTokenWriter.CreateEs256`). Existing validation guards remain in place. This package's
-public API and behavior are unchanged from 10.0.0-preview.1. Its updated dependency creation
-signatures require rebuilding; the source and binary breaks are recorded in the JWT package
-design on decision 15's terms. Advisory: not applicable: API shape.
+decision 59 (`JsonWebTokenWriter.CreateEs256`).

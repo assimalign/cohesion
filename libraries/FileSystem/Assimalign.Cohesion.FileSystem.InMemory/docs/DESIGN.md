@@ -146,6 +146,10 @@ tests/
 
 ## Examples
 
+`AddInMemoryFileSystem` requires a name and accepts an optional callback.
+Each registration gets its own options and file tree on first use. The
+provider reports the registered name through `IFileSystem.Name`.
+
 ```csharp
 // Default: 32 MB quota, ignore-case, root at "/".
 using var fs = new InMemoryFileSystem(new InMemoryFileSystemOptions());
@@ -158,11 +162,7 @@ using var readonlyFs = new InMemoryFileSystem(new InMemoryFileSystemOptions
 
 // Via the factory builder.
 using var factory = new FileSystemFactoryBuilder()
-    .AddInMemoryFileSystem(options =>
-    {
-        options.Name = "scratch";
-        options.Size = Size.FromMegabytes(8);
-    })
+    .AddInMemoryFileSystem("scratch", options => options.Size = Size.FromMegabytes(8))
     .Build();
 IFileSystem scratch = factory.Create("scratch");
 ```

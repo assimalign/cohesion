@@ -290,6 +290,13 @@ internal sealed partial class SqlPlanExecutor
     {
         if ((plan.Access is SqlCoveredIndexPath covered ? covered.Seek : plan.Access) is SqlOrderedIndexPath ordered) { return ExecuteOrderedSelect(plan, ordered, statement, cancellationToken, retentionPlan, spillOwner, hashInput); }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
+        if (plan.Access is SqlFullTextPath { TopK: true } text && plan.Limit is { Expression: null, Count: <= int.MaxValue } limit &&
+            TryTopPostings(plan.Table, text, (int)limit.Count, evaluator, statement, cancellationToken) is { } best)
+        {
+            statement.Metrics.AccessPath = "fulltext-top:" + text.Index.Name;
+            return MaterializeSelect(best, plan.Projections, [], limit, null, false, evaluator,
+                plan.OrderByProjections, cancellationToken, retainRows: retainRows, spillOwner: spillOwner, hashInput: hashInput);
+        }
         // The access path narrows the candidate set; the full WHERE stays the
         // residual predicate for both paths, so seek results are equivalent to
         // scan results by construction.
@@ -1273,6 +1280,13 @@ internal sealed partial class SqlPlanExecutor
 
         foreach (var metadata in metadataList)
         {
+            if (metadata.Analyzer is not null)
+            {
+                if (!_indexManager.TryGetPosting(table.ObjectId, metadata.Name, out var posting))
+                { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.TextIndexUnavailable); }
+                result.Add(new SqlLiveIndex(metadata, posting, _definitions.Get(table).GetKey(metadata.ColumnNames).Ordinals));
+                continue;
+            }
             if (!_indexManager.TryGetIndex(table.ObjectId, metadata.Name, out var index))
             {
                 throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.WriteIndexUnavailable, metadata.Name, table.Schema, table.Name));
@@ -1415,6 +1429,7 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var liveIndex in indexes)
         {
+            if (liveIndex.Metadata.Analyzer is not null) { continue; }
             if (!MatchesIndex(table, liveIndex.Metadata, values, cancellationToken: cancellationToken)) { continue; }
             if (liveIndex.Metadata.IsUnique && !PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
             {
@@ -1430,6 +1445,7 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var liveIndex in indexes)
         {
+            if (liveIndex.Metadata.Analyzer is not null) { continue; }
             if (!MatchesIndex(table, liveIndex.Metadata, values, cancellationToken: cancellationToken)) { continue; }
             var key = BuildIndexKey(table, liveIndex.KeyOrdinals, values, liveIndex.Metadata.KeyOrders);
             if (liveIndex.Metadata.IsUnique && !PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values)) { hashes.Add(key.Hash()); }
@@ -1487,6 +1503,11 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var liveIndex in indexes)
         {
+            if (liveIndex.Handle is PostingIndex posting)
+            {
+                await ChangePostingsAsync(statement, liveIndex, posting, values, entryReference, insert: true, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
             var key = BuildIndexKey(table, liveIndex.KeyOrdinals, values, liveIndex.Metadata.KeyOrders);
             try
@@ -1538,6 +1559,11 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var liveIndex in indexes)
         {
+            if (liveIndex.Handle is PostingIndex posting)
+            {
+                await ChangePostingsAsync(statement, liveIndex, posting, values, entryReference, insert: false, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
             var key = BuildIndexKeyUnchecked(table, liveIndex.KeyOrdinals, values, liveIndex.Metadata.KeyOrders);
             if (PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
@@ -1855,7 +1881,7 @@ internal sealed partial class SqlPlanExecutor
         {
             try
             {
-                if (_indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
+                if (index.Analyzer is not null || _indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
                 {
                     await _indexManager.DropIndexAsync(statement.Transaction, index.TableObjectId, index.Name, cancellationToken).ConfigureAwait(false);
                 }
@@ -1943,6 +1969,7 @@ internal sealed partial class SqlPlanExecutor
             statement.ProvisioningSchema, predicate: plan.PartialIndex?.Predicate,
             predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders)
         {
+            Analyzer = plan.Analyzer,
             IncludedColumns = plan.IncludedColumns,
         };
         if (metadata.Predicate is not null) { _definitions.GetIndexPredicate(plan.Table, metadata, cancellationToken); }
@@ -1951,7 +1978,7 @@ internal sealed partial class SqlPlanExecutor
             SqlCatalog.CheckScriptReceipt(receipt, SqlObjectIdentity.Index(plan.Table.Schema, plan.Table.Name, metadata.Name),
                 generationAdvance: 1, createsObject: true);
         }
-        var definition = new IndexDefinition(plan.IndexName, IndexKind.BTree, plan.IsUnique);
+        var definition = new IndexDefinition(plan.IndexName, metadata.Kind, plan.IsUnique);
         bool registered = false;
         int commitsBeforePublication = statement.Metrics.SelfCommits;
 
@@ -2094,6 +2121,8 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
+        if (access is SqlFullTextPath text)
+        { return SearchRows(table, text, statement, cancellationToken); }
         if (access is SqlCoveredIndexPath covered)
         {
             statement.Metrics.AccessPath = $"seek:{covered.Seek.Index.Name}";

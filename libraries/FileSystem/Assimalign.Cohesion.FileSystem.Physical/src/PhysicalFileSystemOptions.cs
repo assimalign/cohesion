@@ -4,10 +4,13 @@ using System.IO;
 namespace Assimalign.Cohesion.FileSystem;
 
 /// <summary>
-/// 
+/// Configures the root and file access behavior of a <see cref="PhysicalFileSystem"/>.
 /// </summary>
 public class PhysicalFileSystemOptions
 {
+    /// <summary>
+    /// Initializes the root to <c>C:/</c> on Windows and <c>/</c> on other platforms.
+    /// </summary>
     public PhysicalFileSystemOptions()
     {
         if (OperatingSystem.IsWindows())
@@ -19,11 +22,6 @@ public class PhysicalFileSystemOptions
             Root = "/";
         }
     }
-
-    /// <summary>
-    /// A friendly name for the file system instance.
-    /// </summary>
-    public string? Name { get; set; }
 
     /// <summary>
     /// The drive to initialize the file system from.

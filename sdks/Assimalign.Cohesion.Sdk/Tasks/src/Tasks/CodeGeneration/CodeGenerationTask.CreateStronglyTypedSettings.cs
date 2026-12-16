@@ -17,25 +17,25 @@ public sealed class CreateStronglyTypedSettingsTask : CodeGenerationTask
     /// <summary>
     /// Gets or sets the appconfig*.json files that define the generated settings shape.
     /// </summary>
-    public ITaskItem[] AppSettingsFiles { get; set; } = [];
+    public ITaskItem[] AppConfigFiles { get; set; } = [];
 
     /// <summary>
     /// Gets or sets the namespace for the generated settings types.
     /// </summary>
     [Required]
-    public string AppSettingsNamespace { get; set; } = string.Empty;
+    public string AppConfigNamespace { get; set; } = string.Empty;
 
     /// <summary>
     /// Gets or sets the name of the generated root settings type.
     /// </summary>
     [Required]
-    public string AppSettingsClass { get; set; } = string.Empty;
+    public string AppConfigClass { get; set; } = string.Empty;
 
     /// <summary>
     /// Gets or sets the generated source output path.
     /// </summary>
     [Required]
-    public string AppSettingsOutputPath { get; set; } = string.Empty;
+    public string AppConfigOutputPath { get; set; } = string.Empty;
 
     /// <summary>
     /// Generates the settings source file.
@@ -47,17 +47,17 @@ public sealed class CreateStronglyTypedSettingsTask : CodeGenerationTask
 
         try
         {
-            string[] appSettingsPaths = new string[AppSettingsFiles.Length];
-            for (int i = 0; i < AppSettingsFiles.Length; i++)
+            string[] appConfigPaths = new string[AppConfigFiles.Length];
+            for (int i = 0; i < AppConfigFiles.Length; i++)
             {
-                appSettingsPaths[i] = AppSettingsFiles[i].ItemSpec;
+                appConfigPaths[i] = AppConfigFiles[i].ItemSpec;
             }
-            Array.Sort(appSettingsPaths, StringComparer.OrdinalIgnoreCase);
+            Array.Sort(appConfigPaths, StringComparer.OrdinalIgnoreCase);
 
             // Merge each environment-specific file into one compile-time shape.
-            for (int i = 0; i < appSettingsPaths.Length; i++)
+            for (int i = 0; i < appConfigPaths.Length; i++)
             {
-                string path = appSettingsPaths[i];
+                string path = appConfigPaths[i];
                 if (string.IsNullOrEmpty(path) || !File.Exists(path))
                 {
                     Log.LogError($"Settings file not found: {path}");
@@ -95,22 +95,22 @@ public sealed class CreateStronglyTypedSettingsTask : CodeGenerationTask
             source.AppendLine();
             source.AppendLine("using Assimalign.Cohesion.Configuration;");
             source.AppendLine();
-            source.AppendLine($"namespace {AppSettingsNamespace};");
+            source.AppendLine($"namespace {AppConfigNamespace};");
             source.AppendLine();
 
-            WriteType(source, schema, AppSettingsClass, writeBinder: true);
+            WriteType(source, schema, AppConfigClass, writeBinder: true);
 
-            string? outputDirectory = Path.GetDirectoryName(AppSettingsOutputPath);
+            string? outputDirectory = Path.GetDirectoryName(AppConfigOutputPath);
             if (!string.IsNullOrEmpty(outputDirectory))
             {
                 Directory.CreateDirectory(outputDirectory);
             }
 
             File.WriteAllText(
-                AppSettingsOutputPath,
+                AppConfigOutputPath,
                 source.ToString(),
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            Log.LogMessage(MessageImportance.High, $"Generated: {AppSettingsOutputPath}");
+            Log.LogMessage(MessageImportance.High, $"Generated: {AppConfigOutputPath}");
 
             return true;
         }

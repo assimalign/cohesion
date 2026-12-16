@@ -54,6 +54,7 @@ internal sealed partial class SqlExpressionEvaluator
             var source = StaticTypeOf(syntax);
             if (source == DatabaseType.Array) { throw SqlArray.Invalid(); }
             items[i] = Bind(syntax, out SqlCollationCandidate candidate);
+            CheckCollectionElement(items[i]);
             // An explicit array target supplies the input type for unknown literals.
             // Already typed elements require the same casts as a stored array.
             if (target is not null && source != target.Type && source != DatabaseType.Null && !UntypedArrayArgument(syntax))
@@ -192,8 +193,8 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlBoundExpression BindArrayScalar(SqlExpression syntax, SqlBoundExpression value, DatabaseTypeInfo element, DatabaseType source)
         => source == DatabaseType.Null || source == element.Type ? value : CastArrayArgument(value, syntax, element, source);
 
-    private static bool ArrayComparison(SqlBinaryOperator op) => op is
-        SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy or SqlBinaryOperator.ArrayOverlap;
+    private static bool IsContainmentOrDoubleAmpersand(SqlBinaryOperator op) => op is
+        SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy or SqlBinaryOperator.DoubleAmpersand;
 
     private SqlBoundExpression BindArrayComparison(SqlBinaryExpression syntax, SqlBoundExpression left, SqlBoundExpression right,
         SqlCollationCandidate leftCollation, SqlCollationCandidate rightCollation)
@@ -300,6 +301,7 @@ internal sealed partial class SqlExpressionEvaluator
             }
             else
             {
+                CheckCollectionElement(args[i]);
                 args[i] = BindArrayScalar(syntax[i], args[i], element, StaticTypeOf(syntax[i]));
             }
         }

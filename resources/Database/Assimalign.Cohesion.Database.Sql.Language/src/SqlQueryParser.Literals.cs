@@ -17,6 +17,16 @@ public sealed partial class SqlQueryParser
         string prefix = CurrentText(ref lexer).ToUpperInvariant();
         var lookahead = lexer;
         if (!MoveTypeLookahead(ref lookahead)) { return false; }
+        if (prefix is "TSVECTOR" or "TSQUERY" && lookahead.Current.Type == TokenType.String)
+        {
+            RequireSchemaClause(ref lexer, SqlClauses.Cast);
+            Advance(ref lexer);
+            var operand = ParsePrimary(ref lexer);
+            if (!AllowsSearchExpression)
+            { AddTypeModifierDiagnostic(prefix, ErrorMessages.TextExpressionOnly, start, _lastTokenEnd, "CS05100"); }
+            literal = Nest(ref lexer, new SqlCastExpression(operand, prefix, null, Location.Create(1, 1, start, _lastTokenEnd)));
+            return true;
+        }
         if (prefix is "X" or "N" or "B" or "E" or "U")
         {
             int prefixEnd = start + prefix.Length;

@@ -49,9 +49,8 @@ public interface IHttpResponseStreamingFeature : IHttpFeature
     /// headers are locked, including when the committing call later fails while writing or flushing.
     /// </summary>
     /// <remarks>
-    /// The default implementation observes the transport's <see cref="IHttpExchangeControl.HasResponseStarted"/>
-    /// when the interceptor context provides exchange control. Without that optional control, it uses a
-    /// fallback latch advanced only by successful sink calls. A head refused with
+    /// The default implementation reads <see cref="IHttpExchangeControl.HasResponseStarted"/>
+    /// from the exchange control. A head refused with
     /// <see cref="HttpErrorCode.InvalidResponseField"/> leaves this property false and permits a retry or
     /// buffered replacement. Such recovery does not rerun response-starting callbacks.
     /// </remarks>

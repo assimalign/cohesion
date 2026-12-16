@@ -294,12 +294,18 @@ public sealed partial class SqlDatabase : DatabaseInstance
         try
         {
             var registrations = catalog.GetIndexRegistrations();
-            BTreeIndexManager.EnsureFormat(storage, registrations);
+            BTreeIndexManager.EnsureFormat(storage, registrations.Where(item => item.Definition.Kind == IndexKind.BTree).ToArray());
+            PostingIndexManager.EnsureFormat(storage, registrations.Where(item => item.Definition.Kind == IndexKind.Posting)
+                .Select(item => new PostingIndexRegistration(catalog.PhysicalIndexOwner(item), item.Definition.Name, item.RootPageId)));
             var owners = new HashSet<ulong>();
             var forbidden = catalog.Tables.Select(table => table.ObjectId).Concat(catalog.Sequences.Select(sequence => sequence.ObjectId))
                 .Concat(catalog.GetPendingTableReclamations()).ToHashSet();
             foreach (var registration in registrations)
             {
+                if (registration.Definition.Kind == IndexKind.Posting &&
+                    catalog.TryGetIndex(registration.ObjectId, registration.Definition.Name, out var index) &&
+                    index.Analyzer is { } analyzer)
+                { SqlTextSearch.VerifyAnalyzer(analyzer); }
                 using var root = storage.PageManager.GetPage((PageId)registration.RootPageId);
                 ulong owner = root.Page.OwnerId;
                 if (owner != catalog.PhysicalIndexOwner(registration) || owner == 0 || owner >= catalog.NextReservedIdentity ||

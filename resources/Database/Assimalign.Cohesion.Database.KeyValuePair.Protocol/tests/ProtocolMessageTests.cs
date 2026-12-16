@@ -7,12 +7,15 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Protocol.Tests;
 
 public class ProtocolMessageTests
 {
-    [Fact(DisplayName = "Cohesion Test [KeyValuePair.Protocol] - Headers refuse SQL array columns")]
-    public void ResultHeader_Array_ShouldRejectEncodingAndDecoding()
+    [Theory(DisplayName = "Cohesion Test [KeyValuePair.Protocol] - Headers refuse spatial and SQL array columns")]
+    [InlineData(21)]
+    [InlineData(22)]
+    [InlineData(23)]
+    public void ResultHeader_UnsupportedType_ShouldRejectEncodingAndDecoding(byte tag)
     {
-        Should.Throw<ProtocolException>(() => new ProtocolResultHeaderMessage([("a", 21)]).Encode());
+        Should.Throw<ProtocolException>(() => new ProtocolResultHeaderMessage([("a", tag)]).Encode());
         var bytes = new ProtocolResultHeaderMessage([("a", 4)]).Encode();
-        bytes[^1] = 21;
+        bytes[^1] = tag;
         Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(bytes));
     }
 

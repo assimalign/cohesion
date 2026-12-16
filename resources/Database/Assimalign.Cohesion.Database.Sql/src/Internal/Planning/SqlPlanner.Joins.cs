@@ -519,6 +519,7 @@ internal sealed partial class SqlPlanner
             if (innerBinding.Source.Table is not { } table) { continue; }
             foreach (var index in ReadIndexes(table.ObjectId).OrderBy(index => index.Name, StringComparer.OrdinalIgnoreCase))
             {
+                if (index.Analyzer is not null) { continue; }
                 string? proof = null;
                 if (index.Predicate is not null)
                 {

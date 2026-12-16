@@ -18,7 +18,7 @@ internal sealed class RecordingIdentityHubApplicationBuilder : IIdentityHubAppli
         throw new NotSupportedException();
     }
 
-    public IIdentityHubApplicationBuilder AddClient(string clientId, Action<IdentityHubClientOptions> configure)
+    public IIdentityHubApplicationBuilder AddApp(string appId, Action<IdentityHubAppOptions> configure)
     {
         throw new NotSupportedException();
     }

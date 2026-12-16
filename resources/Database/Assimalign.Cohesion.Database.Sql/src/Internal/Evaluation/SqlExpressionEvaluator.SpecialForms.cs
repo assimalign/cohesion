@@ -36,6 +36,12 @@ internal sealed partial class SqlExpressionEvaluator
 
     private object? EvaluateSpecialForm(SqlBoundSpecialForm form, object?[] row, bool copySharedBinary)
     {
+        if (IsSearchForm(form.Name))
+        {
+            var value = EvaluateSearch(form, row);
+            return value is Types.Text.TextVector vector ? SqlTextSearch.Render(vector) :
+                value is Types.Text.TextQuery query ? query.ToString() : value;
+        }
         if (form.Name is "GREATEST" or "LEAST")
         {
             var collation = form.Collation.Resolve(_subqueryValues);

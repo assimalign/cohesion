@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Types;
@@ -121,7 +122,7 @@ internal sealed partial class SqlExpressionEvaluator
         if (_valueOrdinals is not null && _valueOrdinals.TryGetValue(expression, out int ordinal))
         {
             collation = FindCollation(expression, bound: true);
-            return new SqlBoundSlot(ordinal);
+            return BindValueSlot(expression, ordinal);
         }
 
         switch (expression)
@@ -181,7 +182,7 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlSubqueryExpression or SqlExistsExpression:
                 collation = CollationOf(expression, []);
                 return _subquerySlots is not null && _subquerySlots.TryGetValue(expression, out var slot)
-                    ? new SqlBoundSubquery(slot.Id)
+                    ? SearchInput(slot.SearchValue, new SqlBoundSubquery(slot.Id))
                     : NotMaterialized(expression.Location);
             case SqlNextValueExpression next:
                 collation = default;
@@ -242,13 +243,22 @@ internal sealed partial class SqlExpressionEvaluator
         }
         var left = Bind(binary.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput);
         var right = Bind(binary.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput);
-        if (binary.Operator == SqlBinaryOperator.ArrayOverlap || ArrayComparison(binary.Operator) &&
+        // A query selects the search signature in either position. Its other
+        // operand must be a query or an unknown literal that can become one.
+        if (binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryPhrase ||
+            binary.Operator is SqlBinaryOperator.DoubleAmpersand or SqlBinaryOperator.Concat && (IsQuery(left) || IsQuery(right)) ||
+            binary.Operator == SqlBinaryOperator.DoubleAmpersand && (IsVector(left) || IsVector(right)))
+        {
+            collation = default;
+            return BindSearchOperator(binary, left, right);
+        }
+        if (binary.Operator == SqlBinaryOperator.DoubleAmpersand || IsContainmentOrDoubleAmpersand(binary.Operator) &&
             (StaticTypeOf(binary.Left) == DatabaseType.Array || StaticTypeOf(binary.Right) == DatabaseType.Array))
         {
             collation = default;
             return BindArrayComparison(binary, left, right, leftCollation, rightCollation);
         }
-        if (SqlJsonbOperators.IsOperator(binary.Operator))
+        if (SqlJsonbOperators.IsContainmentOrExistence(binary.Operator))
         {
             var leftType = StaticTypeOf(binary.Left);
             var rightType = StaticTypeOf(binary.Right);
@@ -497,6 +507,14 @@ internal sealed partial class SqlExpressionEvaluator
             return BindArray(array, element, out collation);
         }
         var operand = Bind(cast.Operand, out SqlCollationCandidate operandCollation, statisticsInput: statisticsInput);
+        if (cast.TargetType.Equals("TSVECTOR", StringComparison.OrdinalIgnoreCase) ||
+            cast.TargetType.Equals("TSQUERY", StringComparison.OrdinalIgnoreCase))
+        {
+            collation = default;
+            if (StaticTypeOf(cast.Operand) is not (DatabaseType.Null or DatabaseType.String or DatabaseType.Character))
+            { throw new SqlPlanningException("CS01006", ErrorMessages.TextOperandInvalid, cast.Location); }
+            return new SqlBoundSpecialForm(cast.TargetType.ToUpperInvariant(), [operand], default);
+        }
         if (cast.TargetType.Equals("REGCLASS", StringComparison.OrdinalIgnoreCase))
         { collation = default; return new SqlBoundSequence("REGCLASS", [BindTextArgument(cast.Operand, operand)]); }
         collation = CollationOf(cast, [operandCollation]);
@@ -651,7 +669,8 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (_columns[ordinal].Generation is not { IsVirtual: true } generation)
         {
-            return new SqlBoundColumn(ordinal + GenerationOffset);
+            var input = new SqlBoundColumn(ordinal + GenerationOffset);
+            return SearchInput(_columns[ordinal].SearchValue, input);
         }
 
         // Rebind the canonical, pinned program in its own namespace, shifting
@@ -706,6 +725,8 @@ internal sealed partial class SqlExpressionEvaluator
         }
         var operand = Bind(unary.Operand, out SqlCollationCandidate operandCollation, requireBoolean: unary.Operator == SqlUnaryOperator.Not, statisticsInput: statisticsInput);
         collation = CollationOf(unary, [operandCollation]);
+        if (unary.Operator == SqlUnaryOperator.QueryNot)
+        { return new SqlBoundSpecialForm("!!", [SearchLiteral(unary.Operand, operand, query: true)], default); }
         var bound = new SqlBoundUnary(unary.Operator, operand, unary.Location);
 
         // A sign over a constant is a constant, as PostgreSQL's grammar reads "-5" as the constant
@@ -910,7 +931,15 @@ internal sealed partial class SqlExpressionEvaluator
 
         collation = resultType is DatabaseType.String or DatabaseType.Character
             ? CollationOf(conditional, results) : default;
-        return new SqlBoundCase(input, whens, elseResult, requireBoolean ? DatabaseType.Boolean : resultType);
+        var bound = new SqlBoundCase(input, whens, elseResult, requireBoolean ? DatabaseType.Boolean : resultType);
+        if (resultType != DatabaseType.String) { return bound; }
+        var kind = SearchOutput(elseResult, null);
+        foreach (var branch in whens)
+        {
+            if (kind != SqlSearchValue.None) { break; }
+            kind = SearchOutput(branch.Result, null);
+        }
+        return SearchInput(kind, bound);
     }
 
     /// <summary>
@@ -958,7 +987,8 @@ internal sealed partial class SqlExpressionEvaluator
             }
             bool firstCharacter = nullIf && !ReferenceEquals(operands[0], BindCharacterComparand(call.Arguments[0], operands[0], call.Arguments[1]));
             bool secondCharacter = nullIf && !ReferenceEquals(operands[1], BindCharacterComparand(call.Arguments[1], operands[1], call.Arguments[0]));
-            return new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), operands, specialCollation, firstCharacter, secondCharacter);
+            var special = new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), operands, specialCollation, firstCharacter, secondCharacter);
+            return nullIf ? SearchInput(SearchOutput(operands[0], null), special) : special;
         }
         SqlFunction? function = null;
         try
@@ -1018,10 +1048,12 @@ internal sealed partial class SqlExpressionEvaluator
             if (resultType is not (DatabaseType.String or DatabaseType.Character)) { collation = default; }
             if (SqlStandardLibrary.IsCoalesce(call.FunctionName))
             {
-                return new SqlBoundCoalesce(arguments, requireBoolean ? DatabaseType.Boolean : resultType);
+                var choice = new SqlBoundCoalesce(arguments, requireBoolean ? DatabaseType.Boolean : resultType);
+                return resultType == DatabaseType.String ? SearchAlternative(choice, arguments) : choice;
             }
-            return new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), arguments,
+            var extremum = new SqlBoundSpecialForm(call.FunctionName.ToUpperInvariant(), arguments,
                 SqlBoundCollation.Of(collation, default, _defaultCollation));
+            return resultType == DatabaseType.String ? SearchAlternative(extremum, arguments) : extremum;
         }
 
         if (function is SqlBuiltinScalarFunction { Name: "ENUM_FIRST" or "ENUM_LAST" })
@@ -1037,6 +1069,8 @@ internal sealed partial class SqlExpressionEvaluator
             return new SqlBoundSpecialForm(function.Name, [arguments[0], new SqlBoundConstant(type.Enum)], default);
         }
 
+        if (function is SqlBuiltinScalarFunction builtin && IsSearchFunction(builtin.Name))
+        { return BindSearchFunction(call, builtin, arguments); }
         var scalar = (SqlScalarFunction)function!;
         if (scalar is SqlArrayFunction)
         {
@@ -1056,7 +1090,7 @@ internal sealed partial class SqlExpressionEvaluator
             callCollation, _functions.Database, _cancellationToken, _functions.TransactionStart)
         { ReturnsJsonbElement = ReturnsApplicationJsonbElement(scalar, call) };
         return (_foldConstants || _validatingIgnoredIdentityInput) && scalar.Volatility == SqlFunctionVolatility.Immutable && fixedArguments
-            && scalar is not SqlExpressionFunction { UsesJsonbOperators: true }
+            && scalar is not SqlExpressionFunction { MayUseArrayOrJsonbOperators: true }
             ? Fold(bound, parameterDependent) : bound;
     }
 
@@ -1093,6 +1127,7 @@ internal sealed partial class SqlExpressionEvaluator
     internal void BindParameterCoercions(SqlFunction function, IReadOnlyList<SqlExpression> syntax,
         SqlBoundExpression[] arguments, SqlBoundCollation collation)
     {
+        if (function is SqlArrayAggregateFunction) { CheckCollectionElement(arguments[0]); }
         for (int index = 0; index < arguments.Length; index++)
         {
             var parameter = function.ParameterAt(index);

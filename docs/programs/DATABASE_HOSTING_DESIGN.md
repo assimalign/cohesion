@@ -993,7 +993,7 @@ universal `IResourceApplicationBuilder`, descriptor registry, or mandatory Use i
 | --- | --- |
 | Web | Keep its meaningful request Use pipeline and separate pipeline interface. Independently align deferred feature construction, ownership, and late-mutation guards; do not remove HTTP middleware to match Database. |
 | ConfigurationStore | AddNamespace already captures domain configuration. Materialize it through the same hosting-only final configuration/provider boundary. |
-| IdentityHub | AddAudience/AddClient remain value registration. No synthetic Use step. |
+| IdentityHub | `AddAudience` and `AddApp` register values directly. Neither needs a `Use` step. |
 | SecretStore | AddSecret's byte snapshot and AddCertificateAuthority options fit intent capture; preserve domain persistence semantics. |
 | Scheduler | AddJob/AddScheduleProvider instance seams can distinguish borrowed instances and owned factories, while AddService remains concrete-hosting-only. Scheduler execution is its own domain. |
 | ApiManager, EmailHub, EventHub, IoTHub, LoadBalancer, LogSpace, MediaHub, MessageHub, NatGateway, NotificationHub, Rezolvr, VpnGateway | These twelve root builders currently expose Build alone. Adopt lifetime/finalization policy as real features arrive; do not add empty Add or Use surfaces preemptively. |

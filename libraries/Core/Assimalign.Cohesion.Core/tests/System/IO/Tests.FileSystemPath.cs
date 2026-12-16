@@ -75,20 +75,29 @@ public class FileSystemPathTests
         }
     }
 
-    [Theory]
+    /// <summary>
+    /// Verifies that merging parsed paths preserves normalized directory separators.
+    /// </summary>
+    /// <param name="value1">The base path to parse.</param>
+    /// <param name="value2">The path to parse and merge.</param>
+    /// <param name="expected">The expected normalized path.</param>
+    [Theory(DisplayName = "Cohesion Test [Core] - FileSystemPath.Merge: parsed paths should keep normalized separators")]
     [InlineData("C:/users/", "C:/users/johndoe/", "C:/users/johndoe")]
     [InlineData("C:/users/path1/path2", "../../johndoe/", "C:/users/johndoe")]
     [InlineData("users/path1/path2", "../../johndoe/", "users/johndoe")]
     [InlineData("users/", "users/johndoe/", "users/johndoe")]
     [InlineData("/users/", "users/johndoe/", "/users/users/johndoe")]
-    public void MergeTest(string value1, string value2, string expected)
+    public void Merge_ParsedPaths_ShouldKeepNormalizedSeparators(string value1, string value2, string expected)
     {
+        // Arrange
         var path1 = FileSystemPath.Parse(value1);
         var path2 = FileSystemPath.Parse(value2);
 
-        var path = FileSystemPath.Merge(path1, path2);
+        // Act
+        var path = path1.Merge(path2);
 
-        Assert.Equal(expected, path);
+        // Assert
+        path.ToString().ShouldBe(expected);
     }
 
 

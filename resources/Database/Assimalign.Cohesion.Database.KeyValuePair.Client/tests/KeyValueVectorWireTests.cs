@@ -12,21 +12,25 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client.Tests;
 
 public sealed class KeyValueVectorWireTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair.Client] - A vector parameter receives a coded refusal on the same reusable connection")]
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair.Client] - A vector or spatial parameter receives a coded refusal on the same reusable connection")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task InvokeFunctionAsync_VectorParameter_ShouldKeepConnection(bool tcp)
+    public async Task InvokeFunctionAsync_UnsupportedParameter_ShouldKeepConnection(bool tcp)
     {
         await using var harness = await KeyValueClientTestHarness.StartAsync(tcp: tcp);
         await using var connection = await harness.Client.ConnectAsync(KeyValueClientTestHarness.Timeout());
         Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
-        var error = await Should.ThrowAsync<KeyValueClientException>(async () =>
-            await connection.InvokeFunctionAsync("f", [DatabaseVector.Create([1f, 2f])], KeyValueClientTestHarness.Timeout()));
+        foreach (object value in new object[] { DatabaseVector.Create([1f, 2f]),
+            DatabaseGeometry.Parse("POINT(1 2)"), DatabaseGeography.Parse("POINT(1 2)") })
+        {
+            var error = await Should.ThrowAsync<KeyValueClientException>(async () =>
+                await connection.InvokeFunctionAsync("f", [value], KeyValueClientTestHarness.Timeout()));
 
-        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CV02017:");
-        error.ConnectionUsable.ShouldBeTrue();
+            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            error.Message.ShouldStartWith("CV02017:");
+            error.ConnectionUsable.ShouldBeTrue();
+        }
         (await connection.ExistsAsync(new byte[] { 42 }, KeyValueClientTestHarness.Timeout())).ShouldBeFalse();
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
     }

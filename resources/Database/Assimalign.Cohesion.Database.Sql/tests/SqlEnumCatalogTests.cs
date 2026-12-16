@@ -17,12 +17,23 @@ using static Assimalign.Cohesion.Database.Sql.Tests.SqlPredicateExecutionTests;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
+/// <summary>
+/// Checks enum arguments at each catalog and operator input through a SQL session.
+/// </summary>
 public sealed class SqlEnumCatalogTests
 {
     private readonly ITestOutputHelper _output;
 
+    /// <summary>
+    /// Records coverage and SQL diagnostic counts for the catalog.
+    /// </summary>
+    /// <param name="output">The test output sink.</param>
     public SqlEnumCatalogTests(ITestOutputHelper output) { _output = output; }
 
+    /// <summary>
+    /// Validates each control before substituting five forms of enum expression at every position.
+    /// </summary>
+    /// <returns>The asynchronous catalog check.</returns>
     [Fact(DisplayName = "Cohesion Test [Sql] - Every argument position accepts enums or gives a coded SQL error")]
     public async Task Execute_EnumInEveryPosition_ShouldReturnRowsOrSqlDiagnostics()
     {
@@ -201,6 +212,7 @@ public sealed class SqlEnumCatalogTests
                 SqlUnaryOperator.Plus => new("SELECT +{0} FROM t", "1"),
                 SqlUnaryOperator.Negate => new("SELECT -{0} FROM t", "1"),
                 SqlUnaryOperator.BitwiseNot => new("SELECT ~{0} FROM t", "1"),
+                SqlUnaryOperator.QueryNot => new("SELECT !!({0}) FROM t", "to_tsquery('sad')"),
                 SqlUnaryOperator.Not => new("SELECT NOT {0} FROM t", "TRUE"),
                 _ => throw new InvalidOperationException(op.ToString()),
             };
@@ -229,6 +241,10 @@ public sealed class SqlEnumCatalogTests
         yield return new("SELECT ARRAY[{0},{1}] FROM t", "'sad'", "'ok'");
         yield return new("SELECT ({0})[{1}] FROM t", "ARRAY[1]", "1");
         yield return new("SELECT ({0})[{1}:{2}] FROM t", "ARRAY[1]", "1", "1");
+        yield return new("SELECT {0} @@ {1} FROM t", "to_tsquery('sad')", "to_tsvector('sad')");
+        yield return new("SELECT {0} @@ {1} FROM t", "'sad'::text", "to_tsquery('sad')");
+        yield return new("SELECT {0} && {1} FROM t", "to_tsquery('sad')", "to_tsquery('ok')");
+        yield return new("SELECT {0} || {1} FROM t", "to_tsquery('sad')", "to_tsquery('ok')");
         yield return new("SELECT {0} || {1} FROM t", "ARRAY['a']", "ARRAY['b']");
         yield return new("SELECT {0} || {1} FROM t", "'{}'::jsonb", "'{}'::jsonb");
         yield return new("SELECT {0} @> {1} FROM t", "ARRAY[1]", "ARRAY[2]");
@@ -261,6 +277,11 @@ public sealed class SqlEnumCatalogTests
             "CURRENT_DATE" or "CURRENT_TIME" or "CURRENT_TIMESTAMP" or "LOCALTIME" or "LOCALTIMESTAMP" or
                 "NOW" or "LASTVAL" or "GEN_RANDOM_UUID" => [],
             "NEXTVAL" or "CURRVAL" => ["'sad'"],
+            "TO_TSVECTOR" or "TO_TSQUERY" or "PLAINTO_TSQUERY" or "PHRASETO_TSQUERY" or "WEBSEARCH_TO_TSQUERY" =>
+                count == 1 ? ["'sad'"] : ["'english'", "'sad'"],
+            "TS_RANK" or "TS_RANK_CD" => function.Parameters.Select(p =>
+                p == SqlType.RankWeights ? "ARRAY[0.1,0.2,0.4,1]::real[]" :
+                p == SqlType.TsVector ? "to_tsvector('sad')" : p == SqlType.TsQuery ? "to_tsquery('sad')" : "1").ToArray(),
             "ENUM_FIRST" or "ENUM_LAST" => ["NULL::mood"],
             "SETVAL" => count == 2 ? ["'sad'", "1"] : ["'sad'", "1", "TRUE"],
             "DATE_TRUNC" => ["'day'", "TIMESTAMP '2000-01-01 00:00:00'"],
@@ -325,12 +346,14 @@ public sealed class SqlEnumCatalogTests
             SqlBinaryOperator.RegexNotMatchInsensitive => Pair("!~*", "'sad'", "'S'"),
             SqlBinaryOperator.JsonAccess => Pair("->", json, "'sad'"),
             SqlBinaryOperator.JsonTextAccess => Pair("->>", json, "'sad'"),
-            SqlBinaryOperator.JsonContains => Pair("@>", json, json),
-            SqlBinaryOperator.JsonContainedBy => Pair("<@", json, json),
+            SqlBinaryOperator.Contains => Pair("@>", json, json),
+            SqlBinaryOperator.ContainedBy => Pair("<@", json, json),
             SqlBinaryOperator.JsonExists => Pair("?", json, "'sad'"),
             SqlBinaryOperator.JsonExistsAny => Pair("?|", json, "ARRAY['sad']"),
             SqlBinaryOperator.JsonExistsAll => Pair("?&", json, "ARRAY['sad']"),
-            SqlBinaryOperator.ArrayOverlap => Pair("&&", "ARRAY[1]", "ARRAY[2]"),
+            SqlBinaryOperator.TextMatch => Pair("@@", "to_tsvector('sad')", "to_tsquery('sad')"),
+            SqlBinaryOperator.QueryPhrase => Pair("<->", "to_tsquery('sad')", "to_tsquery('ok')"),
+            SqlBinaryOperator.DoubleAmpersand => Pair("&&", "ARRAY[1]", "ARRAY[2]"),
             _ => throw new InvalidOperationException(op.ToString()),
         };
 

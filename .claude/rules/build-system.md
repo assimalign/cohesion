@@ -179,7 +179,7 @@ The .NET SDK's `ProcessFrameworkReferences` machinery resolves these at restore 
 
 Each framework's two packages come from two **producer** projects: a Refs producer for the targeting pack and a Runtime producer for the per-RID runtime packs. A producer is a packaging shell, not a library. It compiles nothing of its own, and its framework membership comes from the framework's member list (see *Framework membership*), not from references written in the csproj.
 
-**Naming convention.** A producer project is named for the area that owns it, not for the framework it produces. Everything a consumer sees (the assembly, the package ids, the framework name) keeps the `App` segment and does not change when a project is renamed or moved:
+**Naming convention.** A producer project is named for the area that owns it, not for the framework it produces. Everything a consumer sees (the assembly, the package ids, the framework name) carries the `App` segment, for two reasons of its own. It marks a shared framework, as `Microsoft.NETCore.App` and `Microsoft.AspNetCore.App` do. And the Runtime producer's assembly is the framework's umbrella DLL, which sits in the framework beside the area root: without the segment, `Assimalign.Cohesion.App.<Area>` would be `Assimalign.Cohesion.<Area>`, the area root's own assembly name. Until the first public release these names may change on their merits like any other:
 
 | | App framework | Area framework (`<Area>` = a folder under `resources/`) |
 | --- | --- | --- |
@@ -368,7 +368,7 @@ Step 3c is guarded, not merely documented: `Assert-CohesionReleaseInventory` fai
 
 `$(CohesionVersion)` lives in `build/Targets/Build.Version.props` and is the single source of truth. Every Cohesion package — SDK, Ref pack, Runtime pack, library — shares this version. Bumping is a one-line edit.
 
-The current version line is `<CohesionPatchVersion>0-preview.1</CohesionPatchVersion>`, which resolves to `11.0.0-preview.1`. Rule of record: **cohesion's version never sorts below any version present on a feed.** Inspect GitHub Packages and nuget.org before selecting a line, and bump `main` immediately after tagging so development never moves behind a published version.
+The current version line is `<CohesionPatchVersion>0-preview.1</CohesionPatchVersion>`, which resolves to `11.0.0-preview.1`. Rule of record: **cohesion's version never sorts below any version published to nuget.org.** nuget.org never deletes a version, so it is the feed the line answers to. GitHub Packages is the staging and CI feed: until the first public release a version there may be deleted (the `10.0.*` line is), and the line need not sort above a deleted one. No version used on either feed is reused, because NuGet caches a package by id and version. Inspect both feeds before selecting a line, and bump `main` immediately after tagging so development never moves behind a published version.
 
 Local packages are distinct: `Install-Local.ps1` appends `.local` to the canonical prerelease (`11.0.0-preview.1.local`) and refuses a stable canonical line until its post-tag bump lands. Release packages reject the reserved `local` identifier. CI packages go the other way: they extend the canonical version's **predecessor** (`11.0.0-preview.0.ci.<run>` while the canonical line is `11.0.0-preview.1`), because anything appended to the canonical prerelease sorts above it. The complete CI, staging, promotion, post-tag, and rate-limit policy is in [`docs/VERSIONING_RELEASE_POLICY.md`](../../docs/VERSIONING_RELEASE_POLICY.md).
 

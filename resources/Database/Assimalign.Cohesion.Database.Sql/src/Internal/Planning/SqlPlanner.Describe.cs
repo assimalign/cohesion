@@ -457,6 +457,12 @@ internal sealed partial class SqlPlanner
             estimate ??= access switch { SqlIndexSeekPath seekPath => seekPath.Cost?.Estimate, SqlScanPath scanPath => scanPath.Cost?.Estimate, _ => null };
             string? probe = estimate is { } count ?
                 $"estimate_kind={(count.IsComplete ? "exact_probe" : "lower_bound")}; probe_entries={count.EntriesExamined}; probe_pages={count.PagesVisited}" : null;
+            if (access is SqlFullTextPath text)
+            {
+                Add(text.TopK ? "FullTextTopK" : "FullTextIndexScan", parent, Target(table), text.Index.Name,
+                    $"FULLTEXT ({text.Index.ColumnNames[text.Column]}) config={text.Index.Analyzer!.Name}", actual: actual);
+                return;
+            }
             if (access is SqlScanPath) { Add("TableScan", parent, Target(table), detail: probe, estimated: estimate?.Count, actual: actual); return; }
             if (access is not SqlIndexSeekPath seek) { throw new UnreachableException(); }
             var bounds = new List<string>();

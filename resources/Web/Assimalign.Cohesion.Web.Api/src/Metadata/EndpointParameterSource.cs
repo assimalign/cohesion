@@ -5,8 +5,8 @@ namespace Assimalign.Cohesion.Web;
 /// <see cref="EndpointParameterMetadata"/>.
 /// </summary>
 /// <remarks>
-/// New sources are appended as binding grows, so existing values never change. A consumer that meets a
-/// value it does not recognize should treat that parameter as undescribed rather than fail.
+/// A consumer that does not recognize a source should treat the parameter as undescribed
+/// and continue processing the endpoint.
 /// </remarks>
 public enum EndpointParameterSource
 {

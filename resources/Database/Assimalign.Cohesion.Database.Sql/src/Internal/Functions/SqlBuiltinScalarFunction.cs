@@ -83,6 +83,8 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
         }
         switch (Name)
         {
+            case "TO_TSVECTOR" or "TO_TSQUERY" or "PLAINTO_TSQUERY" or "PHRASETO_TSQUERY" or "WEBSEARCH_TO_TSQUERY" or "TS_RANK" or "TS_RANK_CD":
+                return SqlTextSearch.Invoke(Name, in args);
             // Only SQL binding supplies the enum descriptor, including for typed NULL.
             case "ENUM_FIRST": case "ENUM_LAST":
                 throw SqlEvaluationException.FunctionArgumentTypeMismatch(Name, SqlType.NameOf(args[0].Type), Name + "(enum)");

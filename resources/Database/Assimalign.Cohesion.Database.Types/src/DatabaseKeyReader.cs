@@ -111,6 +111,10 @@ public ref struct DatabaseKeyReader
             case DatabaseType.Array:
                 ReadArrayPayload(materialize: false);
                 break;
+            case DatabaseType.Geometry:
+            case DatabaseType.Geography:
+                GeometryBinary.Component(_source, ref _position, materialize: false, geography: type == DatabaseType.Geography);
+                return;
             case DatabaseType.Vector:
                 VectorComponentEncoding.TakeCoordinates(_source, ref _position);
                 break;
@@ -420,6 +424,28 @@ public ref struct DatabaseKeyReader
     {
         Expect(DatabaseType.Vector);
         return VectorComponentEncoding.Decode(VectorComponentEncoding.TakeCoordinates(_source, ref _position));
+    }
+
+    /// <summary>
+    /// Reads a planar geometry component.
+    /// </summary>
+    /// <returns>The decoded geometry.</returns>
+    /// <exception cref="DatabaseTypeException">Missing, malformed or mistyped component.</exception>
+    public DatabaseGeometry ReadGeometry()
+    {
+        Expect(DatabaseType.Geometry);
+        return GeometryBinary.Component(_source, ref _position, materialize: true, geography: false)!;
+    }
+
+    /// <summary>
+    /// Reads a geographic component.
+    /// </summary>
+    /// <returns>The validated geography.</returns>
+    /// <exception cref="DatabaseTypeException">Missing, malformed or mistyped component.</exception>
+    public DatabaseGeography ReadGeography()
+    {
+        Expect(DatabaseType.Geography);
+        return DatabaseGeography.Create(GeometryBinary.Component(_source, ref _position, materialize: true, geography: false)!);
     }
 
     internal Array ReadArray()

@@ -56,12 +56,6 @@ public interface ISchedule
     ScheduleStatus Status { get; }
 
     /// <summary>
-    /// Gets the compatibility priority classification. The scheduler host does not use this
-    /// value to guarantee occurrence ordering or thread affinity.
-    /// </summary>
-    SchedulePriority Priority { get; }
-
-    /// <summary>
     /// Gets the jobs executed sequentially for each occurrence.
     /// </summary>
     IEnumerable<IScheduleJob> Jobs { get; }

@@ -79,4 +79,9 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
 
     /// <summary>Gets the optional predicate; only rows for which it is TRUE are indexed.</summary>
     public SqlExpression? Predicate { get; }
+
+    /// <summary>
+    /// Gets the FULLTEXT configuration, including its default, or null for an ordinary index.
+    /// </summary>
+    public string? FullTextConfig { get; internal init; }
 }

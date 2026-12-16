@@ -1183,7 +1183,7 @@
   <data name="SetStageRowsRetained" xml:space="preserve">
     <value>A staged set operation still holds resident rows.</value>
   </data>
-  <data name="VectorParameterUnsupported" xml:space="preserve"><value>SQL statements do not accept vector parameters.</value></data>
+  <data name="VectorParameterUnsupported" xml:space="preserve"><value>SQL statements do not accept vector or spatial parameters.</value></data>
   <data name="ConstraintTimingInvalid" xml:space="preserve"><value>Only a deferrable foreign key can have deferred check timing.</value></data>
   <data name="ConstraintNotDeferrable" xml:space="preserve"><value>Constraint '{0}' is not deferrable.</value></data>
   <data name="NamedConstraintMissing" xml:space="preserve"><value>Constraint '{0}' does not exist in schema '{1}'.</value></data>
@@ -1271,5 +1271,18 @@
   <data name="JsonConstructorDuplicateKey" xml:space="preserve"><value>Duplicate JSON object key: {0}.</value></data>
   <data name="JsonAggregateDistinctType" xml:space="preserve"><value>JSON has no ordering operator for DISTINCT or ORDER BY in this aggregate.</value></data>
   <data name="JsonAggregateWindowModifiers" xml:space="preserve"><value>DISTINCT and aggregate ORDER BY are not supported in windowed JSON or array aggregation.</value></data>
+  <data name="TextConfigUnknown" xml:space="preserve"><value>Unknown full-text configuration. Expected english or simple.</value></data>
+  <data name="TextConfigConstant" xml:space="preserve"><value>The text search configuration must be a constant.</value></data>
+  <data name="TextIndexColumns" xml:space="preserve"><value>FULLTEXT requires one to 32 distinct stored string columns.</value></data>
+  <data name="TextOperandInvalid" xml:space="preserve"><value>Invalid operand types for text search.</value></data>
+  <data name="TextVectorSyntax" xml:space="preserve"><value>Invalid input syntax for tsvector.</value></data>
+  <data name="TextWeightsNull" xml:space="preserve"><value>Rank weights cannot contain nulls.</value></data>
+  <data name="TextWeightsDimension" xml:space="preserve"><value>At least four weights in one dimension are required.</value></data>
+  <data name="TextTermLimit" xml:space="preserve"><value>The text search term exceeds the size limit.</value></data>
+  <data name="TextIndexTermLimit" xml:space="preserve"><value>FULLTEXT terms cannot exceed 1024 UTF-8 bytes.</value></data>
+  <data name="TextAnalyzerVersion" xml:space="preserve"><value>The stored full-text analyzer or its version is unavailable.</value></data>
+  <data name="TextIndexUnavailable" xml:space="preserve"><value>The full-text index is unavailable.</value></data>
+  <data name="TextScanBudget" xml:space="preserve"><value>Full-text search exceeded the SQL statement memory budget.</value></data>
+  <data name="TextExpressionOnly" xml:space="preserve"><value>TSVECTOR and TSQUERY are expression values only.</value></data>
   <data name="UnexpectedEnumResult" xml:space="preserve"><value>Expression '{0}' returned an enum of type '{1}' where {2} was expected.</value></data>
 </root>

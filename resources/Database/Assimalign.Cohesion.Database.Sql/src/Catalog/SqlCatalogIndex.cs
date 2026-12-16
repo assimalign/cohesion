@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
+
+internal sealed record SqlCatalogAnalyzer(string Name, int Version, bool FoldAccents);
 
 /// <summary>
 /// The catalog's description of one secondary index: name, owning table, ordered
@@ -96,6 +99,9 @@ public sealed class SqlCatalogIndex
     /// </summary>
     public IReadOnlyList<string> ColumnNames { get; }
 
+    internal SqlCatalogAnalyzer? Analyzer { get; init; }
+    internal IndexKind Kind => Analyzer is null ? IndexKind.BTree : IndexKind.Posting;
+
     internal const int MaxCoveringIndexColumns = 32;
 
     internal IReadOnlyList<string> IncludedColumns
@@ -132,7 +138,7 @@ public sealed class SqlCatalogIndex
 
     internal SqlCatalogIndex WithTableObjectId(ulong tableObjectId)
         => new SqlCatalogIndex(tableObjectId, Name, ColumnNames, IsUnique, Owner, OwningSchema, IsPrimaryKey,
-            Predicate, PredicateColumns, PredicateFunctionCalls, KeyOrders) { IncludedColumns = IncludedColumns };
+            Predicate, PredicateColumns, PredicateFunctionCalls, KeyOrders) { IncludedColumns = IncludedColumns, Analyzer = Analyzer };
 
     internal bool RetiresOnColumnDrop(string columnName)
         => IncludedColumns.Count != 0 && IncludedColumns.Contains(columnName, StringComparer.OrdinalIgnoreCase) ||

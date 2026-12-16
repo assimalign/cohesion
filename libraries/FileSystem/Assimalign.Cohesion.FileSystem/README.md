@@ -15,6 +15,22 @@ Pair this package with a concrete provider:
 | `Assimalign.Cohesion.FileSystem.IsolatedStorage` | `System.IO.IsolatedStorage` |
 | `Assimalign.Cohesion.FileSystem.Aggregate` | Multiple providers mounted at virtual paths |
 
+Register an instance with `AddFileSystem(name, fileSystem)` or a deferred
+factory with `AddFileSystem(name, factory)`. Each provider extension takes
+the name first. Names are unique within a factory, ignoring case.
+
+```csharp
+using Assimalign.Cohesion.FileSystem;
+
+using var factory = new FileSystemFactoryBuilder()
+    .AddInMemoryFileSystem("scratch")
+    .AddInMemoryFileSystem("cache")
+    .Build();
+
+IFileSystem scratch = factory.Create("scratch");
+IFileSystem cache = factory.Create("cache");
+```
+
 Provider-agnostic contract tests live in `tests/Shared/FileSystemStandardTests.cs`
 and are shared (via `<Compile Include …>`) into every concrete provider's
 test project.

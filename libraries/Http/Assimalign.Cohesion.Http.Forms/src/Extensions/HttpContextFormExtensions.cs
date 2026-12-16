@@ -104,11 +104,11 @@ public static class HttpContextFormExtensions
         /// <exception cref="OperationCanceledException">
         /// <paramref name="cancellationToken"/> was cancelled.
         /// </exception>
+        /// <exception cref="HttpFormLimitExceededException">
+        /// The form exceeds a configured <see cref="HttpFormOptions"/> limit.
+        /// </exception>
         /// <exception cref="System.IO.InvalidDataException">
-        /// The body is not a well-formed form of its declared media type, or it
-        /// exceeds one of the configured <see cref="HttpFormOptions"/> limits; for a
-        /// limit, the exception's <see cref="Exception.InnerException"/> is an
-        /// <see cref="HttpFormLimitExceededException"/>.
+        /// The form body is malformed for its declared media type.
         /// </exception>
         public Task<IHttpFormCollection> ReadFormAsync(CancellationToken cancellationToken = default)
         {

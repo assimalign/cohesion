@@ -9,11 +9,10 @@ namespace Assimalign.Cohesion.Http;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The transport constructs one context per request and keeps it for the whole exchange — not merely
-/// until dispatch: the request body freezes and enforces its knobs at its first read, and the response
-/// reads <see cref="MinResponseDataRate"/> at its first write. Features that hold a reference to the
-/// context (for example a write-through view over <see cref="MaxRequestBodySize"/>) remain valid until
-/// the exchange completes.
+/// The transport supplies the parsed request, framing decision and listener limits before the first
+/// hook runs. It keeps the context for the whole exchange so features can adjust
+/// <see cref="MaxRequestBodySize"/>, <see cref="MinRequestBodyDataRate"/> and
+/// <see cref="MinResponseDataRate"/> until the transport freezes each limit.
 /// </para>
 /// <para>
 /// The context is not thread-safe; it must only be touched from the request's parse/dispatch
@@ -21,14 +20,6 @@ namespace Assimalign.Cohesion.Http;
 /// and host-resolution decisions from the same underlying collection, so mutation is rejected to
 /// keep the parsed message consistent with the wire (a mutable view would be a request-smuggling
 /// primitive). Interceptors publish derived values through <see cref="Features"/> instead.
-/// </para>
-/// <para>
-/// All required members are set by the transport at construction; every one is init-only except
-/// <see cref="MaxRequestBodySize"/>, whose continued mutability is the point of the knob.
-/// Members added in future versions are optional with sensible defaults so existing
-/// construction sites (including test fakes) keep compiling; the per-request rate knobs
-/// (<see cref="MinRequestBodyDataRate"/>, <see cref="MinResponseDataRate"/>) are such members,
-/// settable until the transport freezes them, and <see cref="CanHaveBody"/> is another.
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("HttpExchangeInterceptorRequestContext")]
@@ -117,18 +108,13 @@ public sealed class HttpExchangeInterceptorRequestContext
     /// unobserved end remains conservative.</description></item>
     /// </list>
     /// <para>
-    /// A <c>CONNECT</c> never has one: the octets after its head are tunnel traffic, not content (RFC 9110
-    /// §9.3.6). The body may still turn out to be empty. An interceptor that needs an exchange's response
-    /// phase only for a request that can fail while its body is read reads this instead of the framing
-    /// fields, which an HTTP/2 or HTTP/3 request need not carry.
-    /// </para>
-    /// <para>
-    /// The property is optional: a context constructed outside a transport (a test fake) reports
-    /// <see langword="true"/> unless it says otherwise, since a request can have a body until its framing
-    /// shows it cannot.
+    /// A <c>CONNECT</c> always reports <see langword="false"/> because the octets after its head
+    /// are tunnel traffic (RFC 9110 §9.3.6). For other requests, <see langword="true"/> can
+    /// still lead to an empty body. Use this flag to join the response phase when a body read
+    /// could fail, even if an HTTP/2 or HTTP/3 request carries no framing fields.
     /// </para>
     /// </remarks>
-    public bool CanHaveBody { get; init; } = true;
+    public required bool CanHaveBody { get; init; }
 
     /// <summary>
     /// Gets a read-only view of the parsed request headers. Mutation throws
@@ -206,10 +192,9 @@ public sealed class HttpExchangeInterceptorRequestContext
 
     /// <summary>
     /// Gets or sets the minimum rate at which the request body must arrive for this exchange, or
-    /// <see langword="null"/> to hold the body to no rate. Seeded by the transport from the listener's
-    /// configured rate; interceptors, middleware and endpoints may lower, raise, or disable it until the
-    /// transport freezes it at the first read of the request body (see
-    /// <see cref="IsMinRequestBodyDataRateReadOnly"/>).
+    /// <see langword="null"/> to disable the check. The transport supplies the listener's setting.
+    /// Interceptors, middleware and endpoints may change it until the first request body read
+    /// (see <see cref="IsMinRequestBodyDataRateReadOnly"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -219,16 +204,12 @@ public sealed class HttpExchangeInterceptorRequestContext
     /// <c>CONNECT</c> tunnel's octets are not a request body, and no rate applies to them whatever this
     /// holds.
     /// </para>
-    /// <para>
-    /// The property is optional: a context constructed outside a transport (a test fake) starts with
-    /// <see langword="null"/>, and every server transport seeds it.
-    /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// Thrown when set after the transport has frozen the value
     /// (<see cref="IsMinRequestBodyDataRateReadOnly"/> is <see langword="true"/>).
     /// </exception>
-    public HttpMinDataRate? MinRequestBodyDataRate
+    public required HttpMinDataRate? MinRequestBodyDataRate
     {
         get => _minRequestBodyDataRate;
         set
@@ -261,10 +242,9 @@ public sealed class HttpExchangeInterceptorRequestContext
 
     /// <summary>
     /// Gets or sets the minimum rate at which the peer must accept this exchange's response, or
-    /// <see langword="null"/> to hold the response to no rate. Seeded by the transport from the
-    /// listener's configured rate; interceptors, middleware and endpoints may lower, raise, or disable it
-    /// until the transport freezes it at the first write of the response (see
-    /// <see cref="IsMinResponseDataRateReadOnly"/>).
+    /// <see langword="null"/> to disable the check. The transport supplies the listener's setting.
+    /// Interceptors, middleware and endpoints may change it until the first response write
+    /// (see <see cref="IsMinResponseDataRateReadOnly"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -275,16 +255,12 @@ public sealed class HttpExchangeInterceptorRequestContext
     /// request-supplied values. A tunnel (an accepted <c>CONNECT</c> or protocol upgrade) is not a
     /// response body, and no rate applies to it whatever this holds.
     /// </para>
-    /// <para>
-    /// The property is optional: a context constructed outside a transport (a test fake) starts with
-    /// <see langword="null"/>, and every server transport seeds it.
-    /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// Thrown when set after the transport has frozen the value
     /// (<see cref="IsMinResponseDataRateReadOnly"/> is <see langword="true"/>).
     /// </exception>
-    public HttpMinDataRate? MinResponseDataRate
+    public required HttpMinDataRate? MinResponseDataRate
     {
         get => _minResponseDataRate;
         set

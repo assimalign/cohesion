@@ -21,7 +21,7 @@ internal static class GraphCompositeValues
 
         static void Visit(object? current, int depth, ref int remaining)
         {
-            if (current is DatabaseVector) { throw new GraphPlanningException("CG03003", ErrorMessages.VectorUnsupported); }
+            if (current is DatabaseVector or DatabaseGeometry or DatabaseGeography) { throw new GraphPlanningException("CG03003", ErrorMessages.VectorUnsupported); }
             // Irregular or oversize containers retain the ordinary binding refusal when used.
             if (depth == GraphValueCodec.MaxDepth || --remaining <= 0) { return; }
             if (current is IList list and not byte[])

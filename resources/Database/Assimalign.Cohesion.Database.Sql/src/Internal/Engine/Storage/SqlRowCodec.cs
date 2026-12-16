@@ -57,12 +57,13 @@ internal static class SqlRowCodec
     /// <summary>
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
-    /// the catalog. Format 46 stores one ordered registration per physical index.
+    /// the catalog. Format 47 adds posting roots and analyzer identities to the index catalog.
+    /// Format 46 stores one ordered registration per physical index.
     /// Format 45 added enum label IDs and immutable index order keys.
     /// Format 44 adds array descriptors and variable-length array components.
-    /// Format 41 records ordered INCLUDE columns and their leaf payload tuple.
     /// Format 43 stores generation kinds, expressions and resolved calls in table extension 10.
     /// Format 42 introduced canonical JSONB text and indexes its structural comparison key.
+    /// Format 41 records ordered INCLUDE columns and their leaf payload tuple.
     /// Format 40 stores foreign-key timing in table extension 9.
     /// Format 39 added physical index owners. Format 38 added hash-only applied-schema history (kind 20, #1779);
     /// 37 requires joint publication for every deferred migration (#1778);
@@ -104,7 +105,7 @@ internal static class SqlRowCodec
     /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
     /// upgrades are #1152).
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 46;
+    internal const int RecordSpaceFormatVersion = 47;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
@@ -250,6 +251,7 @@ internal static class SqlRowCodec
                 if (next < dropped.Count && dropped[next] == physical)
                 {
                     next++;
+                    ValidateStorageType(reader.PeekType());
                     reader.Skip();
                     continue;
                 }
@@ -388,6 +390,7 @@ internal static class SqlRowCodec
     /// </summary>
     internal static void AppendValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation? collation = null)
     {
+        ValidateStorageType(type);
         if (value is null)
         {
             writer.AppendNull();
@@ -431,10 +434,22 @@ internal static class SqlRowCodec
         _ => 0,
     };
 
+    // The shared reader understands spatial components. The SQL variable-width
+    // length walk only knows scalar terminators and must never scan an EWKB body.
+    private static void ValidateStorageType(DatabaseType type)
+    {
+        if (type is DatabaseType.Geometry or DatabaseType.Geography)
+        {
+            throw new SqlExecutionException(SqlExecutionException.UnsupportedCode,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, type));
+        }
+    }
+
     internal static int ComponentLength(ReadOnlySpan<byte> source)
     {
         var reader = new DatabaseKeyReader(source);
         var type = reader.PeekType();
+        ValidateStorageType(type);
         if (type == DatabaseType.Array)
         {
             // Joint rewrite sizing can encounter arrays in dropped positions.
@@ -498,6 +513,7 @@ internal static class SqlRowCodec
     /// <exception cref="DatabaseTypeException">The component is malformed, truncated, or of another type.</exception>
     internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type, DatabaseTypeInfo? element = null)
     {
+        ValidateStorageType(type);
         if (reader.PeekType() == DatabaseType.Null)
         {
             return reader.ReadNull();

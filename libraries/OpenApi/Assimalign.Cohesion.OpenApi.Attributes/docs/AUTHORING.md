@@ -18,11 +18,11 @@ request body, responses, and security:
 public static void GetPet() { }
 ```
 
-- **Path parameters** should set `Required = true`. If you omit it, the mapper corrects it and emits a
-  warning (`OPENAPIATTR0003`) — the correction is a convenience, not a substitute for authoring intent.
+- **Path parameters** should set `Required = true`. If you omit it, the mapper and generator set the
+  flag and report warning `COHOAPI0003`.
 - **Response and request-body schemas** are named either by `ModelType = typeof(T)` (resolved to
   `#/components/schemas/T`) **or** by an explicit `SchemaReference`. Setting both is an error
-  (`OPENAPIATTR0002`); prefer `ModelType` when a CLR model exists.
+  (`COHOAPI0002`). Prefer `ModelType` when a CLR model exists.
 - The scalar `SchemaType` on a parameter or property uses `OpenApiSchemaKind` (not the model's
   `SchemaType`, because a nullable enum cannot be an attribute argument). Leave it `Unspecified` for a
   referenced or complex schema.
@@ -53,10 +53,10 @@ member name (override with `Name`).
   targeting an earlier line.
 - `[OpenApiSecurityScheme("api_key", SecuritySchemeType.ApiKey) { ParameterName = "X-Key", In = ParameterLocation.Header }]`
   registers a reusable scheme. An API key scheme must set both `ParameterName` and `In`
-  (`OPENAPIATTR0006`). `[OpenApiSecurityRequirement("api_key")]` on a class or method references it.
+  (`COHOAPI0005`). `[OpenApiSecurityRequirement("api_key")]` on a class or method references it.
 - `[OpenApiExample("sample", Value = "{ \"name\": \"Rex\" }")]` attaches a named example. Set exactly
-  one of `Value` or `ExternalValue` — both is an error (`OPENAPIATTR0004`), neither is a warning
-  (`OPENAPIATTR0005`).
+  one of `Value` or `ExternalValue`. The runtime mapper reports an error (`COHOAPI0004`) if you set
+  both and a warning (`COHOAPI0007`) if you omit both.
 
 ## Version-targeted behavior
 

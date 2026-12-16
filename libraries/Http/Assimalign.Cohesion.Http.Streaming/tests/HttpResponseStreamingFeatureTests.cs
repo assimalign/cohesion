@@ -85,14 +85,19 @@ public class HttpResponseStreamingFeatureTests
             await feature.WriteAsync(Encoding.UTF8.GetBytes("y")));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Http.Streaming] - Feature: A failed first sink operation without exchange control leaves the feature unstarted and retryable")]
+    /// <summary>
+    /// Verifies that the same streaming operation can retry a refused response head.
+    /// </summary>
+    /// <param name="operation">The first streaming operation on the exchange.</param>
+    /// <returns>A task that completes after the retry.</returns>
+    [Theory(DisplayName = "Cohesion Test [Http.Streaming] - Feature: A failure before head commitment leaves the response unstarted and retryable")]
     [InlineData("StartAsync")]
     [InlineData("WriteAsync")]
     [InlineData("FlushAsync")]
     [InlineData("CompleteAsync")]
-    public async Task StreamingOperation_FirstSinkFailureWithoutControl_ShouldRemainUnstartedAndPermitRetry(string operation)
+    public async Task StreamingOperation_SinkFailsBeforeHeadCommit_ShouldRemainUnstartedAndPermitRetry(string operation)
     {
-        // Arrange — hand-built contexts may omit the optional transport control.
+        // Arrange
         IOException expected = new("The sink refused its first operation.");
         using RecordingSink sink = new() { NextFailure = expected };
         HttpExchangeInterceptorResponseContext context = CreateContext(sink);
@@ -147,6 +152,11 @@ public class HttpResponseStreamingFeatureTests
         sink.FlushCount.ShouldBe(1);
     }
 
+    /// <summary>
+    /// Verifies that a failed operation cannot reopen a committed response head.
+    /// </summary>
+    /// <param name="operation">The streaming operation that fails after commitment.</param>
+    /// <returns>A task that completes after checking the response state.</returns>
     [Theory(DisplayName = "Cohesion Test [Http.Streaming] - Feature: A sink failure after the transport commits the head must still report started")]
     [InlineData("StartAsync")]
     [InlineData("WriteAsync")]
@@ -155,13 +165,12 @@ public class HttpResponseStreamingFeatureTests
     public async Task StreamingOperation_SinkFailsAfterHeadCommit_ShouldReportTransportStarted(string operation)
     {
         // Arrange — the head can already be on the wire when a later flush or body write fails.
-        FakeExchangeControl control = new();
         using RecordingSink sink = new()
         {
             NextFailure = new IOException("The sink failed after committing the head."),
-            BeforeFailure = () => control.HasResponseStarted = true,
+            CommitBeforeFailure = true,
         };
-        HttpExchangeInterceptorResponseContext context = CreateContext(sink, control);
+        HttpExchangeInterceptorResponseContext context = CreateContext(sink);
         new HttpResponseStreamingInterceptor().BeforeResponse(context);
         IHttpResponseStreamingFeature feature = context.Features.Get<IHttpResponseStreamingFeature>()!;
 
@@ -177,19 +186,22 @@ public class HttpResponseStreamingFeatureTests
         sink.OperationCount.ShouldBe(1);
     }
 
+    /// <summary>
+    /// Verifies that starting an already committed response leaves the sink untouched.
+    /// </summary>
+    /// <returns>A task that completes after the start attempt.</returns>
     [Fact(DisplayName = "Cohesion Test [Http.Streaming] - Feature: A head committed through another transport path is observed without flushing the streaming sink")]
     public async Task HasStarted_TransportStartsOutsideFeature_ShouldObserveCommitAndSkipStart()
     {
         // Arrange
-        FakeExchangeControl control = new();
         using RecordingSink sink = new();
-        HttpExchangeInterceptorResponseContext context = CreateContext(sink, control);
+        HttpExchangeInterceptorResponseContext context = CreateContext(sink);
         new HttpResponseStreamingInterceptor().BeforeResponse(context);
         IHttpResponseStreamingFeature feature = context.Features.Get<IHttpResponseStreamingFeature>()!;
         feature.HasStarted.ShouldBeFalse();
 
         // Act — a buffered send or another response feature commits the same exchange.
-        control.HasResponseStarted = true;
+        sink.Control.HasResponseStarted = true;
         bool startedBeforeCallingFeature = feature.HasStarted;
         await feature.StartAsync(CancellationToken.None);
 
@@ -239,14 +251,14 @@ public class HttpResponseStreamingFeatureTests
             _ => throw new ArgumentOutOfRangeException(nameof(operation)),
         };
 
-    private static HttpExchangeInterceptorResponseContext CreateContext(Stream sink, IHttpExchangeControl? control = null) => new()
+    private static HttpExchangeInterceptorResponseContext CreateContext(RecordingSink sink) => new()
     {
         Version = HttpVersion.Http11,
         Headers = new HttpHeaderCollection(),
         Features = new HttpFeatureCollection(),
         ConnectionInfo = new HttpConnectionInfo(),
         ResponseBody = sink,
-        Control = control,
+        Control = sink.Control,
     };
 
     /// <summary>A write-only stream that records the bytes and flushes written through the feature.</summary>
@@ -258,7 +270,16 @@ public class HttpResponseStreamingFeatureTests
         public int FlushCount { get; private set; }
         public int OperationCount { get; private set; }
         public IOException? NextFailure { get; set; }
-        public Action? BeforeFailure { get; set; }
+
+        /// <summary>
+        /// Gets whether the sink commits the head before reporting the simulated failure.
+        /// </summary>
+        public bool CommitBeforeFailure { get; init; }
+
+        /// <summary>
+        /// Gets the control shared by the sink and the response interceptor.
+        /// </summary>
+        public FakeExchangeControl Control { get; } = new();
 
         public override bool CanRead => false;
         public override bool CanSeek => false;
@@ -289,10 +310,14 @@ public class HttpResponseStreamingFeatureTests
         private void BeginOperation()
         {
             OperationCount++;
+            if (NextFailure is null || CommitBeforeFailure)
+            {
+                Control.HasResponseStarted = true;
+            }
+
             if (NextFailure is { } failure)
             {
                 NextFailure = null;
-                BeforeFailure?.Invoke();
                 throw failure;
             }
         }

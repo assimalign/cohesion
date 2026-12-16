@@ -43,7 +43,7 @@ public sealed partial class SqlCatalog
         {
             var index = indexes[i];
             if (!matches.Remove((index.TableObjectId, index.Name), out var tree) || tree is null ||
-                tree.Definition.IsUnique != index.IsUnique || tree.Definition.Kind != IndexKind.BTree ||
+                tree.Definition.IsUnique != index.IsUnique || tree.Definition.Kind != index.Kind ||
                 tree.RootPageId <= 0 || IndexPageOwner?.Invoke(tree) is not ulong owner ||
                 owner == 0 || owner == index.TableObjectId || IndexOwnerKnown?.Invoke(tree) != true ||
                 _pendingReclamations.ContainsKey(owner) && !_preparedTruncateOwners.Contains(owner))
@@ -117,7 +117,7 @@ public sealed partial class SqlCatalog
         long root = reader.ReadInt64();
         ulong owner = (ulong)reader.ReadInt64();
         var tree = new BTreeIndexRegistration(table, new IndexDefinition(name, kind, unique), root);
-        if (!reader.IsAtEnd || order == 0 || table == 0 || kind != IndexKind.BTree || root <= 0 ||
+        if (!reader.IsAtEnd || order == 0 || table == 0 || kind is not (IndexKind.BTree or IndexKind.Posting) || root <= 0 ||
             owner == 0 || owner == table || !_registrations.TryAdd((table, name), new RegistrationSlot(tree, owner, order, location)))
         {
             throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid);

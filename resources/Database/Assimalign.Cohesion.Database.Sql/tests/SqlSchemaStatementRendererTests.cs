@@ -20,10 +20,15 @@ public class SqlSchemaStatementRendererTests
         foreach (var type in Enum.GetValues<DatabaseType>())
         {
             if (type is DatabaseType.Null or DatabaseType.Vector) { continue; }
-            if (type == DatabaseType.Array)
+            if (type is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography)
             {
-                var array = new CompiledSchemaColumn("items", type, true, CustomType: "INT");
-                var invalid = new CompiledSchemaTable("types", "Row", [array], null, [], []);
+                if (type != DatabaseType.Array)
+                {
+                    Should.Throw<SqlCatalogException>(() => new SqlCatalogColumn("v", new DatabaseTypeInfo(type)))
+                        .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+                }
+                var column = new CompiledSchemaColumn("items", type, true, CustomType: "INT");
+                var invalid = new CompiledSchemaTable("types", "Row", [column], null, [], []);
                 Should.Throw<DatabaseException>(() => SqlSchemaStatementRenderer.CreateTable(invalid))
                     .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
                 continue;

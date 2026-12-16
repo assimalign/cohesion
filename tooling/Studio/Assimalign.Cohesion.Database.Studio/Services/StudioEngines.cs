@@ -181,7 +181,18 @@ internal sealed class StudioEngines : IAsyncDisposable
     public IPEndPoint? GetServerEndPoint(StudioModel model)
         => _servers.TryGetValue(model, out var entry) && entry.Listener.EndPoint is IPEndPoint { Port: > 0 } endPoint ? endPoint : null;
 
-    /// <summary>Starts the model's server on 127.0.0.1:<paramref name="port"/> (0 = OS-assigned) and waits for the bind.</summary>
+    /// <summary>
+    /// Starts the model's loopback server and waits for its listener to bind.
+    /// </summary>
+    /// <param name="model">The database model to serve.</param>
+    /// <param name="port">The requested port, or zero to let the operating system assign one.</param>
+    /// <param name="cancellationToken">A token that cancels startup.</param>
+    /// <returns>The bound endpoint of the new or already running server.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The requested port is outside the range 0 through 65535.</exception>
+    /// <exception cref="NotSupportedException">The model has no wire server.</exception>
+    /// <exception cref="ObjectDisposedException">The engine has been disposed.</exception>
+    /// <exception cref="OperationCanceledException">Startup was canceled.</exception>
+    /// <exception cref="System.Net.Sockets.SocketException">The listener could not bind the endpoint.</exception>
     public async Task<IPEndPoint> StartServerAsync(StudioModel model, int port, CancellationToken cancellationToken = default)
     {
         if (!model.HasWireServer)
@@ -208,19 +219,7 @@ internal sealed class StudioEngines : IAsyncDisposable
         _servers[model] = (server, listener);
         await server.StartAsync(cancellationToken).ConfigureAwait(false);
 
-        // Some listeners bind lazily on the first accept; poll until the OS port is observable.
-        long deadline = Environment.TickCount64 + 15_000;
-        while (Environment.TickCount64 < deadline)
-        {
-            if (listener.EndPoint is IPEndPoint { Port: > 0 } bound)
-            {
-                return bound;
-            }
-
-            await Task.Delay(25, cancellationToken).ConfigureAwait(false);
-        }
-
-        throw new TimeoutException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.LoopbackBindTimeout, model.DisplayName));
+        return (IPEndPoint)listener.EndPoint;
     }
 
     public async Task StopServerAsync(StudioModel model)

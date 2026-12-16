@@ -33,7 +33,7 @@ public readonly ref struct KeyValueArguments
     /// <param name="index">The zero-based argument position.</param>
     /// <returns>The primitive value, read-only binary memory, or null.</returns>
     /// <exception cref="IndexOutOfRangeException">The position is outside the call.</exception>
-    /// <exception cref="DatabaseException">The argument is a vector (CV02017).</exception>
+    /// <exception cref="DatabaseException">The argument is a vector or spatial value (CV02017).</exception>
     public object? this[int index] => RawValue(index) switch
     {
         byte[] bytes => (ReadOnlyMemory<byte>)bytes,
@@ -45,7 +45,7 @@ public readonly ref struct KeyValueArguments
     /// <param name="index">The zero-based argument position.</param>
     /// <returns>Whether the argument is null.</returns>
     /// <exception cref="IndexOutOfRangeException">The position is outside the call.</exception>
-    /// <exception cref="DatabaseException">The argument is a vector (CV02017).</exception>
+    /// <exception cref="DatabaseException">The argument is a vector or spatial value (CV02017).</exception>
     public bool IsNull(int index) => RawValue(index) is null;
 
     /// <summary>Reads a binary argument without exposing a writable array.</summary>
@@ -53,7 +53,7 @@ public readonly ref struct KeyValueArguments
     /// <returns>The argument's read-only bytes.</returns>
     /// <exception cref="IndexOutOfRangeException">The position is outside the call.</exception>
     /// <exception cref="InvalidCastException">The value is NULL or not binary.</exception>
-    /// <exception cref="DatabaseException">The argument is a vector (CV02017).</exception>
+    /// <exception cref="DatabaseException">The argument is a vector or spatial value (CV02017).</exception>
     public ReadOnlyMemory<byte> GetBinary(int index) => KeyValueFunctionValues.Binary(RawValue(index));
 
     /// <summary>Reads a value of its exact CLR primitive type.</summary>
@@ -63,12 +63,12 @@ public readonly ref struct KeyValueArguments
     /// <exception cref="IndexOutOfRangeException">The position is outside the call.</exception>
     /// <exception cref="InvalidCastException">The value is NULL or of another type.</exception>
     /// <exception cref="NotSupportedException">The requested CLR type is not a supported primitive.</exception>
-    /// <exception cref="DatabaseException">The argument or requested CLR type is a vector (CV02017).</exception>
+    /// <exception cref="DatabaseException">The argument or requested CLR type is a vector or spatial value (CV02017).</exception>
     public T Get<T>(int index) => KeyValueFunctionValues.Read<T>(RawValue(index));
 
     internal object? RawValue(int index) => _values[index] switch
     {
-        DatabaseVector => throw DatabaseException.CreateKeyValueVectorFailure(),
+        DatabaseVector or DatabaseGeometry or DatabaseGeography => throw DatabaseException.CreateKeyValueVectorFailure(),
         var value => value,
     };
 

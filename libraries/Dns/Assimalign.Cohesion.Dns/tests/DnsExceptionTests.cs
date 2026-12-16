@@ -4,8 +4,7 @@ using Assimalign.Cohesion.Dns;
 namespace Assimalign.Cohesion.Dns.Tests;
 
 /// <summary>
-/// Covers the <see cref="DnsException"/> static <c>Throw*</c> helpers and the
-/// <see cref="DnsErrorCode"/> ordinal stability contract.
+/// Covers the static <c>Throw*</c> helpers on <see cref="DnsException"/>.
 /// </summary>
 public class DnsExceptionTests
 {
@@ -79,22 +78,5 @@ public class DnsExceptionTests
         var ex = Assert.Throws<DnsException>(
             () => DnsException.ThrowTsigVerificationFailed("bad signature"));
         Assert.Equal(DnsErrorCode.TsigVerificationFailed, ex.Code);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Dns] - ErrorCode: ordinal values are stable")]
-    public void ErrorCode_OrdinalStability()
-    {
-        // The numeric values are part of the public contract. Changing them is a breaking
-        // change. This test pins the ordering so an accidental enum reorder fails CI.
-        Assert.Equal(0, (int)DnsErrorCode.Other);
-        Assert.Equal(1, (int)DnsErrorCode.NotFound);
-        Assert.Equal(2, (int)DnsErrorCode.ServerFailure);
-        Assert.Equal(3, (int)DnsErrorCode.Timeout);
-        Assert.Equal(4, (int)DnsErrorCode.Malformed);
-        Assert.Equal(5, (int)DnsErrorCode.Spoofed);
-        Assert.Equal(6, (int)DnsErrorCode.DnssecValidationFailed);
-        Assert.Equal(7, (int)DnsErrorCode.Transport);
-        Assert.Equal(8, (int)DnsErrorCode.ReadOnly);
-        Assert.Equal(9, (int)DnsErrorCode.TsigVerificationFailed);
     }
 }

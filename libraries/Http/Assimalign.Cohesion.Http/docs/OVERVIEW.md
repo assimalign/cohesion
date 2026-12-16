@@ -75,6 +75,17 @@ bare or dotted single extensions such as `css` and `.css`; empty keys, extra dot
 and path separators throw during map creation. These are stricter construction
 rules than preview.1; see DESIGN for compatibility details.
 
-`HttpExchangeInterceptorRequestContext.Protocol` accepts null for absence or an
-RFC 9110 token, such as `websocket`. Invalid values throw during initialization;
-transport validation rejects malformed peer protocol names before creating the context.
+## Exchange interceptors
+
+The transport calls `IHttpExchangeInterceptor` hooks during request parsing and response
+delivery. Derive from `HttpExchangeInterceptor` to override only the hooks you need.
+
+The transport supplies `CanHaveBody` from request framing and initializes the body-size
+limit and both minimum data rates from the listener. A `null` limit disables that check.
+Only `HttpExchangeInterceptorRequestContext.Protocol` may be omitted. It defaults to
+`null` and accepts an RFC 9110 token such as `websocket` for extended CONNECT.
+Invalid values throw during initialization. The transport rejects malformed peer
+protocol names before creating the context.
+
+Every response context includes a response body sink and a non-null `Control`. Check the
+control's capability probes before requesting an interim write, takeover or tunnel.
