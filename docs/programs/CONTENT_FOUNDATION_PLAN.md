@@ -95,6 +95,8 @@ corruption, above).
 throws it or a derived type; EBML's `EbmlDataFormatException` migrates onto it (#459). Tests assert
 the code, not message text.
 
+**2026-12-16 — the owner reversed D3 on constructors.** They removed `Unspecified` and the constructors that omitted a code so callers can classify every format failure without parsing messages.
+
 ### D4 — Declared sizes are never trusted
 
 A reader never allocates from a size it read off the wire. Each format reader takes options with a

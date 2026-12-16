@@ -100,11 +100,14 @@ public class BmffWriterTests
         error.ErrorCode.ShouldBe(ContentFormatErrorCode.InvalidStructure);
     }
 
+    /// <summary>
+    /// Verifies that write planning identifies the cyclic box by its source offset before emitting bytes.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content.Bmff] - Writer rejects cycles before emitting headers")]
     public void Write_CyclicTree_ReportsInvalidStructure()
     {
         // Arrange
-        var movie = new MovieBox(0);
+        var movie = new MovieBox(12);
         movie.Children.Add(movie);
         using var output = new MemoryStream();
         using var writer = BmffWriter.Create(output);
@@ -112,6 +115,7 @@ public class BmffWriterTests
         var error = Should.Throw<ContentFormatException>(() => writer.Write(movie));
         // Assert
         error.ErrorCode.ShouldBe(ContentFormatErrorCode.InvalidStructure);
+        error.Position.ShouldBe(12);
         output.Length.ShouldBe(0);
     }
 

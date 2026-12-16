@@ -76,6 +76,9 @@ public sealed class PdfStructureBoundaryTests
         document.StartXref.ShouldBe(-1);
         document.PageCount.ShouldBe(1);
     }
+    /// <summary>
+    /// Checks that failures during loading, object resolution and page traversal have codes and positions.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content.Pdf] - ISO 32000-2 §7.2–§7.5: Deterministic byte mutations never leak raw parsing exceptions")]
     public void Read_MutatedCorpus_UsesOnlyClassifiedFormatFailures()
     {
@@ -103,7 +106,7 @@ public sealed class PdfStructureBoundaryTests
                 catch (ContentFormatException error)
                 {
                     failures++;
-                    error.ErrorCode.ShouldNotBe(ContentFormatErrorCode.Unspecified);
+                    Enum.IsDefined(error.ErrorCode).ShouldBeTrue();
                     error.Position.ShouldNotBeNull();
                     error.Position!.Value.ShouldBeGreaterThanOrEqualTo(0);
                 }

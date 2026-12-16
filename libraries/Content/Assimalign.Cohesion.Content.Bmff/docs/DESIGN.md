@@ -201,11 +201,12 @@ Media and opaque segments remain lazy. Limits are per leaf/table rather than a t
 | LimitExceeded | Buffered-payload cap, nesting cap or unsupported numeric size range |
 | Unsupported | Strict unknown/deferred handling, unsupported version/flags, or attempting lazy materialization on non-seekable input |
 | InvalidValue | Available to profile parsers for invalid field values |
-| Unspecified | Legacy root exception constructors; not used for BMFF parsing |
 
-Malformed wire input uses ContentFormatException and absolute byte positions. Argument exceptions
-and InvalidOperationException represent API misuse, such as invalid options or consuming a payload
-twice. Package-authored exception text is generated from Properties/ErrorMessages.resx.
+Malformed wire input uses `ContentFormatException` with a required code and absolute byte
+position. For an invalid box tree, traversal and writing report the repeated box's offset
+for a cycle and a null position for a missing node. Argument exceptions and
+`InvalidOperationException` represent API misuse, such as invalid options or consuming a payload
+twice. Package-authored exception text is generated from `Properties/ErrorMessages.resx`.
 
 ## Strategic field models
 

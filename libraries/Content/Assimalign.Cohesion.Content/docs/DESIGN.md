@@ -69,15 +69,26 @@ stabilization-feature concern that must not weigh down the contract root.
 
 ## Error model
 
-`ContentException` is the area root (inherits `Exception` per the AGENTS area-root rule).
-`ContentFormatException` adds the malformed-input `Position` and is the type every format reader
-throws instead of leaking raw parsing exceptions; format packages derive from it when they need
-richer diagnostics. EBML's EbmlDataFormatException and YAML's YamlException now derive from this root.
+`ContentException` is the area root and covers stream access failures such as a second read
+of single-use content. Format readers throw `ContentFormatException` or a derived type.
+Since the owner's 2026-12-16 decision
+([plan D3](../../../../docs/programs/CONTENT_FOUNDATION_PLAN.md#d3--one-malformed-input-vocabulary)),
+every format exception requires a `ContentFormatErrorCode` so callers can act on `ErrorCode`
+independently of message wording. The constructor rejects zero and other undefined values.
 
-ContentFormatException also carries ErrorCode: Unspecified (legacy constructors), Truncated,
-InvalidStructure, InvalidValue, LimitExceeded, or Unsupported. Positions are absolute when the
-reader knows the source origin. Tests assert codes and positions, never message text.
-All package-authored exception messages live in Properties/ErrorMessages.resx.
+| Code | Meaning |
+| --- | --- |
+| `Truncated` | Input ended inside a structure. |
+| `InvalidStructure` | The layout, nesting or syntax violates the format. |
+| `InvalidValue` | A field or encoded value is invalid. |
+| `LimitExceeded` | Processing exceeded a size, depth or other resource limit. |
+| `Unsupported` | The reader or writer cannot handle a feature or source capability. |
+
+`Position` is the absolute byte or character offset when available. It can be null for a
+failure without a known location, such as a stream that lacks required capabilities.
+`EbmlDataFormatException` requires an absolute byte offset. `YamlException` requires an
+absolute UTF-16 offset and one-based line and column. Tests assert codes and positions.
+Package-authored exception messages live in `Properties/ErrorMessages.resx`.
 
 ## Family dependency direction
 
