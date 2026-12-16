@@ -98,12 +98,12 @@ public sealed class JsonWebTokenValidatorTests : IDisposable
                 compact = Write(descriptor);
                 break;
             case "unknown-kid":
-                compact = JsonWebTokenWriter.CreateEs256(_signingKey, "unknown").Write(descriptor);
+                compact = JsonWebTokenWriter.Create(_signingKey, "unknown").Write(descriptor);
                 break;
             case "wrong-key":
                 using (ECDsa other = ECDsa.Create(ECCurve.NamedCurves.nistP256))
                 {
-                    compact = JsonWebTokenWriter.CreateEs256(other, _publicKey.KeyId!).Write(descriptor);
+                    compact = JsonWebTokenWriter.Create(other, _publicKey.KeyId!).Write(descriptor);
                 }
                 break;
             case "tampered":
@@ -210,7 +210,7 @@ public sealed class JsonWebTokenValidatorTests : IDisposable
     {
         // Arrange
         IJsonWebTokenValidator requiring = CreateValidator();
-        IJsonWebTokenValidator relaxed = JsonWebTokenValidator.CreateEs256(new JsonWebTokenValidationProfile(
+        IJsonWebTokenValidator relaxed = JsonWebTokenValidator.Create(new JsonWebTokenValidationProfile(
             issuer,
             new JsonWebKeySet(_publicKey),
             _maximumLifetime)
@@ -238,7 +238,7 @@ public sealed class JsonWebTokenValidatorTests : IDisposable
     {
         // Arrange
         var trusted = new Dictionary<string, JsonWebKeySet>(StringComparer.Ordinal);
-        IJsonWebTokenValidator validator = JsonWebTokenValidator.CreateEs256(new JsonWebTokenValidationProfile(
+        IJsonWebTokenValidator validator = JsonWebTokenValidator.Create(new JsonWebTokenValidationProfile(
             name => trusted.TryGetValue(name, out JsonWebKeySet? keys) ? keys : null,
             _maximumLifetime));
         string compact = Write(Descriptor());
@@ -274,7 +274,7 @@ public sealed class JsonWebTokenValidatorTests : IDisposable
     }
 
     private JsonWebTokenValidator CreateValidator(string? expectedSubject = null) =>
-        JsonWebTokenValidator.CreateEs256(new JsonWebTokenValidationProfile(
+        JsonWebTokenValidator.Create(new JsonWebTokenValidationProfile(
             issuer,
             new JsonWebKeySet(_publicKey),
             _maximumLifetime)
@@ -283,7 +283,7 @@ public sealed class JsonWebTokenValidatorTests : IDisposable
         });
 
     private string Write(JsonWebTokenDescriptor descriptor) =>
-        JsonWebTokenWriter.CreateEs256(_signingKey, _publicKey.KeyId!).Write(descriptor);
+        JsonWebTokenWriter.Create(_signingKey, _publicKey.KeyId!).Write(descriptor);
 
     private static JsonWebTokenDescriptor Descriptor()
     {

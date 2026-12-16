@@ -12,7 +12,9 @@ Device authorization and the built-in verification page are available only when 
 
 ## Keys and tokens
 
-The data directory contains one persisted P-256 PKCS#8 signing key. Creation uses an atomic same-directory move and owner-only permissions on Unix. JWKS publishes only public `EC`/`P-256`/`ES256` coordinates; `kid` is the RFC 7638 SHA-256 thumbprint of canonical public members. Token creation uses IdentityModel's `JsonWebTokenWriter`. Signing is serialized because the ECDSA instance is shared.
+The data directory contains one persisted P-256 PKCS#8 signing key. Creation uses an atomic same-directory move and owner-only permissions on Unix. JWKS publishes only public `EC`/`P-256`/`ES256` coordinates; `kid` is the RFC 7638 SHA-256 thumbprint of canonical public members.
+
+`IdentitySigningKey` calls `JsonWebTokenWriter.Create(key, KeyId)` once and reuses the ES256 writer for each token. It owns the ECDSA key and serializes signing because the writer borrows that shared key.
 
 An ephemeral self-signed certificate is allowed only on loopback in Local; every other HTTPS binding fails closed with an explicit configuration error. TLS material is always distinct from the issuer signing key.
 
@@ -79,9 +81,3 @@ The builder, context, `IdentityHubAppRegistration`, and `IdentityHubRegistration
 exception messages from `src/Properties/ErrorMessages.resx` through the build-generated
 internal `ErrorMessages` class. `IdentityEndpointService` and `IdentitySigningKey` still
 carry literal messages.
-
-
-## Factory implementation migration (#1465)
-
-Composition uses the public sealed IdentityModel implementation sanctioned by owner
-decision 59 (`JsonWebTokenWriter.CreateEs256`).
