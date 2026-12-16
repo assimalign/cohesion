@@ -23,7 +23,7 @@ public sealed class SqlFunctionArityWireTests
     /// <param name="message">The complete failure message.</param>
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - Functions: a wrong-arity call is a coded failure on a usable connection")]
     [InlineData("SELECT ABS(1, 2), UPPER(), COALESCE() FROM empty_rows",
-        "Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(numeric).")]
+        "Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(TINYINT) or ABS(SMALLINT) or ABS(INTEGER) or ABS(BIGINT) or ABS(REAL) or ABS(DOUBLE) or ABS(NUMERIC).")]
     [InlineData("SELECT id FROM users WHERE UPPER() IS NULL",
         "Function 'UPPER' takes exactly 1 argument but was called with none. Accepted: UPPER(TEXT).")]
     [InlineData("UPDATE users SET score = COALESCE()",
@@ -35,7 +35,7 @@ public sealed class SqlFunctionArityWireTests
     [InlineData("SELECT COUNT(id, name) FROM users",
         "Function 'COUNT' takes exactly 1 argument or '*' but was called with 2. Accepted: COUNT(*) or COUNT(value).")]
     [InlineData("CREATE TABLE ck1 (c INT CHECK (ABS(c, 1) > 0))",
-        "Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(numeric).")]
+        "Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(TINYINT) or ABS(SMALLINT) or ABS(INTEGER) or ABS(BIGINT) or ABS(REAL) or ABS(DOUBLE) or ABS(NUMERIC).")]
     [InlineData("ALTER TABLE users ADD CONSTRAINT ck CHECK (LENGTH(name, 1) > 0)",
         "Function 'LENGTH' takes exactly 1 argument but was called with 2. Accepted: LENGTH(TEXT).")]
     public async Task ExecuteAsync_WrongArity_ShouldFailWithCodeAndKeepTheConnection(string statement, string message)
@@ -84,6 +84,6 @@ public sealed class SqlFunctionArityWireTests
 
         // Assert
         rows.Select(row => (row["one"], row["two"], row["up"], row["len"], row["magnitude"])).ShouldBe(
-            [("ada", "ada", "ADA", 3L, 100L), ("grace", "grace", "GRACE", 5L, 200L)]);
+            [("ada", "ada", "ADA", 3, 100L), ("grace", "grace", "GRACE", 5, 200L)]);
     }
 }

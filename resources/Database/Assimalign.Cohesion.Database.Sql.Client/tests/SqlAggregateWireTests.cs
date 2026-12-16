@@ -235,10 +235,11 @@ public sealed class SqlAggregateWireTests
             cancellationToken: SqlClientTestHarness.Timeout());
 
         // Assert
-        result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.Int64, DatabaseType.Int64]);
+        // ABS returns its argument's type, so the extremum of an INT column stays INT.
+        result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.Int64, DatabaseType.Int32]);
         var row = result.ShouldHaveSingleItem();
         row["minimum"].ShouldBe(-20L);
-        row["maximum"].ShouldBe(20L);
+        row["maximum"].ShouldBe(20);
     }
 
     /// <summary>Mixed integer widths in CASE use one common result type for aggregate extrema.</summary>

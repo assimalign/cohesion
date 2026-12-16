@@ -205,7 +205,8 @@ public sealed class SqlCastWireTests
         // Assert: pass-through leaves text that neither unary arithmetic nor LIMIT accepts.
         SqlRow row = result.ShouldHaveSingleItem();
         row["negative"].ShouldBeOfType<long>().ShouldBe(-7L);
-        row["magnitude"].ShouldBeOfType<long>().ShouldBe(8L);
+        // ABS returns its argument's type.
+        row["magnitude"].ShouldBe(typeName == "TINYINT" ? (object)(sbyte)8 : (short)8);
     }
 
     /// <summary>SQL exponent literals are parsed exactly before conversion to text.</summary>
