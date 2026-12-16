@@ -1019,10 +1019,14 @@ internal static class Program
         }
         catch (Exception exception) when (exception is DatabaseException or SqlClientException)
         {
-            // Exercise the plain-data diagnostics carrier under NativeAOT too. The wire client
-            // already received the server's composed text; in process the code is structured.
-            return exception is DatabaseException { Diagnostics.Count: > 0 } failure
-                ? $"{failure.Diagnostics[0].Code}: {failure.Message}" : exception.Message;
+            // Exercise the plain-data diagnostics carrier under NativeAOT too. The code travels
+            // only in the diagnostics, in process and over the wire; the message text has none.
+            return exception switch
+            {
+                DatabaseException { Diagnostics.Count: > 0 } failure => $"{failure.Diagnostics[0].Code}: {failure.Message}",
+                SqlClientException { Diagnostics.Count: > 0 } failure => $"{failure.Diagnostics[0].Code}: {failure.Message}",
+                _ => exception.Message
+            };
         }
     }
 
