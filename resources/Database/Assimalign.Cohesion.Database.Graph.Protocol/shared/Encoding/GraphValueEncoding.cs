@@ -47,7 +47,7 @@ internal static class GraphValueEncoding
     /// <param name="payload">The complete component.</param>
     /// <returns>The decoded value with scalar runtime types preserved.</returns>
     /// <exception cref="ProtocolException">The component is malformed or exceeds a bound.</exception>
-    internal static (object? Value, bool ContainsVector, bool ContainsArray) Decode<TMessages>(ReadOnlySpan<byte> payload)
+    internal static (object? Value, bool ContainsVector, bool ContainsArray, bool ContainsSpatial) Decode<TMessages>(ReadOnlySpan<byte> payload)
         where TMessages : struct, IGraphEncodingMessages
     {
         if (payload.Length > MaxPayloadLength) { throw new ProtocolException(TMessages.CompositeMalformed); }
@@ -57,7 +57,7 @@ internal static class GraphValueEncoding
         {
             object? value = Read<TMessages>(ref remaining, 0, ref state);
             if (!remaining.IsEmpty) { throw new ProtocolException(TMessages.CompositeMalformed); }
-            return (value, state.ContainsVector, state.ContainsArray);
+            return (value, state.ContainsVector, state.ContainsArray, state.ContainsSpatial);
         }
         catch (Exception error) when (error is DatabaseTypeException or ArgumentException or OverflowException)
         { throw new ProtocolException(TMessages.CompositeMalformed, error); }
@@ -105,6 +105,7 @@ internal static class GraphValueEncoding
             byte[] bytes => 3L + bytes.Length + ZeroCount(bytes),
             GraphNode or GraphRelationship or GraphPath => 1, // In-process results may contain entities.
             decimal number => DecimalLength(number),
+            DatabaseGeometry or DatabaseGeography => DatabaseValueCodec.EncodeComponent(value).Length,
             DatabaseVector vector => 5 + sizeof(float) * vector.Dimension,
             DateOnly => 5, TimeOnly or TimeSpan => 9, DateTime => 10, DateTimeOffset => 11, Guid => 17,
             _ => throw new DatabaseTypeException(TMessages.CompositeRequired),
@@ -189,6 +190,7 @@ internal static class GraphValueEncoding
         internal int Count;
         internal bool ContainsVector;
         internal bool ContainsArray;
+        internal bool ContainsSpatial;
     }
 
     private static object? Read<TMessages>(ref ReadOnlySpan<byte> payload, int depth, ref ReadState state)
@@ -203,6 +205,7 @@ internal static class GraphValueEncoding
             object? scalar = DatabaseValueCodec.DecodeComponent(payload[..length]);
             // Only a scalar envelope can carry a SQL array. GQL lists also decode to CLR arrays.
             state.ContainsVector |= scalar is DatabaseVector;
+            state.ContainsSpatial |= scalar is DatabaseGeometry or DatabaseGeography;
             state.ContainsArray |= payload[0] == (byte)DatabaseType.Array;
             payload = payload[length..];
             return scalar;

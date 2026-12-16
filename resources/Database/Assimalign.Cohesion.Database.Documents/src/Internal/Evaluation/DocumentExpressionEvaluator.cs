@@ -386,7 +386,7 @@ internal sealed partial class DocumentExpressionEvaluator
 
     internal static void RefuseVectorParameter(object? value)
     {
-        if (value is Types.DatabaseVector) { throw new DocumentPlanningException("CD02008", ErrorMessages.EvaluatorNormalizeCoreFailure); }
+        if (value is Types.DatabaseVector or Types.DatabaseGeometry or Types.DatabaseGeography) { throw new DocumentPlanningException("CD02008", ErrorMessages.EvaluatorNormalizeCoreFailure); }
     }
 
     internal static object? Normalize(object? value)

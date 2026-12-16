@@ -16,6 +16,9 @@ this project so ordering is consistent across every database model.
   decimal, fixed-length character, string, binary, date/time family, GUID, JSON) and
   `DatabaseTypeInfo` constraints (length/precision/scale). Character retains a distinct
   catalog/wire metadata identity; SQL stores padded strings and trims their index keys.
+- **Spatial values** — `DatabaseGeometry` and `DatabaseGeography` share two-dimensional
+  coordinates and WKT, EWKT, WKB, EWKB and GeoJSON codecs. [Spatial](../../Assimalign.Cohesion.Database.Spatial/docs/OVERVIEW.md)
+  supplies the planar operations.
 - **Numeric vectors** — `DatabaseVector` owns 1 through 16,000 finite float32
   coordinates. Creation copies the input and converts negative zero to positive zero.
   NaN and infinity can make distances undefined and are rejected. Callers can read

@@ -42,13 +42,13 @@ public sealed class SqlCatalogColumn
     /// <paramref name="name"/> is empty or white space, a collation is declared for a non-string
     /// column, <paramref name="domainName"/> is empty or white space, or a supplied function identity is blank.
     /// </exception>
-    /// <exception cref="SqlCatalogException">The column declares vector storage (CS05057).</exception>
+    /// <exception cref="SqlCatalogException">The column declares vector or spatial storage (CS05057).</exception>
     public SqlCatalogColumn(string name, DatabaseTypeInfo type, bool isNullable = true, string? defaultLiteral = null,
         Collation? collation = null, string? domainName = null, IReadOnlyList<string>? defaultFunctionCalls = null, SqlCatalogIdentity? identity = null, string? missingValueLiteral = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(type);
-        if (type.Type == DatabaseType.Vector)
+        if (type.Type is DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography)
         {
             throw new SqlCatalogException("CS05057",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, type.Type));

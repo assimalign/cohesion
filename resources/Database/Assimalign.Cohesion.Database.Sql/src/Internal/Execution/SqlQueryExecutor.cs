@@ -50,7 +50,7 @@ internal sealed partial class SqlQueryExecutor
             new SqlPlanningException("CS01023", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.NormalizeParametersSqlPlanning, name)),
             static value =>
             {
-                if (value is DatabaseVector) { throw new SqlExecutionException(SqlExecutionException.UnsupportedCode, ErrorMessages.VectorParameterUnsupported); }
+                if (value is DatabaseVector or DatabaseGeometry or DatabaseGeography) { throw new SqlExecutionException(SqlExecutionException.UnsupportedCode, ErrorMessages.VectorParameterUnsupported); }
             });
         if (normalized is Dictionary<string, object?> snapshot)
         {
