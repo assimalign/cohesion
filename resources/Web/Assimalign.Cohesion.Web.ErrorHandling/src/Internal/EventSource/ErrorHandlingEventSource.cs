@@ -3,7 +3,7 @@ using System.Diagnostics.Tracing;
 using System.Threading;
 
 using Assimalign.Cohesion.Http;
-using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.ErrorHandling.Internal;
 

@@ -35,7 +35,7 @@ both backed by an `IHttpFormFeature` stored in `IHttpContext.Features`.
 | `IHttpFormFeature` | Per-exchange parsed-form state stored in `IHttpContext.Features` |
 | `HttpFormFeature` | Default feature: streaming urlencoded + multipart parser (public, `sealed`) |
 | `HttpFormOptions` | Per-parse limits (value/key/section sizes, spill threshold, boundary length) |
-| `HttpFormLimitExceededException` | The cause (`InnerException`) of the `InvalidDataException` a parse throws when a body exceeds a limit, so a caller can answer 413 rather than 400 |
+| `HttpFormLimitExceededException` | Thrown directly for a configured limit violation (413). A malformed form throws `InvalidDataException` (400). |
 | `HttpContextFormExtensions` | `request.Form` extension property + `context.ReadFormAsync(...)` extension method |
 
 ## Usage
@@ -72,7 +72,7 @@ In a Web application, add the middleware from `Assimalign.Cohesion.Web.Forms`
 so every request has its form pre-parsed before your handlers run:
 
 ```csharp
-using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Forms;
 
 builder.UseForms();   // installs HttpFormFeature + eagerly parses each request
 ```
@@ -125,7 +125,5 @@ requests through an HTTP/1.1 listener into `HttpFormFeature`.
 Both encodings keep every repeated scalar value in arrival order. Enumerate
 `form[key]` or use its integer indexer and `Count` to read them all;
 `form[key].Value` returns the first occurrence, including an empty one.
-Values containing commas stay intact. This replaces preview.1's multipart
-last-value and urlencoded comma-joined behavior (decision 31). See
-[`docs/DESIGN.md`](docs/DESIGN.md) for compatibility, the full design,
-error model, and non-goals.
+Values containing commas stay intact. See [`docs/DESIGN.md`](docs/DESIGN.md) for the full
+design, error model and non-goals.

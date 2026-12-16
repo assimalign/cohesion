@@ -9,7 +9,11 @@ namespace Assimalign.Cohesion.Content.Yaml.Tests;
 
 public class YamlDecodingFailureTests
 {
-    [Theory(DisplayName = "Cohesion Test [Content.Yaml] - RFC 3629 §3, Unicode 17.0 §3.9: Parse(ITextContent) preserves decoding failure")]
+    /// <summary>
+    /// Verifies that parsing strict text content preserves the decoder's error and byte position.
+    /// </summary>
+    /// <param name="utf16">Whether to use UTF-16 instead of UTF-8.</param>
+    [Theory(DisplayName = "Cohesion Test [Content.Yaml] - RFC 3629 §3, Unicode 17.0 §3.9: Parsing strict text content preserves decoding failures")]
     [InlineData(false)]
     [InlineData(true)]
     public void Parse_StrictTextContent_ReportsContentFailure(bool utf16)

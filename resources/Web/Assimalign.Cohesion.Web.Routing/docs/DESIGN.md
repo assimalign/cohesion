@@ -643,15 +643,15 @@ references Web.Routing for the terminal and for the `RouteTemplate` its telemetr
 
 The default server names each request's span `GET /orders/{id}` and tags it, and its
 `http.server.request.duration` measurement, with `http.route`. It reads the template from
-`IRouterEndpointFeature.RouteTemplate` once the exchange is finalized, the same seam the terminal
-runs, so routing needs no telemetry code and no reference to the hosting module:
+`IRouterEndpointFeature.RouteTemplate` once the exchange is finalized. Every endpoint feature
+must implement this getter. This keeps telemetry code and hosting dependencies out of routing.
 
 - A matched route (and a preflight's candidate) publishes its pattern's raw text with a leading `/`.
   `/users/{id}`, `users/{id}` and `~/users/{id}` report alike, and a group's composed template,
   which group composition stores without one (`api/orders/{id:int}`), reads as a path. The template
   is computed once per `RoutePattern` (`TelemetryTemplate`), not per request.
-- The 405 endpoint publishes none: no single route was selected.
-- A route without a `RoutePattern` (a custom `IRouterRoute`) publishes none.
+- `MethodNotAllowedRouterEndpointFeature` returns `null` for a 405 because no single route was selected.
+- A route without a `RoutePattern` (a custom `IRouterRoute`) also reports `null`.
 
 Rejected: routing tagging `Activity.Current` itself. It needs no root member, but the duration
 metric must carry `http.route` when no span exists (a metrics-only listener), the current activity
@@ -680,28 +680,26 @@ property implements `IRouteMiddlewareMetadata` and names the middleware that hon
 applied the endpoint's policy. When the terminal dispatches the endpoint, any such metadata the
 request never acknowledged throws `InvalidOperationException` naming the endpoint and the missing
 middleware. The endpoint is not run without its policy. This catches both a missing middleware and
-one registered ahead of `UseRouting`, which silently disabled endpoint rate limits in an application
-migrated from terminal routing. Metadata that only tunes optional behavior (output caching, access
-logging) does not implement the interface.
+one registered ahead of `UseRouting`. Metadata that only tunes optional behavior (output
+caching, access logging) does not implement the interface.
 
 The check follows the same last-wins read as the consumers: among items of one runtime type, only
 the last places a requirement. A group that requires a rate limit and a route that disables it
 therefore run without `UseRateLimiting`, and the reverse still fails closed. Checking every item
 would reject exactly the group-plus-override shape the convention verbs make routine.
 
-### Migration from terminal routing (#1054)
+### Middleware order (#1054)
 
-- **Middleware registered after `UseRouting` now runs for matched requests.** Before, it ran only
-  for requests no route matched. A middleware placed after `UseRouting` as a "not found" fallback
-  should check `context.GetRouteMatch()`, or move ahead of `UseRouting`.
+- **Middleware registered after `UseRouting` runs for matched requests.** A fallback for
+  unmatched requests can check `context.GetRouteMatch()`.
 - **405 is answered at the terminal.** Middleware registered after `UseRouting` also runs for it.
-- **Policy middleware moves after `UseRouting`.** `UseRateLimiting`, `UseRequestTimeouts` and
+- **Register policy middleware after `UseRouting`.** `UseRateLimiting`, `UseRequestTimeouts` and
   `UseOutputCache` read the published endpoint. Registered ahead of `UseRouting`, an endpoint's rate
   limit or timeout fails its requests at dispatch. Output caching keeps only its base policy there:
   it never stores a response from an endpoint that carries `OutputCacheMetadata`, so an opt-out still
   holds but an opt-in has no effect.
-- **Compression follows the cache.** `UseResponseCompression` must sit inside `UseOutputCache`, so in
-  an application that caches it moves after `UseRouting` too (Web.Caching DESIGN, "Ordering").
+- **Compression follows the cache.** Register `UseResponseCompression` inside `UseOutputCache`,
+  after `UseRouting` (Web.Caching DESIGN, “Ordering”).
 - **Custom pipeline builders** must honor `IRouterEndpointFeature` at their terminal: run the endpoint
   when present, and apply their unhandled-request behavior otherwise.
 
@@ -887,24 +885,13 @@ available on a branch. A sub-path API is a route group; a sub-path asset mount i
 
 ### Namespace: `Assimalign.Cohesion.Web.Routing`
 
-The moved types declare this package's namespace, not the root's `Assimalign.Cohesion.Web`. The
-package's code already declares `Assimalign.Cohesion.Web.Routing` throughout, so its `RootNamespace`
-pin cannot become the family name, and the rules require `Abstractions/` and `Extensions/` types to
-declare the `RootNamespace` (`general-rules.md`, "Every project pins its `RootNamespace`"). The
-alternative, keeping `Assimalign.Cohesion.Web` on these four types as a marked deviation, was not
-taken: it needs the deviation protocol's owner approval, and most call sites already import this
-namespace for `UseRouting`.
+`IRouterEndpointFeature`, `IRouterPathBaseFeature`, `WebApplicationTerminal`,
+`Map(path, branch)`, `MapWhen`, `GetPathBase()` and `GetEffectivePath()` use
+`Assimalign.Cohesion.Web.Routing`. This is the package's `RootNamespace`, as required for types
+in `Abstractions/` and `Extensions/`.
 
-The source break: code that names `IRouterEndpointFeature`, `IRouterPathBaseFeature` or
-`WebApplicationTerminal`, or calls `Map(path, branch)`, `MapWhen`, `GetPathBase()` or
-`GetEffectivePath()`, adds `using Assimalign.Cohesion.Web.Routing;`. A library that does so adds a
-reference to this package (Web.Rewrite did). `UseWhen` and `Run` keep the root assembly and namespace
-but moved from the root's `WebApplicationBranchingExtensions` into its `WebApplicationExtensions`; the
-`WebApplicationBranchingExtensions` name now belongs to this package's type, which declares neither.
-Extension-form calls (`app.UseWhen(...)`, `app.Run(...)`) are unchanged, a static-form call
-(`WebApplicationBranchingExtensions.UseWhen(app, ...)`) must name `WebApplicationExtensions`, and a
-binary that called either must be rebuilt. The moved types also changed assembly, so a binary
-compiled against the root's copies must be rebuilt.
+`WebApplicationBranchingExtensions` declares the routing branches. `UseWhen` and `Run` belong to
+`WebApplicationExtensions` in the root `Assimalign.Cohesion.Web` package and namespace.
 
 ## Parameter policies (constraints)
 
@@ -1064,11 +1051,6 @@ content as `RoutePatternFactory.LiteralPart` (#1477). The constructor owns the c
 delegates to it, so a direct call cannot bypass the `?` restriction. Rejection uses
 `ArgumentException` and the existing `LiteralRouteSegmentInvalid` error resource.
 
-**Breaking behavior from 10.0.0-preview.1 (decision 15):** direct literal construction now rejects
-null, empty and `?`-containing text, which the released constructor retained (with only a debug
-assertion for null/empty). The factory's rejection behavior and valid literal text are unchanged.
-No public API is added or changed.
-
 Every invalid template throws `RoutePatternException`. Its `Pattern` is the template, and its
 message names the template, the part of it that is wrong, and the fix:
 
@@ -1217,5 +1199,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

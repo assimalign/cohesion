@@ -7,9 +7,11 @@ using System.Threading.Tasks;
 using System.Threading.RateLimiting;
 
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
 using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Antiforgery;
 using Assimalign.Cohesion.Web.AotGuard;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Authentication;
 using Assimalign.Cohesion.Web.Authentication.Bearer;
 using Assimalign.Cohesion.Web.Authentication.Cookie;
@@ -65,7 +67,7 @@ builder.Services
             .AddCookie()
             .AddJwtBearer(options =>
             {
-                options.SigningKeys.Add(HmacJwtSignatureVerifier.Create(signingKey));
+                options.SigningKeys.Add(HmacJsonWebTokenSignatureVerifier.Create(signingKey));
                 options.ValidIssuers.Add(GuardSmoke.Issuer);
                 options.ValidAudiences.Add(GuardSmoke.Audience);
             });

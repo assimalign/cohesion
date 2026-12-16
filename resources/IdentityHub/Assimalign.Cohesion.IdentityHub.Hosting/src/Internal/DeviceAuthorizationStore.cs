@@ -15,7 +15,7 @@ internal sealed class DeviceAuthorizationStore
     private readonly object _gate = new();
 
     internal DeviceAuthorization Issue(
-        IdentityHubClientRegistration client,
+        IdentityHubAppRegistration app,
         string audience,
         string? scope,
         DateTimeOffset now)
@@ -34,7 +34,7 @@ internal sealed class DeviceAuthorizationStore
             var authorization = new DeviceAuthorization(
                 deviceCode,
                 userCode,
-                client,
+                app,
                 audience,
                 scope,
                 now.AddMinutes(10));
@@ -62,13 +62,13 @@ internal sealed class DeviceAuthorizationStore
 
     internal DeviceAuthorizationResult Poll(
         string deviceCode,
-        string clientId,
+        string appId,
         DateTimeOffset now)
     {
         lock (_gate)
         {
             if (!_byDeviceCode.TryGetValue(deviceCode, out DeviceAuthorization? authorization) ||
-                !string.Equals(authorization.Client.ClientId, clientId, StringComparison.Ordinal))
+                !string.Equals(authorization.App.AppId, appId, StringComparison.Ordinal))
             {
                 return new DeviceAuthorizationResult(DeviceAuthorizationStatus.Invalid, null);
             }
@@ -142,7 +142,7 @@ internal sealed class DeviceAuthorizationStore
 internal sealed record DeviceAuthorization(
     string DeviceCode,
     string UserCode,
-    IdentityHubClientRegistration Client,
+    IdentityHubAppRegistration App,
     string Audience,
     string? Scope,
     DateTimeOffset ExpiresAt)
@@ -160,7 +160,7 @@ internal sealed record DeviceAuthorization(
 
         public string DeviceCode => _target.DeviceCode;
         public string UserCode => _target.UserCode;
-        public IdentityHubClientRegistration Client => _target.Client;
+        public IdentityHubAppRegistration App => _target.App;
         public string Audience => _target.Audience;
         public string? Scope => _target.Scope;
         public DateTimeOffset ExpiresAt => _target.ExpiresAt;

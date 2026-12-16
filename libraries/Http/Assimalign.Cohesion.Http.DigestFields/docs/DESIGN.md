@@ -60,11 +60,6 @@ can escape. The same range is already enforced by the structured-fields parser a
 factory; both boundary values still round-trip through `HttpWantDigestField.Create`, `Serialize`,
 and `TryParse`.
 
-This is a behavioral breaking change against 10.0.0-preview.1 on decision 15's terms: construction
-previously accepted any `long`, deferring rejection until the preference was used to create a
-want-digest field. Callers handling invalid preferences must now catch the exception at
-construction. The constructor signature and valid wire representations are unchanged.
-
 ## The algorithm registry
 
 `HttpDigestAlgorithm` models the RFC 9530 §5.2 registry as a small readonly struct keyed by the
@@ -232,24 +227,11 @@ one `IncrementalHash` per supported entry — and **no body copy at all** — on
 - **Client-side response-digest verification** — this package's verifier is a server-side request
   surface; the value model and `VerifyContent` are reusable by a future client consumer.
 
-## Public interceptor and breaking changes since 10.0.0-preview.1 (#1465)
+## Public interceptor (#1465)
 
-`HttpContentDigestInterceptor` is the public sealed implementation of the existing
-`IHttpExchangeInterceptor` contract through `HttpExchangeInterceptor`. Decision 59 introduced a private constructor
-and a parameterless static factory returning the concrete type.
-The interface remains the contract for listener registration and custom interceptors. Feature
-implementations remain internal. This is the factory-to-implementation convention approved by
-owner decision 59.
-Owner decision 61, 2026-10-15 amends that creation shape to a public parameterless constructor
-with no `Create()`, a source and binary break for callers of the intervening factory.
-
-The `v10.0.0-preview.1` tag shipped `HttpDigestFields.CreateContentDigestVerifier()` returning
-`IHttpExchangeInterceptor`. That static factory class is removed. Consumers must replace the call
-with `new HttpContentDigestInterceptor()` and rebuild. Removing the old type and method is a
-**source- and binary-breaking change**, accepted during previews on decision 15's terms.
-Assignments to `IHttpExchangeInterceptor` continue to work after the call is renamed. The
-interceptor's registration order, scopes, feature installation, and request/response behavior
-are unchanged.
+`HttpContentDigestInterceptor` is a public sealed `HttpExchangeInterceptor` with a public
+parameterless constructor. Listeners register it through `IHttpExchangeInterceptor`. The feature
+implementation is internal.
 
 ## Exception message resources (#1467)
 
@@ -262,5 +244,5 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.

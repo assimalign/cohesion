@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -382,6 +383,7 @@ public class HttpResponseTrailerTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp1(new TestConnectionListener(connection));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> exchanges = connectionContext.ReceiveAsync().GetAsyncEnumerator();
         (await exchanges.MoveNextAsync()).ShouldBeTrue();
@@ -402,6 +404,7 @@ public class HttpResponseTrailerTests
         options.UseHttp3(new TestMultiplexedConnectionListener(new TestMultiplexedConnection(stream)), configure ?? (static _ => { }));
 
         HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();

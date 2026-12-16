@@ -43,15 +43,17 @@ Protocol semantics belong to the layers above; this driver only moves an ordered
 await using NamedPipeConnectionListener listener = NamedPipeConnectionListener.Create(
     options => options.EndPoint = new NamedPipeEndPoint("cohesion-local"));
 
-ValueTask<DuplexConnection> accept = listener.AcceptAsync(cancellationToken);
+await listener.BindAsync(cancellationToken);
+ValueTask<IDuplexConnection> accept = listener.AcceptAsync(cancellationToken);
 
 // Client: dial the same pipe.
 NamedPipeConnectionFactory factory = new();
-DuplexConnection dialed = await factory.ConnectAsync(new NamedPipeEndPoint("cohesion-local"), cancellationToken);
-DuplexConnection accepted = await accept;
+await using IDuplexConnection dialed = await factory.ConnectAsync(new NamedPipeEndPoint("cohesion-local"), cancellationToken);
+await using IDuplexConnection accepted = await accept;
 
 // Compose HTTP/1.1 over it, exactly like a socket listener:
 await using HttpConnectionListener http = HttpConnectionListener.Create(o => o.UseHttp1(listener));
+await http.BindAsync(cancellationToken);
 ```
 
 See [DESIGN.md](DESIGN.md) for the stream bridge, accept model, buffer sizing, and access-control design.
@@ -61,8 +63,7 @@ Listener options reject invalid numeric values when assigned with `ArgumentOutOf
 (`-1`, the default). `InputBufferSize` and `OutputBufferSize` accept nonnegative byte counts; `0`
 continues to select the operating-system default, and both default to 4 KiB. The ranges follow the
 [.NET 10 server-pipe API](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.IO.Pipes/src/System/IO/Pipes/NamedPipeServerStream.cs#L99-L106).
-Relative to 10.0.0-preview.1, invalid values fail during configuration rather than bind or a later
-accept, including invalid changes to retained options.
+Validation also applies to changes made through retained options.
 
 The driver participates in the common `IConnection` identity, feature, and lifecycle hierarchy.
 Listeners expose a stable `Id` and live `Connections`. Entries disappear on closure; disposing

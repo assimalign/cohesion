@@ -82,9 +82,8 @@ await context.RegenerateSessionIdAsync(context.RequestCancelled);
 `CookieName` and `CookiePath` use `HttpCookieName` and `HttpCookiePath`. Valid strings convert
 implicitly; an out-of-grammar string throws `ArgumentException` at assignment with parameter `value`.
 `AddSessions` rejects a non-positive idle timeout and `default` cookie options where it registers the
-middleware, with an option-specific message and parameter `Options` (`configure` before 2026-10-28).
-The empty path is valid. These property types replace `string` from 10.0.0-preview.1 (#1473);
-use `.Value` when a caller needs a string-specific member.
+middleware, with an option-specific message and parameter `Options`. The empty path is valid.
+Use `.Value` to read the cookie name or path as a string.
 
 For an out-of-process deployment, supply a distributed store adapter — everything else is identical:
 
@@ -100,9 +99,9 @@ The application owns a store it supplies; the middleware never disposes it.
 
 ## Stored-session modification tracking
 
-`IHttpStoredSession.IsModified` reports whether the built-in session needs a payload write.
-It returns `true` by default for custom implementations that do not track changes, so existing
-stores keep committing. Read-only built-in sessions still refresh their idle timeout.
+Every stored session must report whether it needs a payload write through
+`IHttpStoredSession.IsModified`. A loaded built-in session with no changes returns `false`
+and refreshes its idle timeout when committed.
 Store failures can be observed through the `Assimalign.Cohesion.Http.Sessions` EventSource;
 see the [design](DESIGN.md#store-failure-ownership-1436) for payload and ownership details.
 

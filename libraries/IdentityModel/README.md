@@ -42,7 +42,7 @@ collapsed above, is in [docs/DEPENDENCIES.md](../../docs/DEPENDENCIES.md).
 | `Assimalign.Cohesion.IdentityModel.Protocols.OpenIdConnect` | OpenID Connect contract branch: discovery/client metadata, authorization/token/ID token/UserInfo/logout contracts, spec-oriented validation. |
 | `Assimalign.Cohesion.IdentityModel.Protocols.Saml` | SAML 2.0 contract branch: assertions, protocol messages, entity metadata, bindings. |
 | `Assimalign.Cohesion.IdentityModel.Token` | Protocol-neutral token and assertion normalization between the root contracts and the concrete token packages. |
-| `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken` | Concrete JOSE / JWT document behavior (compact parsing, ES256 writing, header and claim fidelity, document validation, reusable RSA/ECDSA signature verification). |
+| `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken` | Concrete JOSE / JWT document behavior (compact parsing, ES256 writing, header and claim fidelity, document validation, HMAC, RSA, and ECDSA signature verification). |
 | `Assimalign.Cohesion.IdentityModel.Token.Saml` | Concrete SAML 2.0 assertion token behavior (statements, conditions, subject confirmation fidelity). |
 
 ## Layering
@@ -68,10 +68,10 @@ touching the shared base or each other:
 Protocol *contracts* live in the `Protocols` branch: the shared `…Protocols`
 base plus one project per protocol. Token packages own concrete token
 *document* behavior, including format-specific cryptographic execution that does not require
-transport or key management. The JWT package therefore writes ES256 compact JWS values and
-verifies RSA/ECDSA signatures, while callers still own keys and trust policy. The protocol and
-token branches never reference each other; transport-bound readers, metadata retrievers, and
-key-management implementations remain separate descendant projects.
+transport or key management. The JWT package writes ES256 compact JWS values and verifies HMAC,
+RSA, and ECDSA signatures through `IJsonWebTokenSignatureVerifier`. Callers own keys and trust
+policy. The protocol and token branches never reference each other. Transport-bound readers,
+metadata retrievers, and key-management implementations remain separate descendant projects.
 
 ## Dependencies
 

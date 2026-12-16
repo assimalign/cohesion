@@ -1,6 +1,9 @@
 name: Cohesion VS Code Extension
 on:
   push:
+    # Pull requests run through pull_request. Pushes run only on main, so a pull request's branch
+    # is not checked twice and every merge still gets the main-only Windows and macOS legs.
+    branches: [main]
     paths:
       - 'extensions/VisualStudioCode/**'
       - 'assets/branding/nuget/**'

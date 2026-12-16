@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 using Assimalign.Cohesion.Http.Connections;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Server;
 
 /// <summary>
 /// The construction options for the default <see cref="WebApplicationServer"/>.

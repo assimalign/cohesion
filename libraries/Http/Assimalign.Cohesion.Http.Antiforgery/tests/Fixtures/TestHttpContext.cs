@@ -86,6 +86,8 @@ internal sealed class TestHttpContext : IHttpContext
         public HttpScheme Scheme { get; set; } = HttpScheme.Http;
         public IHttpQueryCollection Query { get; } = new HttpQueryCollection();
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext { get; }
         public Stream Body => Stream.Null;
     }
@@ -99,6 +101,8 @@ internal sealed class TestHttpContext : IHttpContext
 
         public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.Ok;
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext { get; }
         public Stream Body { get; set; } = Stream.Null;
     }

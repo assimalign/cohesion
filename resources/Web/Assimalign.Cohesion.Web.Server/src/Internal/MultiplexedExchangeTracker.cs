@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>
 /// Runs the exchanges of one multiplexed (HTTP/2 or HTTP/3) connection concurrently and tracks

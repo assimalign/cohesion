@@ -6,7 +6,7 @@ The application builder configures a minimal code-first OpenID Connect issuer wi
 
 The hub keeps its state behind one contract, `IIdentityHubStore`, which the area root defines. The hub depends on no concrete store: a store package implements the contract for one medium, and the root ships an in-memory store for tests and single-node use. An application names its store with `AddStore`, and the directory runs on it. The issuer in `IdentityHub.Hosting` does not run on the store yet; that is the next increment.
 
-IdentityHub is code-first: its identity objects are defined in code, and the same objects can be created at run time through an API. An object defined in code is locked, which means it is read like any other and changes only in the code. App registrations are the first such object. The root defines `IdentityClient`, one application as a client, an API, or both, in the shape of a Microsoft Entra app registration, and `IIdentityClientRegistry`, which serves the registrations defined in code over the ones kept in the store. A registration's identifier is a GUID that `IdentityClientId.FromName` derives from a name, so one created at run time under a name is locked by the deployment whose code defines that name. The issuer does not read the registry yet either.
+IdentityHub is code-first: its identity objects are defined in code, and the same objects can be created at run time through an API. An object defined in code is locked, which means it is read like any other and changes only in the code. App registrations are the first such object. The root defines `IdentityApp`, one application as a client, an API, or both, in the shape of a Microsoft Entra app registration, and `IIdentityAppRegistry`, which serves the registrations defined in code over the ones kept in the store. A registration's identifier is a GUID that `IdentityAppId.FromName` derives from a name, so one created at run time under a name is locked by the deployment whose code defines that name. The issuer does not read the registry yet either.
 
 Users and groups follow the same rules. `AddUser` and `AddGroup` on the application builder define them in code, `IIdentityHubDirectory` serves them locked over the ones kept in the store, and a built application exposes the directory on its context. Nothing signs a user in yet: the issuer serves applications only. The root's design holds the catalog of every family of identity object the hub is meant to hold, from applications and users to sign-in flows and conditional access, with what each corresponds to in Microsoft Entra and other identity providers, and the order they are built in. The directory lives in the root; conditional access, sign-in flows, and federation are planned as feature packages that bring their own builder verbs.
 
@@ -49,7 +49,7 @@ collapsed above, is in [docs/DEPENDENCIES.md](../../docs/DEPENDENCIES.md).
 
 ## Projects
 
-- `Assimalign.Cohesion.IdentityHub` is the area root. It defines the application and builder contracts, the store seam (`IIdentityHubStore`, the record vocabulary, the typed record set, the in-memory store), app registrations and their registry (`IdentityClient`, `IIdentityClientRegistry`), the directory of users and groups (`IdentityUser`, `IdentityGroup`, `IIdentityHubDirectory`), and the area's exception root, alongside the earlier identity domain contracts.
+- `Assimalign.Cohesion.IdentityHub` is the area root. It defines the application and builder contracts, the store seam (`IIdentityHubStore`, the record vocabulary, the typed record set, the in-memory store), app registrations and their registry (`IdentityApp`, `IIdentityAppRegistry`), the directory of users and groups (`IdentityUser`, `IdentityGroup`, `IIdentityHubDirectory`), and the area's exception root, alongside the earlier identity domain contracts.
 - `Assimalign.Cohesion.IdentityHub.Hosting` provides the concrete creation entry point, issuer endpoints, key persistence, and host lifecycle.
 - `Assimalign.Cohesion.IdentityHub.Models` retains the existing tenant-directory DTO shapes while linking principals and credentials to the canonical `Assimalign.Cohesion.IdentityModel` contracts.
 - `Assimalign.Cohesion.IdentityHub.Client` is a placeholder project with no types yet.
@@ -62,7 +62,7 @@ reference the root and never each other, so a feature does not know which store 
 
 As an L3 service platform, IdentityHub composes the L2 `Assimalign.Cohesion.Hosting` runtime, which is built on the L1 `Assimalign.Cohesion.Core` foundation. The root and Models projects consume the L1 `Assimalign.Cohesion.IdentityModel` contracts; Models also retains Core for its generated ULID identifiers, and the root uses Core for its generated value objects. The Hosting project publicly depends only on the area root, DependencyInjection, and the shared Hosting runtime; its Web, HTTP, Connections, and IdentityModel references are private.
 
-Applications define a hub in code on `IIdentityHubApplicationBuilder`: `AddStore` names the store, and `AddUser` and `AddGroup` define directory objects. `AddAudience` and `AddClient` declare audiences and clients; those two verbs are transitional, and are what the issuer runs on until it adopts the app registration model.
+Applications define a hub in code on `IIdentityHubApplicationBuilder`. `AddStore` names the store, and `AddUser` and `AddGroup` define directory objects. `AddAudience` and `AddApp` declare audiences and apps; those two verbs are transitional, and are what the issuer runs on until it adopts the app registration model. The token endpoint reads the app ID passed to `AddApp` as the OAuth `client_id`.
 
 ## Project documentation
 
@@ -80,6 +80,7 @@ The root contracts are hosting-free (O34): `IIdentityHubApplication` exposes `Co
 `IdentityHubApplication.CreateBuilder(args)` returns the public concrete `IdentityHubApplicationBuilder`; its `Build()` returns the public `IdentityHubApplication : Host<IdentityHubApplicationContext>`. The public `IdentityHubApplicationContext` implements `IIdentityHubApplicationContext`, reading `ContentRootPath` from the host environment. The application explicitly forwards the root lifecycle contract to `IHost`, and consumers use the concrete application for `RunAsync` and `await using`. Runtime options and supporting services remain internal.
 
 ```csharp
+using Assimalign.Cohesion.IdentityHub;
 using Assimalign.Cohesion.IdentityHub.Hosting;
 
 IdentityHubApplicationBuilder builder = IdentityHubApplication.CreateBuilder(args);

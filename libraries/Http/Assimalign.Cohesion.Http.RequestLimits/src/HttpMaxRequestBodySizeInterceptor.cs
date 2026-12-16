@@ -15,11 +15,13 @@ namespace Assimalign.Cohesion.Http;
 public sealed class HttpMaxRequestBodySizeInterceptor : HttpExchangeInterceptor
 {
     /// <summary>
-    /// Creates the interceptor that surfaces the transport's effective per-request body-size cap
-    /// as a typed <see cref="IHttpMaxRequestBodySizeFeature"/> on every exchange, allowing the
-    /// cap to be observed — and, while the request body has not started to be read, adjusted —
-    /// per request.
+    /// Creates an interceptor that registers only the <see cref="IHttpMaxRequestBodySizeFeature"/>
+    /// under <c>Assimalign.Cohesion.Http.MaxRequestBodySize</c> for each exchange.
     /// </summary>
+    /// <remarks>
+    /// Use <see cref="HttpRequestLimitsInterceptor"/> when the request and response data rates
+    /// are also needed. It includes the body-size cap.
+    /// </remarks>
     public HttpMaxRequestBodySizeInterceptor()
     {
     }

@@ -42,10 +42,9 @@ flowchart LR
 | `ITlsConnectionInfo` | `Assimalign.Cohesion.Connections.Tls` | The connection's registered TLS feature; HTTP's connection-info snapshot carries the same contract. |
 | `HttpTlsConnectionInfo` | `Assimalign.Cohesion.Http.Connections` (internal) | The transport's connection info for a TLS exchange: the endpoints plus a snapshot of the facet. |
 
-The package surfaces its types under the `Assimalign.Cohesion.Http` namespace, not the assembly name.
-The `IHttpContext` extension member is then discoverable without an extra `using`, and code written
-while the feature lived in core Http compiles unchanged. This matches `Http.Cookies` and
-`Http.ExtendedConnect` and is recorded as a deliberate deviation in the csproj.
+The package surfaces its types under the `Assimalign.Cohesion.Http` namespace, not the assembly name,
+so the `IHttpContext` extension member is discoverable without an extra `using`. This is the HTTP
+family namespace that `Http.Cookies` and `Http.ExtendedConnect` share, and the csproj records it.
 
 ## How the session reaches a handler
 
@@ -142,13 +141,11 @@ The transport's snapshot never references the connection that ran the handshake.
 `QuicMultiplexedConnection` is public, so a handler that could cast the connection info back to it
 could open streams that only the transport may open.
 
-## Behavior change from the core placement
+## Feature discovery
 
-The transport no longer installs the feature, so `Features.Get<IHttpTlsConnectionFeature>()` returns
-`null` until `context.TlsConnection` has been read. Code reads the session through the accessor, or
-reads the facet directly with `context.ConnectionInfo is ITlsConnectionInfo`. Neither type shipped in
-v10.0.0-preview.1, so nothing released breaks. A binary built against core Http while the types
-lived there has to be rebuilt, because they moved assembly while keeping their namespace.
+`Features.Get<IHttpTlsConnectionFeature>()` returns `null` until the first read of
+`context.TlsConnection`. Read the session through that accessor or check the underlying facet
+with `context.ConnectionInfo is ITlsConnectionInfo`.
 
 ## What it does not do
 

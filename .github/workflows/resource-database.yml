@@ -1,6 +1,9 @@
 name: Database
 on:
   push:
+    # Pull requests run through pull_request. Pushes run only on main, so a pull request's branch
+    # is not checked twice and every merge still gets the main-only Windows and macOS legs.
+    branches: [main]
     paths:
       # Covers Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost, the area's
       # acceptance fixture, and the engine/wire streaming fixtures under Blob and Blob.Client.
@@ -137,8 +140,8 @@ jobs:
             'Assimalign.Cohesion.Database.Tcp',
             'Assimalign.Cohesion.Database.Testing',
             'Assimalign.Cohesion.Database.Transactions',
-            'Assimalign.Cohesion.Database.Spatial',
             'Assimalign.Cohesion.Database.Types',
+            'Assimalign.Cohesion.Database.Types.Spatial',
             'Assimalign.Cohesion.Database.Types.Text'
         ]]
     steps:
@@ -333,22 +336,22 @@ jobs:
           MSBUILDDISABLENODEREUSE: '1'
         run: |
           $output = Join-Path $env:RUNNER_TEMP "spatial-aot-sample"
-          $log = dotnet publish "./resources/Database/Assimalign.Cohesion.Database.Spatial/samples/Assimalign.Cohesion.Database.Spatial.AotSample/Assimalign.Cohesion.Database.Spatial.AotSample.csproj" `
+          $log = dotnet publish "./resources/Database/Assimalign.Cohesion.Database.Types.Spatial/samples/Assimalign.Cohesion.Database.Types.Spatial.AotSample/Assimalign.Cohesion.Database.Types.Spatial.AotSample.csproj" `
               -m:2 --configuration Release `
               --runtime linux-x64 `
               --output $output `
               --nologo 2>&1
           $log | Write-Host
           if ($LASTEXITCODE -ne 0) {
-            throw "NativeAOT publish of Database.Spatial.AotSample failed with exit code $LASTEXITCODE."
+            throw "NativeAOT publish of Database.Types.Spatial.AotSample failed with exit code $LASTEXITCODE."
           }
           if ($log -match "warning IL[23][0-9]{3}") {
-            throw "NativeAOT publish of Database.Spatial.AotSample reported IL2xxx/IL3xxx warnings."
+            throw "NativeAOT publish of Database.Types.Spatial.AotSample reported IL2xxx/IL3xxx warnings."
           }
-          $checks = & (Join-Path $output "Assimalign.Cohesion.Database.Spatial.AotSample")
+          $checks = & (Join-Path $output "Assimalign.Cohesion.Database.Types.Spatial.AotSample")
           $checks | Write-Host
-          if ($LASTEXITCODE -ne 0 -or $checks -notcontains "Database.Spatial NativeAOT: checks passed.") {
-            throw "Database.Spatial.AotSample did not complete all checks."
+          if ($LASTEXITCODE -ne 0 -or $checks -notcontains "Database.Types.Spatial NativeAOT: checks passed.") {
+            throw "Database.Types.Spatial.AotSample did not complete all checks."
           }
 
       - name: Publish and smoke-run the NativeAOT statement benchmark

@@ -4,8 +4,9 @@ using System.IO;
 using System.Threading;
 
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.Web.Server;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Forms.Internal;
 
 [EventSource(Name = "Assimalign.Cohesion.Web.Forms")]
 internal sealed class WebFormsEventSource : EventSource

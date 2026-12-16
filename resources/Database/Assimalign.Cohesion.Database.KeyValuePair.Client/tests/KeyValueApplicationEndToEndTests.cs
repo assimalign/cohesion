@@ -56,35 +56,14 @@ public sealed class KeyValueApplicationEndToEndTests : IDisposable
 
     private static string Text(ReadOnlyMemory<byte> bytes) => Encoding.UTF8.GetString(bytes.Span);
 
-    /// <summary>
-    /// The TCP listener binds lazily on the accept loop's first accept; poll until
-    /// the OS-assigned port is observable.
-    /// </summary>
-    private static async Task<int> WaitForBoundPortAsync(TcpConnectionListener listener)
-    {
-        long deadline = Environment.TickCount64 + 15_000;
-
-        while (Environment.TickCount64 < deadline)
-        {
-            if (listener.EndPoint is IPEndPoint { Port: > 0 } endpoint)
-            {
-                return endpoint.Port;
-            }
-
-            await Task.Delay(25);
-        }
-
-        throw new TimeoutException("The TCP listener did not bind within the budget.");
-    }
-
-    private static KeyValueClient CreateClient(int port)
+    private static KeyValueClient CreateClient(EndPoint endPoint)
         => KeyValueClient.Create(new KeyValueClientOptions
         {
             Settings = new DatabaseConnectionSettings
             {
                 Database = databaseName,
                 Principal = "e2e",
-                EndPoint = new IPEndPoint(IPAddress.Loopback, port),
+                EndPoint = endPoint,
             },
             ConnectionFactory = new TcpConnectionFactory(),
         });
@@ -131,9 +110,8 @@ public sealed class KeyValueApplicationEndToEndTests : IDisposable
                 await engine.CreateDatabaseAsync(databaseName, TestTimeout());
 
                 await application.StartAsync(TestTimeout());
-                int port = await WaitForBoundPortAsync(listener);
 
-                await using (var client = CreateClient(port))
+                await using (var client = CreateClient(listener.EndPoint))
                 await using (var connection = await client.ConnectAsync(TestTimeout()))
                 {
                     // CRUD round-trip.
@@ -178,9 +156,8 @@ public sealed class KeyValueApplicationEndToEndTests : IDisposable
                 await engine.OpenDatabaseAsync(databaseName, TestTimeout());
 
                 await application.StartAsync(TestTimeout());
-                int port = await WaitForBoundPortAsync(listener);
 
-                await using (var client = CreateClient(port))
+                await using (var client = CreateClient(listener.EndPoint))
                 await using (var connection = await client.ConnectAsync(TestTimeout()))
                 {
                     // The committed state survived the restart — value, etag, and

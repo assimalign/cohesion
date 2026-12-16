@@ -205,10 +205,6 @@ created lazily when a listener enables the source. `ForwardLimit` and
 resolver overload used by unit callers follows the same diagnostics path, with an
 empty request id because it has no context.
 
-Compared with `10.0.0-preview.1`, the source and attribution counters are additive.
-There is no public API or wire behavior break: the existing trust decisions, applied
-values, family precedence, and stop points are unchanged.
-
 ## Non-goals
 
 - **Producing forwarding headers.** Header *injection* belongs to the LoadBalancer
@@ -234,5 +230,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

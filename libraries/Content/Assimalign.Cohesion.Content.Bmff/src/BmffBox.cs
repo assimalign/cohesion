@@ -75,14 +75,28 @@ public abstract class BmffBox
     /// <exception cref="System.NotSupportedException">An underlying stream rejects a required read, write or seek operation.</exception>
     public virtual long GetPayloadSize() =>
         throw new ContentFormatException(ErrorMessages.UnsupportedBox, ContentFormatErrorCode.Unsupported, Offset);
-    /// <summary>Dispatches to the type-specific visitor.</summary>
+
+    /// <summary>
+    /// Invokes the result visitor's overload for this box model.
+    /// </summary>
     /// <typeparam name="T">The result type.</typeparam>
-    /// <param name="visitor">The visitor.</param>
-    /// <returns>The visitor result.</returns>
-    /// <exception cref="System.NullReferenceException">The visitor is null.</exception>
+    /// <param name="visitor">The visitor to invoke.</param>
+    /// <returns>The result of visiting this box.</returns>
+    /// <remarks>
+    /// Public concrete BMFF models override this method to select their typed overload.
+    /// Internal and profile boxes inherit the call to <see cref="IBmffBoxVisitor{T}.Visit(BmffBox)"/>.
+    /// </remarks>
+    /// <exception cref="NullReferenceException"><paramref name="visitor"/> is null.</exception>
     public virtual T Accept<T>(IBmffBoxVisitor<T> visitor) => visitor.Visit(this);
-    /// <summary>Dispatches to the type-specific visitor.</summary>
-    /// <param name="visitor">The visitor.</param>
-    /// <exception cref="System.NullReferenceException">The visitor is null.</exception>
+
+    /// <summary>
+    /// Invokes the visitor's overload for this box model.
+    /// </summary>
+    /// <param name="visitor">The visitor to invoke.</param>
+    /// <remarks>
+    /// Public concrete BMFF models override this method to select their typed overload.
+    /// Internal and profile boxes inherit the call to <see cref="IBmffBoxVisitor.Visit(BmffBox)"/>.
+    /// </remarks>
+    /// <exception cref="NullReferenceException"><paramref name="visitor"/> is null.</exception>
     public virtual void Accept(IBmffBoxVisitor visitor) => visitor.Visit(this);
 }

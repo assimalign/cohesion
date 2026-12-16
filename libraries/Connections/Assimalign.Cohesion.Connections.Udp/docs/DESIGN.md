@@ -45,10 +45,6 @@ passed through to the socket. The nonnegative range follows the
 [.NET 10 `Socket.ReceiveBufferSize` and `Socket.SendBufferSize` setters](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Net.Sockets/src/System/Net/Sockets/Socket.cs#L468-L493).
 Platform socket limits and allocation failures still surface when binding or connecting.
 
-This is a behavior break from 10.0.0-preview.1 under decision 15: invalid buffer sizes previously
-survived assignment and failed later in the socket setters during bind or connect. Callers must now
-handle `ArgumentOutOfRangeException` at option assignment. No public signature changes.
-
 ## Data path
 
 `ReceiveAsync` receives one datagram into the caller's buffer and returns its length and sender.
@@ -106,10 +102,9 @@ internal event source. Fully NativeAOT/trim compatible (`IsAotCompatible=true`).
 - **No multicast or broadcast surface** until a consumer needs one; add it to the options first.
 - **No Unix domain datagram sockets.** Only IPv4 and IPv6 endpoints are accepted.
 
-## Connection hierarchy compatibility
+## Connection hierarchy
 
-Decision 58 changes the hierarchy shipped in 10.0.0-preview.1 under decision 15's accepted
-preview source and binary breaks. `IDatagramConnection` now inherits root identity and lifecycle, and `LocalEndPoint` is nullable.
+`IDatagramConnection` inherits root identity and lifecycle, and `LocalEndPoint` is nullable.
 Every connection shares root lifecycle and features. Accepted connections stay in the live set
 until their closed token fires; listener disposal never closes handed-out connections.
 Only the code that accepted a connection reads or writes it.
@@ -120,5 +115,4 @@ Exception text lives in `src/Properties/ErrorMessages.resx`. The shared MSBuild 
 an internal `ErrorMessages` accessor in the project's root namespace during CLI and CI builds;
 its embedded resources are available under NativeAOT. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ...)`, preserving the existing text and arguments.
-EventSource templates and payload handling keep their existing behavior. This changes no public
-API or exception text relative to 10.0.0-preview.1.
+EventSource templates and payload handling keep their existing behavior.

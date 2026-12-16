@@ -27,8 +27,7 @@ flowchart LR
 redact diagnostic display without replacing construction, validation, equality or JSON. One
 option keeps the two diagnostic surfaces coordinated. It defaults to false and uses the existing
 boolean parser and `COHVT005` diagnostic. Non-string formatted overloads, explicit `Value` access,
-and JSON still expose the underlying runtime value. The option is additive relative to
-10.0.0-preview.1; existing metadata produces unchanged display behavior.
+and JSON expose the underlying runtime value.
 
 Generated XML documentation names every parameter as declared. A member inherits its docs with
 `<inheritdoc/>` only when its parameter names match the BCL contract it implements. Otherwise it
@@ -47,4 +46,4 @@ metadata. Documentation tests read every public member of every runtime type, ki
 validation combination. They require a `<param>` tag for each declared parameter and no stale tag.
 They allow `<inheritdoc/>` only on the name-matching contracts, and they pin the exception tags per
 runtime type. See the [metadata contract](../../../docs/build/MSBUILD_COHESION_PROPS.md#value-types)
-for the complete generated surface and compatibility policy.
+for the complete generated surface.

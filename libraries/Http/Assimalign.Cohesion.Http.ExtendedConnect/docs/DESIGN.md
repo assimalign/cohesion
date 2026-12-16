@@ -59,10 +59,7 @@ the generic seams the two meet on (owner decision 20, 2026-10-09, #1368):
 
 This is the shape `Http.ProtocolUpgrade` already has over `TakeOver`, and the one
 `IHttpExchangeControl`'s remarks prescribe: one generic control instead of a per-capability contract.
-#1316 moved the feature contract into the core when it added `AcceptAsync`, so that the transport,
-which references no feature package, could install its own implementation. #1368 returned it to this
-package, its preview.1 home: the transport now installs no feature, and still references no feature
-package.
+The transport neither installs the feature nor references a feature package.
 
 ## The interceptor
 
@@ -98,29 +95,6 @@ Because the advertisement is unconditional, a listener that registers `HttpProto
 `HttpExtendedConnectInterceptor` receives HTTP/2 and HTTP/3 extended CONNECT handshakes and dispatches them as
 plain `CONNECT` requests it cannot answer with a tunnel: a WebSocket client that chose HTTP/2 or HTTP/3 on the strength of the setting then fails, instead of
 falling back to HTTP/1.1, where that listener would have served it.
-
-## Behavior change from 10.0.0-preview.1
-
-Checked against the `v10.0.0-preview.1` tag:
-
-- **The listener must register the interceptor.** In preview.1 the HTTP/2 and HTTP/3 transports
-  published the `:protocol` value under the `IHttpContext.Items` key `":protocol"`, and
-  `context.ExtendedConnect` built the feature from a non-empty string on every read. A non-empty value
-  had been validated; an empty one passed validation on any method and was published too, and the
-  accessor ignored it (#1369 now rejects it). Extended CONNECT
-  detection therefore worked on a bare listener, with nothing registered, although the feature
-  could only report `Protocol`. The transport now publishes nothing to `Items`, and the feature
-  exists only on a listener that registers `new HttpExtendedConnectInterceptor()`. The Web host
-  registers it by default; a listener built directly on `Http.Connections` must add it, and code
-  that read `Items[":protocol"]` reads `context.ExtendedConnect` instead.
-- **`IHttpExchangeControl` gained `CanAcceptTunnel` and `AcceptTunnelAsync`.** The interface
-  shipped in preview.1 with `HasResponseStarted`, `CanWriteInterimResponse`,
-  `WriteInterimResponseAsync`, `CanTakeOver` and `TakeOver`. The new members are plain interface
-  members without default implementations (core Http DESIGN, "The extended CONNECT seam"), so an
-  implementation outside this repository is a source break: it no longer compiles until it adds
-  both.
-- **`IHttpExtendedConnectFeature` gained `AcceptAsync`.** It shipped in preview.1 with `Protocol`
-  only, so an outside implementation, such as a test double, has the same source break.
 
 ## Accepting the tunnel
 
@@ -189,24 +163,12 @@ construction regressions cover those inputs; interceptor tests cover absent or v
 Pure managed code with no reflection, dynamic code generation, or runtime type inspection. The
 interceptor's hooks are a null check, a version and a method check, a feature set and a type test,
 and the accessors are one feature lookup each, so the package is trimming- and NativeAOT-safe.
-## Public interceptor and compatibility against 10.0.0-preview.1 (#1465)
 
-`HttpExtendedConnectInterceptor` is the public sealed implementation of the existing
-`IHttpExchangeInterceptor` contract through `HttpExchangeInterceptor`. Decision 59 introduced a private constructor
-and a parameterless static factory returning the concrete type. The
-interface remains the listener registration contract and the per-exchange feature remains internal.
-This is the factory-to-implementation convention approved by owner decision 59.
-Owner decision 61, 2026-10-15 amends that creation shape to a public parameterless constructor
-with no `Create()`, a source and binary break for callers of the intervening factory.
+## Public interceptor (#1465)
 
-The `v10.0.0-preview.1` tag shipped neither `HttpExtendedConnect` nor the interceptor: #1368 added
-the factory after that tag. Removing the current `HttpExtendedConnect.CreateInterceptor()` API is
-therefore a **source- and binary-breaking change** for consumers of the intervening branch, accepted
-on decision 15's preview terms, but removes no preview.1 factory API. Those consumers replace the
-call with `new HttpExtendedConnectInterceptor()` and rebuild. For preview.1 consumers, the
-registration migration remains the one described above under "Behavior change from
-10.0.0-preview.1". Registration order, scope, feature installation, and tunnel behavior are unchanged
-by this API-shape change.
+`HttpExtendedConnectInterceptor` is a public sealed `HttpExchangeInterceptor` with a public
+parameterless constructor. Listeners register it through `IHttpExchangeInterceptor`. The feature
+implementation is internal.
 
 ## Exception message resources (#1467)
 
@@ -219,5 +181,5 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.

@@ -43,9 +43,9 @@ least one response interceptor is registered).
 2. Per exchange, the transport creates its per-protocol exchange control and runs
    the registered response interceptors, exposing it as
    `HttpExchangeInterceptorResponseContext.Control`.
-3. `HttpInterimResponseInterceptor.BeforeResponse` wraps that control in a
-   `HttpInterimResponseFeature` and installs it on `context.Features` (only when
-   the control is present).
+3. `HttpInterimResponseInterceptor.BeforeResponse` wraps the required control in an
+   `HttpInterimResponseFeature` and installs it on `context.Features` for every exchange.
+   The feature checks `CanWriteInterimResponse` each time the handler asks about support.
 4. The handler resolves it — `context.InterimResponse`,
    `context.SendEarlyHintsAsync(...)`, or `context.SendContinueAsync()` — and emits
    one or more interim responses ahead of the final response.
@@ -84,21 +84,8 @@ No reflection or runtime code generation. The feature is a thin forwarder over t
 exchange control; the extensions build a small `HttpHeaderCollection` for the
 `Link` fields. Builds clean under the trim/AOT analyzers.
 
-## Public interceptor and breaking changes since 10.0.0-preview.1 (#1465)
+## Public interceptor (#1465)
 
-`HttpInterimResponseInterceptor` is the public sealed implementation of the existing
-`IHttpExchangeInterceptor` contract through `HttpExchangeInterceptor`. Decision 59 introduced a private constructor
-and a parameterless static factory returning the concrete type.
-The interface remains the contract for listener registration and custom interceptors. Feature
-implementations remain internal. This is the factory-to-implementation convention approved by
-owner decision 59.
-Owner decision 61, 2026-10-15 amends that creation shape to a public parameterless constructor
-with no `Create()`, a source and binary break for callers of the intervening factory.
-
-The `v10.0.0-preview.1` tag shipped `HttpInterimResponses.CreateInterceptor()` returning
-`IHttpExchangeInterceptor`. That static factory class is removed. Consumers must replace the call
-with `new HttpInterimResponseInterceptor()` and rebuild. Removing the old type and method is a
-**source- and binary-breaking change**, accepted during previews on decision 15's terms.
-Assignments to `IHttpExchangeInterceptor` continue to work after the call is renamed. The
-interceptor's registration order, scopes, feature installation, and request/response behavior
-are unchanged.
+`HttpInterimResponseInterceptor` is a public sealed `HttpExchangeInterceptor` with a public
+parameterless constructor. Listeners register it through `IHttpExchangeInterceptor`. The feature
+implementation is internal.

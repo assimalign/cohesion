@@ -202,18 +202,9 @@ flowchart LR
   platform-agnostic certificate manager is owned by the Security area and is intentionally not a
   dependency of this layer.
 
-## Compatibility with 10.0.0-preview.1
+## Connection hierarchy
 
-Hiding `StreamAbort` corrects the unreleased #1452 feature propagation behavior. It adds no break
-against 10.0.0-preview.1: that release had neither connection features nor directional aborts.
-Consumers of the unreleased behavior must treat a missing `StreamAbort` feature as unsupported on
-the TLS connection. The #1453 multiplexed root changes do not widen the TLS layer's `IDuplexConnection`
-result to a multiplexed stream. Other inner features and TLS handshake facts remain discoverable.
-
-## Connection hierarchy compatibility
-
-Decision 58 changes the hierarchy shipped in 10.0.0-preview.1 under decision 15's accepted
-preview source and binary breaks. TLS composition and upgrade methods accept and return duplex contracts. The secured connection
+TLS composition and upgrade methods accept and return duplex contracts. The secured connection
 inherits `DuplexConnection`; a TLS listener reports its inner listener's `Id`.
 Every connection shares root lifecycle and features. Accepted connections stay in the live set
 until their closed token fires; listener disposal never closes handed-out connections.
@@ -225,5 +216,4 @@ Exception text lives in `src/Properties/ErrorMessages.resx`. The shared MSBuild 
 an internal `ErrorMessages` accessor in the project's root namespace during CLI and CI builds;
 its embedded resources are available under NativeAOT. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ...)`, preserving the existing text and arguments.
-EventSource templates and payload handling keep their existing behavior. This changes no public
-API or exception text relative to 10.0.0-preview.1.
+EventSource templates and payload handling keep their existing behavior.

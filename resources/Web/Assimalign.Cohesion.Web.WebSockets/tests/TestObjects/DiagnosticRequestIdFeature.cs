@@ -1,5 +1,7 @@
 using System.Diagnostics;
 
+using Assimalign.Cohesion.Web.Server;
+
 namespace Assimalign.Cohesion.Web.WebSockets.Tests.TestObjects;
 
 internal sealed class DiagnosticRequestIdFeature : IWebRequestIdFeature

@@ -12,28 +12,31 @@ The package mirrors the familiar shape of a modern DI container while remaining 
 
 ## Resolver compilation policy
 
-`ServiceProviderOptions.EnableDynamicCode` defaults to `true`, preserving the existing resolver
-choice: JIT runtimes may compile frequently resolved call sites, while NativeAOT uses the
-interpreted runtime resolver. Setting it to `false` selects the runtime resolver before any
-compiled engine is constructed. That resolver never schedules background expression or IL
-compilation, including after repeated scoped, transient, or enumerable resolutions. The choice
-is captured when each provider is built; later options mutation does not change that provider.
+`ServiceProviderOptions.EnableDynamicCode` defaults to `false`. On both JIT and NativeAOT, the
+provider uses the interpreted runtime resolver. It never schedules expression or IL compilation,
+even after repeated scoped, transient, or enumerable resolutions.
 
-This is a general provider policy for consumers requiring no runtime code generation. Database
-hosting always disables it. The option does not change registration semantics or remove
-reflection from implementation-type constructor activation; consumers requiring reflection-free
-construction register explicit closed factories or instances. Scope validation, singleton and
-scope caching, and disposal retain their existing behavior.
+Set `EnableDynamicCode = true` to let a JIT runtime compile frequently resolved call sites in
+the background. NativeAOT always uses the interpreted resolver. Each provider selects its
+engine at build time, so later changes to the options have no effect on that provider.
+Both engines follow the same rules for scope validation, caching and disposal.
 
-`ServiceProviderDynamicCodeTests` exercises factory lifetimes and scope validation under the
-strict policy. Its JIT test observes the actual resolver compilation diagnostics, confirms an
-enabled control provider emits code after repeated resolution, and verifies that the disabled
-provider emits neither IL nor expression diagnostics and retains the runtime engine with no
-background compilation path. Phase 29 verification on 2026-09-19 also published and ran a
+Constructor activation for implementation types can still use reflection. For reflection-free
+construction, register explicit closed factories or instances. Hosting modules do this and
+explicitly set `EnableDynamicCode = false`.
+
+`ServiceProviderDynamicCodeTests` covers factory lifetimes, disposal and scope validation.
+Its JIT test resolves the same service repeatedly with two providers. Only the provider that
+opts in emits compilation events. The default provider keeps the runtime engine.
+
+Phase 29 verification on 2026-09-19 also published and ran a
 `net10.0` / `win-arm64` NativeAOT smoke using explicit singleton/scoped/transient factories and
 an instance registration with dynamic code disabled. It verified 1,024 resolutions, scope
 validation, and owned versus borrowed disposal. Existing constructor/open-generic trim/AOT
 diagnostics remain outside this resolver-policy change; the strict factory path ran successfully.
+
+On 2026-12-16 the owner reversed the Phase 29 default of `true` so that providers generate
+resolver code only when callers explicitly opt in.
 
 ## Scope disposal
 

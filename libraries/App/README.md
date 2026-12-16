@@ -39,7 +39,9 @@ flowchart LR
 ## Naming convention
 
 A framework producer project is named for the area that owns it. Its assembly, package, and
-framework names keep the `App` segment and never change when the project moves:
+framework names carry the `App` segment: it marks a shared framework, and it keeps an area
+framework's umbrella assembly from taking the name of the area root (`Assimalign.Cohesion.<Area>`),
+which is a member of the same framework:
 
 | Framework | Producer projects | Assemblies | Packages |
 | --- | --- | --- | --- |

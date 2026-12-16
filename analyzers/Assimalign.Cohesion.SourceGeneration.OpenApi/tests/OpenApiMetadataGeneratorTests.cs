@@ -8,6 +8,9 @@ using Xunit;
 
 namespace Assimalign.Cohesion.SourceGeneration.OpenApi.Tests;
 
+/// <summary>
+/// Verifies the metadata and diagnostics generated from OpenApi attributes.
+/// </summary>
 public class OpenApiMetadataGeneratorTests
 {
     private static (string GeneratedSource, ImmutableArray<Diagnostic> GeneratorDiagnostics, ImmutableArray<Diagnostic> CompilationErrors) Run(string source)
@@ -62,6 +65,9 @@ public class OpenApiMetadataGeneratorTests
         generated.ShouldContain("Name = \"pets\"", Case.Sensitive);
     }
 
+    /// <summary>
+    /// Verifies that specifying both a model type and a schema reference produces an error.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [SourceGeneration.OpenApi] - Generator: an ambiguous body schema reports a diagnostic")]
     public void Generator_AmbiguousSchema_ReportsDiagnostic()
     {
@@ -81,9 +87,12 @@ public class OpenApiMetadataGeneratorTests
 
         var (_, generatorDiagnostics, _) = Run(source);
 
-        generatorDiagnostics.ShouldContain(d => d.Id == "OPENAPIATTR0002" && d.Severity == DiagnosticSeverity.Error);
+        generatorDiagnostics.ShouldContain(d => d.Id == "COHOAPI0002" && d.Severity == DiagnosticSeverity.Error);
     }
 
+    /// <summary>
+    /// Verifies that a path parameter without the required flag produces a warning.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [SourceGeneration.OpenApi] - Generator: a non-required path parameter reports a warning")]
     public void Generator_PathParameterNotRequired_ReportsWarning()
     {
@@ -101,9 +110,12 @@ public class OpenApiMetadataGeneratorTests
 
         var (_, generatorDiagnostics, _) = Run(source);
 
-        generatorDiagnostics.ShouldContain(d => d.Id == "OPENAPIATTR0003" && d.Severity == DiagnosticSeverity.Warning);
+        generatorDiagnostics.ShouldContain(d => d.Id == "COHOAPI0003" && d.Severity == DiagnosticSeverity.Warning);
     }
 
+    /// <summary>
+    /// Verifies that an empty operation path produces an error.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [SourceGeneration.OpenApi] - Generator: an empty operation path reports an error")]
     public void Generator_EmptyPath_ReportsError()
     {
@@ -120,9 +132,12 @@ public class OpenApiMetadataGeneratorTests
 
         var (_, generatorDiagnostics, _) = Run(source);
 
-        generatorDiagnostics.ShouldContain(d => d.Id == "OPENAPIATTR0001" && d.Severity == DiagnosticSeverity.Error);
+        generatorDiagnostics.ShouldContain(d => d.Id == "COHOAPI0001" && d.Severity == DiagnosticSeverity.Error);
     }
 
+    /// <summary>
+    /// Verifies that an API key scheme missing its parameter name and location produces an error.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [SourceGeneration.OpenApi] - Generator: an incomplete API key scheme reports an error")]
     public void Generator_IncompleteApiKey_ReportsError()
     {
@@ -135,7 +150,7 @@ public class OpenApiMetadataGeneratorTests
 
         var (_, generatorDiagnostics, _) = Run(source);
 
-        generatorDiagnostics.ShouldContain(d => d.Id == "OPENAPIATTR0006" && d.Severity == DiagnosticSeverity.Error);
+        generatorDiagnostics.ShouldContain(d => d.Id == "COHOAPI0005" && d.Severity == DiagnosticSeverity.Error);
     }
 
     [Fact(DisplayName = "Cohesion Test [SourceGeneration.OpenApi] - Generator: a project with no attributes emits nothing")]

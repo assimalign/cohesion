@@ -114,10 +114,7 @@ remain valid through accounting or compression above TLS. Hot-path consumers res
 once per connection or stream and cache it. `ConnectionCapabilities` remains the pre-connection
 description of a transport class and does not move into this collection.
 
-**Breaking change against 10.0.0-preview.1 (owner decisions 15 and 56, #1452):** adding `Features`
-to the root interface breaks direct implementers. Deriving from the guided bases supplies
-the implementation. The three optional contracts were added after preview.1, so moving them into
-feature packages breaks no released API. The multiplexed root changes below complete the migration.
+The guided bases implement `Features` for their subclasses.
 
 ## Design Rationale
 
@@ -342,16 +339,10 @@ the lifecycle. Each direction preserves its first end signal. HTTP/3 resets a st
 call. Per-direction aborts remain `DirectionalAbort` on `IMultiplexedConnectionStream`; cumulative stream
 allowance remains `StreamLimits` on `IMultiplexedConnection`.
 
-**Breaking changes against 10.0.0-preview.1 (owner decisions 15 and 56):**
-
-- `AcceptStreamAsync` and `OpenStreamAsync` now return `ValueTask<IMultiplexedConnectionStream>` instead of
-  `ValueTask<IConnection>`. Implementers and binaries break; a caller awaiting and assigning to
-  `IConnection` still compiles.
-- The guided base returns `ValueTask<MultiplexedConnectionStream>` instead of `ValueTask<Connection>`.
-- `Abort(long, Exception?)` is required on `IMultiplexedConnection` and abstract on its guided base,
-  breaking implementers and subclasses.
-- The removed coded-close and input-completion facets, and the narrowed `DirectionalAbort`
-  accessor, postdate preview.1 and break no released API.
+`AcceptStreamAsync` and `OpenStreamAsync` return `ValueTask<IMultiplexedConnectionStream>` on
+the interface and `ValueTask<MultiplexedConnectionStream>` on the guided base.
+`IMultiplexedConnection` requires `Abort(long, Exception?)`, which is abstract on the guided
+base.
 
 ### Observed input completion: `IMultiplexedConnectionStream.IsInputCompleted` (#1427, #1453)
 
@@ -377,8 +368,7 @@ Connections contracts.
 A conservative bound may include credit whose release has started but is not advertised yet.
 Consumers must retain their own state limits; this facet is not a replacement for flow control.
 Drivers without the feature remain valid. Consumers use `connection.StreamLimits`, and decorators
-preserve it through `InnerFeatures`. Its feature contract postdates 10.0.0-preview.1; the root
-`Features` addition is the breaking change recorded above.
+preserve it through `InnerFeatures`.
 
 ### Application error codes and directional aborts (#1080, #1453)
 
@@ -521,49 +511,22 @@ means the measured difference is not an exact size attribution to any one object
 - A separate identity-only connection interface duplicates the root; `IConnection` already
   expresses the lifecycle all connection kinds share.
 
-## Breaking changes against 10.0.0-preview.1 (#1459)
+## Duplex operations (#1459)
 
-Every Connections package shipped in preview.1. These source and binary breaks are accepted on
-owner decision 15's terms:
-
-- `IConnection` and `Connection` no longer expose pipe members or `Direction`. Byte consumers
-  and subclasses use `IDuplexConnection` and `DuplexConnection`.
-- Multiplexed and datagram connections inherit the root. Datagram implementations now provide
-  `Id`, `State`, `ConnectionClosed` and `Abort`; their local endpoint is nullable.
-- Multiplexed streams use `IMultiplexedConnectionStream` and `MultiplexedConnectionStream`.
-  The current accept/open result types differ from preview.1's `IConnection` / `Connection`.
-- Listener and factory roots return `IConnection`; typed duplex/multiplexed interfaces narrow
-  the result. Listener implementations add `Id` and the live `Connections` view. Endpoint and
-  capability properties live on transport listener specializations, not the listener root.
-- The nongeneric listener/factory bases are replaced by generic bases and duplex specializations.
-  Subclasses implement the protected accept/connect core instead of overriding public accepts.
-  Guided and concrete listener/factory methods now return interface-typed
-  `ValueTask<IDuplexConnection>` or `ValueTask<IMultiplexedConnection>` instead of their
-  concrete connection bases. `ValueTask<T>` is invariant, so callers storing the old concrete
-  task type must update it.
-- `InMemoryConnectionPair.Create` returns `DuplexConnection` tuple elements instead of
-  `Connection`, preserving the pair's directly accessible pipe members.
-- Layer upgrades, `Use`, `UseTls`, and `AsStream` require duplex connections/producers.
-  Consumers passing only the root must declare the byte-oriented type they require.
-- Listener disposal no longer disposes accepted connections. Owners must release those connections.
-  Every connection now signals closure on abort and peer closure and by disposal completion.
-
-The feature-accessor cleanup affects APIs added after preview.1: `Tls` now has one root receiver,
-including HTTP connections, and loses its multiplexed overload; `DirectionalAbort` uses the
-renamed stream while `StreamLimits` stays multiplexed. These do not add a released-overload break.
-The existing feature and coded-abort breaks are detailed in their sections above. QUIC keeps at
-least one inbound unidirectional stream credit available so the runtime can observe idle peer
-closure, including when the configured inbound limits are zero; the QUIC DESIGN documents
-that wire-level behavior change. HTTP-specific API changes are recorded in Http.Connections' DESIGN.
+Layer upgrades, `Use`, `UseTls` and `AsStream` require duplex connections or producers.
+`InMemoryConnectionPair.Create` returns two `DuplexConnection` instances with directly
+accessible pipes.
 
 ## Lifecycle and Error Model
 
-- A listener is configured when constructed and acquires its endpoint through `BindAsync`. Binding is
-  idempotent while active. `DisposeAsync` releases the endpoint and is terminal for that listener
-  instance; restart constructs and binds a new listener. Guided bases provide a completed logical-bind
-  default for custom listeners that are pre-bound or own no external endpoint, while resource-owning
-  drivers override it. `AcceptAsync` remains the connection-production operation, not the endpoint-
-  acquisition signal.
+- **Bind before accepting.** A resource-owning listener acquires its endpoints in `BindAsync`.
+  Await it during startup so bind errors surface before the host reports readiness. Until binding
+  succeeds, both typed and untyped `AcceptAsync` throw `InvalidOperationException` and leave the
+  endpoints untouched. Binding is idempotent while active. `DisposeAsync` releases the endpoints
+  permanently for that instance. Restart constructs and binds a new listener.
+- The guided base supplies a completed logical bind for listeners that are already bound or own no
+  external endpoint. Both in-memory listeners are ready at construction. A layered listener forwards
+  binding to its inner listener.
 - `ConnectionClosed` fires on close, abort and peer closure, no later than `DisposeAsync` completing.
   This guarantee applies to TCP, NamedPipes, in-memory connections and streams, QUIC connections
   and streams, UDP, TLS layers, and HTTP wrappers. A clean multiplexed half-close alone does not
@@ -574,9 +537,8 @@ that wire-level behavior change. HTTP-specific API changes are recorded in Http.
 - **A listener contains each connection's failure.** `AcceptAsync` (on both listener shapes)
   returns a connection that is ready to use, with any handshake already complete. A failure that
   belongs to one inbound connection, such as a handshake that fails or times out, is the listener's
-  to handle: it releases that connection and accepts the next. An exception from `AcceptAsync`
-  therefore means the listener itself can produce no more connections (it was disposed, or its
-  endpoint failed), or the caller canceled, and a consumer may treat it as fatal. The layered
+  to handle. It releases that connection and accepts the next. Once binding succeeds, an accept
+  loop can treat an unexpected failure as a listener failure. The layered
   listener below and the QUIC driver honor this (#1304). So does the TCP driver: it skips a
   connection whose client reset it before the accept, which Windows reports by failing the
   accept (#1308), and it waits and retries when the process runs out of descriptors or buffers,
@@ -706,9 +668,8 @@ uses ordinal equality, hashing and ordering, with `default` representing no valu
 equal to another default, sorts first and formats as an empty string. JSON null reads as default,
 and default writes as JSON null. Boundaries that require a protocol still need to reject default.
 See the [generator contract](../../../../docs/build/MSBUILD_COHESION_PROPS.md#value-types).
-Compared with 10.0.0-preview.1, protocol ordering is now ordinal and the string wrapper's
-`ToString(format, provider)` overload is removed. The layered listener's event source writes only
-string payloads. Fully NativeAOT compatible.
+`ConnectionProtocol` exposes only parameterless `ToString()`. The layered listener's event
+source writes only string payloads. Both support NativeAOT.
 
 ## Non-Goals
 
@@ -837,8 +798,7 @@ Exception text lives in `src/Properties/ErrorMessages.resx`. The shared MSBuild 
 an internal `ErrorMessages` accessor in the project's root namespace during CLI and CI builds;
 its embedded resources are available under NativeAOT. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ...)`, preserving the existing text and arguments.
-EventSource templates and payload handling keep their existing behavior. This changes no public
-API or exception text relative to 10.0.0-preview.1.
+EventSource templates and payload handling keep their existing behavior.
 
 The default abort and reset messages are cached once in their exception types, since driver
 teardown can construct those exceptions as cancellation reasons.

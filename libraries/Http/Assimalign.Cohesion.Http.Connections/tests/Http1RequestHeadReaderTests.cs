@@ -79,6 +79,7 @@ public class Http1RequestHeadReaderTests
         options.UseHttp1(new TestConnectionListener(connection), http1 => http1.Limits.MaxRequestLineSize = RequestLineCap);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = context.ReceiveAsync().GetAsyncEnumerator();
 
@@ -100,6 +101,7 @@ public class Http1RequestHeadReaderTests
         options.UseHttp1(new TestConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = context.ReceiveAsync().GetAsyncEnumerator();
         Task<bool> next = enumerator.MoveNextAsync().AsTask();
@@ -129,6 +131,7 @@ public class Http1RequestHeadReaderTests
         options.UseHttp1(new TestConnectionListener(connection), http1 => http1.Limits.MaxRequestLineSize = RequestLineCap);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = context.ReceiveAsync().GetAsyncEnumerator();
         Task<bool> next = enumerator.MoveNextAsync().AsTask();

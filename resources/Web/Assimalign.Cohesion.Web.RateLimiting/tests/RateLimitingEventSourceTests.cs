@@ -13,6 +13,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.RateLimiting.Internal;
 using Assimalign.Cohesion.Web.Routing;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.RateLimiting.Tests;
 

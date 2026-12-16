@@ -238,6 +238,7 @@ public class Http1ChunkedFramingAlignmentTests
         // Act
         await using (HttpConnectionListener listener = new(options))
         {
+            await listener.BindAsync(CancellationToken.None);
             await using IHttpConnection connection = await listener.AcceptAsync();
             IHttpConnectionContext connectionContext = await connection.OpenAsync();
 

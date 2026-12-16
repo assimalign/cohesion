@@ -86,17 +86,17 @@ internal sealed class WithheldQuicDeliveryConnection : IHttpConnection
         CancellationToken cancellationToken)
     {
         SslApplicationProtocol applicationProtocol = new("cohesion-test");
-        QuicConnectionListener listener = await QuicConnectionListener.CreateAsync(options =>
+        QuicConnectionListener listener = new(new QuicConnectionListenerOptions
         {
-            options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
-            options.CloseDeliveryTimeout = closeDeliveryTimeout;
-            options.ServerAuthenticationOptions = new SslServerAuthenticationOptions
+            EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
+            CloseDeliveryTimeout = closeDeliveryTimeout,
+            ServerAuthenticationOptions = new SslServerAuthenticationOptions
             {
                 ServerCertificate = certificate,
                 ApplicationProtocols = [applicationProtocol],
                 EnabledSslProtocols = SslProtocols.Tls13,
-            };
-        }, cancellationToken);
+            }
+        });
 
         QuicConnection? client = null;
         QuicStream? clientStream = null;
@@ -104,6 +104,7 @@ internal sealed class WithheldQuicDeliveryConnection : IHttpConnection
 
         try
         {
+            await listener.BindAsync(cancellationToken);
             ValueTask<IMultiplexedConnection> accepting = listener.AcceptAsync(cancellationToken);
             client = await QuicConnection.ConnectAsync(new QuicClientConnectionOptions
             {

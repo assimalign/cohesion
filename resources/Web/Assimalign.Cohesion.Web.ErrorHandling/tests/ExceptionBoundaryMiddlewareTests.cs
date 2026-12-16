@@ -11,6 +11,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Web.ErrorHandling.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.ErrorHandling.Tests;
 

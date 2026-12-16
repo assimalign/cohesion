@@ -42,6 +42,7 @@ public class Http3TransportDiagnosticsTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp3(new TestMultiplexedConnectionListener(transport), static http3 => http3.QPack.MaxFieldSectionSize = 256);
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(timeout.Token);
         IHttpConnectionContext connection = await (await listener.AcceptAsync(timeout.Token)).OpenAsync(timeout.Token);
         await using IAsyncEnumerator<IHttpContext> receive = connection.ReceiveAsync(timeout.Token).GetAsyncEnumerator();
         long count = source.RejectedRequests;
@@ -74,6 +75,7 @@ public class Http3TransportDiagnosticsTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp3(new TestMultiplexedConnectionListener(transport));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(timeout.Token);
         Http3ConnectionContext connection = (await (await listener.AcceptAsync(timeout.Token)).OpenAsync(timeout.Token)).ShouldBeOfType<Http3ConnectionContext>();
         await using IAsyncEnumerator<IHttpContext> receive = connection.ReceiveAsync(timeout.Token).GetAsyncEnumerator();
         long count = source.ConnectionErrors;
@@ -237,6 +239,7 @@ public class Http3TransportDiagnosticsTests
         options.Interceptors.Add(new EagerBodyReadingInterceptor());
         options.UseHttp3(new TestMultiplexedConnectionListener(transport));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(timeout.Token);
         IHttpConnectionContext connection = await (await listener.AcceptAsync(timeout.Token)).OpenAsync(timeout.Token);
         await using IAsyncEnumerator<IHttpContext> receive = connection.ReceiveAsync(timeout.Token).GetAsyncEnumerator();
         long rejectedCount = source.RejectedRequests;

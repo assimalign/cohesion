@@ -90,9 +90,7 @@ excludes both.
   longer than 32 characters fails at composition. `Build` projects those values into the existing
   immutable string list. This matches routing and CORS preflight's existing length limit; a policy
   cannot list a method that no preflight can request. Invalid-token messages come from core Http's
-  generated `ErrorMessages`, while CORS owns its empty-value and wildcard errors. No public API is
-  added or changed. The policy implementation was absent from 10.0.0-preview.1, so this is a
-  behavior change only from the development implementation, which silently accepted overlong methods.
+  generated `ErrorMessages`, while CORS owns its empty-value and wildcard errors.
 - **Byte-case-sensitive**, as Fetch compares them and as RFC 9110 §9.1 defines them. The requested method
   is read from the raw `Access-Control-Request-Method` header and compared ordinally everywhere: against the
   policy, and against the methods of a route that matched the `OPTIONS` request (#1301). `HttpMethod` is
@@ -304,18 +302,11 @@ response governed by a CORS policy fails explicitly with `InvalidOperationExcept
 Preflights retain their immediate, grant-or-nothing `204` short-circuit. Transport-generated rejections
 and protocol-takeover heads do not run response-starting callbacks.
 
-### Compatibility against 10.0.0-preview.1 (#1156)
+### Response commitment and ordering (#1156)
 
-The released tag contains only a CORS project scaffold, with no middleware implementation. No released
-implementation changes behavior. The integration requirements and behavior changes below apply to the
-post-tag development implementation.
-
-Actual-response grant fields now appear at head commit instead of before and after `next`. Boundaries on
-either side of `UseCors` preserve CORS on their fault responses. Streamed heads now enforce the policy
-after the handler's header changes. `UseCors` must now precede `UseOutputCache`, including when an older
-pipeline relied on a cached grant from CORS registered after the cache. The area's recommended order
-already satisfies this requirement. Custom servers must implement `IWebResponseStartingFeature`.
-Web.Server replaces the package's Http.Streaming dependency; Web.Server is already an App.Web member.
+The server applies grant fields when committing the head, including streamed heads and fault
+responses from boundaries on either side of `UseCors`. Place `UseCors` before `UseOutputCache`.
+Custom servers must implement `IWebResponseStartingFeature`.
 
 ## Fail closed: `CorsMetadata` implements `IRouteMiddlewareMetadata` (decision)
 
@@ -334,8 +325,7 @@ of `UseRouting` sees no endpoint and applies the default policy to every request
 - that endpoint's preflights are answered with the default's grant too, so a browser sends state-changing
   requests the endpoint's own policy would have refused a preflight for.
 
-Each of these widens access silently, and the misordered pipeline is exactly the one an application migrating
-from terminal routing has (#1054 moved every policy middleware behind `UseRouting`). Failing at dispatch
+Each of these widens access silently. Failing at dispatch
 catches it the first time a declaring endpoint is called. A preflight answered by the misordered middleware
 is still followed by an actual request, and that request fails before the handler runs.
 
@@ -437,13 +427,7 @@ origin is a single serialized Origin value, empty when missing, repeated or malf
 The requested method has already passed the preflight token check and its 32-character limit. Other
 header values, query strings, bodies and credentials are never written.
 
-### Compatibility against 10.0.0-preview.1 (#1402)
-
-The released package is a scaffold with no CORS implementation. This adds an internal diagnostics
-provider and no public API or released behavior break. Against the development implementation, the
-preflight response and policy decisions remain unchanged; diagnostics are opt-in through EventSource.
-Web.Server was already referenced for response-starting callbacks, so request correlation adds no
-dependency or framework member.
+EventSource diagnostics are opt-in. Request correlation uses Web.Server.
 
 ## Non-goals
 
@@ -495,14 +479,10 @@ request to an endpoint with a policy; `UseCors` registered ahead of `UseRouting`
 failing closed at dispatch; the real exception boundary on either side of `UseCors` keeping the CORS
 headers on its `500`; streamed heads enforcing the policy after handler changes; and a preflight over HTTP/2.
 
-## HTTP interceptor consumer compatibility (#1465)
+## Streamed-response tests (#1465)
 
-The streamed-response test hosts now register `new HttpResponseStreamingInterceptor()` in place
-of `HttpResponseStreaming.CreateInterceptor()`. Applications that register this Http.Streaming
-interceptor directly make the same replacement and rebuild for its upstream source and binary
-break against `10.0.0-preview.1`, accepted on decision 15's terms and documented in
-[Http.Streaming's design](../../../../libraries/Http/Assimalign.Cohesion.Http.Streaming/docs/DESIGN.md#public-interceptor-and-breaking-changes-since-1000-preview1-1465).
-This consumer update changes no API or response behavior owned by this package.
+Test hosts register `new HttpResponseStreamingInterceptor()`. See
+[Http.Streaming](../../../../libraries/Http/Assimalign.Cohesion.Http.Streaming/docs/DESIGN.md#public-interceptor-1465).
 
 ## Exception messages (#1467, #1471)
 
@@ -515,8 +495,7 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 ## Configured field-name types (#1476)
 
@@ -526,7 +505,3 @@ and ordinal case-insensitive identity. The builder rejects uninitialized `defaul
 the CORS-specific wildcard restriction. Deduplication preserves the first spelling and order.
 The policy still prepares string-based frozen lookups and rendered response values once at build,
 so request-span parsing and matching do not acquire an extra validation or allocation.
-
-These are source and binary signature changes relative to the prior API. CORS already validated
-malformed strings before this issue; its existing rejection tests pin preserved behavior, not a
-newly fixed validation defect. The CORS policy implementation is absent from 10.0.0-preview.1.

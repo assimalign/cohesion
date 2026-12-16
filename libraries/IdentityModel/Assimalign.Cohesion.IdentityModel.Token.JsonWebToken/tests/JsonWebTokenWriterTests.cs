@@ -29,7 +29,7 @@ public sealed class JsonWebTokenWriterTests
         // Arrange
         using ECDsa privateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using ECDsa publicKey = CreatePublicKey(privateKey);
-        JsonWebTokenWriter writer = JsonWebTokenWriter.CreateEs256(privateKey, keyId);
+        JsonWebTokenWriter writer = JsonWebTokenWriter.Create(privateKey, keyId);
         JsonWebTokenDescriptor descriptor = CreateDescriptor(_now.AddHours(1));
         descriptor.Claims.Add(new IdentityClaim("scope", "bootstrap"));
 
@@ -60,7 +60,7 @@ public sealed class JsonWebTokenWriterTests
         // Arrange
         using ECDsa privateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using ECDsa publicKey = CreatePublicKey(privateKey);
-        string compact = JsonWebTokenWriter.CreateEs256(privateKey, keyId)
+        string compact = JsonWebTokenWriter.Create(privateKey, keyId)
             .Write(CreateDescriptor(_now.AddHours(1)));
         JsonWebTokenParts original = JsonWebToken.Parse(compact).Parts!;
         string tamperedPayload = Base64Url.EncodeToString(Encoding.UTF8.GetBytes(
@@ -83,7 +83,7 @@ public sealed class JsonWebTokenWriterTests
         using ECDsa privateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using ECDsa wrongKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         JsonWebToken token = JsonWebToken.Parse(
-            JsonWebTokenWriter.CreateEs256(privateKey, keyId).Write(CreateDescriptor(_now.AddHours(1))));
+            JsonWebTokenWriter.Create(privateKey, keyId).Write(CreateDescriptor(_now.AddHours(1))));
         IJsonWebTokenSignatureVerifier verifier = EcdsaJsonWebTokenSignatureVerifier.Create(wrongKey, keyId);
 
         // Act
@@ -99,7 +99,7 @@ public sealed class JsonWebTokenWriterTests
         // Arrange
         using ECDsa privateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         JsonWebToken token = JsonWebToken.Parse(
-            JsonWebTokenWriter.CreateEs256(privateKey, keyId).Write(CreateDescriptor(_now.AddHours(1))));
+            JsonWebTokenWriter.Create(privateKey, keyId).Write(CreateDescriptor(_now.AddHours(1))));
         JsonWebTokenValidationOptions options = new(_now.AddHours(2))
         {
             ClockSkew = TimeSpan.Zero,
@@ -122,7 +122,7 @@ public sealed class JsonWebTokenWriterTests
     {
         // Arrange
         using ECDsa privateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        JsonWebTokenWriter writer = JsonWebTokenWriter.CreateEs256(privateKey, keyId);
+        JsonWebTokenWriter writer = JsonWebTokenWriter.Create(privateKey, keyId);
         JsonWebTokenDescriptor descriptor = CreateDescriptor(_now.AddHours(1));
         descriptor.Claims.Add(new IdentityClaim(IdentityClaimTypes.Issuer, issuer));
 
@@ -133,21 +133,21 @@ public sealed class JsonWebTokenWriterTests
         Should.Throw<ArgumentException>(write);
     }
 
-    [Fact(DisplayName = "Cohesion Test [IdentityModel.Token.JsonWebToken] - CreateEs256: A non-P256 key is rejected")]
-    public void CreateEs256_WhenKeyIsNotP256_ShouldThrow()
+    [Fact(DisplayName = "Cohesion Test [IdentityModel.Token.JsonWebToken] - Create: A non-P256 key is rejected")]
+    public void Create_WhenKeyIsNotP256_ShouldThrow()
     {
         // Arrange
         using ECDsa privateKey = ECDsa.Create(ECCurve.NamedCurves.nistP384);
 
         // Act
-        Action create = () => JsonWebTokenWriter.CreateEs256(privateKey, keyId);
+        Action create = () => JsonWebTokenWriter.Create(privateKey, keyId);
 
         // Assert
         Should.Throw<ArgumentException>(create);
     }
 
-    [Fact(DisplayName = "Cohesion Test [IdentityModel.Token.JsonWebToken] - CreateEs256: A same-size non-NIST curve is rejected")]
-    public void CreateEs256_WhenCurveIsSecp256K1_ShouldThrow()
+    [Fact(DisplayName = "Cohesion Test [IdentityModel.Token.JsonWebToken] - Create: A same-size non-NIST curve is rejected")]
+    public void Create_WhenCurveIsSecp256K1_ShouldThrow()
     {
         // Arrange
         ECDsa privateKey;
@@ -164,7 +164,7 @@ public sealed class JsonWebTokenWriterTests
         using ECDsa _ = privateKey;
 
         // Act
-        Action create = () => JsonWebTokenWriter.CreateEs256(privateKey, keyId);
+        Action create = () => JsonWebTokenWriter.Create(privateKey, keyId);
 
         // Assert
         Should.Throw<ArgumentException>(create);

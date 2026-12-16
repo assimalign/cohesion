@@ -109,11 +109,6 @@ ranges, and `HEAD` in the package (see "Response helpers" below).
   StaticFiles never adds or rewrites `Date`; a missing header stays missing.
   This also applies to both `SendFileAsync` overloads and to a `WriteStreamAsync` caller's
   supplied `lastModified`; their public helper documentation describes the same clock fallback.
-  This restores the no-`Date` validation that #1417 inadvertently disabled after
-  10.0.0-preview.1. **Breaking behavior against 10.0.0-preview.1 (decision 15)** remains the
-  future-date clamp and the one-second date `If-Range` strength rule introduced by #1185:
-  preview.1 emitted source modification dates unchanged and used date matching without that
-  strength check. No transport supplied an automatic `Date` in that release.
 - **Single-range only; multi-range falls back to full `200`.** `multipart/byteranges`
   assembly is complexity with almost no modern client demand; the RFC permits serving the
   full representation instead. `HttpRangeSelector`'s DoS guard (16-range cap → full) rides
@@ -154,9 +149,8 @@ ranges, and `HEAD` in the package (see "Response helpers" below).
   quoted media-type parameter can contain obs-text. The fallback is checked even when unknown
   types are disabled, so every supplied configuration value is safe. The dictionary and fallback
   retain their string signatures; validation uses the shared core grammar without adding checks
-  to `HttpHeaderValue` or per-request response writing. This is a behavior break against
-  10.0.0-preview.1: malformed mappings and fallbacks formerly passed registration, and empty
-  mapping values were silently ignored. They now throw `ArgumentException` during composition.
+  to `HttpHeaderValue` or per-request response writing. Malformed mappings, empty mapping values
+  and invalid fallbacks throw `ArgumentException` during composition.
   `AddStaticFiles` snapshots the options when it registers the middleware, so a captured options
   object mutated afterwards is never read. `MapFallbackToFile` snapshots at pipeline build and
   checks again immediately before it, including when the web root is unavailable; mutating its
@@ -467,10 +461,8 @@ reports earlier suppressed failures. The lazy PollingCounters `traversal-rejecti
 `mount-lookup-failures` count every rejection or caught lookup failure with `Interlocked`, including
 when no listener is enabled and when an event is suppressed. There are no per-request success events or gauges.
 
-Compared with 10.0.0-preview.1, this adds operator visibility without changing request status or
-file-serving semantics. `MapFallbackToFile`, introduced after preview.1, now resolves its mount during
-pipeline build rather than route registration; changes to directory availability between those steps
-are therefore observed at build. Date selection, its clock fallback, and validators remain unchanged.
+`MapFallbackToFile` resolves its mount during pipeline build, so it observes directory
+availability at that point.
 
 ## Non-goals
 
@@ -503,8 +495,7 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 ## Composition-time path validation (#1477)
 
@@ -519,13 +510,5 @@ name after registration.
 `MapFallbackToFile` applies the traversal gate and parses the configured mount-relative path
 with `FileSystemPath.Parse` when the route is registered. The normalized relative path is retained
 for serving. The existing optional leading forward slash still denotes the web-root mount;
-root-only and backslash-rooted paths are refused. Unparseable text such as `bad?.html` now throws
-an `ArgumentException` using the package's error resource instead of becoming a request-time 404.
-No new public type or member is added.
-
-**Breaking from 10.0.0-preview.1 (decision 15):** invalid and overlong default-document names
-formerly passed registration and now throw. The fallback registration refusal is a change from
-the branch base only: `MapFallbackToFile` was introduced after preview.1. The released default-name
-defect requires application-controlled invalid configuration; an unauthenticated directory request
-can trigger the resulting failure, but cannot supply the configured name. It is an input-validation
-availability defect (CWE-20), with low severity conditional on that misconfiguration.
+root-only and backslash-rooted paths are refused. Unparseable text such as `bad?.html` throws
+`ArgumentException` at registration using the package's error resource.

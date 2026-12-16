@@ -16,6 +16,9 @@ name: Release Inventory
 
 on:
   push:
+    # Pull requests run through pull_request. Pushes run only on main, so a pull request's branch
+    # is not checked twice and every merge is still checked.
+    branches: [main]
     paths:
       - '.github/actions/**'
       - '.github/workflows/*.yml'

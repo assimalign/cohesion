@@ -44,8 +44,7 @@ using the facet to validate references, because pending disposals may include un
 Listener `MaxBidirectionalStreamCount` and `MaxUnidirectionalStreamCount` accept 0 through 65535
 inclusive, matching the .NET 10 runtime. `Backlog` accepts nonnegative integers; zero selects the
 runtime default. Invalid assignments throw `ArgumentOutOfRangeException` immediately and leave
-the previous value intact. This changes failure timing from 10.0.0-preview.1; validate configured
-values before assigning them. See DESIGN.md, "Listener option ranges", for the BCL sources.
+the previous value intact. See DESIGN.md, "Listener option ranges", for the BCL sources.
 
 ## Dependencies
 
@@ -78,7 +77,6 @@ options.CloseDeliveryTimeout = TimeSpan.FromSeconds(2);
 await using QuicConnectionListener listener = new(options);
 await listener.BindAsync(cancellationToken);
 
-// CreateAsync(options, cancellationToken) remains available as construct-and-bind shorthand.
 IMultiplexedConnection connection = await listener.AcceptAsync(cancellationToken);
 IMultiplexedConnectionStream stream = await connection.AcceptStreamAsync(cancellationToken);
 
@@ -104,8 +102,6 @@ stream.Abort(0x10c); // H3_REQUEST_CANCELLED; already ended directions retain th
 QUIC codes range from 0 to 2^62 - 1. The first connection abort or disposal chooses its close
 code, including when disposal is still waiting for stream delivery. A later abort interrupts
 that wait with the already chosen code, allowing a shorter shutdown budget to force teardown.
-The new stream return types
-are binary breaks against 10.0.0-preview.1; see DESIGN.md for the migration and accepted breaks.
 
 The driver participates in the common `IConnection` identity, feature, and lifecycle hierarchy.
 Listeners expose a stable `Id` and live `Connections`. Entries disappear on closure; disposing

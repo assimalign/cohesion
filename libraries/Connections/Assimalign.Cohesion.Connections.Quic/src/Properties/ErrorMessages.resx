@@ -126,6 +126,9 @@
   <data name="ErrorCodeOutOfRange" xml:space="preserve">
     <value>A value between 0x{0:x} and 0x{1:x} is required.</value>
   </data>
+  <data name="ListenerNotBound" xml:space="preserve">
+    <value>Call BindAsync before calling AcceptAsync on this listener.</value>
+  </data>
   <data name="QuicUnsupported" xml:space="preserve">
     <value>QUIC is not supported on the current platform.</value>
   </data>

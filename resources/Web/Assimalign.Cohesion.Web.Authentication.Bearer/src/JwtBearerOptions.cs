@@ -2,19 +2,18 @@ using System;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
 
 namespace Assimalign.Cohesion.Web.Authentication.Bearer;
 
 /// <summary>
-/// Configures a JWT bearer authentication scheme: the accepted issuers and audiences, the
-/// signing keys, the allowed algorithms and clock skew, and how validated claims map onto the
-/// <see cref="System.Security.Claims.ClaimsPrincipal"/>.
+/// Configures the issuers, audiences, signing keys, algorithms, clock skew, and claim mapping
+/// for a JWT bearer authentication scheme.
 /// </summary>
 /// <remarks>
-/// The handler consumes the IdentityModel JSON Web Token validation contracts for the
-/// document-level rules and this type's <see cref="SigningKeys"/> for signature verification.
-/// Built-in RSA and ECDSA keys delegate to the reusable IdentityModel verifiers; the Bearer
-/// package retains its HMAC verifier and compatibility adapter.
+/// The handler uses IdentityModel for signature verification and document validation.
+/// The scheme applies its issuer and audience policies before mapping validated claims
+/// to a <see cref="System.Security.Claims.ClaimsPrincipal"/>.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("JwtBearerOptions")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
@@ -76,10 +75,16 @@ public sealed class JwtBearerOptions
     public IList<string> AllowedAlgorithms { get; } = new List<string>();
 
     /// <summary>
-    /// Gets the keys used to verify token signatures. At least one is required unless
+    /// Gets the signature verifiers for the scheme. At least one is required unless
     /// <see cref="RequireSignedTokens"/> is <see langword="false"/>.
     /// </summary>
-    public IList<IJwtSignatureVerifier> SigningKeys { get; } = new List<IJwtSignatureVerifier>();
+    /// <remarks>
+    /// The handler tries verifiers in order until one accepts the token's algorithm, key
+    /// identifier, and signature. Use <see cref="HmacJsonWebTokenSignatureVerifier"/>,
+    /// <see cref="RsaJsonWebTokenSignatureVerifier"/>, <see cref="EcdsaJsonWebTokenSignatureVerifier"/>,
+    /// or a custom <see cref="IJsonWebTokenSignatureVerifier"/>.
+    /// </remarks>
+    public IList<IJsonWebTokenSignatureVerifier> SigningKeys { get; } = new List<IJsonWebTokenSignatureVerifier>();
 
     /// <summary>
     /// Gets or sets the permitted clock skew for the temporal (<c>exp</c>/<c>nbf</c>) checks.
@@ -160,7 +165,7 @@ public sealed class JwtBearerOptions
         public IList<string> ValidAudiences => _target.ValidAudiences;
         public bool ValidateAudience => _target.ValidateAudience;
         public IList<string> AllowedAlgorithms => _target.AllowedAlgorithms;
-        public IList<IJwtSignatureVerifier> SigningKeys => _target.SigningKeys;
+        public IList<IJsonWebTokenSignatureVerifier> SigningKeys => _target.SigningKeys;
         public TimeSpan ClockSkew => _target.ClockSkew;
         public bool RequireSignedTokens => _target.RequireSignedTokens;
         public string NameClaimType => _target.NameClaimType;

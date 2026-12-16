@@ -135,6 +135,9 @@ public sealed class MkvIndexRegressionTests
         await Should.ThrowAsync<NotSupportedException>(() => document.Tracks[2].Samples.SeekAsync(new MediaTimestamp(2, 1), CancellationToken.None).AsTask());
     }
 
+    /// <summary>
+    /// Checks that malformed block headers report truncation or an invalid value at an absolute offset.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content.Mkv] - RFC 9559 §10: Adversarial headers never leak primitive indexing or overflow errors")]
     public void Parse_DeterministicHostileCorpus_UsesFormatErrors()
     {
@@ -152,8 +155,8 @@ public sealed class MkvIndexRegressionTests
             }
             catch (ContentFormatException error)
             {
-                error.ErrorCode.ShouldNotBe(ContentFormatErrorCode.Unspecified);
-                error.Position!.Value.ShouldBeGreaterThanOrEqualTo(500);
+                error.ErrorCode.ShouldBeOneOf(ContentFormatErrorCode.Truncated, ContentFormatErrorCode.InvalidValue);
+                error.Position!.Value.ShouldBeInRange(500L, 500L + bytes.Length);
             }
         }
     }

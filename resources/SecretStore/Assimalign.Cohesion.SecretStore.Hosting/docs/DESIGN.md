@@ -31,8 +31,7 @@ The host implements these routes over a real HTTP/1 listener:
 
 | Route | Methods | Behavior |
 | --- | --- | --- |
-| `/healthz`, `/readyz`, `/livez` | `GET`, `HEAD` | Compatibility health routes. Readiness additionally requires a started host. |
-| `/cohesion/v1/healthz`, `/readyz`, `/livez` | `GET`, `HEAD` | Namespaced health reports. |
+| `/healthz`, `/readyz`, `/livez` | `GET`, `HEAD` | Report health, readiness, and liveness. `/readyz` returns `503` unless the host is in the `Started` state. |
 | `/cohesion/v1/endpoints` | `GET`, `HEAD` | Returns the `api` endpoint string. |
 | `/cohesion/v1/secrets?path=<path>` | `GET`, `HEAD` | Reads protected secret bytes. |
 | `/cohesion/v1/certificates?name=<name>` | `GET`, `HEAD` | Returns the root (`ca/root`) or a durable leaf bundle (`certs/<one-segment-name>`). |
@@ -41,10 +40,8 @@ Unsupported methods return `405` with `Allow`; malformed input returns `400`; un
 routes return `404`. Secret and certificate responses are marked `no-store, no-cache`. `HEAD`
 follows `GET` validation and headers without writing a body.
 
-Compared with 10.0.0-preview.1, `POST /cohesion/v1/certificates/enroll` and
-`POST /cohesion/v1/certificates/enrollment` are removed with Platform enrollment (now `404`), and
-readiness no longer waits for an enrolled authority. Seed declarations at the formerly reserved
-`trusted-issuers.json` path are now accepted.
+Readiness does not require an enrolled authority. Seed declarations can use the path
+`trusted-issuers.json`.
 
 `SecretStore.Client` interoperates directly with the secret and certificate routes.
 
@@ -56,12 +53,10 @@ not require bearer authentication and therefore may bind only to loopback. Each
 endpoint to be `127.0.0.1`, `::1`, or IPv4-mapped `127.0.0.1`. Every other peer, including an absent
 or non-IP endpoint, receives `403 Forbidden` before any route executes. The explicit `403` makes
 the development-only access boundary clear. Forwarded headers never establish loopback identity.
-Bare `/healthz`, `/readyz`, and `/livez` remain open for orchestrator and load-balancer probes;
-their namespaced forms are restricted. The endpoint URI's path prefix applies to these rules.
+The host serves probes only at the three bare health paths. Orchestrators and load balancers
+can use them without the peer check. The endpoint URI's path prefix applies to all routes.
 
-This is a behavioral breaking change from 10.0.0-preview.1 (#1431, owner decision 46): the
-standalone listener was already loopback-bound, but request authorization accepted any transport
-peer reaching it. Plaintext HTTP is allowed only on loopback in `Local`.
+Plaintext HTTP is allowed only on loopback in `Local`.
 
 ## Protected persistence and certificate authority
 
@@ -134,10 +129,5 @@ are exact `ca/root` or `certs/<leaf>` with a valid leaf segment. Original spelli
 rule: nonblank; `certs/` remains permitted. The builder rejects
 `default`, and the repository validates raw seed dictionary keys with that same `IsValid`.
 
-Compared with 10.0.0-preview.1, the public builder's seed parameter changes from `string` to
-`SecretStoreSeedPath` (binary and interface-implementation source break; string calls still convert).
-Whitespace-only leaf
-segments are refused consistently. Invalid declarations and client references fail at composition
-or before sending HTTP instead of failing at delivery. Valid wire payloads and storage keys retain
-their spelling and representation. The declaration and client package designs list their signature
-changes. Existing seed refusals are compatibility coverage, not a newly discovered defect.
+Invalid declarations fail at composition. The client rejects invalid references before sending
+HTTP requests.

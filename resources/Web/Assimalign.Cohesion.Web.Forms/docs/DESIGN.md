@@ -14,6 +14,11 @@ is the resource-layer wiring, kept separate so that:
 - a Web app opts into form parsing by adding this one package, without the
   Web runtime taking a hard dependency on a form model.
 
+The assembly pins `Assimalign.Cohesion.Web.Forms` as its root namespace so the
+import for `UseForms()` identifies the package that installs the middleware
+(owner decision, 2026-12-16). `FormsMiddleware` and its event source live in
+`Assimalign.Cohesion.Web.Forms.Internal`.
+
 ## What `UseForms()` does
 
 `UseForms()` registers the internal `FormsMiddleware`, which, per request:
@@ -32,16 +37,13 @@ feature.
 
 ## An unreadable form is the client's error (#1210)
 
-The parse runs ahead of every route, so a form it rejects must not become a
-fault. Before #1210 the `InvalidDataException` escaped the middleware: any
-client could post an oversized or malformed form to any route and get a `500`,
-with an Error-level fault log at the exception boundary. The middleware now
-answers it and the rest of the pipeline does not run:
+The middleware catches each form failure by type, writes the corresponding
+client error and stops the pipeline before the route runs.
 
 | The parse throws | Answer |
 | --- | --- |
-| `InvalidDataException` whose `InnerException` is `HttpFormLimitExceededException` (a body over a configured `HttpFormOptions` limit) | `413 Content Too Large` (RFC 9110 §15.5.14), `application/problem+json`, detail "The request form exceeds a configured size limit." |
-| Any other `InvalidDataException` (a malformed body) | `400 Bad Request`, `application/problem+json`, detail "One or more binding errors occurred." and `errors` keyed `$form` |
+| `HttpFormLimitExceededException` (a configured `HttpFormOptions` limit was exceeded) | `413 Content Too Large` (RFC 9110 §15.5.14), `application/problem+json`, detail "The request form exceeds a configured size limit." |
+| `InvalidDataException` (a malformed body) | `400 Bad Request`, `application/problem+json`, detail "One or more binding errors occurred." and `errors` keyed `$form` |
 | A failure with `IWebClientFaultFeature.StatusCode` already latched, or anything else | Not caught (below) |
 
 The two form-error classifications apply only when the transport has reported no
@@ -51,17 +53,13 @@ still allows normal form rejection handling.
 - **The same payload as a form-bound endpoint.** Both answers are byte for byte
   what the endpoint-binding generator's form read writes for the same failure,
   so a client gets one answer whether `UseForms()` or the endpoint parsed the
-  form. The limit is told apart from a malformed body by the cause's type, not
-  by the message (Http.Forms DESIGN).
+  form.
 - **The limits are the feature's.** The defaults apply to the feature this
   middleware installs. An application that installs
   `new HttpFormFeature(context.Request, options)` ahead of `UseForms()` gets
   its own limits answered `413` the same way. `ValueCountLimit` also bounds every
   multipart section (#1435), including files, repeated fields and unnamed parts
-  that the parser skips. Exceeding the default 1,024 sections now answers `413`;
-  this is a behavior break from 10.0.0-preview.1, which did not enforce a section
-  count. Diagnostics can read the cause's `HttpFormLimitExceededException.Limit`
-  enum instead of parsing or logging an exception message that may echo input.
+  that the parser skips. The default is 1,024 sections.
 - **A committed head aborts instead.** The parse runs before `next`, so the head
   is normally still writable. When a middleware ahead of this one has already
   committed it (`IHttpResponseStreamingFeature.HasStarted`), the status can no
@@ -111,12 +109,12 @@ redesign, and is deliberately not built until a consumer needs it.
 - **References.** The Web root and `Http.Forms`, plus `Web.ProblemDetails` for
   the rejection payload (feature to feature, which the Web dependency rule
   allows), `Http.Streaming` for the committed-head check, and
-  `Web.Server` for the request-id contract used by request correlation. All five are
+  `Web.Server` for request correlation and transport fault classification. All five are
   already App.Web members, and none is a `Hosting*` library.
 
 ## Diagnostics
 
-The internal `WebFormsEventSource`, in namespace `Assimalign.Cohesion.Web.Internal`,
+The internal `WebFormsEventSource`, in namespace `Assimalign.Cohesion.Web.Forms.Internal`,
 uses provider name `Assimalign.Cohesion.Web.Forms`. Enable it with `dotnet-trace`
 or the EventSource log forwarder. It reports rejected parses only; a successful
 form read emits no event and increments no counter. Transport-classified failures
@@ -138,14 +136,11 @@ counters are created on first enable. `RejectionAborted` is limited to one
 warning per second; the next warning includes the number suppressed in that
 interval. It adds no second rejection count.
 
-`limit` is the name of `HttpFormLimitExceededException.Limit`, introduced by
-#1435, never its message. A custom feature can put request content in that
-message, and the legacy constructor reports `Unspecified`. `FormMalformed`
-writes the exception type only because malformed multipart exceptions can echo
-header text. No event writes form keys or values, paths, headers, cookies, or
-exception messages. The configured-only messages at all seven original parser
-throw sites and the new multipart-section-count site are pinned by tests, but
-message hygiene does not depend on those messages remaining safe.
+`FormLimitExceeded` records the enum name from `HttpFormLimitExceededException.Limit`.
+`FormMalformed` records the full type name `System.IO.InvalidDataException`.
+Both events omit exception messages because a custom feature can include request
+content in a limit message and the multipart reader can quote a malformed header.
+No event writes form keys or values, paths, headers or cookies.
 
 Every event reads `requestId` from `IWebRequestIdFeature` only inside its enabled
 check; an absent feature produces an empty string. No event reads the ambient
@@ -153,17 +148,8 @@ activity. The primitive payloads and library implementation remain trimming-
 and NativeAOT-safe; a NativeAOT consumer needs `EventSourceSupport=true` for
 delivery.
 
-Compared with 10.0.0-preview.1, this adds operator events and attribution
-counters. This is a diagnostic behavior break under program decision 15:
-applications forwarding the Web provider prefix can receive these new entries
-in configured sinks. Public form APIs and rejection status/body behavior do
-not change.
-
-The #1300 integration repair introduces no additional breaking change against
-10.0.0-preview.1: that release's `UseForms` had neither these rejection catches
-nor these diagnostics. Relative to the integrated Stage 14 implementation,
-transport-classified form reads now propagate instead of writing a second form
-rejection; the transport remains responsible for the client response.
+Applications forwarding the Web provider prefix can receive these events
+in configured sinks.
 
 ## Non-goals
 

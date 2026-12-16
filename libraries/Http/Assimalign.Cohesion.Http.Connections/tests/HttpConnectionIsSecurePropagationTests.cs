@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Connections;
@@ -58,6 +59,7 @@ public class HttpConnectionIsSecurePropagationTests
         options.UseHttp1(transportListener);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext httpConnectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         // Act
@@ -85,6 +87,7 @@ public class HttpConnectionIsSecurePropagationTests
         options.UseHttp2(transportListener);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext httpConnectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         // Act
@@ -110,6 +113,7 @@ public class HttpConnectionIsSecurePropagationTests
         // accepted connection's backing state down while assertions still
         // read off the context.
         HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext httpConnectionContext = await (await listener.AcceptAsync()).OpenAsync();
         return await ReadSingleContextAsync(httpConnectionContext);
     }

@@ -36,6 +36,7 @@ public class HttpConnectionGracefulCloseTests
         options.UseHttp1(new TestConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> exchanges = context.ReceiveAsync().GetAsyncEnumerator();
         (await exchanges.MoveNextAsync().AsTask().WaitAsync(_timeout)).ShouldBeTrue();
@@ -68,6 +69,7 @@ public class HttpConnectionGracefulCloseTests
         options.UseHttp1(new TestConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> exchanges = context.ReceiveAsync().GetAsyncEnumerator();
         (await exchanges.MoveNextAsync().AsTask().WaitAsync(_timeout)).ShouldBeTrue();
@@ -119,6 +121,7 @@ public class HttpConnectionGracefulCloseTests
         options.UseHttp2(new TestConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> exchanges = context.ReceiveAsync().GetAsyncEnumerator();
         (await exchanges.MoveNextAsync().AsTask().WaitAsync(_timeout)).ShouldBeTrue();
@@ -172,6 +175,7 @@ public class HttpConnectionGracefulCloseTests
         options.UseHttp2(new TestConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
         using CancellationTokenSource receive = new();
         await using IAsyncEnumerator<IHttpContext> exchanges = context.ReceiveAsync(receive.Token).GetAsyncEnumerator();
@@ -200,6 +204,7 @@ public class HttpConnectionGracefulCloseTests
         options.UseHttp3(new TestMultiplexedConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnection httpConnection = await listener.AcceptAsync();
         IHttpConnectionContext context = await httpConnection.OpenAsync();
         await using IAsyncEnumerator<IHttpContext> exchanges = context.ReceiveAsync().GetAsyncEnumerator();

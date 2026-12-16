@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Web.Routing;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.Antiforgery.Internal;
 
@@ -94,8 +95,7 @@ internal sealed class AntiforgeryMiddleware : IWebApplicationMiddleware
                 // faults to their owner rather than reporting another antiforgery rejection.
                 await context.ReadFormAsync(context.RequestCancelled).ConfigureAwait(false);
             }
-            catch (InvalidDataException exception) when (context.Features.Get<IWebClientFaultFeature>()?.StatusCode is null
-                && exception.InnerException is HttpFormLimitExceededException)
+            catch (HttpFormLimitExceededException) when (context.Features.Get<IWebClientFaultFeature>()?.StatusCode is null)
             {
                 // A form over a configured Http.Forms limit is answered as the endpoint's own form binding
                 // answers it, 413 Content Too Large (RFC 9110 §15.5.14): the client must send less, whatever

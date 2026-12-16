@@ -52,12 +52,15 @@ public sealed class ServiceEventSourceTests
         manifest.ShouldContain("Assimalign.Cohesion.DependencyInjection", Case.Sensitive);
     }
 
+    /// <summary>
+    /// Verifies that a default provider reports each lifecycle event once with its declared payload.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [DependencyInjection] - ServiceEventSource: Should report each provider and scope event once with its declared payload")]
     public void ProviderLifecycle_BuildResolveAndDispose_ShouldReportEachEventOnce()
     {
         // Arrange
         using var recorder = new EventSourceRecorder(ServiceEventSource.Log, EventLevel.Verbose);
-        using var builder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = false });
+        using var builder = new ServiceProviderBuilder();
         builder.AddSingleton<ObservedSingleton>();
         builder.AddScoped<ObservedScopedDisposable>();
         var provider = (ServiceProvider)((IServiceProviderBuilder)builder).Build();

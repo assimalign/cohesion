@@ -107,30 +107,23 @@ public class HttpExtendedConnectInterceptorTests
         control.AcceptCount.ShouldBe(2);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.ExtendedConnect] - Interceptor: A control that cannot accept a tunnel removes the feature")]
-    public void BeforeResponse_OnControlThatCannotAcceptTunnel_ShouldRemoveFeature()
+    /// <summary>
+    /// Verifies that a failed capability check removes the feature installed at request-head time.
+    /// </summary>
+    /// <param name="version">The HTTP version carrying the extended CONNECT request.</param>
+    [Theory(DisplayName = "Cohesion Test [Http.ExtendedConnect] - Interceptor: A control that cannot accept a tunnel removes the feature")]
+    [InlineData(HttpVersion.Http20)]
+    [InlineData(HttpVersion.Http30)]
+    public void BeforeResponse_OnControlThatCannotAcceptTunnel_ShouldRemoveFeature(HttpVersion version)
     {
         // Arrange
         FakeHttpContext context = new();
 
         // Act
-        RunInterceptors(context, HttpVersion.Http20, new FakeTunnelControl(Stream.Null, canAcceptTunnel: false));
+        RunInterceptors(context, version, new FakeTunnelControl(Stream.Null, canAcceptTunnel: false));
 
         // Assert
         context.IsExtendedConnect.ShouldBeFalse();
-        context.ExtendedConnect.ShouldBeNull();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Http.ExtendedConnect] - Interceptor: No exchange control removes the feature")]
-    public void BeforeResponse_OnNoControl_ShouldRemoveFeature()
-    {
-        // Arrange
-        FakeHttpContext context = new();
-
-        // Act
-        RunInterceptors(context, HttpVersion.Http30, control: null);
-
-        // Assert
         context.ExtendedConnect.ShouldBeNull();
     }
 
@@ -168,7 +161,7 @@ public class HttpExtendedConnectInterceptorTests
     /// a parse-time head context, then the response hook of every interceptor the exchange's response
     /// phase runs, over a response context sharing the same feature collection.
     /// </summary>
-    private static void RunInterceptors(FakeHttpContext context, HttpVersion version, IHttpExchangeControl? control)
+    private static void RunInterceptors(FakeHttpContext context, HttpVersion version, IHttpExchangeControl control)
     {
         IHttpExchangeInterceptor interceptor = new HttpExtendedConnectInterceptor();
         HttpExchangeInterceptorRequestContext headContext = CreateHeadContext(version, HttpMethod.Connect, "websocket", context.Features);
@@ -208,16 +201,19 @@ public class HttpExtendedConnectInterceptorTests
             Scheme = HttpScheme.Https,
             Host = new HttpHost("api.test"),
             Protocol = protocol,
+            CanHaveBody = false,
             Headers = new HttpHeaderCollection().AsReadOnly(),
             Features = features ?? new HttpFeatureCollection(),
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = null,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         };
 
     private static HttpExchangeInterceptorResponseContext CreateResponseContext(
         HttpVersion version,
         IHttpFeatureCollection features,
-        IHttpExchangeControl? control) => new()
+        IHttpExchangeControl control) => new()
         {
             Version = version,
             Headers = new HttpHeaderCollection(),

@@ -146,14 +146,14 @@ public sealed class IdentityGroup
         string label = Describe(id, name);
 
         string displayName = descriptor.DisplayName is { Length: > 0 } ? descriptor.DisplayName : name.Value;
-        if (!IdentityClientGrammar.IsText(displayName, MaxDisplayNameLength, allowLineBreaks: false))
+        if (!IdentityAppGrammar.IsText(displayName, MaxDisplayNameLength, allowLineBreaks: false))
         {
             throw Refuse(ErrorMessages.GroupDisplayNameInvalid, label);
         }
 
         string? description = descriptor.Description is { Length: > 0 } ? descriptor.Description : null;
         if (description is not null &&
-            !IdentityClientGrammar.IsText(description, MaxDescriptionLength, allowLineBreaks: true))
+            !IdentityAppGrammar.IsText(description, MaxDescriptionLength, allowLineBreaks: true))
         {
             throw Refuse(ErrorMessages.GroupDescriptionInvalid, label);
         }

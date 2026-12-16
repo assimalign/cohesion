@@ -9,37 +9,37 @@ the `IAuthenticationHandler` implementation of the scheme model in
 request re-validates the caller-supplied token, so the handler is *not* an
 `IAuthenticationSignInHandler` (there is no session to establish).
 
-## Why it consumes IdentityModel rather than owning JWT crypto
+## Signature verification
 
-The document-level validation &mdash; issuer, audience, lifetime,
-algorithm allow-list, `none`-rejection, `crit`/`b64` header rules &mdash;
-is delegated to `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken`'s
-`JsonWebToken.Parse` + `Validate(JsonWebTokenValidationOptions)` (the #610
-contracts). The bearer handler does not re-implement any of it. This keeps
-one JWT/JOSE implementation in the repo and lets the handler stay a thin
-policy layer.
+On 2026-12-16 the owner reversed the decision in design item 25b (#970) to keep a
+separate Bearer verifier contract. Web and headless callers now share
+`IJsonWebTokenSignatureVerifier` from `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken`.
+IdentityModel owns the cryptography. Bearer selects trusted keys, applies scheme policy,
+and maps the authenticated claims.
 
-`JsonWebToken.Validate` deliberately remains document-only and does *not* check the signature.
-Design item 25b (`#970`) moved the reusable RSA/ECDSA verifier behind that raw
-`SigningInput`/`Parts` seam into IdentityModel's JWT package so headless resources do not acquire
-a Web dependency. Bearer keeps the orchestration and its public compatibility seam.
+`AddJwtBearer` exposes `JwtBearerOptions.SigningKeys` as an ordered list of
+`IJsonWebTokenSignatureVerifier` instances. The handler calls `CanVerify(alg, kid)` on
+each verifier. For each match it calls `Verify(alg, signingInput, signature)` with the
+original ASCII `header.payload` and the decoded signature, stopping at the first success.
+The built-in verifiers match a configured `kid` ordinally. An unspecified key identifier
+accepts any `kid`, including an absent one.
 
-## The signature-verification seam
+The handler and all three built-in verifiers depend on the same IdentityModel contract.
 
-`IJwtSignatureVerifier` is Bearer's stable keyed seam: `CanVerify(alg, kid)` +
-`Verify(alg, signingInput, signature)`. Its factories provide:
+```mermaid
+flowchart LR
+    Handler["JwtBearerHandler"] --> Options["JwtBearerOptions.SigningKeys"]
+    Options --> Contract["IJsonWebTokenSignatureVerifier"]
+    Hmac["HmacJsonWebTokenSignatureVerifier"] --> Contract
+    Rsa["RsaJsonWebTokenSignatureVerifier"] --> Contract
+    Ecdsa["EcdsaJsonWebTokenSignatureVerifier"] --> Contract
+```
 
-- **HMAC** (`HS256/384/512`) &mdash; `HMACSHA*.HashData`, compared in fixed
-  time via `CryptographicOperations.FixedTimeEquals`.
-- **RSA** (`RS*` PKCS#1 and `PS*` PSS) &mdash; a thin adapter over
-  `RsaJsonWebTokenSignatureVerifier.Create` in IdentityModel.
-- **ECDSA** (`ES256/384/512`) &mdash; a thin adapter over
-  `EcdsaJsonWebTokenSignatureVerifier.Create`, including named-curve and P1363-length binding.
-
-`HmacJwtSignatureVerifier.Create`, `RsaJwtSignatureVerifier.Create` and
-`EcdsaJwtSignatureVerifier.Create` return their public sealed implementations. The RSA and
-ECDSA adapters are separate types; each delegates to the corresponding IdentityModel verifier
-and borrows the caller's key. Their constructors are private.
+`HmacJsonWebTokenSignatureVerifier.Create` copies the secret for `HS256/384/512`.
+`RsaJsonWebTokenSignatureVerifier.Create` (`RS*` and `PS*`) and
+`EcdsaJsonWebTokenSignatureVerifier.Create` (`ES*`) borrow public keys, so the
+caller keeps those keys alive for the scheme's lifetime. Custom verifiers implement
+the same interface.
 
 **Algorithm-confusion defense is structural.** Because a verifier is bound
 to concrete key material, its accepted algorithms are bounded by its key
@@ -54,20 +54,19 @@ set further, and `none` is always rejected.
 1. Parse the `Authorization` header; a missing or non-`Bearer` header is
    `NoResult` (not this scheme's credential), not a failure.
 2. `JsonWebToken.TryParse` &mdash; malformed &rarr; `Fail`.
-3. **Signature** &mdash; decode the base64url signature, verify over the
-   ASCII `header.payload` signing input against each configured key until
-   one accepts. No acceptance &rarr; `Fail`. (`none` and missing compact
-   form &rarr; `Fail`.)
-4. **Document rules** via `JsonWebToken.Validate` (temporal + algorithm +
+3. **Signature** &mdash; when `RequireSignedTokens` is enabled (the default),
+   reject a missing compact form, `none`, an invalid base64url signature, or
+   a signature that no eligible verifier accepts.
+4. **Document rules** via `JsonWebToken.Validate` (temporal, algorithm, and
    header constraints), with an injectable `TimeProvider` and configurable
-   `ClockSkew`.
+   `ClockSkew`. This check does not verify signatures.
 5. **Issuer / audience** &mdash; validated here (not through the single-value
    document options) so multiple valid issuers/audiences are accepted
    any-of.
 6. Map claims onto a `ClaimsPrincipal`.
 
-Signature is checked before the claims are trusted; issuer/audience after
-the token is proven authentic and in-window.
+With the default settings, the handler verifies the signature and lifetime before
+applying issuer and audience policy.
 
 ## Fail-closed defaults (#1046)
 
@@ -120,26 +119,18 @@ escaping. An absent (including a null string) or empty realm omits the parameter
 Error descriptions keep their existing sanitization. The bearer scheme never
 redirects, so it needs no endpoint-metadata check.
 
-Compared with 10.0.0-preview.1, `JwtBearerOptions.Realm` changes from `string?`
-to `HttpFieldValue?`, a source/binary change requiring consumers to rebuild;
-string assignment remains supported and reads use `Realm?.Value`. Invalid
-realms now throw `ArgumentException` at assignment instead of failing response
-encoding on a 401/403. Quoted realms now retain their quote/backslash characters
-instead of silently losing them. These are intentional preview behavior changes
-under decision 15 (#1476).
+Invalid realm assignments throw `ArgumentException`. String assignments use the implicit
+conversion. Read the configured text through `Realm?.Value`.
 
 Both paths append their challenge, preserving challenges already added by other schemes
-(RFC 9110 §11.6.1, #1450). This is a behavior change from 10.0.0-preview.1, which
-replaced earlier challenges: multi-scheme policies now advertise every alternative on
-401 and preserve other challenges on 403. Authentication decisions and public APIs
-are unchanged; this corrects challenge discovery, not an authentication bypass.
+(RFC 9110 §11.6.1, #1450). Multi-scheme policies advertise every alternative on 401 and preserve
+other challenges on 403.
 
 ## AOT posture
 
-`<IsAotCompatible>true</IsAotCompatible>` is inherited. No reflection: JSON
-parsing and asymmetric signature verification live in IdentityModel's reflection-free JWT
-implementation, Web-local HMAC verification uses BCL one-shot APIs, and base64url is
-`System.Buffers.Text.Base64Url`.
+`<IsAotCompatible>true</IsAotCompatible>` is inherited. IdentityModel handles JWT
+parsing and signature verification without reflection. Bearer decodes the signature
+with `System.Buffers.Text.Base64Url`.
 
 ## Non-goals
 
@@ -147,9 +138,8 @@ implementation, Web-local HMAC verification uses BCL one-shot APIs, and base64ur
   *validates* a presented token; obtaining one (authorization code, client
   credentials, refresh) is a follow-up behind the IdentityModel protocol
   packages.
-- **JWKS / metadata discovery.** Keys are supplied directly as
-  `IJwtSignatureVerifier`s; fetching and caching a signer's JWKS endpoint is
-  a later addition on the same seam.
+- **JWKS / metadata discovery.** The application supplies verifiers directly.
+  Bearer does not fetch or cache a signer's JWKS.
 - **Token encryption (JWE).** Only signed (JWS) compact tokens are handled.
 
 ## Diagnostics
@@ -180,27 +170,7 @@ The scope table's issuer field is deliberately omitted: JWT issuer is a claim an
 with #1403's explicit no-claim-value acceptance criterion. Attacker-selected algorithm and
 key id are untrusted text, truncated only when the event is enabled.
 
-This adds diagnostics without changing public APIs or authentication decisions relative
-to 10.0.0-preview.1. The separate #1450 challenge behavior change is described above.
-
-## Public implementations and preview.1 compatibility (#1465)
-
-Owner decision 59 promotes `JwtBearerHandler` and the three signature verifiers to public sealed
-types with private constructors. Each creation method returns its own type and preserves its
-parameters and validation; the handler and verifier interfaces remain the extension contracts.
-
-10.0.0-preview.1 shipped the static `JwtBearerAuthentication` and `JwtSignatureVerifier`
-classes. Their removal and replacement are source- and binary-breaking, accepted during
-previews on decision 15's terms. Migrate and rebuild:
-
-| Preview.1 call | Replacement |
-| --- | --- |
-| `JwtBearerAuthentication.CreateHandler(options)` | `JwtBearerHandler.Create(options)` |
-| `JwtSignatureVerifier.CreateHmac(key, keyId)` | `HmacJwtSignatureVerifier.Create(key, keyId)` |
-| `JwtSignatureVerifier.CreateRsa(publicKey, keyId)` | `RsaJwtSignatureVerifier.Create(publicKey, keyId)` |
-| `JwtSignatureVerifier.CreateEcdsa(publicKey, keyId)` | `EcdsaJwtSignatureVerifier.Create(publicKey, keyId)` |
-
-Authentication and cryptographic verification behavior are unchanged by this conversion.
+## Handler and verifier construction (#1465)
 
 ## Exception messages (#1467, #1471)
 
@@ -213,7 +183,6 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 The expected rejection or cancellation messages are cached in static readonly fields: `BearerCredentialHasNoToken`, `BearerTokenAudienceRejected`, `BearerTokenIssuerRejected`, `BearerTokenMalformed`, `BearerTokenNotCompactJws`, `BearerTokenSignatureEncodingInvalid`, `BearerTokenSignatureInvalid`, `BearerTokenUsesUnsecuredAlgorithm`, `BearerTokenValidationFailed`. Their ordinary lifecycle paths perform no resource lookup per exception.

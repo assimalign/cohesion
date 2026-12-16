@@ -46,18 +46,19 @@ public class WebTlsHostingIntegrationTests
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
         CancellationToken cancellationToken = cancellation.Token;
-        int port = GetAvailableLoopbackPort();
         using X509Certificate2 certificate = SelfSignedCertificateFactory.Create("localhost");
 
         HttpConnectionListenerOptions options = new();
         options.UseHttp1s(
-            tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, port),
+            tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
             new TlsServerOptions
             {
                 AuthenticationOptions = { ServerCertificate = certificate }
             });
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(cancellationToken);
+        int port = ((IPEndPoint)listener.EndPoints[0]).Port;
 
         TaskCompletionSource<HttpScheme> observedScheme = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task serverTask = RunSingleRequestServerAsync(listener, observedScheme, cancellationToken);
@@ -65,7 +66,7 @@ public class WebTlsHostingIntegrationTests
         try
         {
             // Act — a real HTTP/1.1-over-TLS request from the .NET client.
-            using HttpResponseMessage response = await SendWithRetryAsync(
+            using HttpResponseMessage response = await SendAsync(
                 new Uri($"https://127.0.0.1:{port}/secure?probe=h1"),
                 NetHttpVersion.Version11,
                 cancellationToken);
@@ -88,20 +89,21 @@ public class WebTlsHostingIntegrationTests
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
         CancellationToken cancellationToken = cancellation.Token;
-        int port = GetAvailableLoopbackPort();
         using X509Certificate2 certificate = SelfSignedCertificateFactory.Create("localhost");
 
         // No ApplicationProtocols supplied — UseHttp2s defaults ALPN to h2, which is what makes the
         // client negotiate HTTP/2 over the secured listener.
         HttpConnectionListenerOptions options = new();
         options.UseHttp2s(
-            tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, port),
+            tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
             new TlsServerOptions
             {
                 AuthenticationOptions = { ServerCertificate = certificate }
             });
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(cancellationToken);
+        int port = ((IPEndPoint)listener.EndPoints[0]).Port;
 
         TaskCompletionSource<HttpScheme> observedScheme = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task serverTask = RunSingleRequestServerAsync(listener, observedScheme, cancellationToken);
@@ -109,7 +111,7 @@ public class WebTlsHostingIntegrationTests
         try
         {
             // Act — request HTTP/2 exactly; success proves the defaulted h2 ALPN id negotiated.
-            using HttpResponseMessage response = await SendWithRetryAsync(
+            using HttpResponseMessage response = await SendAsync(
                 new Uri($"https://127.0.0.1:{port}/secure?probe=h2"),
                 NetHttpVersion.Version20,
                 cancellationToken);
@@ -169,7 +171,7 @@ public class WebTlsHostingIntegrationTests
         try
         {
             // Act
-            using HttpResponseMessage response = await SendWithRetryAsync(
+            using HttpResponseMessage response = await SendAsync(
                 new Uri($"https://127.0.0.1:{port}/secure"),
                 NetHttpVersion.Version11,
                 cancellationToken);
@@ -224,11 +226,11 @@ public class WebTlsHostingIntegrationTests
             // Act — four clients reach the same port: the .NET client asking for HTTP/1.1 (it sends no
             // ALPN extension), the .NET client asking for HTTP/2 (it offers h2), and two raw TLS clients,
             // one offering only http/1.1 and one sending no ALPN extension at all.
-            using HttpResponseMessage http11 = await SendWithRetryAsync(
+            using HttpResponseMessage http11 = await SendAsync(
                 new Uri($"https://127.0.0.1:{port}/h1"),
                 NetHttpVersion.Version11,
                 cancellationToken);
-            using HttpResponseMessage http2 = await SendWithRetryAsync(
+            using HttpResponseMessage http2 = await SendAsync(
                 new Uri($"https://127.0.0.1:{port}/h2"),
                 NetHttpVersion.Version20,
                 cancellationToken);
@@ -322,7 +324,7 @@ public class WebTlsHostingIntegrationTests
         }
     }
 
-    private static async Task<HttpResponseMessage> SendWithRetryAsync(Uri uri, Version httpVersion, CancellationToken cancellationToken)
+    private static async Task<HttpResponseMessage> SendAsync(Uri uri, Version httpVersion, CancellationToken cancellationToken)
     {
         using HttpClientHandler handler = new()
         {
@@ -331,28 +333,13 @@ public class WebTlsHostingIntegrationTests
         };
         using HttpClient client = new(handler);
 
-        while (true)
+        using HttpRequestMessage request = new(ClientHttpMethod.Get, uri)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            Version = httpVersion,
+            VersionPolicy = HttpVersionPolicy.RequestVersionExact
+        };
 
-            using HttpRequestMessage request = new(ClientHttpMethod.Get, uri)
-            {
-                Version = httpVersion,
-                VersionPolicy = HttpVersionPolicy.RequestVersionExact
-            };
-
-            try
-            {
-                return await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            }
-            catch (HttpRequestException exception) when (
-                exception.InnerException is SocketException && !cancellationToken.IsCancellationRequested)
-            {
-                // The listener has not bound yet (connection refused); retry until the shared timeout
-                // cancels. A TLS/protocol failure carries a different inner exception and propagates.
-                await Task.Delay(50, cancellationToken).ConfigureAwait(false);
-            }
-        }
+        return await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task ObserveAsync(Task task)

@@ -2,9 +2,9 @@
 
 ## Spatial values and interchange
 
-`DatabaseGeometry` is one sealed value with a `GeometryKind`. It owns an ordered
-tree of immutable parts. Points and line strings expose a read-only span of
-`DatabaseCoordinate` pairs. A polygon's parts are its exterior line string
+`DatabaseGeometry` is one sealed value with a `DatabaseGeometryKind`. It owns
+an ordered tree of immutable parts. Points and line strings expose a read-only
+span of `DatabaseCoordinate` pairs. A polygon's parts are its exterior line string
 followed by the interior rings. A multi-geometry restricts the kind of every
 member. A geometry collection permits any of the seven kinds. This gives
 model code one representation to traverse and one equality and encoding
@@ -39,7 +39,7 @@ for a nonempty line and at least four, with matching endpoints, for a ring.
 Direct construction can retain a short or open path for diagnosis. The
 interchange writers and tuple encoder refuse those incomplete structures
 with `CK02009` before emitting bytes.
-[Database.Spatial](../../Assimalign.Cohesion.Database.Spatial/docs/DESIGN.md)
+[Database.Types.Spatial](../../Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md)
 owns validity, including self-intersections, containment of holes and connected
 interiors. Reading a structurally complete shape does not guarantee validity.
 

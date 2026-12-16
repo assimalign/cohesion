@@ -68,9 +68,8 @@ builds its source per document line.
 - **No nullable-enum attribute arguments.** A nullable enum is not a valid attribute argument type, so
   the optional scalar type on parameter/property attributes uses `OpenApiSchemaKind` (with an
   `Unspecified` sentinel); the mapper converts it to `SchemaType?`.
-- **The runtime mapper and the generator share rule identity.** Both use the
-  `OpenApiMetadataDiagnosticCodes`, so a diagnostic raised at run time matches the compiler diagnostic
-  the generator would raise for the same shape.
+- **The runtime mapper and the generator share rule identity.** For each attribute rule that both
+  check, the generator's diagnostic id matches the mapper's `OpenApiMetadataDiagnosticCodes` value.
 
 ## Mapping rules and diagnostics
 
@@ -78,12 +77,15 @@ The mapper corrects or flags these combinations (codes in `OpenApiMetadataDiagno
 
 | Situation | Code | Severity | Behavior |
 |---|---|---|---|
-| Operation with an empty path | `OPENAPIATTR0001` | Error | Reported |
-| Body with both `ModelType` and `SchemaReference` | `OPENAPIATTR0002` | Error | The explicit reference wins |
-| Path parameter not marked required | `OPENAPIATTR0003` | Warning | Corrected to required |
-| Example with both embedded and external value | `OPENAPIATTR0004` | Error | Reported |
-| Example with neither value | `OPENAPIATTR0005` | Warning | Reported |
-| API key scheme missing name/location | `OPENAPIATTR0006` | Error | Reported |
+| Operation with an empty path | `COHOAPI0001` | Error | Reported |
+| Body with both `ModelType` and `SchemaReference` | `COHOAPI0002` | Error | The explicit reference wins |
+| Path parameter not marked required | `COHOAPI0003` | Warning | Corrected to required |
+| Example with both embedded and external value | `COHOAPI0004` | Error | Reported by the mapper only |
+| API key scheme missing name/location | `COHOAPI0005` | Error | Reported |
+| Example with neither value | `COHOAPI0007` | Warning | Reported by the mapper only |
+
+The generator uses `COHOAPI0006` when it skips an advertised metadata provider it cannot compose.
+The mapper handles one operation at a time, so it never emits `DuplicateOperation` (`COHOAPI0008`).
 
 ## AOT posture
 

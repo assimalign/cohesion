@@ -110,9 +110,6 @@ members in reverse declaration order.
 context or an enumerable). It snapshots the sequence into a read-only list in enumeration order,
 preserving the error objects, so later additions to a context or changes to the input collection do not
 change which failures the exception exposes. `ThrowExceptionOnFailure` callers can inspect that list.
-This adds a public property without changing an interface. Compared with 10.0.0-preview.1, which
-discarded both constructors' errors, retaining and exposing them is an observable behavior change
-recorded on HTTP/Web decision 15's preview breaking-change terms (#1208).
 
 A rule reports a failure by adding errors to its context; an exception is a fault, not a failure. A nested
 profile's rules (`ChildRules`, `UseProfile`) and a custom rule's delegate (`Custom`) run arbitrary code, and
@@ -203,10 +200,8 @@ dynamic-code or reflection-emit path remains, so `IsAotCompatible=true` holds wi
   null-in-chain behavior (a null owner yields the member's default) is preserved by the surrounding
   try/catch.
 - **Conditional predicates are delegate-first.** `When(...)` on `IValidationRuleDescriptor<T>` and
-  `IValidationCondition<T>` now takes a `Func<T, bool>` rather than an `Expression<Func<T, bool>>`, so
-  no predicate is compiled at run time. Inline lambda call sites (`When(p => p.Age >= 18, ...)`) bind
-  to the delegate parameter unchanged; only a call site that first materialized an
-  `Expression<Func<T, bool>>` variable is a (rare) source break.
+  `IValidationCondition<T>` takes a `Func<T, bool>` so no predicate is compiled at run time.
+  Inline lambdas such as `When(p => p.Age >= 18, ...)` bind directly to the delegate.
 
 ## Error Sources
 
@@ -229,9 +224,6 @@ element's errors, after a nested rule has composed the member path. The index is
 enumeration, and the source is set on an error copy; neither the shared rule nor its error template
 holds an index. Explicit source names are kept as written. This uses the existing `Source` contract,
 with no public-surface addition.
-
-Compared with 10.0.0-preview.1, which omitted collection indices, indexed `Source` values are an
-observable breaking change on HTTP/Web decision 15's preview terms (#1209).
 
 Web request validation (`Assimalign.Cohesion.Web.Validation`) reports these sources to clients as the
 member path after the selector parameter, mapping it through the application's registered JSON

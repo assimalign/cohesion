@@ -3,7 +3,7 @@
 ISO BMFF container machinery for reading, streaming and editing large files:
 
 - Header-first reading on seekable and non-seekable streams.
-- The retained per-box composite model and visitor interfaces.
+- An editable box tree with typed visitors, a depth-first walker and typed queries.
 - Immutable delegate registries for MP4/HEIF extensions.
 - Forward-only writing with precomputed sizes or bounded streaming containers.
 - Typed standard movie, track, sample-table, fragment, item and protection-signalling fields.

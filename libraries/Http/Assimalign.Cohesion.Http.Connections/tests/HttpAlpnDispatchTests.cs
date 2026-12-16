@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Net.Security;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Connections;
@@ -195,6 +196,7 @@ public class HttpAlpnDispatchTests
             http1 => http1.Limits.MaxRequestLineSize = 24,
             static _ => { });
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         // Act
@@ -298,6 +300,7 @@ public class HttpAlpnDispatchTests
 
     private static async Task<(IHttpConnectionContext ConnectionContext, IHttpContext Context)> ReceiveFirstExchangeWithContextAsync(HttpConnectionListener listener)
     {
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();
         (await enumerator.MoveNextAsync()).ShouldBeTrue();

@@ -38,9 +38,10 @@ Codec decoding is out of scope.
 
 ## Visitor and model contracts
 
-- Generic traversal is primary. The existing typed visitor interfaces remain for compatibility;
-  profile boxes use inherited Visit(BmffBox) dispatch, and no visitor interface is widened.
-- Sealed box classes follow the explicit brief's composite model exception to interface-first.
+MP4 sample entries and configuration boxes are sealed classes under BMFF's composite model.
+They inherit `BmffBox.Accept`, which calls `Visit(BmffBox)` on either visitor interface.
+Content.Mpeg depends on Content.Bmff, so BMFF cannot declare overloads for MP4 types.
+Shared BMFF models such as `SampleDescriptionBox` dispatch to their own overloads.
 
 ## Media interpretation
 
@@ -184,7 +185,7 @@ seek, arbitrary private offset relocation, full CMAF certification and multi-res
 
 ## Public declarations and review decisions
 
-No existing shipped interface changes. The package's public surface is `Mp4Profile`, `Mp4File`,
+The package's public surface is `Mp4Profile`, `Mp4File`,
 `Mp4ReaderOptions`, `Mp4BrandFeatures` and one sealed box class per sample entry and configuration
 box; the complete per-member inventory was recorded in the integration pull request for name review.
 No public track implementation or index class was added: consumers use the existing Media contracts.
@@ -234,8 +235,8 @@ See [OVERVIEW](OVERVIEW.md#traverse-and-inspect-the-native-tree) for traversal e
 BmffBoxWalker and BmffQueryExtensions are the primary traversal for this profile, including
 `Children<T>`, `Descendants<T>`, FindAll(type), First and FirstOrDefault. Types can be profile classes
 or BmffBoxType/FourCC identities. The iteration and cycle/depth rules are shared with BMFF.
-The existing Accept/visitor dispatch remains for compatibility: BMFF cannot depend on this profile,
-so its visitor interface cannot acquire overloads for these boxes; they call Visit(BmffBox).
+Typed queries can select MP4 classes directly, including those that share the
+[visitor fallback](#visitor-and-model-contracts).
 
 A profile implements protected override void WriteDescription(TextWriter writer), calls base, then
 appends fields preceded by a space. Inside BMFF the override is protected internal. The hook is

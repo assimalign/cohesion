@@ -12,6 +12,7 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 using Assimalign.Cohesion.Web.Testing;
 
 namespace Assimalign.Cohesion.Web.Hosting.Tests;

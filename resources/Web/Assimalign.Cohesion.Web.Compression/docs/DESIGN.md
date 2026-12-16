@@ -248,10 +248,7 @@ stream's throw path: an application can catch a failed read and retry it. It dis
 package's decompressed-size `413` from a transport body-cap `413` without duplicating request
 metrics. Counters are created lazily when a listener enables the source.
 
-Compared with `10.0.0-preview.1`, this is an additive diagnostics change: the provider now exposes
-rejection events and a counter. On program decision 15's terms, the new entries are a diagnostic
-behavior break for applications forwarding the Web provider prefix into configured sinks.
-It changes no public API, rejection status, or compression behavior.
+Applications forwarding the Web provider prefix receive rejection events in their configured sinks.
 
 ## Non-goals
 
@@ -283,8 +280,7 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 ## Registration: `Add` configures, `Use` places (2026-10-28)
 
@@ -317,19 +313,10 @@ valid response threshold or decompressed-body limit. Since 2026-10-28 the middle
 options when it is built, so a retained options object changes nothing after registration; setter
 validation still refuses an invalid value where it is assigned.
 
-`AddResponseCompression` (before 2026-10-28, `UseResponseCompression`) compiles only media-type
+`AddResponseCompression` compiles only media-type
 patterns with one slash and nonempty RFC 9110 tokens on both sides, reusing
 `HttpFieldName.IsValid` for that token grammar. Concrete types and
 `type/*` remain supported, as does the already documented `*/*` full wildcard. A star within a
 token is matched literally; it does not introduce another wildcard syntax. Surrounding SP/HTAB
-are trimmed as before. Blank entries, the bare `*` alias, parameters, controls, and malformed
-patterns such as `application json` now throw a resource-backed `ArgumentException` during
-registration. Response field parsing and request-time matching are unchanged.
-
-**Breaking from 10.0.0-preview.1 (decision 15):** negative thresholds and limits now throw on
-assignment; invalid configured MIME patterns now throw instead of being silently skipped,
-never matching, or acting as the bare-star wildcard. All three gaps exist in the released tag.
-They require application-controlled configuration, which an unauthenticated remote client cannot
-set; requests can only encounter its compression or rejection consequences. These are low-severity
-configuration validation defects (CWE-20), with lost compression or incorrect request rejection,
-not an independently reachable security boundary bypass. No public type or member is added.
+are trimmed. Blank entries, a bare `*`, parameters, controls and malformed patterns such as
+`application json` throw a resource-backed `ArgumentException` during registration.

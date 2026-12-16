@@ -19,6 +19,7 @@ using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.ForwardedHeaders;
 using Assimalign.Cohesion.Web.HostFiltering.Internal;
 using Assimalign.Cohesion.Web.Hosting;
+using Assimalign.Cohesion.Web.Server;
 using Assimalign.Cohesion.Web.Testing;
 
 namespace Assimalign.Cohesion.Web.HostFiltering.Tests;

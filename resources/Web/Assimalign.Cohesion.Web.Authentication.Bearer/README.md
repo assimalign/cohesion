@@ -13,10 +13,6 @@ re-validates the caller-supplied token on every request.
   least one issuer and one audience fails unless `ValidateIssuer` or
   `ValidateAudience` is set to `false` explicitly.
 - `JwtBearerDefaults` &mdash; the default scheme name (`"Bearer"`).
-- `IJwtSignatureVerifier` + the public sealed `HmacJwtSignatureVerifier`,
-  `RsaJwtSignatureVerifier` and `EcdsaJwtSignatureVerifier`, each with `Create`
-  &mdash; the compatibility seam: HMAC remains Web-local, while the RSA/ECDSA factories
-  adapt the reusable IdentityModel JWT verifiers.
 - `JwtBearerHandler.Create(options)` &mdash; the factory the
   composition root calls; it returns the public sealed handler with private construction.
 
@@ -24,15 +20,21 @@ re-validates the caller-supplied token on every request.
 
 - Implements `IAuthenticationHandler` from
   `Assimalign.Cohesion.Web.Authentication` (the scheme model).
-- Consumes `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken` for
-  document validation (issuer / audience / lifetime / algorithm) and asymmetric signature
-  verification. The public Bearer seam remains stable, and headless callers can use the lower
-  JWT verifier without referencing the Web area.
+- Uses `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken` for document validation
+  and signature verification. `JwtBearerOptions.SigningKeys` accepts any
+  `IJsonWebTokenSignatureVerifier`. IdentityModel provides
+  `HmacJsonWebTokenSignatureVerifier`, `RsaJsonWebTokenSignatureVerifier`, and
+  `EcdsaJsonWebTokenSignatureVerifier`.
 - Emits RFC 6750 `WWW-Authenticate: Bearer` challenges.
 
-Register it at the composition root, not here:
+Register the scheme at the composition root. Keep the RSA public key alive for
+the scheme's lifetime.
 
 ```csharp
+using Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
+using Assimalign.Cohesion.Web.Authentication;
+using Assimalign.Cohesion.Web.Authentication.Bearer;
+
 builder.Services.AddAuthentication(auth =>
 {
     auth.Options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -40,7 +42,7 @@ builder.Services.AddAuthentication(auth =>
     {
         o.ValidIssuers.Add("https://issuer.example");
         o.ValidAudiences.Add("api://default");
-        o.SigningKeys.Add(RsaJwtSignatureVerifier.Create(publicKey));
+        o.SigningKeys.Add(RsaJsonWebTokenSignatureVerifier.Create(publicKey));
     });
 });
 

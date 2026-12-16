@@ -65,10 +65,10 @@ Descriptions include item identities, dimensions, property/association counts, r
 IDs, rotation/mirroring and colour representation. ICC and item-data lengths remain lazy. Reference
 counts come from the retained memory prefix without decoding arrays or changing the model.
 
-The walker and typed queries are the primary traversal. They work for BMFF, profile and unknown
-boxes without extending a visitor. Accept and both visitor interfaces remain for compatibility;
-the interfaces' overload set is closed to profiles because BMFF cannot depend on those packages.
-A profile box therefore uses Visit(BmffBox), while generic callbacks see its actual type.
+Use the walker and typed queries to traverse the whole tree. In the example above,
+`ItemInfoEntryBox` belongs to BMFF and selects `Visit(ItemInfoEntryBox)` through `Accept`.
+`ImageSpatialExtentsBox` belongs to HEIF and selects `Visit(BmffBox)` because BMFF cannot
+reference the HEIF profile.
 
 Traversal is iterative, detects cycles, and defaults to depth 64. Enter and optional leave
 callbacks receive the node, depth and borrowed FourCC path. SkipSubtree skips children but still
