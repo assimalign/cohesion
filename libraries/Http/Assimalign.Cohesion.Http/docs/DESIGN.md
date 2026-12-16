@@ -2074,12 +2074,11 @@ the phrase, so the table sends `510 Not Extended`.
   recipient applies the `x00` class semantics when it does not recognize it.
   An empty phrase avoids inventing a registered meaning for a private or newly
   registered code. No new public member or reason-phrase table entry is needed.
-- **Reserved and temporary codes.** The phrase table still omits `418` and
-  temporary registrations such as `104`; both are now numerically valid and
-  have empty phrases. The reserved `306` retains `(Unused)`, and the public
-  `Unused` accessor remains `[Obsolete]`, preserving #1204's compatibility
-  choice. Range validation neither asserts registry assignment nor recommends
-  sending a reserved code.
+- **Reserved and temporary codes.** The phrase table omits reserved codes
+  `306` and `418` and temporary registrations such as `104`. All are valid
+  numeric values with an empty `ReasonPhrase`. Neither reserved code has a
+  named accessor. On 2026-12-16 the owner reversed the exception for `306`
+  in [decisions 42 and 43](../../../../docs/programs/HTTP_WEB_PROGRAM_PLAN.md#74-owner-decisions).
 - **All three transports.** HTTP/1.1 writes `HTTP/1.1 299 \r\n` with the required
   space and an empty phrase, as allowed by
   [RFC 9112 §4](https://www.rfc-editor.org/rfc/rfc9112.html#section-4). HTTP/2 and

@@ -902,7 +902,7 @@ The orchestrator maintains this table by reconciling merged PRs from GitHub; ses
     - #1153 `57f5e6b9`, `3f46ebe2`, `81a6f510`: cookie `Path` and `Domain` follow the RFC 6265 grammar. Session and antiforgery cookie paths are checked when the application is composed.
     - #1154 `d39cd834`: a 101 sends each `Set-Cookie` once, and Http.ProtocolUpgrade no longer depends on Http.Cookies.
     - #1185 `757114ed`, `832a8588`, `b2e0827c`: a date-form `If-Range` matches exactly against a strong `Last-Modified`. StaticFiles sends a future `Last-Modified` as the response time.
-    - #1204 `c5b72b13`, `d8cd878e`: RFC 9110 reason phrases and 226 IM Used. 306 is obsolete.
+    - #1204 `c5b72b13`, `d8cd878e`: RFC 9110 reason phrases and 226 IM Used. The owner reversed the 306 exception on 2026-12-16 (decisions 42 and 43).
     - #1298 `385eef6c`, `62940b5b`: server spans carry a redacted `url.query`. `AllowQueryValuesInTelemetry` names the keys whose values are kept.
     - #1299 `97093c30`, `5f7bc510`: traces continue from a future-version `traceparent`.
     - #1324 `ffa48b4b` … `47802c37`:
@@ -961,7 +961,7 @@ The orchestrator maintains this table by reconciling merged PRs from GitHub; ses
     - An invalid `CookiePath` fails composition.
     - A consumer of Http.ProtocolUpgrade that used `HttpCookie` through it must reference Http.Cookies.
   - **Conditional requests:** `HttpIfRange.Matches` takes the response date, a source and binary break. A date later than `Last-Modified`, or one inside the current second, gets 200, not 206.
-  - **Reason phrases:** status lines and default ProblemDetails titles change for 200, 307, 413, 414, 416, 422 and 505. 306 is `[Obsolete]`.
+  - **Reason phrases:** status lines and default ProblemDetails titles change for 200, 307, 413, 414, 416, 422 and 505. Reserved codes 306 and 418 now have empty reason phrases (see decisions 42 and 43).
   - **Redirects:** `Location` paths are percent-encoded. A host that cannot be named gets 400. `OPTIONS *` redirects to the bare authority.
   - **Telemetry:** spans carry `url.query` with its values redacted. A cancelled exchange the transport answered with a 4xx records that status without an error.
   - **Verbs (#1395):**
@@ -1525,13 +1525,13 @@ Decision 32 is the owner's, made on 2026-10-09 after the lineup.
 42. **Stage 12's breaks follow decision 15 (recorded by the integrator on 2026-10-11; the owner confirms them at the Stage 12 review).** The breaks are listed in §5:
     - `HttpMinDataRate` moves to core Http;
     - `HttpIfRange.Matches` takes the response date;
-    - `HttpStatusCode.Unused` is `[Obsolete]`;
+    - Stage 12 marked `HttpStatusCode.Unused` as `[Obsolete]` and retained the reason phrase for 306. **Reversed by the owner on 2026-12-16.** The accessor and phrase were removed. The number 306 remains valid.
     - the `AddAuthorization`, `AddAntiforgery`, `AddOpenApi` and `AddValidation` callback types change, and the antiforgery provider overloads are removed;
     - Http.ProtocolUpgrade drops its Http.Cookies dependency;
     - the behavior changes on every protocol.
 
     Each is recorded in its package's DESIGN, as decisions 15 and 26 require.
-43. **Stage 12 is approved (owner, 2026-10-11).** Decision 42's breaks are confirmed, and Stage 13 opens.
+43. **Stage 12 is approved (owner, 2026-10-11).** Decision 42's breaks are confirmed, and Stage 13 opens. **On 2026-12-16 the owner reversed the approval for the 306 accessor and phrase.** The rest of the approval stands.
 44. **An h2c `:scheme https` gets 421 (owner, 2026-10-11; #1415).**
     - Cleartext HTTP/2 answers a request whose `:scheme` is `https` with 421 before dispatch, as HTTP/1.1 answers an `https` absolute-form target.
     - A listener option lets a trusted gateway forward `:scheme https` to an h2c backend. Under it, `Request.Scheme` reports what the gateway sent.

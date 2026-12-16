@@ -23,16 +23,14 @@ using Assimalign.Cohesion.Internal;
 /// and HTTP/2 and HTTP/3 carry no phrase at all.
 /// </para>
 /// <para>
-/// The phrase table omits reserved <c>418</c> (RFC 9110 &#167; 15.5.19) and temporary registrations.
-/// Reserved <c>306</c> (RFC 9110 &#167; 15.4.7) retains <c>(Unused)</c> for compatibility with the
-/// obsolete <see cref="Unused"/> accessor shipped in 10.0.0-preview.1. Numeric validity does not
-/// imply registry assignment or recommend using a reserved code.
+/// The constructor accepts every integer from <c>100</c> through <c>599</c> (RFC 9110 &#167; 15).
+/// Values outside that range are invalid. A recipient interprets an unknown code as the
+/// <c>x00</c> code of its class.
 /// </para>
 /// <para>
-/// Every integer from <c>100</c> through <c>599</c> can be constructed (RFC 9110 &#167; 15).
-/// A code absent from the phrase table has an empty <see cref="ReasonPhrase"/>, preserving the
-/// supplied number without inventing a registered meaning. A recipient interprets an unknown code
-/// as the <c>x00</c> code of its class. Values outside that range are invalid.
+/// The phrase table omits the reserved codes <c>306</c> (RFC 9110 &#167; 15.4.7) and <c>418</c>
+/// (RFC 9110 &#167; 15.5.19) as well as temporary registrations. Each code absent from the table
+/// retains its numeric value and has an empty <see cref="ReasonPhrase"/>.
 /// </para>
 /// </remarks>
 [DebuggerDisplay("{ToString()}")]
@@ -64,7 +62,6 @@ public readonly struct HttpStatusCode : IEquatable<HttpStatusCode>
         new (303, "See Other"),
         new (304, "Not Modified"),
         new (305, "Use Proxy"),
-        new (306, "(Unused)"),                          // reserved; kept only because Unused shipped in 10.0.0-preview.1
         new (307, "Temporary Redirect"),
         new (308, "Permanent Redirect"),
         // 4xx Client Error
@@ -231,10 +228,6 @@ public readonly struct HttpStatusCode : IEquatable<HttpStatusCode>
     public static HttpStatusCode SeeOther => 303;
     public static HttpStatusCode NotModified => 304;
     public static HttpStatusCode UseProxy => 305;
-
-    /// <summary>Gets the reserved <c>306 (Unused)</c> (RFC 9110 &#167; 15.4.7), which no response should carry.</summary>
-    [Obsolete("306 is reserved (RFC 9110 §15.4.7) and is no longer used.")]
-    public static HttpStatusCode Unused => 306;
 
     /// <summary>
     /// Gets <c>307 Temporary Redirect</c> (RFC 9110 &#167; 15.4.8).
