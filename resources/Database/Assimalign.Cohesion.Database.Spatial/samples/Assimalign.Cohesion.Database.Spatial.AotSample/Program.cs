@@ -7,9 +7,15 @@ var region = DatabaseGeometry.Parse("SRID=4326;POLYGON((0 0,6 0,6 6,0 6,0 0),(1 
 var point = DatabaseGeometry.FromGeoJson("""{"type":"Point","coordinates":[2,2]}"""u8, 4326);
 var line = DatabaseGeometry.Parse("SRID=4326;LINESTRING(0 0,3 4)");
 var geography = DatabaseGeography.FromWkb(region.ToWkb(true));
+var seam = DatabaseGeography.Parse("LINESTRING(179 0,-179 0)");
+var antipode = DatabaseGeography.Parse("POINT(179.999999 0)");
+var origin = DatabaseGeography.Parse("POINT(0 0)");
 var clockwise = DatabaseGeometry.Parse("POLYGON((0 0,0 1,1 0,0 0))");
 var shapes = DatabaseGeometry.Parse("GEOMETRYCOLLECTION(POINT EMPTY,MULTIPOINT(1 2,3 4),MULTILINESTRING EMPTY,MULTIPOLYGON EMPTY)");
-if (!Planar.IsValid(region, out _) || Planar.Area(region) != 32 || Planar.Length(line) != 5 ||
+if (!Sphere.IsValid(geography, out _) || !Sphere.Within(DatabaseGeography.Parse("POINT(180 0)"), seam) ||
+    Math.Abs(Sphere.Length(seam, 1) - Math.PI / 90) > 1e-15 ||
+    Math.Abs(Wgs84.Distance(origin, antipode)!.Value - 20003931.458625354) > 1.5e-8 ||
+    Wgs84.Area(geography) <= 0 || !Planar.IsValid(region, out _) || Planar.Area(region) != 32 || Planar.Length(line) != 5 ||
     Planar.Distance(region, point) != 1 || !Planar.Disjoint(region, point) ||
     !Planar.WithinDistance(region, point, 1) || Planar.Within(point, region) ||
     !Planar.Contains(region, DatabaseGeometry.Parse("SRID=4326;POINT(5 5)")) ||

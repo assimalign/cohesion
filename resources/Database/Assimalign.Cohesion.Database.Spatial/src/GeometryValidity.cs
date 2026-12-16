@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Database.Spatial;
 public enum GeometryValidity
 {
     /// <summary>
-    /// The shape satisfies the planar validity rules.
+    /// The shape satisfies the validity rules of the selected model.
     /// </summary>
     Valid,
     /// <summary>
@@ -37,4 +37,12 @@ public enum GeometryValidity
     /// Two members of a multipolygon share an edge or have intersecting interiors.
     /// </summary>
     OverlappingPolygons,
+    /// <summary>
+    /// A geographic edge has antipodal endpoints.
+    /// </summary>
+    AntipodalEdge,
+    /// <summary>
+    /// A geographic ring has no smaller side.
+    /// </summary>
+    AmbiguousHemisphere,
 }

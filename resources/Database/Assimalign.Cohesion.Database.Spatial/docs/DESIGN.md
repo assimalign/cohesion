@@ -15,7 +15,7 @@ flowchart LR
 | Assembly | Responsibility |
 |---|---|
 | `Assimalign.Cohesion.Database.Types` | Values, structural validation, SRIDs, interchange formats and tuple components |
-| `Assimalign.Cohesion.Database.Spatial` | Planar validity, measurements, relations and its own coded exception |
+| `Assimalign.Cohesion.Database.Spatial` | Planar and geographic validity, measurements, relations and its own coded exception |
 | `Assimalign.Cohesion.Database` | Aggregates both children and supplies the model-independent engine contracts |
 
 The public operations are stateless. The input tree is immutable, has at most
@@ -24,7 +24,7 @@ its integer coordinate buffers and releases all references on return.
 `DatabaseGeography` has no planar overload. Passing a geometry explicitly
 selects Cartesian semantics, regardless of its SRID. There is no reprojection.
 
-## Topology
+## Planar topology
 
 The rules follow [OGC Simple Feature Access, part 1, sections 6 and 9](https://docs.ogc.org/is/06-103r4/06-103r4.pdf)
 and the [PostGIS definition of within](https://postgis.net/docs/ST_Within.html).
@@ -73,7 +73,7 @@ intervals and overlapping interiors fail. A geometry collection validates each
 member independently. `GeometryValidity` describes the first failed condition,
 including short or open paths built for diagnosis with `DatabaseGeometry.Create`.
 
-## Exact decisions and numerical results
+## Planar decisions and numerical results
 
 A finite double is a signed integer significand times a power of two.
 `ExactGrid` takes the smallest occupied binary place across both inputs and,
@@ -102,7 +102,7 @@ rational interior point. A zero linear expression takes the sign of its
 directional derivative. This examines every bounded face, including a target
 hole entirely surrounded by the input. No numeric offset or rounding is used.
 
-## Cost, limits and failures
+## Planar cost, limits and failures
 
 Let `n` and `m` count positions and parts of the operands, and `s = n + m`.
 The bounds count arithmetic operations. Fixed binary64 exponent limits bound
@@ -130,7 +130,7 @@ zero versus a specified identifier, even on empties. `InvalidDistance`
 rejects a negative, infinite or NaN threshold. Topological invalidity uses
 `IsValid` and a reason instead of an exception.
 
-## Independent checks
+## Independent planar checks
 
 `SHAPES.tsv` pairs canonical text and hexadecimal WKB with validity classes
 and measurements. `PAIRS.tsv` uses zero-based shape rows and records distances,
@@ -156,3 +156,246 @@ the [PostGIS area](https://postgis.net/docs/ST_Area.html),
 [orientation grids in figure 2](https://people.mpi-inf.mpg.de/~mehlhorn/ftp/classroomExamplesNonrobustness.pdf).
 The NativeAOT sample exercises the codecs, predicates, measurements and mixed
 reference refusal without runtime code generation.
+
+## Geography and reference systems
+
+`DatabaseGeography` supplies an immutable tree of longitude, latitude pairs
+in degrees. [Types](../../Assimalign.Cohesion.Database.Types/docs/DESIGN.md#spatial-values-and-interchange)
+already enforces finite coordinates, longitude in [−180,180], latitude in
+[−90,90], and SRID 4326 or 0. Documents can rely on that refusal. Graph
+can clamp raw ordinates before constructing the value. Spatial adds only
+the same extent checks on the two bare-coordinate distance overloads. It
+performs no reprojection. Models remain independent of these operations.
+
+| Consumer semantics | Measurement | Source |
+|---|---|---|
+| Documents | `Sphere.MongoDbRadius` = 6,378,100 m | MongoDB [geospatial constants](https://github.com/mongodb/mongo/blob/master/src/mongo/db/geo/geoconstants.h) and [spherical conversions](https://www.mongodb.com/docs/manual/core/indexes/index-types/geospatial/2d/calculate-distances/) |
+| Graph | `Sphere.Neo4jRadius` = 6,378,140 m | Neo4j [geographic CRS calculator](https://github.com/neo4j/neo4j/blob/5.26.0/community/values/src/main/java/org/neo4j/values/storable/CRSCalculator.java#L122) and [point.distance](https://neo4j.com/docs/cypher-manual/current/functions/spatial/) |
+| SQL geography | `Wgs84` uses equatorial radius a = 6,378,137 m, flattening f = 1/298.257223563, polar radius b = a(1−f) | PostGIS [distance](https://postgis.net/docs/ST_Distance.html), [length](https://postgis.net/docs/ST_Length.html) and [area](https://postgis.net/docs/ST_Area.html) |
+| SQL spherical option and intersection tolerance | `Sphere.PostGisRadius` = (2a + b)/3 ≈ 6,371,008.771415 m | PostGIS [spheroid initialization](https://github.com/postgis/postgis/blob/master/liblwgeom/lwspheroid.c#L42) |
+
+The caller supplies the radius on every spherical measurement. Radius one
+gives central angles in radians and areas in steradians. The constants
+above give metres and square metres. Both models sum line strings only
+for length, exclude polygon perimeters, subtract hole areas from shell
+areas and count collection components independently. Summation retains
+a correction for low bits lost to rounding.
+
+### Edges, boundaries and validity
+
+Topology follows the [great-circle segments](https://postgis.net/docs/ST_Segmentize.html)
+of PostGIS geography. The arc from 179° to −179° on the equator spans 2°.
+An edge between (−45°,60°) and (45°,60°) reaches about 67.79° north at
+longitude zero. An arc can pass through a pole. At a pole all longitudes
+denote one position, and the two signs of 180° always agree. Two antipodal
+points have a distance, but cannot define a unique edge.
+
+* [Intersects](https://postgis.net/docs/ST_Intersects.html) accepts a common
+  point, including tangencies and shared boundaries, and a spherical gap of
+  at most 0.00001 m on the PostGIS sphere. `Disjoint` is its complement.
+  `WithinDistance` compares the selected model's computed distance to the
+  supplied inclusive threshold. It adds no intersection tolerance.
+* [Covers](https://postgis.net/docs/ST_Covers.html) requires every point of
+  the second operand to be in the first, boundary included. Reversing the
+  arguments gives covered-by. The [within](https://postgis.net/docs/ST_Within.html)
+  and [contains](https://postgis.net/docs/ST_Contains.html) reference pages
+  specify geometry signatures. Spatial extends those interior rules to
+  geographic arcs. `Within(a, b)` requires `Covers(b, a)` and a common
+  interior point. `Contains(a, b)` is `Within(b, a)`. A boundary point alone
+  fails the strict test. A line with ends on the boundary and open arc
+  inside passes. These tests use no distance tolerance.
+* Points have no boundary. Line ends have mod-two parity across components,
+  so the ends of a closed line cancel. Shell and hole edges belong to the
+  boundary. Open holes are exterior. Collections take the union, with area
+  membership taking precedence over lines and then points. Where polygons
+  abut, all incident sectors must be covered for a boundary point to become
+  interior. Empty operands give null distance and false predicates except
+  disjoint. Empty shapes are valid with zero area and length.
+* The supported convention is the **smaller side** of each simple ring,
+  independent of winding. Reversing a ring cannot encode the larger
+  complement. A ring dividing the sphere exactly in half has no preferred
+  side and is refused. Spherical signed area chooses the side. Like the
+  measured area, this choice is subject to binary64 rounding at 2π.
+* `Sphere.IsValid` applies the planar simplicity, connected interior,
+  hole placement and multipolygon contact rules above to spherical arcs.
+  It counts positions after identifying geographic aliases and removing
+  consecutive duplicates. A nonempty line needs two distinct positions and
+  may cross itself. A ring needs closure, three remaining edges and nonzero
+  area. It cannot retrace or touch itself. Holes can touch at isolated
+  points if the interior stays connected. Multipolygons may touch at points,
+  with no area or edge overlap. Collections validate members independently.
+  Call this check on untrusted values. Measurements and predicates assume
+  valid topology and check edge and hemisphere ambiguity themselves.
+
+### Exact arc decisions
+
+`Ray` stores a positive multiple of a unit direction as three integers.
+Reduce longitude and latitude to octants in degrees. Evaluate sine and
+cosine with a fixed-point Taylor expansion through degree 41, with 128
+fractional bits and extra places for small arguments. Keep the horizontal
+products unrounded. The axes, meridians, opposite longitudes and poles then
+agree by construction. The conversion approximates trigonometric functions.
+All subsequent determinant **signs on these input directions** are exact.
+This guarantee does not extend to exact transcendental functions on arbitrary
+real angles.
+
+For endpoints A and B, the sign of (A × B) · P chooses the side. Inward
+tangent planes bound the minor arc on its great circle. Two straddles
+alone are insufficient because each great circle has two intersections
+with the other. The signs at the two starts must select the same one.
+A zero sign invokes the closed-arc test. In the nearly coplanar regression,
+A and B have longitudes −h and h, both at latitude f, and P has longitude
+zero at f. Their determinant is 2 cos²(f) sin(f) sin(h) (cos(h) − 1).
+It is strictly negative for the small positive angles tested. A direct
+binary64 computation gives zero or the opposite sign.
+
+For ring membership, start at the interior of an edge whose plane misses
+the query. The signed area determines the inside side at the start.
+Count crossings of the minor arc to the query, using a half-open vertex
+rule. This works even when the opposite pole or the query's antipode is
+inside. Coverage splits arcs at intersections and overlap endpoints. Sums
+of successive intersection rays sample open intervals exactly. To test
+faces on either side, evaluate each linear sign at the sample and, on
+zero, at an infinitesimal displacement along the arc normal. This includes
+the inward endpoint tests. Testing both boundary sets finds hidden holes.
+A tangent-plane angular sweep handles seams shared by several polygons.
+
+### Spherical measurements
+
+Distance uses atan2 of the cross-product magnitude and dot product, with
+common powers of two removed before conversion to binary64. This retains
+small angles and resolves angles close to π. The closest point on an arc
+is the normalized projection into its plane if that projection lies on
+the arc, otherwise a nearer endpoint. For disjoint arcs a minimum occurs
+at an endpoint of at least one arc. Interior stationary pairs on distinct
+great circles away from their crossings cannot be strict minima. The
+search checks polygon containment, all arc contacts and all point and
+endpoint candidates.
+
+A ring within the open hemisphere centered on its first vertex is a sum
+of signed triangle solid angles. The exact determinant numerator preserves
+small areas. For wider rings, total exterior turning gives the area
+modulo 4π, avoiding a fan diagonal with antipodal ends. The signed result
+selects the smaller side. Metrics are rounded to binary64. The grid
+comparison allows 10⁻¹³ radians of absolute distance error.
+
+### WGS84 inverse and area
+
+The implementation integrates the auxiliary-sphere equations (7) and (8)
+of [Algorithms for geodesics](https://arxiv.org/abs/1109.4448) directly.
+It uses no geodesic package. Write β for reduced latitude with
+tan β = (1−f) tan φ, σ for auxiliary arc, ω for auxiliary longitude,
+e² = f(2−f), and k for the conserved east component cos β sin α.
+Along a trial path z = sin β varies sinusoidally with σ. Put
+D = √(1−e²(1−z²)). Then
+
+* distance divided by a is σ minus the integral of e²(1−z²)/(1+D),
+* geographic longitude difference is ω minus k times the integral of
+  e²/(1+D).
+
+Both integrals run from 0 to σ. Sixteen-point quadrature evaluates the
+smooth corrections. The longitude correction is bounded by πf. The
+solver keeps a root bracket and tries fixed-point steps inside it, then
+bisects. Near π it solves for the supplement to retain precision. At
+opposite latitudes a family of auxiliary semicircles can reach the same
+endpoint. If the required correction lies in that range, the solver
+instead bisects k at σ = π. It selects the northward member for a tie.
+Exact antipodes have half the meridian circumference. The iteration
+limits are 64 for the semicircle branch and 1,152 for longitude, allowing
+for the full binary64 exponent range.
+
+The inverse acceptance bound is 15 nm absolute on the published short
+WGS84 set. Against its decimal distances the maximum is 5.31 nm or less,
+with median 0.74 nm and mean 0.98 nm. This is empirical accuracy over
+the reference positions, including 1,000 near-antipodal rows. Length
+sums those individual inverse distances, so the per-edge error and final
+rounding accumulate.
+
+For shape distance, follow the PostGIS [geography distance search](https://github.com/postgis/postgis/blob/master/liblwgeom/lwgeodetic_tree.c#L616-L631).
+Find a closest pair on the **sphere**, then measure that pair on WGS84.
+At a separation below 10⁻⁹ radians (about 6 mm), converting a projected
+witness back into degrees can erase the gap. In this case evaluate the
+WGS84 metric on the exact great-circle tangent, averaging the two end
+scales. The local scale varies smoothly even at the poles. Its fractional
+change along a unit arc is bounded by 0.03 per radian from the curvature
+formulas, giving less than 0.001 nm of local approximation error here.
+For two input points the inverse always uses the original ordinates.
+Ties may select different witnesses. This approximates minimizing WGS84
+point distance over the same great-circle sets. In geodetic latitude and
+longitude, the ellipsoid's local length per unit spherical length is
+between a(1−f)² and a/(1−f), the extreme curvature radii. The bounds
+carry through path integration and minimization. Thus for spherical
+minimum angle θ the true minimum and the returned witness distance both
+lie between these multiples of θ. In exact arithmetic the witness
+overestimates the minimum by at most (1−f)⁻³ − 1, under **1.013%**.
+This bound excludes floating rounding and makes no claim for a different
+set traced by ellipsoid geodesics. Intersecting sets give zero.
+
+For area, each edge follows the shortest **spheroid geodesic**. Integrate
+the surface strip to the equator. In units of a² its primitive per radian
+of longitude is Q = (zD + (1−e²) atanh(ez/D)/e)/2. Split off Q(1) times
+the auxiliary spherical excess. The remaining integrand is
+k (QD − Q(1)z)/(1−z²). Expanding the difference of the atanh series
+through eight powers of e² removes the apparent pole singularity. An odd
+longitude winding needs a half-surface correction. Reduce modulo the full
+surface and take the smaller absolute area. The tests check five published
+strips to 0.5 m² and rounded polar areas to 1 m². These are example
+tolerances. There is no uniform relative area guarantee for nearly
+cancelling strips, tiny polar caps or nearly equal shells and holes.
+
+### Geographic costs, limits and failures
+
+Let n and m count input positions and parts, and s = n + m. The bounds
+count arithmetic operations. Coordinate exponents, integration order and
+inverse iteration limits are fixed. Exact integer intermediates have
+larger constant costs. No operation builds an index.
+
+| Operation | Worst-case time | Working space |
+|---|---|---|
+| Two-position distance, either model | O(1) | O(1) |
+| Length and area, either model | O(n) | O(n) |
+| Shape distance and within distance, intersects and disjoint | O(nm + s) | O(s) |
+| Within, contains and covers | O(s³ log s) including coincident collection edges | O(s) |
+| Validity | O(n²) for a single ring, O(n³) across rings and multipolygons | O(n) |
+
+Each coverage edge has O(s) cuts. Face samples cost O(s) per interval.
+Seams at interval samples have collinear incident tangents with at most
+two distinct sectors. A vertex query can cost O(s²) to classify all
+sectors, and there are O(s) such queries. Validity processes one ring's
+contacts at a time. The shared limits are 65,536 positions, 4,096 parts
+and 32 levels including rings. Only traversal of that bounded tree uses
+recursion. Shape operations poll cancellation during traversal, arc and
+interval loops and classification. Cancellation throws
+`OperationCanceledException`. Null operands throw `ArgumentNullException`.
+
+| `SpatialException.Code` | Reason |
+|---|---|
+| `MixedSrid` | Different operand identifiers, including zero versus 4326, even for empties |
+| `UnsupportedSrid` | Defensive WGS84 guard for any identifier other than 4326 or 0. Public construction already refuses it in Types with CK02014 |
+| `InvalidDistance` | Negative or nonfinite threshold |
+| `InvalidRadius` | Nonpositive or nonfinite radius |
+| `InvalidPosition` | A bare coordinate exceeds the geographic extents |
+| `AntipodalEdge` | Opposite endpoints on one edge |
+| `AmbiguousHemisphere` | A ring divides the sphere in half |
+
+`IsValid` reports the last two conditions through matching `GeometryValidity`
+members. Other failures of topology use the existing validity reasons.
+
+### Independent geography checks
+
+[GEODESICS.tsv](../tests/TestObjects/GEODESICS.md) retains all 10,000
+inverse problems from the published short set. The tests compare the
+forward result to decimal metres and check reverse distances too.
+The sphere oracle uses decimal rotations on an integer-degree grid,
+chord half angles, a two-variable least-squares projection, both circle
+intersection points and convex half-space membership. It enumerates
+all vertex and arc pairs. For the generated convex sets, covering all
+vertices proves coverage and the normalized vertex mean witnesses
+interior contact. This restriction belongs to the oracle. Separate tests
+cover nonconvex unions, holes, parity and full interval coverage.
+
+The deterministic 20,000 pairs cluster around the equator, antimeridian
+and both poles. Examples also reproduce PostGIS distances and lengths,
+the MongoDB [proximity example](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
+and the Neo4j [station-to-office example](https://neo4j.com/docs/cypher-manual/current/functions/spatial/).
+The NativeAOT sample checks both measurement models.
