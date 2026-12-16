@@ -927,7 +927,7 @@ internal sealed class Http3RequestBodyStream : Stream, IHttpLazyRequestBody
 
     private Http3LimitExceededException Reject(string message)
     {
-        return Reject(new Http3LimitExceededException(HttpStatusCode.RequestEntityTooLarge, message));
+        return Reject(new Http3LimitExceededException(HttpStatusCode.ContentTooLarge, message));
     }
 
     private Http3LimitExceededException RejectTooSlow()

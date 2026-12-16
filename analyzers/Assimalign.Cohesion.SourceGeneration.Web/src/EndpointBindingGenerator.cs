@@ -1461,7 +1461,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
 
         builder.Append(indent).AppendLine("catch (global::Assimalign.Cohesion.Http.HttpFormLimitExceededException)");
         builder.Append(indent).AppendLine("{");
-        builder.Append(indent).AppendLine("    global::Assimalign.Cohesion.Web.ProblemDetails __problem = global::Assimalign.Cohesion.Web.ProblemDetails.FromStatus(global::Assimalign.Cohesion.Http.HttpStatusCode.RequestEntityTooLarge, \"The request form exceeds a configured size limit.\");");
+        builder.Append(indent).AppendLine("    global::Assimalign.Cohesion.Web.ProblemDetails __problem = global::Assimalign.Cohesion.Web.ProblemDetails.FromStatus(global::Assimalign.Cohesion.Http.HttpStatusCode.ContentTooLarge, \"The request form exceeds a configured size limit.\");");
         builder.Append(indent).AppendLine("    await context.Response.WriteProblemDetailsAsync(__problem, context.RequestCancelled);");
         builder.Append(indent).AppendLine("    return;");
         builder.Append(indent).AppendLine("}");

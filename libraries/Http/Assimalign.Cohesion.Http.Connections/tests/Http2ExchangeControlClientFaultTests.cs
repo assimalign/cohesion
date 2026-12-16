@@ -44,7 +44,7 @@ public class Http2ExchangeControlClientFaultTests
         // Assert
         beforeRead.ShouldBeNull();
         failure.ShouldBeOfType<IOException>();
-        control.ClientFaultStatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        control.ClientFaultStatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         (await ReadStatusAsync(peer, streamId: 1)).ShouldBe("413");
 
         await peer.ConnectionContext.SendAsync(exchange).AsTask().WaitAsync(_timeout);

@@ -58,7 +58,7 @@ internal sealed class FormsMiddleware : IWebApplicationMiddleware
         {
             WebFormsEventSource.Log.FormLimitExceeded(exception, context);
             // The client must send less: RFC 9110 §15.5.14.
-            rejection = HttpStatusCode.RequestEntityTooLarge;
+            rejection = HttpStatusCode.ContentTooLarge;
         }
         catch (InvalidDataException exception) when (features.Get<IWebClientFaultFeature>()?.StatusCode is null)
         {
@@ -91,7 +91,7 @@ internal sealed class FormsMiddleware : IWebApplicationMiddleware
 
         ProblemDetails problem;
 
-        if (status == HttpStatusCode.RequestEntityTooLarge)
+        if (status == HttpStatusCode.ContentTooLarge)
         {
             problem = ProblemDetails.FromStatus(status, tooLargeDetail);
         }

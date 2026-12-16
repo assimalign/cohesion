@@ -636,10 +636,10 @@ public class EndpointBindingGeneratorTests
 
         // Assert
         generated.ShouldContain("catch (global::Assimalign.Cohesion.Http.HttpFormLimitExceededException)", Case.Sensitive);
-        generated.ShouldContain("global::Assimalign.Cohesion.Http.HttpStatusCode.RequestEntityTooLarge", Case.Sensitive);
+        generated.ShouldContain("global::Assimalign.Cohesion.Http.HttpStatusCode.ContentTooLarge", Case.Sensitive);
         generated.ShouldContain("catch (global::System.IO.InvalidDataException)", Case.Sensitive);
         generated.ShouldContain("[\"$form\"] = new string[] { \"The request form could not be read.\" }", Case.Sensitive);
-        generated.IndexOf("RequestEntityTooLarge", StringComparison.Ordinal)
+        generated.IndexOf("ContentTooLarge", StringComparison.Ordinal)
             .ShouldBeLessThan(generated.IndexOf("\"$form\"", StringComparison.Ordinal));
     }
 

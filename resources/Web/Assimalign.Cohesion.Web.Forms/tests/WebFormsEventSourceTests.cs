@@ -82,7 +82,7 @@ public sealed class WebFormsEventSourceTests
         abortedEvent.Payload![0].ShouldBe(400);
         source.FormLimitRejections.ShouldBe(limitsBefore + 1);
         source.MalformedForms.ShouldBe(malformedBefore + 1);
-        limitContext.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        limitContext.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         malformedContext.CancelRequested.ShouldBeTrue();
         recorder.Events.ShouldNotContain(item => item.EventId == 0);
         recorder.Events.SelectMany(item => item.Payload?.OfType<string>() ?? [])
@@ -150,7 +150,7 @@ public sealed class WebFormsEventSourceTests
         await new FormsMiddleware().InvokeAsync(context, UnexpectedNext);
 
         // Assert
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         string requestId = RequestId(context);
         EventFor(recorder, 1, requestId).Payload!.ToArray().ShouldBe(new object?[] { "KeyLength", requestId });
         recorder.Events.SelectMany(item => item.Payload?.OfType<string>() ?? []).ShouldNotContain(secret);

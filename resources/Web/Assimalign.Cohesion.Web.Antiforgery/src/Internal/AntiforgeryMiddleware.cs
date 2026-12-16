@@ -99,7 +99,7 @@ internal sealed class AntiforgeryMiddleware : IWebApplicationMiddleware
                 // A form over a configured Http.Forms limit is answered as the endpoint's own form binding
                 // answers it, 413 Content Too Large (RFC 9110 §15.5.14): the client must send less, whatever
                 // its token.
-                return (HttpStatusCode.RequestEntityTooLarge, "FormTooLarge", tokenLocation);
+                return (HttpStatusCode.ContentTooLarge, "FormTooLarge", tokenLocation);
             }
             catch (InvalidDataException) when (context.Features.Get<IWebClientFaultFeature>()?.StatusCode is null)
             {
@@ -158,7 +158,7 @@ internal sealed class AntiforgeryMiddleware : IWebApplicationMiddleware
             return;
         }
 
-        string detail = status == HttpStatusCode.RequestEntityTooLarge ? tooLargeDetail : rejectionDetail;
+        string detail = status == HttpStatusCode.ContentTooLarge ? tooLargeDetail : rejectionDetail;
         ProblemDetails problem = ProblemDetails.FromStatus(status, detail);
         await context.Response.WriteProblemDetailsAsync(problem, context.RequestCancelled).ConfigureAwait(false);
     }
