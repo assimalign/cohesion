@@ -15,8 +15,9 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.Internal.KeyValueStatementContext.DebugView))]
 internal readonly struct KeyValueStatementContext
 {
-    internal KeyValueStatementContext(TransactionContext transaction, TransactionCoordinator coordinator)
+    internal KeyValueStatementContext(TransactionContext transaction, TransactionCoordinator coordinator, KeyValueStatisticsDelta? delta)
     {
+        StatisticsDelta = delta;
         Transaction = transaction;
         Coordinator = coordinator;
         Snapshot = transaction.Snapshot;
@@ -36,6 +37,8 @@ internal readonly struct KeyValueStatementContext
     /// Gets the visibility snapshot for the whole command.
     /// </summary>
     internal TransactionSnapshot Snapshot { get; }
+
+    internal KeyValueStatisticsDelta? StatisticsDelta { get; }
 
     private sealed class DebugView
     {

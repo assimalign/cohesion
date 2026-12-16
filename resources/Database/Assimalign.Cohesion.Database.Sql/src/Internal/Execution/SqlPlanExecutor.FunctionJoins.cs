@@ -113,7 +113,7 @@ internal sealed partial class SqlPlanExecutor
 
     private IAsyncEnumerable<object?[]> ReadFunctionInputAsync(SqlLateralRelation lateral, object?[] prefix,
         SqlSubqueryValues? parent, SqlStatementContext statement, CancellationToken token)
-        => lateral.Query is SqlRowScanPlan { Builtin: not null } scan
+        => lateral.Query is SqlRowScanPlan { StreamsRows: true } scan
             ? ReadLateralScanAsync(scan, lateral, prefix, parent, statement, token)
             : ReadRecursiveLateralInputAsync(lateral, prefix, parent, statement, token);
 
@@ -129,7 +129,7 @@ internal sealed partial class SqlPlanExecutor
             var work = metrics.Analysis(lateral);
             if (work is not null) { work.LateralExecutions++; }
             var arguments = await EvaluateScanInputsAsync(scan, frame, statement, token).ConfigureAwait(false);
-            foreach (var row in ScanFunction(scan, arguments[0], token))
+            foreach (var row in ScanFunction(scan, arguments[0], frame, statement, token))
             {
                 if (work is not null) { work.Candidates++; }
                 yield return row;

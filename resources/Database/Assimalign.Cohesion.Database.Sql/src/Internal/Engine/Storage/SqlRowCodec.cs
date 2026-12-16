@@ -57,7 +57,9 @@ internal static class SqlRowCodec
     /// <summary>
     /// The format version of the database's data storage (rows and the index
     /// trees that share its file set) this engine reads and writes, persisted in
-    /// the catalog. Format 44 adds array descriptors and variable-length array components.
+    /// the catalog. Format 46 stores one ordered registration per physical index.
+    /// Format 45 added enum label IDs and immutable index order keys.
+    /// Format 44 adds array descriptors and variable-length array components.
     /// Format 41 records ordered INCLUDE columns and their leaf payload tuple.
     /// Format 43 stores generation kinds, expressions and resolved calls in table extension 10.
     /// Format 42 introduced canonical JSONB text and indexes its structural comparison key.
@@ -102,7 +104,7 @@ internal static class SqlRowCodec
     /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
     /// upgrades are #1152).
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 44;
+    internal const int RecordSpaceFormatVersion = 46;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
@@ -141,6 +143,10 @@ internal static class SqlRowCodec
             }
 
             if (table.Columns[column].IsVirtual) { writerCodec.AppendNull(); }
+            else if (table.Columns[column].Enum is { } type && values[column] is { } value)
+            {
+                writerCodec.AppendInt32(type.Convert(value).Label.Id);
+            }
             else { AppendValue(writerCodec, table.Columns[column].Type.Type, values[column]); }
             column++;
         }
@@ -244,11 +250,13 @@ internal static class SqlRowCodec
                 if (next < dropped.Count && dropped[next] == physical)
                 {
                     next++;
+                    ValidateStorageType(reader.PeekType());
                     reader.Skip();
                     continue;
                 }
 
-                values[storedColumnCount] = ReadValue(ref reader, table.Columns[storedColumnCount].Type.Type, table.Columns[storedColumnCount].Type.ElementType);
+                var column = table.Columns[storedColumnCount];
+                values[storedColumnCount] = ReadColumn(ref reader, column);
                 storedColumnCount++;
             }
 
@@ -275,6 +283,11 @@ internal static class SqlRowCodec
     /// </summary>
     internal static void AppendKeyValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation collation)
     {
+        if (value is SqlEnumValue label)
+        {
+            writer.AppendBinary(label.Label.Key.Span);
+            return;
+        }
         if (type == DatabaseType.Array && value is SqlArray array)
         {
             Types.Internal.ArrayElements.AppendKey(writer, array.Values, array.Element.Type, collation, AppendKeyValue);
@@ -376,6 +389,7 @@ internal static class SqlRowCodec
     /// </summary>
     internal static void AppendValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation? collation = null)
     {
+        ValidateStorageType(type);
         if (value is null)
         {
             writer.AppendNull();
@@ -384,6 +398,7 @@ internal static class SqlRowCodec
 
         switch (type)
         {
+            case DatabaseType.String when value is SqlEnumValue label: writer.AppendInt32(label.Label.Id); break;
             case DatabaseType.Array: DatabaseValueCodec.Append(writer, ((SqlArray)value).ToClr()); break;
             case DatabaseType.Boolean: writer.AppendBoolean((bool)value); break;
             case DatabaseType.Int8: writer.AppendInt8((sbyte)value); break;
@@ -418,10 +433,22 @@ internal static class SqlRowCodec
         _ => 0,
     };
 
+    // The shared reader understands spatial components. The SQL variable-width
+    // length walk only knows scalar terminators and must never scan an EWKB body.
+    private static void ValidateStorageType(DatabaseType type)
+    {
+        if (type is DatabaseType.Geometry or DatabaseType.Geography)
+        {
+            throw new SqlExecutionException(SqlExecutionException.UnsupportedCode,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, type));
+        }
+    }
+
     internal static int ComponentLength(ReadOnlySpan<byte> source)
     {
         var reader = new DatabaseKeyReader(source);
         var type = reader.PeekType();
+        ValidateStorageType(type);
         if (type == DatabaseType.Array)
         {
             // Joint rewrite sizing can encounter arrays in dropped positions.
@@ -470,6 +497,10 @@ internal static class SqlRowCodec
         return value.Length == 0 ? new byte[0] : value;
     }
 
+    internal static object? ReadColumn(ref DatabaseKeyReader reader, SqlCatalogColumn column)
+        => column.Enum is { } type && reader.PeekType() != DatabaseType.Null
+            ? type.Read(reader.ReadInt32()) : ReadValue(ref reader, column.Type.Type, column.Type.ElementType);
+
     /// <summary>
     /// Reads one live column's component: NULL, or a value of the column's storage type, which
     /// <see cref="AppendValue"/> chose from the same column type. The typed read checks the
@@ -481,6 +512,7 @@ internal static class SqlRowCodec
     /// <exception cref="DatabaseTypeException">The component is malformed, truncated, or of another type.</exception>
     internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type, DatabaseTypeInfo? element = null)
     {
+        ValidateStorageType(type);
         if (reader.PeekType() == DatabaseType.Null)
         {
             return reader.ReadNull();

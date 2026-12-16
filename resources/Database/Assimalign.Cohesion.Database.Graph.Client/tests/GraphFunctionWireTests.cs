@@ -27,10 +27,10 @@ public sealed class GraphFunctionWireTests
         row.ToArray().ShouldBe(new object?[] { 3L, 3L });
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Client] - The server refuses vector parameters and reuses the connection")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - The server refuses vector and spatial parameters and reuses the connection")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task QueryAsync_VectorParameter_ShouldRefuseScalarAndNestedValues(bool tcp)
+    public async Task QueryAsync_UnsupportedParameter_ShouldRefuseScalarAndNestedValues(bool tcp)
     {
         await using var harness = await GraphClientTestHarness.StartAsync(tcp, functions =>
         {
@@ -46,7 +46,9 @@ public sealed class GraphFunctionWireTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
         var vector = DatabaseVector.Create([1f, 2f]);
-        foreach (object value in new object[] { vector, new object[] { new Dictionary<string, object?> { ["x"] = vector } } })
+        foreach (object value in new object[] { vector, DatabaseGeometry.Parse("POINT(1 2)"), DatabaseGeography.Parse("POINT(1 2)"),
+            new object[] { new Dictionary<string, object?> { ["x"] = vector } },
+            new object[] { new Dictionary<string, object?> { ["x"] = DatabaseGeometry.Parse("POINT EMPTY") } } })
         {
             var parameters = new Dictionary<string, object?> { ["v"] = value };
             foreach (string query in new[] { "RETURN $v", "RETURN 1" })

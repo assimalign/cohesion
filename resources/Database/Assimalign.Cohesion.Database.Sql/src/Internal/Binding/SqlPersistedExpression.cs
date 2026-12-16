@@ -390,6 +390,11 @@ internal static class SqlPersistedExpression
             Same(a.ColumnName, b.ColumnName) && Same(a.TableAlias, b.TableAlias) && Same(a.SchemaName, b.SchemaName),
         (SqlParameterExpression a, SqlParameterExpression b) => Same(a.ParameterName, b.ParameterName),
         (SqlStarExpression, SqlStarExpression) => true,
+        (SqlArrayExpression, SqlArrayExpression) => true,
+        (SqlArraySubscriptExpression a, SqlArraySubscriptExpression b) => a.IsSlice == b.IsSlice &&
+            (a.LowerBound is null) == (b.LowerBound is null) && (a.UpperBound is null) == (b.UpperBound is null),
+        (SqlQuantifiedArrayComparisonExpression a, SqlQuantifiedArrayComparisonExpression b) =>
+            a.Operator == b.Operator && a.Quantifier == b.Quantifier,
         (SqlQualifiedStarExpression a, SqlQualifiedStarExpression b) => Same(a.TableName, b.TableName) && Same(a.SchemaName, b.SchemaName),
         (SqlDistinctExpression a, SqlDistinctExpression b) => a.IsNegated == b.IsNegated,
         (SqlBooleanTestExpression a, SqlBooleanTestExpression b) => a.IsNegated == b.IsNegated && a.TruthValue == b.TruthValue,
@@ -405,20 +410,27 @@ internal static class SqlPersistedExpression
         (SqlFunctionCallExpression a, SqlFunctionCallExpression b) =>
             Same(a.FunctionName, b.FunctionName) && a.Arguments.Count == b.Arguments.Count &&
             (a.Quantifier == SqlSetQuantifier.Distinct) == (b.Quantifier == SqlSetQuantifier.Distinct) &&
-            a.HasWithinGroupOrdering == b.HasWithinGroupOrdering &&
+            a.HasWithinGroupOrdering == b.HasWithinGroupOrdering && SameJsonConstructor(a.JsonConstructor, b.JsonConstructor) &&
             (a.Filter is null) == (b.Filter is null) &&
             SameList(a.OrderBy, b.OrderBy, (x, y) => x.IsDescending == y.IsDescending && x.NullPlacement == y.NullPlacement),
         (SqlCaseExpression a, SqlCaseExpression b) => (a.Input is null) == (b.Input is null) &&
             (a.ElseResult is null) == (b.ElseResult is null) && a.WhenClauses.Count == b.WhenClauses.Count,
         (SqlCastExpression a, SqlCastExpression b) => a.TargetTypeInfo is { } x && b.TargetTypeInfo is { } y
-            ? x.Type == y.Type && x.MaxLength == y.MaxLength && x.Precision == y.Precision && x.Scale == y.Scale
+            ? SqlExpressionEvaluator.SameOutputTypeInfo(x, y)
             : a.TargetTypeInfo is null && b.TargetTypeInfo is null && SqlTypeRules.SameTypeName(a.TargetType, b.TargetType),
         (SqlExistsExpression a, SqlExistsExpression b) => a.IsNegated == b.IsNegated && SameQuery(a.Subquery, b.Subquery),
-        (SqlSubqueryExpression a, SqlSubqueryExpression b) => SameQuery(a.Select, b.Select),
+        (SqlSubqueryExpression a, SqlSubqueryExpression b) => a.IsArray == b.IsArray && SameQuery(a.Select, b.Select),
         (SqlQuantifiedComparisonExpression a, SqlQuantifiedComparisonExpression b) => a.Operator == b.Operator &&
             a.Quantifier == b.Quantifier && SameQuery(a.Subquery, b.Subquery),
         _ => false,
     };
+
+    internal static bool SameJsonConstructor(SqlJsonConstructorOptions? left, SqlJsonConstructorOptions? right)
+        => left is null ? right is null : right is not null &&
+            left.AbsentOnNull == right.AbsentOnNull && left.WithUniqueKeys == right.WithUniqueKeys &&
+            (left.ReturningType is { } x && right.ReturningType is { } y
+                ? x.Type == y.Type && x.MaxLength == y.MaxLength && x.Precision == y.Precision && x.Scale == y.Scale
+                : left.ReturningType is null && right.ReturningType is null && Same(left.Returning, right.Returning));
 
     internal static bool SameJsonFunction(SqlJsonFunctionExpression a, SqlJsonFunctionExpression b)
         => a.Kind == b.Kind && a.Wrapper == b.Wrapper && a.OmitQuotes == b.OmitQuotes && a.OnEmpty == b.OnEmpty && a.OnError == b.OnError &&
@@ -473,13 +485,24 @@ internal static class SqlPersistedExpression
                 (SqlTableReference a, SqlTableReference b) => Same(a.TableName, b.TableName) && Same(a.SchemaName, b.SchemaName),
                 (SqlJoinedTableReference a, SqlJoinedTableReference b) => SameJoinItem(a.Item, b.Item),
                 (SqlTableFunctionReference a, SqlTableFunctionReference b) => a.WithOrdinality == b.WithOrdinality &&
-                    AreEquivalent(a.Call, b.Call) && SameList(a.Columns, b.Columns, Same) &&
+                    SameJsonTable(a.JsonTable, b.JsonTable) && AreEquivalent(a.Call, b.Call) && SameList(a.Columns, b.Columns, Same) &&
                     SameList(a.Definitions, b.Definitions, (x, y) => Same(x.Name, y.Name) && Same(x.DataType, y.DataType)),
                 (SqlValuesReference a, SqlValuesReference b) => a.IsLateral == b.IsLateral && SameList(a.Columns, b.Columns, Same) &&
                     SameList(a.Rows, b.Rows, (x, y) => SameList(x, y, AreEquivalent)),
                 (SqlDerivedTableReference a, SqlDerivedTableReference b) => a.IsLateral == b.IsLateral && SameQuery(a.Query, b.Query) && SameList(a.Columns, b.Columns, Same),
                 _ => false,
             };
+
+    // Call equivalence checks the selectors and column programs. Also compare
+    // the level boundaries, ordinal positions and names omitted by that walk.
+    private static bool SameJsonTable(SqlJsonTablePath? left, SqlJsonTablePath? right)
+    {
+        if (left is null || right is null) { return left is null && right is null; }
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        return Same(left.Name, right.Name) &&
+            SameList(left.Columns, right.Columns, static (a, b) => Same(a.Name, b.Name) && (a.Expression is null) == (b.Expression is null)) &&
+            SameList(left.Nested, right.Nested, SameJsonTable);
+    }
 
     private static bool SameJoinItem(SqlFromItem left, SqlFromItem right)
     {

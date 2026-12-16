@@ -15,10 +15,16 @@ internal sealed partial class SqlExpressionEvaluator
     {
         var types = new Dictionary<SqlExpression, DatabaseType>();
         var source = ValidateJsonOperand(json.Operand, selector: false, predicate: true, types);
-        var operand = BindAlternativeOperand(json.Operand, out SqlCollationCandidate _, statisticsInput, types, jsonPosition: true);
+        var operand = BindJsonInput(json.Operand, out _, statisticsInput, types);
         collation = default;
         return new SqlBoundIsJson(operand, source, json.Kind, json.IsNegated, json.WithUniqueKeys);
     }
+
+    // Apply the label conversion only at the outer SQL/JSON input. Nested
+    // CASE, NULLIF and COALESCE still resolve and compare named enum values.
+    private SqlBoundExpression BindJsonInput(SqlExpression syntax, out SqlCollationCandidate collation,
+        bool statisticsInput, Dictionary<SqlExpression, DatabaseType> types)
+        => BindTextArgument(syntax, BindAlternativeOperand(syntax, out collation, statisticsInput, types, jsonPosition: true));
 
     private DatabaseType JsonOperandType(SqlExpression expression, bool alternative = false, Dictionary<SqlExpression, DatabaseType>? types = null)
         => TrySignedIntegerLiteral(expression, out _) ? DatabaseType.Int32 : AlternativeResultType(expression, alternative, types, jsonPosition: true);
@@ -50,7 +56,7 @@ internal sealed partial class SqlExpressionEvaluator
                 try
                 {
                     document ??= SqlJsonAccess.ReadExtraction(operand!);
-                    selected = SqlJsonAccess.Select(selected ?? document.RootElement, selector, step.IsIndex);
+                    selected = SqlJsonAccess.Select(selected ?? document.RootElement, selector, step.IsIndex, expression.AsText);
                     missing = selected is null;
                 }
                 catch (SqlExecutionException exception) { throw exception.At(step.Location); }

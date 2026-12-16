@@ -1916,6 +1916,20 @@
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Types/src/">
 		<Project Path="resources/Database/Assimalign.Cohesion.Database.Types/src/Assimalign.Cohesion.Database.Types.csproj" />
 	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Spatial/" />
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Spatial/docs/">
+		<File Path="resources/Database/Assimalign.Cohesion.Database.Spatial/docs/DESIGN.md" />
+		<File Path="resources/Database/Assimalign.Cohesion.Database.Spatial/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Spatial/src/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Spatial/src/Assimalign.Cohesion.Database.Spatial.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Spatial/tests/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Spatial/tests/Assimalign.Cohesion.Database.Spatial.Tests.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Spatial/samples/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Spatial/samples/Assimalign.Cohesion.Database.Spatial.AotSample/Assimalign.Cohesion.Database.Spatial.AotSample.csproj" />
+	</Folder>
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Types.Text/" />
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Types.Text/docs/">
 		<File Path="resources/Database/Assimalign.Cohesion.Database.Types.Text/docs/DESIGN.md" />

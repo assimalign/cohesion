@@ -208,8 +208,22 @@ internal sealed partial class SqlPlanExecutor
     // The PASSING loop has its own iterator state so ordinary binary and join
     // expressions keep the existing allocation for child discovery.
     internal static IEnumerable<SqlBoundExpression> BoundChildren(SqlBoundExpression expression)
-        => expression is SqlBoundJsonFunction { Passing.Length: > 0 } json
-            ? BoundJsonChildren(json) : EnumerateBoundChildren(expression);
+        => expression switch
+        {
+            SqlBoundJsonFunction { Passing.Length: > 0 } json => BoundJsonChildren(json),
+            SqlBoundArray array => array.Items,
+            SqlBoundArrayCall call => call.Arguments,
+            SqlBoundArraySubscript subscript => SubscriptChildren(subscript),
+            SqlBoundQuantifiedArrayComparison quantified => new[] { quantified.Operand, quantified.Array },
+            _ => EnumerateBoundChildren(expression),
+        };
+
+    private static IEnumerable<SqlBoundExpression> SubscriptChildren(SqlBoundArraySubscript subscript)
+    {
+        yield return subscript.Operand;
+        if (subscript.LowerBound is not null) { yield return subscript.LowerBound; }
+        if (subscript.UpperBound is not null) { yield return subscript.UpperBound; }
+    }
 
     private static IEnumerable<SqlBoundExpression> BoundJsonChildren(SqlBoundJsonFunction json)
     {

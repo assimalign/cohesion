@@ -105,7 +105,12 @@ internal sealed partial class SqlPlanExecutor
 
     internal Task<DatabaseResult> ExecuteAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
-        if (plan is SqlRowScanPlan scan) { return ExecuteRowScanAsync(scan, _subqueryValues, statement, cancellationToken); }
+        if (plan is SqlRowScanPlan scan)
+        {
+            return !SqlJsonPathExecution.IsStatement(statement.Metrics) && PlanUsesJson(scan, cancellationToken)
+                ? ExecuteJsonStatementAsync(scan, statement, cancellationToken)
+                : ExecuteRowScanAsync(scan, _subqueryValues, statement, cancellationToken);
+        }
         if (statement.Session is { } owner)
         {
             if (CanExecuteSpillSelect(plan, owner, cancellationToken))
@@ -1559,7 +1564,7 @@ internal sealed partial class SqlPlanExecutor
 
     private BTreeIndex AttachNullKeyDeleteIndex(TransactionCoordinator coordinator, ulong objectId, string name)
     {
-        var registration = _indexManager.ExportRegistrations().Single(value => value.ObjectId == objectId && value.Definition.Name == name);
+        var registration = _indexManager.Registration(objectId, name);
         var manager = BTreeIndexManager.Create(new BTreeIndexManagerOptions
         {
             Storage = _storage,
@@ -1894,7 +1899,7 @@ internal sealed partial class SqlPlanExecutor
     /// Creates a secondary index: a DDL-blocking build under the table's
     /// Exclusive lock (in-flight writers finish first; new ones wait), inside a
     /// gated, <b>durably committed</b> bracket — the self-committing DDL posture,
-    /// because the catalog's metadata+registration record commits independently
+    /// because the catalog commits the description and registration together
     /// and must never describe a tree whose pages a crash could revert. The
     /// build walks every stored version — visible or not — and inserts entries
     /// carrying the version's original stamps, so snapshots older than the index
@@ -1941,6 +1946,11 @@ internal sealed partial class SqlPlanExecutor
             IncludedColumns = plan.IncludedColumns,
         };
         if (metadata.Predicate is not null) { _definitions.GetIndexPredicate(plan.Table, metadata, cancellationToken); }
+        if (statement.ScriptReceipt is { } receipt)
+        {
+            SqlCatalog.CheckScriptReceipt(receipt, SqlObjectIdentity.Index(plan.Table.Schema, plan.Table.Name, metadata.Name),
+                generationAdvance: 1, createsObject: true);
+        }
         var definition = new IndexDefinition(plan.IndexName, IndexKind.BTree, plan.IsUnique);
         bool registered = false;
         int commitsBeforePublication = statement.Metrics.SelfCommits;
@@ -2024,20 +2034,10 @@ internal sealed partial class SqlPlanExecutor
         EnsureCanDropIndex(currentTable, metadata);
         EnsureSameIdentity(plan.Table, currentTable);
 
-        // The canonical (creation-time) name keyed by the catalog drives the
-        // manager lookup: catalog names are case-insensitive, directory names
-        // are exact.
-        var remaining = new List<BTreeIndexRegistration>();
-        foreach (var registration in PublishedRegistrations([]))
-        {
-            if (!(registration.ObjectId == plan.Table.ObjectId &&
-                  string.Equals(registration.Definition.Name, metadata.Name, StringComparison.Ordinal)))
-            {
-                remaining.Add(registration);
-            }
-        }
-
-        await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, remaining, cancellationToken) : _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, remaining, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
+        // DROP uses the current catalog slot under its publication lock.
+        await SelfCommitAsync(statement, statement.ScriptReceipt is null
+            ? _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [], cancellationToken)
+            : _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [], statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
 
         await RemoveDroppedIndexesAsync(statement, [metadata], cancellationToken: CancellationToken.None).ConfigureAwait(false);
 
@@ -2284,6 +2284,11 @@ internal sealed partial class SqlPlanExecutor
             if (value is SqlCharacter character)
             {
                 value = column.Type.Type == DatabaseType.Character ? character.Value : character.Text;
+            }
+            if (column.Enum is { } definition) { return definition.Convert(value); }
+            if (value is SqlEnumValue && column.Type.Type is not (DatabaseType.String or DatabaseType.Character))
+            {
+                throw SqlEnumOperations.Mismatch();
             }
             if (column.Type.Type == DatabaseType.Array) { return SqlArray.ConvertTo(value, column.Type, explicitCast); }
             if (value is SqlArray) { throw SqlArray.Invalid(); }

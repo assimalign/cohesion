@@ -46,4 +46,7 @@ internal static class SqlProvisioningCodes
     /// did not create.
     /// </summary>
     internal const string PolicyRefused = "CS03105";
+
+    /// <summary>A startup script statement was refused.</summary>
+    internal const string ScriptStatementRefused = "CS03204";
 }

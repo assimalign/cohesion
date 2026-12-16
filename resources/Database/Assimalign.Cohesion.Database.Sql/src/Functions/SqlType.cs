@@ -58,6 +58,16 @@ public sealed class SqlType : IEquatable<SqlType>
         Check = check;
     }
 
+    internal SqlEnumDefinition? Enum { get; private set; }
+    internal bool IsEnum => Enum is not null && BaseType == Text;
+
+    internal static SqlType CreateEnum(SqlEnumDefinition definition)
+    {
+        var type = CreateSqlDomain(definition.Name, Text, null, null, false);
+        type.Enum = definition;
+        return type;
+    }
+
     internal string? DefaultLiteral { get; private set; }
     internal bool IsNotNull { get; private set; }
     internal bool IsSqlDefined { get; private set; }
@@ -68,6 +78,7 @@ public sealed class SqlType : IEquatable<SqlType>
         domain.DefaultLiteral = defaultLiteral;
         domain.IsNotNull = notNull;
         domain.IsSqlDefined = true;
+        domain.Enum = baseType.Enum;
         return domain;
     }
 
@@ -289,7 +300,7 @@ public sealed class SqlType : IEquatable<SqlType>
             throw new ArgumentException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlTypeCreateDomainCoreArgument, name, baseType.Name), nameof(baseType));
         }
-        if (baseType.IsDomain)
+        if (baseType.IsDomain && !(sqlDefined && baseType.IsEnum))
         {
             throw new ArgumentException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlTypeCreateDomainCoreArgument2, name, baseType.Name, baseType.BaseType!.Name), nameof(baseType));
@@ -389,7 +400,8 @@ public sealed class SqlType : IEquatable<SqlType>
     /// <param name="other">The other type.</param>
     /// <returns><see langword="true"/> when a signature cannot tell them apart.</returns>
     internal bool IsSameParameterType(SqlType other)
-        => IsPseudo || other.IsPseudo ? ReferenceEquals(this, other) : Storage.Type == other.Storage.Type;
+        => IsPseudo || other.IsPseudo ? ReferenceEquals(this, other) :
+            Storage.Type == other.Storage.Type && Storage.ElementType?.Type == other.Storage.ElementType?.Type;
 
     /// <summary>Names a storage type the way a diagnostic names a function's argument.</summary>
     /// <param name="type">The storage type; <see cref="DatabaseType.Null"/> for an argument whose type is not known.</param>

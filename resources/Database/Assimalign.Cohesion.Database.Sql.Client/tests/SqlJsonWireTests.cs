@@ -9,6 +9,81 @@ namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 
 public sealed class SqlJsonWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - JSON constructors bind new parameter keys and values over each transport")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_JsonConstructorParameters_ShouldUseEachExecutionValues(bool tcp)
+    {
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout());
+        var command = new SqlCommand("""
+            SELECT JSON_OBJECT(@key : @document::JSONB WITH UNIQUE KEYS), JSONB_BUILD_OBJECT(@key, @value),
+                   JSON_ARRAYAGG(@document::JSONB RETURNING JSONB),
+                   JSON_OBJECTAGG(@key : @value RETURNING TEXT)
+            """);
+        command.Parameters.Add("key", "first");
+        command.Parameters.Add("document", """{"z": 1, "z": 2}""");
+        command.Parameters.Add("value", 17);
+
+        var first = await connection.QueryAsync(command, SqlClientTestHarness.Timeout());
+
+        first.Columns.Select(column => column.Type).ShouldBe(new[]
+        {
+            Types.DatabaseType.JsonBinary, Types.DatabaseType.JsonBinary, Types.DatabaseType.JsonBinary, Types.DatabaseType.String,
+        });
+        var row = first.ShouldHaveSingleItem();
+        Encoding.UTF8.GetString(row[0].ShouldBeOfType<byte[]>()).ShouldBe("""{"first": {"z": 2}}""");
+        Encoding.UTF8.GetString(row[1].ShouldBeOfType<byte[]>()).ShouldBe("""{"first": 17}""");
+        Encoding.UTF8.GetString(row[2].ShouldBeOfType<byte[]>()).ShouldBe("""[{"z": 2}]""");
+        row[3].ShouldBe("""{ "first" : 17 }""");
+
+        command.Parameters["key"] = "second";
+        command.Parameters["document"] = """[3, 4]""";
+        command.Parameters["value"] = 19;
+        row = (await connection.QueryAsync(command, SqlClientTestHarness.Timeout())).ShouldHaveSingleItem();
+        Encoding.UTF8.GetString(row[0].ShouldBeOfType<byte[]>()).ShouldBe("""{"second": [3, 4]}""");
+        Encoding.UTF8.GetString(row[1].ShouldBeOfType<byte[]>()).ShouldBe("""{"second": 19}""");
+        Encoding.UTF8.GetString(row[2].ShouldBeOfType<byte[]>()).ShouldBe("[[3, 4]]");
+        row[3].ShouldBe("""{ "second" : 19 }""");
+
+        command.Parameters["key"] = null;
+        var failure = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(command, SqlClientTestHarness.Timeout()));
+        failure.Diagnostics[0].Code.ShouldBe("CS02097");
+        failure.ConnectionUsable.ShouldBeTrue();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - JSONB operators bind both operands over InMemory and TCP")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_JsonbOperatorParameters_ShouldReturnBooleanResultsAsync(bool tcp)
+    {
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout());
+        var command = new SqlCommand("""
+            SELECT @document::JSONB@>@needle::JSONB, @needle::JSONB<@@document::JSONB,
+                   @document::JSONB?@key, @document::JSONB?|@keys::JSONB, @document::JSONB?&@keys::JSONB
+            """);
+        command.Parameters.Add("document", """{"a":[1,2],"b":0}""");
+        command.Parameters.Add("needle", """{"a":[2.0]}""");
+        command.Parameters.Add("key", "a");
+        command.Parameters.Add("keys", """["a","b",null]""");
+
+        var result = await connection.QueryAsync(command, SqlClientTestHarness.Timeout());
+
+        result.Columns.Count.ShouldBe(5);
+        result.Columns.ShouldAllBe(column => column.Type == Types.DatabaseType.Boolean);
+        var first = result.ShouldHaveSingleItem();
+        Enumerable.Range(0, 5).Select(index => first[index]).ShouldBe(new object?[] { true, true, true, true, true });
+
+        command.Parameters["document"] = """{"b":0}""";
+        var second = (await connection.QueryAsync(command, SqlClientTestHarness.Timeout())).ShouldHaveSingleItem();
+        Enumerable.Range(0, 5).Select(index => second[index]).ShouldBe(new object?[] { false, false, false, true, false });
+
+        command.Parameters["document"] = null;
+        var third = (await connection.QueryAsync(command, SqlClientTestHarness.Timeout())).ShouldHaveSingleItem();
+        Enumerable.Range(0, 5).Select(index => third[index]).ShouldAllBe(value => value == null);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - SQL types normalize text parameters over each transport")]
     [InlineData(false, false)]
     [InlineData(false, true)]

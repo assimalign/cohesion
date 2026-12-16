@@ -76,7 +76,7 @@ internal sealed partial class SqlPlanner
                 {
                     if (!index.IsUnique || !columns.SetEquals(index.ColumnNames)) { continue; }
                     if (index.Predicate is null) { arbiters.Add(index); }
-                    else if (ProvePartialIndex(table, index, [inference]) is { } proof)
+                    else if (ProvePartialIndex(table, index, [inference], out _) is { } proof)
                     {
                         arbiters.Add(index);
                         (proofs ??= []).Add((index, proof));

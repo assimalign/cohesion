@@ -338,8 +338,11 @@ internal sealed partial class SqlPlanner
     private IEnumerable<string> TableFunctionColumnNames(SqlTableFunctionReference function)
     {
         var call = function.Call;
+        if (function.JsonTable is { } root) { return Output(JsonColumnNames(root).ToArray()); }
         if (function.Definitions.Count > 0)
         { return Output(function.Definitions.Select(column => column.Name).ToArray()); }
+        if (call.Arguments.Count > 1 && call.FunctionName.Equals("UNNEST", StringComparison.OrdinalIgnoreCase))
+        { return Output(Enumerable.Repeat("unnest", call.Arguments.Count).ToArray()); }
         if (SqlTableFunctions.IsRegistered(call.FunctionName)) { return Output([]); }
         if (!_functions.Catalog.TryGetOverloads(call.FunctionName, out var overloads)) { return []; }
 
@@ -348,6 +351,14 @@ internal sealed partial class SqlPlanner
         return overloads.OfType<SqlExpressionFunction>()
             .Where(candidate => candidate.Parameters.Count == call.Arguments.Count && candidate.ResultSet is not null)
             .SelectMany(candidate => Output(candidate.ResultSet!.Names)).Distinct(StringComparer.OrdinalIgnoreCase);
+
+        static IEnumerable<string> JsonColumnNames(SqlJsonTablePath level)
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            foreach (var column in level.Columns) { yield return column.Name; }
+            foreach (var child in level.Nested)
+            { foreach (string name in JsonColumnNames(child)) { yield return name; } }
+        }
 
         IEnumerable<string> Output(string[] declared)
         {

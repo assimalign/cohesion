@@ -63,6 +63,11 @@ public sealed partial class SqlQueryParser
         {
             columnName = CurrentIdentifierText(ref lexer);
             Advance(ref lexer);
+            if (lexer.Current.Type == TokenType.LeftBracket)
+            {
+                ParseArraySubscripts(ref lexer, new SqlColumnReferenceExpression(columnName, null, null,
+                    Location.Create(1, 1, position, _lastTokenEnd)), assignment: true);
+            }
         }
         else
         {

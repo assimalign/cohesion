@@ -322,7 +322,7 @@ internal sealed partial class SqlPlanExecutor
             }
             for (int i = 0; i < accumulators.Length; i++)
             {
-                if (accumulators[i] is not null) { SqlStringAggregateFunction.ReleaseWindowState(accumulators[i]!); memory.Release(256); }
+                if (accumulators[i] is not null) { ReleaseWindowAggregateState(accumulators[i]!); memory.Release(256); }
                 if (cached[i] is { } values) { foreach (var value in values) { if (value is not null) { memory.ReleaseValue(value); } } }
             }
 
@@ -454,7 +454,7 @@ internal sealed partial class SqlPlanExecutor
                     // PRECEDING head clamped to the partition start. Without an inverse
                     // transition a moved head requires a fresh aggregate over the new frame.
                     if (accumulators[index] is not null && previousStarts[index] != first)
-                    { SqlStringAggregateFunction.ReleaseWindowState(accumulators[index]!); accumulators[index] = null; memory.Release(256); }
+                    { ReleaseWindowAggregateState(accumulators[index]!); accumulators[index] = null; memory.Release(256); }
                     if (accumulators[index] is null) { nextInputs[index] = first; }
                     accumulator = accumulators[index] ??= Create();
                 }
@@ -521,7 +521,7 @@ internal sealed partial class SqlPlanExecutor
                     (ordered as SpilledOrderedFrame)?.Dispose();
                     if (completed is not null) { memory.ReleaseValue(completed); }
                     memory.Release(retained);
-                    if (!incremental) { SqlStringAggregateFunction.ReleaseWindowState(accumulator); memory.Release(256); }
+                    if (!incremental) { ReleaseWindowAggregateState(accumulator); memory.Release(256); }
                 }
 
                 SqlAggregateAccumulator Create()
@@ -697,4 +697,10 @@ internal sealed partial class SqlPlanExecutor
         => a is null ? b is null ? 0 : ordering.NullsFirst ? -1 : 1
             : b is null ? ordering.NullsFirst ? 1 : -1
             : (ordering.IsDescending ? -1 : 1) * Math.Sign(SqlValueComparer.Compare(a, b, collation));
+    private static void ReleaseWindowAggregateState(SqlAggregateAccumulator accumulator)
+    {
+        SqlStringAggregateFunction.ReleaseWindowState(accumulator);
+        SqlJsonAggregateFunction.ReleaseState(accumulator);
+        SqlArrayAggregateFunction.ReleaseState(accumulator);
+    }
 }

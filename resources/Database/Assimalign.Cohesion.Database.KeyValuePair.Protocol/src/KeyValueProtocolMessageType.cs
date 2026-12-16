@@ -15,4 +15,12 @@ public enum KeyValueProtocolMessageType : byte
     ResultComplete = 8,
     /// <summary>Reserved transaction control identifier.</summary>
     Transaction = 9,
+    /// <summary>
+    /// Lists registered scalar function signatures for the connected database.
+    /// </summary>
+    ListFunctions = 64,
+    /// <summary>
+    /// Requests live entry statistics for the connected database.
+    /// </summary>
+    Statistics = 65,
 }

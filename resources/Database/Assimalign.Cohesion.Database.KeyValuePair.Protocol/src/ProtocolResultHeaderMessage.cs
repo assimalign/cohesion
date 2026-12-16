@@ -66,9 +66,9 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
         return new ProtocolResultHeaderMessage(columns);
     }
 
-    // Tag 21 is reserved for SQL arrays.
+    // The framing assembly has no Types dependency. Tags 21 through 23 are arrays and spatial values.
     private static void ValidateType(byte type)
     {
-        if (type == 21) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
+        if (type is 21 or 22 or 23) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
     }
 }

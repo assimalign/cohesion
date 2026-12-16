@@ -49,7 +49,7 @@ public sealed partial class SqlQueryParser : QueryParser
         _sawUnrecognizedCharacter = false;
         _lastTokenEnd = 0;
         _subqueryDepth = 0;
-        _dmlScalarQueries = null;
+        _acceptedScalarQueries = null;
         _expressionDepth = 0;
         _parenthesisDepth = 0;
         _deepestNesting = 0;
@@ -57,6 +57,7 @@ public sealed partial class SqlQueryParser : QueryParser
         _targetListDiagnostic = -1;
         _mergeSourceRecovery = null;
         _windowFunctionDiagnostics?.Clear();
+        _jsonExistenceOperatorPositions?.Clear();
         _implicitAlias = null;
         _parseDiagnostics.Clear();
 
@@ -109,10 +110,14 @@ public sealed partial class SqlQueryParser : QueryParser
             (IsAtEnd(ref lexer) || lexer.Current.Type == TokenType.Semicolon);
         int firstTokenPosition = lexer.Current.Position;
         string firstToken = CurrentText(ref lexer);
+        // Only standalone queries admit VALUES as a query operand. Other statements
+        // have their own source grammar, including INSERT VALUES and FROM (VALUES ...).
+        _allowValuesQuery = lexer.Current.Type == TokenType.LeftParen || IsKeyword(ref lexer, "SELECT") || IsKeyword(ref lexer, "VALUES");
         bool cursorLock = IsWord(ref lexer, "DECLARE") && RejectLockingCursor(lexer);
         SqlQueryExpression expression;
 
-        if (IsWord(ref lexer, "COPY")) { expression = ParseCopy(ref lexer); }
+        if (_allowValuesQuery) { expression = ParseQueryExpression(ref lexer, topLevel: true); }
+        else if (IsWord(ref lexer, "COPY")) { expression = ParseCopy(ref lexer); }
         else if (IsWord(ref lexer, "SET") && NextWord(lexer, "CONSTRAINTS"))
         {
             expression = ParseSetConstraints(ref lexer);
@@ -141,10 +146,6 @@ public sealed partial class SqlQueryParser : QueryParser
             else if (keyword.Equals("EXPLAIN", StringComparison.OrdinalIgnoreCase))
             {
                 expression = ParseExplain(ref lexer);
-            }
-            else if (keyword.Equals("SELECT", StringComparison.OrdinalIgnoreCase))
-            {
-                expression = ParseQueryExpression(ref lexer, topLevel: true);
             }
             else if (keyword.Equals("INSERT", StringComparison.OrdinalIgnoreCase))
             {
@@ -192,10 +193,6 @@ public sealed partial class SqlQueryParser : QueryParser
                 // consume remaining tokens so we track semicolons
                 ConsumeRemaining(ref lexer);
             }
-        }
-        else if (lexer.Current.Type == TokenType.LeftParen)
-        {
-            expression = ParseQueryExpression(ref lexer, topLevel: true);
         }
         else if (IsWord(ref lexer, "START"))
         {
@@ -360,6 +357,8 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private bool _sawSemicolon;
     private bool _sawUnrecognizedCharacter;
+    private HashSet<int>? _jsonExistenceOperatorPositions;
+    private bool _allowValuesQuery;
     private int _lastTokenEnd;
     private int _targetListDiagnostic = -1;
     private (int Position, int DiagnosticCount)? _mergeSourceRecovery;
@@ -566,6 +565,8 @@ public sealed partial class SqlQueryParser : QueryParser
                     break;
                 case TokenType.Unrecognized when value.SequenceEqual("#") || value.SequenceEqual("^"):
                     // SQL parses these characters at their operator precedence levels.
+                    break;
+                case TokenType.Unrecognized when _jsonExistenceOperatorPositions?.Contains(position) == true:
                     break;
                 case TokenType.Unrecognized:
                     _sawUnrecognizedCharacter = true;
@@ -1032,6 +1033,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private static bool IsStatementBoundaryKeyword(ref TokenLexer lexer)
     {
+        if (IsJsonConstructorFormat(ref lexer)) { return true; }
         if (lexer.Current.Type != TokenType.Keyword)
         {
             return false;
@@ -1246,8 +1248,8 @@ public sealed partial class SqlQueryParser : QueryParser
 
             if (TryFindUnsupportedSubqueryForm(lexer, firstToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ? "SELECT" : firstToken, previousToken,
                 insertValues, dmlWhere, returning, onConflictUpdate, out clause) &&
-                !(clause is (updateValueSubqueryClause or insertValueSubqueryClause) &&
-                    WithinDmlScalarQuery(lexer.Current.Position, ref dmlScalarIndex)))
+                !(clause is (updateValueSubqueryClause or insertValueSubqueryClause or "SUBQUERY in CREATE") &&
+                    WithinAcceptedScalarQuery(lexer.Current.Position, ref dmlScalarIndex)))
             {
                 location = tokenLocation;
                 return true;

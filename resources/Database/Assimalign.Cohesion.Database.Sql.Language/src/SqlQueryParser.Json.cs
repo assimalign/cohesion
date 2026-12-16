@@ -16,6 +16,20 @@ public sealed partial class SqlQueryParser
         var context = ParseOperand(ref lexer, OperandRule.Expression);
         Expect(ref lexer, TokenType.Comma, ",");
         var path = ParseOperand(ref lexer, OperandRule.Expression);
+        var passing = ParseJsonPassing(ref lexer);
+        string? returning = null;
+        DatabaseTypeInfo? returningType = null;
+        if (kind != SqlJsonFunctionKind.Exists && IsWord(ref lexer, "RETURNING"))
+        {
+            Advance(ref lexer);
+            returning = ParseDefinitionType(ref lexer, "RETURNING", out returningType);
+        }
+        var result = ParseJsonOptions(ref lexer, kind, context, path, passing, returning, returningType, start, column: false);
+        return Nest(ref lexer, result);
+    }
+
+    private IReadOnlyList<(string Name, SqlExpression Value)> ParseJsonPassing(ref TokenLexer lexer)
+    {
         List<(string Name, SqlExpression Value)>? passing = null;
         if (IsWord(ref lexer, "PASSING"))
         {
@@ -48,13 +62,13 @@ public sealed partial class SqlQueryParser
                 Advance(ref lexer);
             }
         }
-        string? returning = null;
-        DatabaseTypeInfo? returningType = null;
-        if (kind != SqlJsonFunctionKind.Exists && IsWord(ref lexer, "RETURNING"))
-        {
-            Advance(ref lexer);
-            returning = ParseDefinitionType(ref lexer, "RETURNING", out returningType);
-        }
+        return passing is null ? [] : passing.AsReadOnly();
+    }
+
+    private SqlJsonFunctionExpression ParseJsonOptions(ref TokenLexer lexer, SqlJsonFunctionKind kind,
+        SqlExpression context, SqlExpression path, IReadOnlyList<(string Name, SqlExpression Value)> passing,
+        string? returning, DatabaseTypeInfo? returningType, int start, bool column)
+    {
         var wrapper = SqlJsonWrapper.Without;
         bool omit = false;
         if (kind == SqlJsonFunctionKind.Query)
@@ -91,13 +105,15 @@ public sealed partial class SqlQueryParser
             else { AddSyntaxDiagnostic(ref lexer, ErrorMessages.JsonBehaviorInvalid); break; }
             bool valid = kind == SqlJsonFunctionKind.Exists ? behavior is SqlJsonBehavior.True or SqlJsonBehavior.False or SqlJsonBehavior.Unknown or SqlJsonBehavior.Error
                 : behavior is SqlJsonBehavior.Null or SqlJsonBehavior.Error or SqlJsonBehavior.Default
-                    || kind == SqlJsonFunctionKind.Query && behavior is SqlJsonBehavior.EmptyArray or SqlJsonBehavior.EmptyObject;
+                    // A named domain's base type is only available to the binder.
+                    || (kind == SqlJsonFunctionKind.Query || column && returningType is null) &&
+                        behavior is SqlJsonBehavior.EmptyArray or SqlJsonBehavior.EmptyObject;
             if (!valid) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.JsonBehaviorInvalid); }
         }
         if (omit && wrapper != SqlJsonWrapper.Without) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.JsonBehaviorInvalid); }
-        Expect(ref lexer, TokenType.RightParen, ")");
-        return Nest(ref lexer, new SqlJsonFunctionExpression(kind, context, path, passing is null ? [] : passing.AsReadOnly(), returning, returningType,
-            wrapper, omit, empty, emptyDefault, error, errorDefault, Location.Create(1, 1, start, _lastTokenEnd)));
+        if (!column) { Expect(ref lexer, TokenType.RightParen, ")"); }
+        return new SqlJsonFunctionExpression(kind, context, path, passing, returning, returningType,
+            wrapper, omit, empty, emptyDefault, error, errorDefault, Location.Create(1, 1, start, _lastTokenEnd));
     }
 
     private static bool IsJsonBehavior(ref TokenLexer lexer)

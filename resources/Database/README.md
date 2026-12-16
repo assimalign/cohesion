@@ -34,7 +34,7 @@ signal or the model code; a damaged read never becomes a successful result with 
 every model: engine, database, session, and transaction contracts; the provisioning
 seam and compiled-schema identity; object ownership; value objects; and exceptions.
 It composes the **child roots** `Types`, `Language`, `Storage`, `Transactions`,
-`Indexing`, `Execution`, `Text`, `Protocol`, and `Security`. The dependency
+`Indexing`, `Execution`, `Spatial`, `Text`, `Protocol`, and `Security`. The dependency
 arrow always points **root → child**; a child root never references the area root.
 
 **A project whose name contains a model segment — `*.Sql.*`, `*.Documents.*`,
@@ -75,7 +75,11 @@ flowchart LR
     HOSTFAM["Assimalign.Cohesion.Hosting family — L2"]
     PRIV["other areas, referenced privately"]
     P0 -->|"private"| PRIV
-    P2 --> Wire["Database.Protocol / Types"]
+    P0 --> Spatial["Database.Spatial"]
+    P0 --> Types["Database.Types"]
+    Spatial --> Types
+    P2 --> Wire["Database.Protocol"]
+    P2 --> Types
     GRAPH --> P0
     GRAPHCLI --> GraphWire["Database.Graph.Protocol"]
     GRAPH --> GraphWire
@@ -120,11 +124,12 @@ In the repo's L1/L2/L3 model (see `docs/programs/DELIVERY_ROADMAP.md`), this are
 
 | Project | Role |
 |---|---|
-| `Assimalign.Cohesion.Database` | Area root: engine/database/session/transaction contracts and, since phase 3 of the concrete-types plan, the abstract bases that replace them (`DatabaseEngine`, `DatabaseInstance`, `DatabaseSession`, `DatabaseExecutionSession<TRequest>`, `DatabaseLanguageSession<TRequest>`, `DatabaseTransaction`, `DatabaseServer`, `DatabaseServerSession`), exceptions, application composition, and object ownership (no schema type since B1) — **rolls up the child roots** (`Types`/`Language`/`Storage`/`Transactions`/`Execution`/`Text`/`Indexing`/`Protocol`/`Security`; child roots never reference the root) |
+| `Assimalign.Cohesion.Database` | Area root: engine/database/session/transaction contracts and, since phase 3 of the concrete-types plan, the abstract bases that replace them (`DatabaseEngine`, `DatabaseInstance`, `DatabaseSession`, `DatabaseExecutionSession<TRequest>`, `DatabaseLanguageSession<TRequest>`, `DatabaseTransaction`, `DatabaseServer`, `DatabaseServerSession`), exceptions, application composition, and object ownership (no schema type since B1) — **rolls up the child roots** (`Types`/`Language`/`Storage`/`Transactions`/`Execution`/`Spatial`/`Text`/`Indexing`/`Protocol`/`Security`; child roots never reference the root) |
 | `Assimalign.Cohesion.Database.Storage` | Child root — pages, buffer pool, free-space map, journal (WAL), recovery, backup |
 | `Assimalign.Cohesion.Database.Transactions` | Child root — MVCC snapshots, isolation levels, lock manager, transaction log seam, `TransactionId`/`TransactionState` |
 | `Assimalign.Cohesion.Database.Indexing` | Order-preserving key encoding, B+Trees, compressed posting lists, [versioned HNSW graphs](Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md#hnsw-on-versioned-pages-1627) and snapshot cursors (child root; rolled up by the root) |
-| `Assimalign.Cohesion.Database.Types` | Child root — shared scalar type system: identity, comparison/collation, binary encoding |
+| `Assimalign.Cohesion.Database.Types` | Child root — shared types, collation, key encoding, geometry and geography values and codecs |
+| `Assimalign.Cohesion.Database.Spatial` | Types-only child root for validity, predicates and measurements on the plane, sphere and WGS84 spheroid ([overview](Assimalign.Cohesion.Database.Spatial/docs/OVERVIEW.md), [design](Assimalign.Cohesion.Database.Spatial/docs/DESIGN.md)) |
 | `Assimalign.Cohesion.Database.Types.Text` | Types-only child root for versioned text analysis, immutable vectors and queries, PostgreSQL and Lucene-subset query parsing, matching and document-local ranking ([overview](Assimalign.Cohesion.Database.Types.Text/docs/OVERVIEW.md), [design](Assimalign.Cohesion.Database.Types.Text/docs/DESIGN.md)) |
 | `Assimalign.Cohesion.Database.Execution` | Child root — model-neutral request/result families (Types-only dependency) (`DatabaseRequest`, `DatabaseResult`, `DatabaseResultSet`, `DatabaseRow`) |
 | `Assimalign.Cohesion.Database.Language` | Child root — shared lexer/parser and diagnostic-production infrastructure; diagnostic value types live in Types |

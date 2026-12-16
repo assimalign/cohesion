@@ -11,6 +11,52 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Tests;
 
 public class CompiledSchemaValidationTests
 {
+    private sealed record SpatialRow(int Id, DatabaseGeometry Location, DatabaseGeography Position);
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Spatial CLR properties cannot become SQL storage columns")]
+    public void Compile_SpatialColumn_ShouldRefuseClrDeclaration()
+    {
+        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("shapes", database =>
+            database.Table<SpatialRow>("items", table =>
+            {
+                table.Key(row => row.Id);
+                table.Column(row => row.Location);
+                table.Column(row => row.Position);
+            })));
+        foreach (var name in new[] { "Location", "Position" })
+        {
+            failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType &&
+                error.Declaration.Contains(name));
+        }
+    }
+
+    private enum Mood { Blue, Red }
+    private sealed record EnumRow(int Id, Mood Value);
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Typed schemas defer named CLR enum column resolution to the catalog")]
+    public void Compile_NamedEnumColumn_ShouldPreserveTypeName()
+    {
+        var typed = SqlSchema.Compile("app", database =>
+            database.Table<EnumRow>("items", table =>
+            {
+                table.Key(row => row.Id);
+                table.Column(row => row.Value, "mood");
+            }));
+        var column = typed.Tables.Single().Columns.Single(item => item.Name == "Value");
+        column.Type.ShouldBe(DatabaseType.Int32);
+        column.CustomType.ShouldBe("mood");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Compiled schemas refuse inline SQL enum declarations")]
+    public void Compile_InlineEnumColumn_ShouldReportUnsupportedType()
+    {
+        var table = new CompiledSchemaTable("items", "Row",
+            [new CompiledSchemaColumn("v", DatabaseType.String, true, CustomType: "ENUM ('blue','red')")], null, [], []);
+        var compiled = Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(
+            SqlCompiledSchema.CurrentFormat, "items", false, [], [table], []));
+        compiled.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType);
+    }
+
     private sealed record ArrayRow(int Id, int?[] Values);
 
     [Fact(DisplayName = "Cohesion Test [Database] - Code-first array columns retain the unsupported type diagnostic")]
@@ -26,8 +72,10 @@ public class CompiledSchemaValidationTests
             error.Declaration.Contains("Values"));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database] - Compiled schema validation rejects vector and array columns and domains")]
+    [Theory(DisplayName = "Cohesion Test [Database] - Compiled schema validation rejects vector, spatial and array columns and domains")]
     [InlineData(DatabaseType.Vector)]
+    [InlineData(DatabaseType.Geometry)]
+    [InlineData(DatabaseType.Geography)]
     [InlineData(DatabaseType.Array)]
     public void Create_UnsupportedColumnAndDomain_ShouldReportUnsupportedTypes(DatabaseType type)
     {

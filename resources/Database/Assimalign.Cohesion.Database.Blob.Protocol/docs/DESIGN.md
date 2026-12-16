@@ -19,11 +19,12 @@ the container catalog, write options and server lifecycle.
 ## Message identifiers and protocol version
 
 Blob uses shared protocol 2.1 and accepts the baseline frames from protocol 2.0 peers.
-Startup and Ready negotiate `blob.container-list` for frames 75 and 76. The capability gates
-both frames in `ProtocolChannel`. A peer that omits it can continue to use the baseline
-exchanges. The typed client refuses container listing locally with `ExecutionFailure`
-and `CB07001` when the capability is absent, keeping the connection open. Sending a frame
-outside the agreed family or capabilities produces a terminal `ProtocolViolation` at the server.
+Startup and Ready negotiate `blob.container-list` for frames 75 and 76 and
+`blob.container-statistics` for frames 77 and 78. `ProtocolChannel` gates each pair independently.
+The typed client refuses either unnegotiated call locally with `ExecutionFailure` and
+`BlobClientException.IsCapabilityMissing` set to true. The connection remains usable for baseline
+exchanges. Sending a frame outside the agreed family or capabilities produces a terminal
+`ProtocolViolation` at the server.
 
 | Byte | Message | Payload |
 | --- | --- | --- |
@@ -40,6 +41,8 @@ outside the agreed family or capabilities produces a terminal `ProtocolViolation
 | 74 | `OperationComplete` | Nonnegative big-endian Int64 result count |
 | 75 | `ListContainers` | Empty |
 | 76 | `ContainerProperties` | Container name, UInt8 owner, and owning schema name when the owner is `1` |
+| 77 | `GetContainerStatistics` | Container name |
+| 78 | `ContainerStatistics` | Int64 blob count, Int64 total content bytes, and Int64 last-modified UTC ticks for a positive count |
 
 `ListContainers` is a client request for the handshake database. The server sends one
 `ContainerProperties` frame per visible container in ordinal name order, followed by
@@ -55,6 +58,12 @@ and trailing bytes are protocol violations.
 | `é`, `Adhoc` | `00 00 00 07 4C 00 00 00 02 C3 A9 00` |
 | `λ`, `Schema`, `dβ` | `00 00 00 0E 4C 00 00 00 02 CE BB 01 00 00 00 03 64 CE B2` |
 | Two rows complete | `00 00 00 08 4A 00 00 00 00 00 00 00 02` |
+
+`GetContainerStatistics` uses the same name encoding as `ContainerProperties`. The server sends
+one `ContainerStatistics` frame and `OperationComplete` with count one. All three statistics fields
+are big-endian. A zero blob count requires zero bytes and a 16-byte payload. A positive blob count
+allows zero-length blobs and requires a 24-byte payload with a timestamp in the .NET UTC tick range.
+Negative counts or lengths, invalid ticks, truncation and trailing bytes are protocol violations.
 
 See the [Blob wire family](../../Assimalign.Cohesion.Database.Blob/docs/DESIGN.md#blob-wire-family)
 for the baseline payload layouts.

@@ -142,36 +142,54 @@ internal sealed partial class SqlDeclaredDatabase
             for (int position = completed; position < script.Statements.Count; position++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var receipt = new SqlCatalogScriptPublication(script.Name, script.ContentHash, script.Statements.Count,
-                    existing, database.Catalog.DdlGeneration, existing!.SchemaHash, ScriptTarget(database, script, position, existing));
-                if (!dataReceipts.Contains((receipt.Name, receipt.ContentHash, receipt.CompletedStatements)))
+                try
                 {
-                    if (script.Statements[position].Statement.SqlExpression is SqlCreateTableExpression create &&
-                        database.Catalog.TryGetTable(create.Table.SchemaName ?? SqlPlanner.DefaultSchema, create.Table.TableName, out _))
+                    var receipt = new SqlCatalogScriptPublication(script.Name, script.ContentHash, script.Statements.Count,
+                        existing, database.Catalog.DdlGeneration, existing!.SchemaHash, ScriptTarget(database, script, position, existing));
+                    if (!dataReceipts.Contains((receipt.Name, receipt.ContentHash, receipt.CompletedStatements)))
                     {
-                        throw new SqlSchemaMigrationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure, script.Name, create.Table.TableName));
+                        var request = script.Statements[position];
+                        if (request.Statement.SqlExpression is SqlCreateTableExpression create &&
+                            database.Catalog.TryGetTable(create.Table.SchemaName ?? SqlPlanner.DefaultSchema, create.Table.TableName, out _))
+                        {
+                            throw new SqlSchemaMigrationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure, script.Name, create.Table.TableName));
+                        }
+                        if (request.Statement.SqlExpression is SqlCreateIndexExpression index &&
+                            database.Catalog.TryGetTable(index.Table.SchemaName ?? SqlPlanner.DefaultSchema, index.Table.TableName, out var indexedTable) &&
+                            database.Catalog.TryGetIndex(indexedTable.ObjectId, index.IndexName, out var existingIndex))
+                        {
+                            throw new SqlPlanningException(SqlProvisioningCodes.ScriptStatementRefused,
+                                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScriptIndexNameCollision,
+                                    existingIndex.Name, indexedTable.Schema, indexedTable.Name), index.Location);
+                        }
+                        if (receipt.ExpectedObject.Length == 0) { SqlCatalog.CheckScriptReceipt(receipt, string.Empty, generationAdvance: 0); }
+                        var result = await session.ExecuteScriptAsync(request, receipt, cancellationToken).ConfigureAwait(false);
+                        if (result is DatabaseResultSet rows) { await rows.DisposeAsync().ConfigureAwait(false); }
+                        if (result.Status != DatabaseResultStatus.Success)
+                        {
+                            throw new SqlSchemaMigrationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure3, script.Name, position + 1));
+                        }
                     }
-                    if (script.Statements[position].Statement.SqlExpression is SqlCreateIndexExpression index &&
-                        database.Catalog.TryGetTable(index.Table.SchemaName ?? SqlPlanner.DefaultSchema, index.Table.TableName, out var indexedTable) &&
-                        database.Catalog.GetIndexes(indexedTable.ObjectId).Any(existingIndex => existingIndex.Name.Equals(index.IndexName, StringComparison.OrdinalIgnoreCase)))
+                    if (receipt.ExpectedObject.Length == 0)
                     {
-                        throw new SqlSchemaMigrationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure2, script.Name, index.IndexName));
+                        await database.Catalog.CompleteScriptStatementAsync(receipt, cancellationToken).ConfigureAwait(false);
                     }
-                    var result = await session.ExecuteScriptAsync(script.Statements[position], receipt, cancellationToken).ConfigureAwait(false);
-                    if (result is DatabaseResultSet rows) { await rows.DisposeAsync().ConfigureAwait(false); }
-                    if (result.Status != DatabaseResultStatus.Success)
+                    existing = database.Catalog.Scripts.Single(recorded => recorded.Name == script.Name);
+                    if (existing.CompletedStatements != position + 1)
                     {
-                        throw new SqlSchemaMigrationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure3, script.Name, position + 1));
+                        throw new SqlSchemaMigrationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure4, script.Name, position + 1));
                     }
                 }
-                if (receipt.ExpectedObject.Length == 0)
+                catch (DatabaseException failure) when (Schema is not null ||
+                    failure.Diagnostics is [{ Code: SqlProvisioningCodes.ScriptStatementRefused }])
                 {
-                    await database.Catalog.CompleteScriptStatementAsync(receipt, cancellationToken).ConfigureAwait(false);
-                }
-                existing = database.Catalog.Scripts.Single(recorded => recorded.Name == script.Name);
-                if (existing.CompletedStatements != position + 1)
-                {
-                    throw new SqlSchemaMigrationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseApplyScriptsAsyncFailure4, script.Name, position + 1));
+                    string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScriptStatementFailure,
+                        script.Name, position + 1, failure.Message);
+                    message = Schema is { } schema
+                        ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.AppliedSchemaScriptFailure, schema.Name, message)
+                        : $"{SqlProvisioningCodes.ScriptStatementRefused}: {message}";
+                    if (failure is SqlConstraintViolationException violation) { throw violation.WithMessage(message); }
+                    throw new SqlSchemaMigrationException(message, failure);
                 }
             }
             if (completed != script.Statements.Count)

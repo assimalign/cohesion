@@ -93,7 +93,7 @@ public abstract class SqlScalarFunction : SqlFunction
             throw SqlEvaluationException.FunctionFailed(Name, exception);
         }
 
-        result = HasDeclaredResultType(result.Type, in arguments) ? result : CheckResultSlow(result, in arguments);
+        result = HasDeclaredResultType(in result, in arguments) ? result : CheckResultSlow(result, in arguments);
         if (result.Type is DatabaseType.Binary or DatabaseType.JsonBinary) { SqlBinaryValue.FromFunction(result.ToObject(), this); }
         return result;
     }
@@ -125,7 +125,7 @@ public abstract class SqlScalarFunction : SqlFunction
             throw SqlEvaluationException.FunctionFailed(Name, exception);
         }
 
-        return SqlBinaryValue.FromFunction(HasDeclaredResultType(result.Type, in arguments) ? result.ToObject() : CheckResultToObject(result, in arguments), this);
+        return SqlBinaryValue.FromFunction(HasDeclaredResultType(in result, in arguments) ? result.ToObject() : CheckResultToObject(result, in arguments), this);
     }
 
     /// <summary>
@@ -154,8 +154,8 @@ public abstract class SqlScalarFunction : SqlFunction
     internal object? InvokeResolved(object? value, DatabaseType target, DatabaseName database, Collation collation,
         CancellationToken cancellationToken, DateTimeOffset? transactionStart = null)
     {
-        var argument = SqlValue.FromObject(value);
-        if (target != DatabaseType.Null && (target != argument.Type || target == DatabaseType.Character))
+        var argument = SqlValue.FromArgument(value, this, 0);
+        if (target != DatabaseType.Null && (target != argument.Type || target is DatabaseType.Character or DatabaseType.Array))
         {
             argument = SqlFunctionResolver.Coerce(argument, target, this, 0);
         }
@@ -171,7 +171,7 @@ public abstract class SqlScalarFunction : SqlFunction
             throw SqlEvaluationException.FunctionFailed(Name, exception);
         }
 
-        return SqlBinaryValue.FromFunction(HasDeclaredResultType(result.Type, in arguments) ? result.ToObject() : CheckResultToObject(result, in arguments), this);
+        return SqlBinaryValue.FromFunction(HasDeclaredResultType(in result, in arguments) ? result.ToObject() : CheckResultToObject(result, in arguments), this);
     }
 
     // The slow check's converted result lives in this frame, not in the frame every call makes.

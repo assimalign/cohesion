@@ -41,6 +41,60 @@ internal sealed partial class SqlPlanExecutor
                 await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.CreateFunctionAsync(definition, cancellationToken) : _catalog.CreateFunctionAsync(definition, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
                 break;
             }
+            case SqlCreateEnumExpression create:
+            {
+                var definition = SqlDefinitionBinder.Declare(create, environment, statement.ProvisioningSchema);
+                await SelfCommitAsync(statement, statement.ScriptReceipt is null
+                    ? _catalog.CreateDomainAsync(definition, cancellationToken)
+                    : _catalog.CreateDomainAsync(definition, statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
+                break;
+            }
+            case SqlAlterEnumExpression alter:
+            {
+                ulong generation = _catalog.DdlGeneration;
+                var type = _catalog.Domains.FirstOrDefault(item => item.Name.Equals(alter.Name, StringComparison.OrdinalIgnoreCase));
+                if (type?.Enum is not { } current)
+                {
+                    bool missing = environment.Types.Find(alter.Name) is null;
+                    throw new SqlPlanningException(missing ? "CS01052" : "CS01110", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                        missing ? ErrorMessages.EnumTypeMissing : ErrorMessages.EnumTypeRequired, alter.Name), alter.Location);
+                }
+                CheckDefinitionOwner(type.Name, type.Owner, type.OwningSchema, statement, "ALTER");
+                var updated = alter.OldLabel is { } old ? current.Rename(old, alter.NewLabel)
+                    : current.Add(alter.NewLabel, alter.IfNotExists, alter.Neighbor, alter.IsAfter);
+                if (alter.OldLabel is not null) { CheckEnumRename(current, alter.OldLabel, cancellationToken); }
+
+                // A skipped script statement still needs its durable receipt.
+                if (updated != current || statement.ScriptReceipt is not null)
+                {
+                    var replacement = updated == current ? type : new SqlCatalogDomain(type.Name, "ENUM", null, false, null, null,
+                        [], type.Owner, type.OwningSchema) { Enum = updated };
+                    var candidate = _definitions.PrepareEnum(type, replacement, cancellationToken);
+                    await SelfCommitAsync(statement, _catalog.AlterEnumAsync(type, replacement, environment.Types.EnumBinding!, generation, statement.ScriptReceipt,
+                        () => _definitions.Publish(candidate), cancellationToken)).ConfigureAwait(false);
+                }
+                return new SqlQueryResult(DatabaseResultStatus.Success, affectedCount: 0);
+            }
+            case SqlDropTypeExpression drop:
+            {
+                var names = new List<string>();
+                foreach (string name in drop.Names.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    var type = _catalog.Domains.FirstOrDefault(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                    if (type?.Enum is null)
+                    {
+                        if (drop.IfExists && environment.Types.Find(name) is null) { continue; }
+                        throw new SqlPlanningException("CS01052", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                            ErrorMessages.EnumTypeMissing, name), drop.Location);
+                    }
+                    CheckDefinitionOwner(type.Name, type.Owner, type.OwningSchema, statement);
+                    EnsureNoDependents(SqlDefinitionBinder.DomainKey(name));
+                    names.Add(type.Name);
+                }
+                await SelfCommitAsync(statement, _catalog.DropEnumsAsync(names, SqlDefinitionBinder.DropTypeKey(drop.Names),
+                    statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
+                break;
+            }
             case SqlCreateDomainExpression create:
             {
                 var definition = SqlDefinitionBinder.Declare(create, environment, _catalog.DefaultCollation, statement.ProvisioningSchema);
@@ -69,7 +123,7 @@ internal sealed partial class SqlPlanExecutor
             }
             case SqlDropDomainExpression drop:
             {
-                var definition = _catalog.Domains.FirstOrDefault(domain => domain.Name.Equals(drop.Name, StringComparison.OrdinalIgnoreCase));
+                var definition = _catalog.Domains.FirstOrDefault(domain => domain.Enum is null && domain.Name.Equals(drop.Name, StringComparison.OrdinalIgnoreCase));
                 if (definition is null)
                 {
                     if (environment.Types.Find(drop.Name) is not null)
@@ -167,11 +221,11 @@ internal sealed partial class SqlPlanExecutor
         return (previous, replacement, candidate);
     }
 
-    private static void CheckDefinitionOwner(string name, DatabaseObjectOwner owner, string? schema, SqlStatementContext statement)
+    private static void CheckDefinitionOwner(string name, DatabaseObjectOwner owner, string? schema, SqlStatementContext statement, string operation = "DROP")
     {
         if (owner == DatabaseObjectOwner.Schema && !string.Equals(schema, statement.ProvisioningSchema, StringComparison.OrdinalIgnoreCase))
         {
-            throw new DatabaseObjectLockedException(name, schema!, "DROP", new Diagnostic { Code = SqlExecutionException.InsufficientPrivilegeCode });
+            throw new DatabaseObjectLockedException(name, schema!, operation, new Diagnostic { Code = SqlExecutionException.InsufficientPrivilegeCode });
         }
         if (owner == DatabaseObjectOwner.Adhoc && statement.ProvisioningSchema is not null)
         {

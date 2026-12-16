@@ -19,11 +19,18 @@ public sealed class DatabaseTypeInfo
     /// <param name="scale">The scale for decimal types.</param>
     /// <param name="elementType">The scalar descriptor required for an array and absent otherwise.</param>
     /// <exception cref="DatabaseTypeException">
-    /// A declared vector dimension is outside 1 through 16,000 or the element descriptor is invalid for this type.
+    /// A declared vector dimension is outside 1 through 16,000, the element descriptor is invalid,
+    /// or a spatial descriptor has a scalar modifier.
     /// </exception>
     public DatabaseTypeInfo(DatabaseType type, int? maxLength = null, int? precision = null, int? scale = null,
         DatabaseTypeInfo? elementType = null)
     {
+        if (type is DatabaseType.Geometry or DatabaseType.Geography &&
+            (maxLength.HasValue || precision.HasValue || scale.HasValue))
+        {
+            throw new DatabaseTypeException(ErrorMessages.SpatialModifiers);
+        }
+
         if (type == DatabaseType.Vector && maxLength is { } dimension)
         {
             VectorComponentEncoding.ValidateDimension(dimension);

@@ -513,9 +513,47 @@ public sealed class SqlCatalogScriptTests
         catalog.Scripts.ShouldHaveSingleItem().StatementObjects.ShouldBe([string.Empty]);
     }
 
+    private static async Task VerifyReceiptLimitAsync()
+    {
+        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "receipt-size");
+        var catalog = SqlCatalog.Open(storage);
+        string hash = new('A', 64);
+        var receipt = await catalog.BeginScriptAsync("s", hash, 200, null, CancellationToken.None);
+        var column = new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true);
+        SqlCatalogScriptPublication Next(string table) => new("s", hash, 200, receipt, catalog.DdlGeneration, null,
+            SqlObjectIdentity.Table("dbo", table));
+        for (int i = 1; i <= 104; i++)
+        {
+            string name = $"q{i}";
+            await catalog.CreateTableAsync("dbo", name, [column], null, Next(name), CancellationToken.None);
+            receipt = catalog.Scripts.Single();
+        }
+
+        var next = Next("q105");
+        var direct = await Should.ThrowAsync<SqlCatalogException>(async () =>
+            await catalog.CreateTableAsync("dbo", "q105", [column], null, next, CancellationToken.None));
+        var reserved = await Should.ThrowAsync<SqlCatalogException>(async () =>
+            await catalog.ReserveTableAsync("dbo", "q105", [column], null, [], DatabaseObjectOwner.Adhoc,
+                null, next, CancellationToken.None));
+        foreach (var failure in new[] { direct, reserved })
+        {
+            failure.Diagnostics.Single().Code.ShouldBe("CS05042");
+            failure.Message.ShouldContain("8092 bytes");
+            failure.Message.ShouldContain("104 objects in 104 completed statements");
+        }
+        foreach (var current in new[] { catalog, SqlCatalog.Open(storage) })
+        {
+            current.Scripts.Single().CompletedStatements.ShouldBe(104);
+            current.Tables.Count.ShouldBe(104);
+            current.DdlGeneration.ShouldBe(receipt.Generation);
+            current.TryGetTable("dbo", "q105", out _).ShouldBeFalse();
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Receipt targets follow committed table and definition mutations")]
     public async Task PublicationMethods_MixedMutations_ShouldDeriveOrderedTargets()
     {
+        await VerifyReceiptLimitAsync();
         // Arrange
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "script-targets");
         var catalog = SqlCatalog.Open(storage);

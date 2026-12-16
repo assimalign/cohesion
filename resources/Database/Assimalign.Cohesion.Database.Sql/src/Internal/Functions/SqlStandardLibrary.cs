@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -17,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// T1 signatures reject incompatible inputs while planning, before reading any row (#1120).
 /// </para>
 /// <para>
-/// The special forms (<c>COALESCE</c>, <c>NULLIF</c>, <c>CASE</c>, <c>CAST</c>, <c>EXTRACT</c>) are
+/// The special forms (<c>COALESCE</c>, <c>GREATEST</c>, <c>LEAST</c>, <c>NULLIF</c>, <c>CASE</c>, <c>CAST</c>, <c>EXTRACT</c>) are
 /// not functions: they stay evaluator nodes, as in PostgreSQL's grammar, because a calling
 /// convention that evaluates every argument first would change which errors surface (owner decision
 /// 66). The evaluator executes these forms directly.
@@ -31,8 +32,8 @@ internal static class SqlStandardLibrary
     /// <summary>The name of <c>COALESCE</c>, the special form the evaluator computes lazily.</summary>
     internal const string Coalesce = "COALESCE";
 
-    /// <summary>The accepted call forms of <c>COALESCE</c>, as a diagnostic shows them.</summary>
-    internal const string CoalesceUsage = "COALESCE(value [, value ...])";
+    private static readonly DatabaseTypeInfo _textArray = new(DatabaseType.Array, elementType: SqlArrayFunction.TextElement);
+    private static readonly DatabaseTypeInfo _integerArray = new(DatabaseType.Array, elementType: SqlArrayFunction.IntegerElement);
 
     // The built-ins, stateless and shared by every engine. Registration order is the order a
     // diagnostic lists overloads in: COUNT(*) before COUNT(value), as before.
@@ -42,6 +43,23 @@ internal static class SqlStandardLibrary
         new SqlLowerFunction(),
         new SqlLengthFunction(),
         new SqlAbsFunction(),
+        new SqlArrayAggregateFunction(SqlArrayFunction.TextElement),
+        .. SqlRegexpFunction.Overloads("REGEXP_MATCH", SqlType.ForStorage(_textArray), 2, SqlType.Text, SqlType.Text, SqlType.Text),
+        .. SqlRegexpFunction.Overloads("REGEXP_SPLIT_TO_ARRAY", SqlType.ForStorage(_textArray), 2, SqlType.Text, SqlType.Text, SqlType.Text),
+        new SqlArrayFunction("CARDINALITY", 1, SqlArrayFunction.IntegerElement),
+        new SqlArrayFunction("ARRAY_LENGTH", 2, SqlArrayFunction.IntegerElement),
+        new SqlArrayFunction("ARRAY_POSITION", 2, SqlArrayFunction.IntegerElement),
+        new SqlArrayFunction("ARRAY_POSITION", 3, SqlArrayFunction.IntegerElement),
+        new SqlArrayFunction("ARRAY_POSITIONS", 2, _integerArray),
+        new SqlArrayFunction("ARRAY_APPEND", 2, _textArray),
+        new SqlArrayFunction("ARRAY_PREPEND", 2, _textArray),
+        new SqlArrayFunction("ARRAY_CAT", 2, _textArray),
+        new SqlArrayFunction("ARRAY_REMOVE", 2, _textArray),
+        new SqlArrayFunction("ARRAY_REPLACE", 3, _textArray),
+        new SqlArrayFunction("ARRAY_TO_STRING", 2, SqlArrayFunction.TextElement),
+        new SqlArrayFunction("ARRAY_TO_STRING", 3, SqlArrayFunction.TextElement),
+        new SqlArrayFunction("STRING_TO_ARRAY", 2, _textArray),
+        new SqlArrayFunction("STRING_TO_ARRAY", 3, _textArray),
         new SqlBuiltinScalarFunction("CHAR_LENGTH", [SqlType.Text], SqlType.BigInt),
         new SqlBuiltinScalarFunction("CHARACTER_LENGTH", [SqlType.Text], SqlType.BigInt),
         new SqlBuiltinScalarFunction("TRIM", [SqlType.Text], SqlType.Text),
@@ -93,12 +111,25 @@ internal static class SqlStandardLibrary
         new SqlBuiltinScalarFunction("LOCALTIMESTAMP", [], SqlType.Timestamp, SqlFunctionVolatility.Stable),
         new SqlBuiltinScalarFunction("NOW", [], SqlType.TimestampTz, SqlFunctionVolatility.Stable),
         new SqlBuiltinScalarFunction("DATE_TRUNC", [SqlType.Text, SqlType.AnyElement], SqlType.AnyElement),
+        new SqlBuiltinScalarFunction("ENUM_FIRST", [SqlType.Any], SqlType.Text, SqlFunctionVolatility.Stable, SqlNullBehavior.CalledOnNullInput),
+        new SqlBuiltinScalarFunction("ENUM_LAST", [SqlType.Any], SqlType.Text, SqlFunctionVolatility.Stable, SqlNullBehavior.CalledOnNullInput),
         new SqlBuiltinScalarFunction("NEXTVAL", [SqlType.Any], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("CURRVAL", [SqlType.Any], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("SETVAL", [SqlType.Any, SqlType.BigInt], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("SETVAL", [SqlType.Any, SqlType.BigInt, SqlType.Boolean], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("LASTVAL", [], SqlType.BigInt, SqlFunctionVolatility.Volatile),
         new SqlBuiltinScalarFunction("GEN_RANDOM_UUID", [], SqlType.Uuid, SqlFunctionVolatility.Volatile),
+        new SqlJsonScalarFunction(new("TO_JSON", SqlType.Json)),
+        new SqlJsonScalarFunction(new("ARRAY_TO_JSON", SqlType.Json)),
+        new SqlJsonScalarFunction(new("TO_JSONB", SqlType.Jsonb)),
+        new SqlJsonScalarFunction(new("JSONB_BUILD_OBJECT", SqlType.Jsonb)),
+        new SqlJsonScalarFunction(new("JSONB_BUILD_ARRAY", SqlType.Jsonb)),
+        new SqlJsonScalarFunction(new("JSON_OBJECT", SqlType.Json)),
+        new SqlJsonScalarFunction(new("JSON_ARRAY", SqlType.Json)),
+        new SqlJsonAggregateFunction(new("JSONB_AGG", SqlType.Jsonb)),
+        new SqlJsonAggregateFunction(new("JSONB_OBJECT_AGG", SqlType.Jsonb)),
+        new SqlJsonAggregateFunction(new("JSON_OBJECTAGG", SqlType.Json)),
+        new SqlJsonAggregateFunction(new("JSON_ARRAYAGG", SqlType.Json)),
         new SqlCountFunction(rows: true),
         new SqlCountFunction(rows: false),
         new SqlSumFunction(average: false),
@@ -126,7 +157,7 @@ internal static class SqlStandardLibrary
     ];
 
     /// <summary>The special forms: grammar, never catalog functions.</summary>
-    private static readonly string[] _specialForms = ["COALESCE", "NULLIF", "GROUPING", "GROUPING_ID", "CASE", "CAST", "EXTRACT"];
+    private static readonly string[] _specialForms = ["COALESCE", "NULLIF", "GREATEST", "LEAST", "GROUPING", "GROUPING_ID", "CASE", "CAST", "EXTRACT"];
 
     /// <summary>
     /// Words the dialect gives a meaning that is not a call of a catalog function: quantifiers, and
@@ -134,7 +165,10 @@ internal static class SqlStandardLibrary
     /// </summary>
     private static readonly string[] _reservedWords = ["ANY", "SOME", "LOCALTIME", "LOCALTIMESTAMP"];
 
-    internal static bool IsEvaluatorForm(string name) => IsCoalesce(name) ||
+    internal static bool IsCommonTypeForm(string name) => IsCoalesce(name) ||
+        name.Equals("GREATEST", StringComparison.OrdinalIgnoreCase) || name.Equals("LEAST", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsEvaluatorForm(string name) => IsCommonTypeForm(name) ||
         name.Equals("NULLIF", StringComparison.OrdinalIgnoreCase) || name.Equals("EXTRACT", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Registers the built-ins through the public registration path.</summary>
@@ -150,7 +184,7 @@ internal static class SqlStandardLibrary
     /// <summary>Whether a function instance is one of the built-ins.</summary>
     /// <param name="function">The function.</param>
     /// <returns><see langword="true"/> for a standard-library leaf.</returns>
-    internal static bool Contains(SqlFunction function) => Array.IndexOf(_functions, function) >= 0;
+    internal static bool Contains(SqlFunction function) => function is SqlJsonScalarFunction or SqlJsonAggregateFunction or SqlArrayAggregateFunction || Array.IndexOf(_functions, function) >= 0;
 
     // Match native identities, including the Boolean instances built through the application
     // factory. An application's own aggregate retains its specified input ordering.

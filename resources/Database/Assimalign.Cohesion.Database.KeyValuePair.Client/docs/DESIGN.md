@@ -79,6 +79,40 @@ client refuses other CLR arrays with `CV02017` before sending the command.
 Unsupported collections such as `List<int>` raise `ArgumentException`.
 A vector receives `CV02017` from the server. The connection stays usable.
 
+## Catalog reads
+
+`GetKeySpacesAsync` sends `KEYSPACES` through the existing Execute exchange without a
+capability check. It validates the names and types of the six columns, each row's shape,
+and the query affected count after consuming ResultComplete. A mismatched result reports
+`MalformedResult` and the connection stays usable.
+
+`GetFunctionsAsync` sends the empty `ListFunctions` request and materializes one
+`KeyValueClientFunction` per registered overload. The result carries the function name,
+ordered `DatabaseType` parameters, return type and whether the registration calls the
+body on NULL input. No registrations yield an empty list. Both catalog methods return the
+same materialized collection shape as `ScanAsync`. See [COMMANDS.md](../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md#function-discovery).
+
+Function listing requires `keyvaluepair.function-list` in the Startup/Ready agreement.
+Without it, the client raises `KeyValueClientException` with kind `UnsupportedCapability`
+and code `ExecutionFailure` before admitting an exchange. The connection stays usable,
+including for `GetKeySpacesAsync`.
+
+## Database statistics
+
+`GetStatisticsAsync` returns one `KeyValueClientStatistics` value. Startup offers
+`keyvaluepair.statistics` independently of function listing. Without agreement,
+the connection refuses locally with `UnsupportedCapability`. With agreement it
+sends an empty `Statistics` request for the connected database. After ResultComplete
+the client checks affected count `-1`, the two ordered Int64 columns, one row
+and two nonnegative Int64 values. Invalid shapes raise `MalformedResult`. Both
+refusals leave the connection usable.
+
+The [engine counter](../../Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#database-statistics)
+returns a fresh committed count plus any changes pending in this session.
+`ApproximateBytes` sums raw live key and value lengths. It excludes encoding,
+version history, indexes and storage overhead. The engine updates a fixed record
+with entry writes, and the client never requests a scan.
+
 ## Conditional outcomes
 
 An etag mismatch is a first-class outcome: conditional put returns
@@ -227,7 +261,10 @@ framing, handshake and model messages are unchanged.
 
 ## Coded command failures (#1105)
 
-The shared core negotiates protocol 2.1 with no Key-Value capabilities. Empty command text is sent to the server for coded ParseFailure (CV00001), as other command grammar refusals are. Statement Error text is CODE: message; the client retains that text and its existing terminal-response reuse policy.
+The shared core negotiates protocol 2.1 and offers `keyvaluepair.function-list` and `keyvaluepair.statistics`.
+Empty command text is sent to the server for coded ParseFailure (CV00001), as other
+command grammar refusals are. The client retains the coded statement Error text and
+its existing terminal-response reuse policy.
 
 ## KeyValuePair diagnostic conventions (#1470)
 

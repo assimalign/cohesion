@@ -195,6 +195,7 @@ internal sealed partial class SqlPlanner
         {
             SqlCreateSequenceExpression or SqlAlterSequenceExpression or SqlDropSequenceExpression => new SqlSequencePlan(expression),
             SqlCreateFunctionExpression or SqlDropFunctionExpression or SqlCreateDomainExpression or SqlDropDomainExpression
+                or SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression
                 => new SqlDefinitionPlan(expression),
             SqlQueryBodyExpression query => PlanQuery(query),
             SqlInsertExpression insert => PlanInsert(insert),
@@ -411,7 +412,7 @@ internal sealed partial class SqlPlanner
     /// <param name="orderBy">The keys.</param>
     /// <param name="scope">The ordering scope (<see cref="SqlExpressionEvaluator.ForOrdering"/>).</param>
     /// <returns>The bound keys.</returns>
-    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope)
+    private static IReadOnlyList<SqlBoundOrdering> BindOrdering(IReadOnlyList<SqlOrderByColumn> orderBy, SqlExpressionEvaluator scope, bool collectionAggregate = false)
     {
         if (orderBy.Count == 0)
         {
@@ -423,7 +424,11 @@ internal sealed partial class SqlPlanner
         {
             if (scope.HasOutputValues) { ValidateOrderingCalls(orderBy[index].Expression, scope); }
             var key = scope.Bind(orderBy[index].Expression, out SqlBoundCollation collation);
-            ordering[index] = new SqlBoundOrdering(key, orderBy[index].IsDescending, NullsFirst(orderBy[index]), collation);
+            var syntax = orderBy[index];
+            if (collectionAggregate && scope.StaticTypeOf(syntax.Expression) == DatabaseType.Json)
+            { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateDistinctType, syntax.Expression.Location); }
+            bool nullsFirst = collectionAggregate && syntax.NullPlacement == SqlNullPlacement.Default ? syntax.IsDescending : NullsFirst(syntax);
+            ordering[index] = new SqlBoundOrdering(key, syntax.IsDescending, nullsFirst, collation);
         }
 
         return ordering;
@@ -493,7 +498,7 @@ internal sealed partial class SqlPlanner
         if (HasPartialIndexes(indexes))
         {
             scope ??= new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation,
-                functions: _functions, cancellationToken: _cancellationToken, foldConstants: false);
+                subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: false);
             restrictions = conjuncts.Select(scope.BindPredicate).ToArray();
         }
         return SelectAccessPath(table, predicates, indexes, restrictions);
@@ -518,16 +523,18 @@ internal sealed partial class SqlPlanner
         foreach (var index in indexes.OrderBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase))
         {
             string? proof = null;
+            bool containsJsonbOperator = false;
             if (index.Predicate is not null)
             {
-                if (restrictions is null || ProvePartialIndex(table, index, restrictions, offset) is not { } proven) { continue; }
+                if (restrictions is null || ProvePartialIndex(table, index, restrictions, out containsJsonbOperator, offset) is not { } proven) { continue; }
                 proof = proven;
             }
             var seek = TryBuildSeek(table, index, predicates, out int prefixLength, out bool hasRange);
 
             if (seek is null)
             {
-                if (proof is null) { continue; }
+                // JSONB operators prove membership only. A separate index key must supply the access.
+                if (proof is null || containsJsonbOperator) { continue; }
                 seek = new SqlIndexSeekPath(index, [], null, null);
             }
 
@@ -749,8 +756,7 @@ internal sealed partial class SqlPlanner
         bool columnOnLeft = true, SqlExpressionEvaluator? scope = null)
     {
         var evaluator = scope ?? new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation, functions: _functions, cancellationToken: _cancellationToken);
-        // A comparand that calls a volatile function can change between the plan and a row.
-        if (evaluator.ReferencesTableColumn(comparand) || ContainsVolatileCall(comparand))
+        if (evaluator.ReferencesTableColumn(comparand) || RequiresRuntimeEvaluation(comparand, indexBound: true))
         {
             return;
         }
@@ -789,7 +795,7 @@ internal sealed partial class SqlPlanner
                 value = SqlCharacter.Input(value, DatabaseType.Character);
             }
             object? storageValue = SqlPlanExecutor.CoerceForColumn(value, table.Columns[ordinal]);
-            if (value is string && storageValue is SqlArray) { value = storageValue; }
+            if (value is string && storageValue is SqlArray or SqlEnumValue) { value = storageValue; }
             // A rounded bound can exclude qualifying rows before residual evaluation
             // (e.g. an INT key > CAST('1.5' AS DECIMAL) must still include 2).
             if (value is not null && storageValue is not null &&
@@ -967,6 +973,10 @@ internal sealed partial class SqlPlanner
                     ValidateIgnoredIdentityInput(table.Columns[targetOrdinals[ordinal]], ScopelessEvaluator.StaticTypeOf(expression), value, expression);
                     value = SqlBoundDefaultItem.Instance;
                 }
+                if (expression is not SqlDefaultExpression && table.Columns[targetOrdinals[ordinal]].Enum is { } type)
+                {
+                    value = ScopelessEvaluator.BindEnum(expression, value, type);
+                }
                 bound[ordinal] = value;
             }
 
@@ -1095,7 +1105,9 @@ internal sealed partial class SqlPlanner
                 throw new SqlPlanningException("CS05017", ErrorMessages.SqlPlannerPlanUpdateSqlPlanning, assignment.Value.Location ?? update.Location);
             }
             ValidateExpression(assignment.Value, evaluator, _subqueryTypes);
-            assignments.Add((ordinal, evaluator.Bind(assignment.Value)));
+            var value = evaluator.Bind(assignment.Value);
+            assignments.Add((ordinal, table.Columns[ordinal].Enum is { } type
+                ? evaluator.BindEnum(assignment.Value, value, type) : value));
         }
 
         SqlBoundExpression? where = null;
@@ -1176,7 +1188,7 @@ internal sealed partial class SqlPlanner
             // PRIMARY KEY columns are implicitly NOT NULL.
             bool nullable = definition.IsNullable && !definition.IsPrimaryKey && identity is null;
             columns.Add(new SqlCatalogColumn(definition.ColumnName, typeInfo, nullable, defaultLiteral,
-                ResolveColumnCollation(definition, typeInfo), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity));
+                ResolveColumnCollation(definition, typeInfo), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum });
 
             if (definition.IsPrimaryKey)
             {
@@ -1199,7 +1211,7 @@ internal sealed partial class SqlPlanner
             var column = columns[i];
             if (primaryKey.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             {
-                columns[i] = new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault };
+                columns[i] = new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault, Enum = column.Enum };
             }
         }
         if (generated)
@@ -1233,10 +1245,16 @@ internal sealed partial class SqlPlanner
         return ResolveDefaultLiteral(definition.DefaultValue, type, definition.ColumnName, table);
     }
 
+    internal static bool UsesArraySyntax(SqlExpression expression) =>
+        expression is SqlArrayExpression or SqlSubqueryExpression { IsArray: true } or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression
+            or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array }
+            or SqlBinaryExpression { Operator: SqlBinaryOperator.ArrayOverlap } ||
+        expression is SqlFunctionCallExpression call && SqlArrayFunction.IsName(call.FunctionName);
+
     internal static void RefuseStoredArray(SqlExpression expression, IReadOnlyList<SqlCatalogColumn>? columns = null)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (expression is SqlArrayExpression or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array })
+        if (UsesArraySyntax(expression))
         {
             throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, expression.Location);
         }
@@ -1255,8 +1273,6 @@ internal sealed partial class SqlPlanner
 
     private string? ResolveDefaultLiteral(SqlExpression expression, SqlType type, string columnName, string table)
     {
-        if (type.Storage.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, expression.Location); }
-        RefuseStoredArray(expression);
         if (SqlSequenceDefault.IsCandidate(expression))
         {
             var sequence = SqlSequenceDefault.Resolve(_catalog, expression);
@@ -1513,10 +1529,6 @@ internal sealed partial class SqlPlanner
                 ErrorMessages.ColumnNullabilityConflict, change.Column.ColumnName));
         }
         var type = ResolveColumnType(change.Column);
-        if (previous.Type.Type == DatabaseType.Array || type.Storage.Type == DatabaseType.Array)
-        {
-            throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported);
-        }
         if (previous.Identity is not null && previous.Type.Type != type.Storage.Type)
         {
             // The existing full-definition identity contract remains validation-only;
@@ -1541,7 +1553,7 @@ internal sealed partial class SqlPlanner
         var column = new SqlCatalogColumn(change.Column.ColumnName, type.Storage,
             change.Column.IsNullable, defaultText,
             collation, type.IsDomain ? type.Name : null,
-            DefaultCalls(defaultText), previous.Identity, previous.MissingValueLiteral) { RecastDefault = previous.RecastDefault };
+            DefaultCalls(defaultText), previous.Identity, previous.MissingValueLiteral) { RecastDefault = previous.RecastDefault, Enum = previous.Enum };
         return RequiresColumnRewrite(previous, column)
             ? PlanColumnRewrite(table, column, type, null, reference, recastDefault: false)
             : new SqlAlterColumnPlan(table, column);
@@ -1560,7 +1572,7 @@ internal sealed partial class SqlPlanner
             ? ResolveDefaultLiteral(add.Column, $"{schema}.{table}") : null;
         var column = new SqlCatalogColumn(add.Column.ColumnName, type.Storage,
             add.Column.IsNullable && !add.Column.IsPrimaryKey && identity is null, defaultLiteral,
-            ResolveColumnCollation(add.Column, type.Storage), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity);
+            ResolveColumnCollation(add.Column, type.Storage), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum };
         if (add.Column.GenerationExpression is { } expression)
         {
             var provisional = new SqlCatalogTable(current.ObjectId, schema, table, [.. current.Columns, column]);
@@ -1881,7 +1893,7 @@ internal sealed partial class SqlPlanner
         {
             switch (expression)
             {
-                case SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName):
+                case SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName):
                     foreach (var argument in call.Arguments) { ValidatePair(argument); }
                     return true;
                 case SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase):
@@ -1935,6 +1947,10 @@ internal sealed partial class SqlPlanner
         }
 
         var source = declared;
+        if (source == DatabaseType.Array && target.Storage.ElementType is { } destination &&
+            cast.Operand is not SqlArrayExpression && evaluator.ElementOf(cast.Operand) is { } element &&
+            element.Type != destination.Type && types.ResolveElementCast(element.Type, SqlType.ForStorage(destination)) is null)
+        { throw SqlEvaluationException.CannotCast(SqlType.NameOf(element.Type) + "[]", target); }
         if (source == target.Storage.Type)
         {
             return;
@@ -2028,12 +2044,13 @@ internal sealed partial class SqlPlanner
             SqlLogicalExpression => DatabaseType.Boolean,
             SqlJsonFunctionExpression jsonFunction => evaluator.JsonReturning(jsonFunction).Storage.Type,
             SqlBinaryExpression json when SqlJsonAccess.IsOperator(json.Operator) => evaluator.StaticTypeOf(json),
-            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } => DatabaseType.String,
+            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } concat => evaluator.StaticTypeOf(concat),
+            SqlArraySubscriptExpression subscript => evaluator.StaticTypeOf(subscript),
             SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator) => evaluator.StaticTypeOf(bitwise),
             SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } bitwise => evaluator.StaticTypeOf(bitwise),
             SqlBinaryExpression { Operator: not (SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                 or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo) } => DatabaseType.Boolean,
-            SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlExistsExpression => DatabaseType.Boolean,
+            SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression or SqlExistsExpression => DatabaseType.Boolean,
             SqlSubqueryExpression when boundSubqueries is not null && boundSubqueries.TryGetValue(expression, out var type) => type,
             // A scalar call's resolved result type: UPPER and LOWER take their argument's type, so
             // UPPER over text is text. CAST's binder fallback also types aggregate results.
@@ -2115,19 +2132,25 @@ internal sealed partial class SqlPlanner
     }
 
     /// <summary>
-    /// Whether an expression calls a <see cref="SqlFunctionVolatility.Volatile"/> function, or one
-    /// that does not resolve, outside a subquery: its value can change between the plan and a row,
-    /// so it never bounds an index seek.
+    /// Finds volatile or unresolved operations outside subqueries. For a seek bound, also
+    /// keeps budgeted scalar operators in the residual, even inside an ordinary comparison operand.
     /// </summary>
-    private bool ContainsVolatileCall(SqlExpression expression)
+    private bool RequiresRuntimeEvaluation(SqlExpression expression, bool indexBound = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is SqlNextValueExpression || expression is SqlCastExpression { TargetType: "REGCLASS" }) { return true; }
+        if (indexBound && (expression is SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression ||
+            expression is SqlBinaryExpression binary && (SqlJsonbOperators.IsOperator(binary.Operator) ||
+                binary.Operator == SqlBinaryOperator.ArrayOverlap || binary.Operator == SqlBinaryOperator.Concat &&
+                (ArrayInput(binary.Left) || ArrayInput(binary.Right)))))
+        { return true; }
         if (expression is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
         {
             try
             {
-                if (ScopelessEvaluator.ResolveFunction(call) is not { Volatility: not SqlFunctionVolatility.Volatile })
+                var function = ScopelessEvaluator.ResolveFunction(call);
+                if (function is not { Volatility: not SqlFunctionVolatility.Volatile } ||
+                    indexBound && function is SqlArrayFunction or SqlExpressionFunction { UsesJsonbOperators: true })
                 {
                     return true;
                 }
@@ -2140,13 +2163,16 @@ internal sealed partial class SqlPlanner
 
         foreach (var child in Children(expression))
         {
-            if (ContainsVolatileCall(child))
+            if (RequiresRuntimeEvaluation(child, indexBound))
             {
                 return true;
             }
         }
 
         return false;
+
+        bool ArrayInput(SqlExpression operand) => UsesArraySyntax(operand) || operand is SqlParameterExpression &&
+            ScopelessEvaluator.StaticTypeOf(operand) == DatabaseType.Array;
     }
 
     /// <summary>Finds conversions even when wrapped in an unsupported DDL default expression.</summary>
@@ -2187,6 +2213,14 @@ internal sealed partial class SqlPlanner
             function.Arguments.Concat(function.OrderBy.Select(key => key.Expression)),
         SqlCollateExpression or SqlBinaryExpression or SqlUnaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
             or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlCaseExpression or SqlCastExpression => Operands(expression),
+        SqlArraySubscriptExpression subscript => (subscript.LowerBound, subscript.UpperBound) switch
+        {
+            ({ } lower, { } upper) => new[] { subscript.Operand, lower, upper },
+            ({ } lower, null) => new[] { subscript.Operand, lower },
+            (null, { } upper) => new[] { subscript.Operand, upper },
+            _ => new[] { subscript.Operand },
+        },
+        SqlQuantifiedArrayComparisonExpression quantified => new[] { quantified.Operand, quantified.Array },
         _ => [],
     };
 

@@ -1,11 +1,143 @@
 # Assimalign.Cohesion.Database.Sql — Design
 
-## Array storage and ordering in format 44
+## Index registration storage in format 46
 
-SQL opens catalog and record-space format **44**. Format 43 and earlier
-images fail the read-only version check with CS06041 before recovery or
-file creation. The previous-format fixture contains a closed database
-with its heap and index.
+Format 45 packed every physical index into one kind-21 tuple. With tables
+`q1`, `q2`, … and one generated primary key apiece, 148 registrations fit.
+Creating the next table exceeded the 8,092-byte slot limit. Replacing that
+tuple on every change also copied the entire directory.
+
+Format 46 retires kind 21. Each kind-22 tuple holds a publication ordinal,
+logical table ID, index name, index kind, uniqueness flag, fixed root page ID
+and physical owner ID, in that order. Kind 5 remains the index description.
+The records use the existing catalog slots, scan and WAL. A chain would add
+links and require neighboring writes when a record disappears. The existing
+read-only format check reports CS06041 for format 45 and all earlier files.
+There is no upgrade reader. Index pages and all other record layouts are unchanged.
+
+Under the metadata lock, the catalog locates a registration by table ID and
+case-insensitive name. Each entry remembers its page and slot. The SQL
+executor supplies only the roots for the descriptions it publishes. The
+public catalog still accepts a larger snapshot and checks for exactly one
+matching live tree per new description. Unrelated entries cannot resurrect
+a dropped tree or erase a concurrent publication.
+
+The storage transaction that writes or removes a description also inserts
+or deletes its registration, clears the new owner's abandonment intent and
+records any old owner's retirement. Table and schema drops, column drops,
+TRUNCATE, rewrites and joint type changes use the same staging operation.
+Unchanged trees keep their slots. Rebuilding a retained name keeps its
+ordinal. Newly published names follow all surviving names. The catalog
+publishes the staged directory changes only after the commit succeeds.
+Before the WAL commit, rollback retains all old records. After it, recovery
+replays the entire change. An unconfirmed commit fences the database until
+reopen. Neither checkpoint nor shutdown rewrites the directory.
+
+A single index creation or drop changes one registration record, with
+amortized constant-time directory access. Maintaining the table's description
+array costs O(k) for k indexes on that table. Updating m registrations costs
+O(m) expected directory work and at most m deletions and m insertions.
+Validation also reads the supplied snapshot once. These costs exclude tree
+construction, dependency checks and physical page reclamation. The migration
+space estimate counts old and new registrations alongside their descriptions.
+
+Open reads the slots in the ordinary catalog scan. A stable radix sort of
+the unsigned ordinals restores publication order in at most eight byte passes,
+even after drops leave gaps and later inserts reuse earlier slots. The catalog
+checks for missing or duplicate entries, inconsistent descriptions, repeated
+ordinals, owners and roots. Attachment verifies the root headers. Rebuilding
+the registration directory costs O(n) time and space for n indexes. The
+catalog caches a read-only snapshot until the next registration change.
+The planner's name order is computed separately for each table on demand.
+
+## SQL enum storage and ordering in format 45
+
+The format 45 read-only probe rejected format 44 and all older databases with
+CS06041 before writable recovery. The stored format 44 image contains a
+table with an array and a primary key. Its test snapshots every file before
+the probe and checks the complete image afterwards.
+
+Catalog kind 11 has an enum variant. A non-null Enum descriptor selects it,
+even when its Labels list is empty. This shares the single type namespace,
+immutable snapshot, source-generated JSON codec, ownership, publication
+and dependency identity with SQL domains. A domain over an enum names its
+base and records that dependency. The table record keeps the named type
+and the public String descriptor. Catalog load resolves the name after all
+records have been scanned, before row decoding. The complete definition
+has the usual one-page bound. A multi-name DROP validates all references
+and owners before deleting the records in one catalog transaction.
+Publication advances the DDL generation and refreshes the type environment.
+The plan cache checks both when reusing a folded label.
+
+Each label has a positive type-local Int32 ID, exact label text, and an
+immutable variable-length byte key. Initial IDs follow ordinal text order
+to keep identity independent of declaration order. The IDs are persisted
+and never derived during reads. In a heap row or an included index column
+the value is the tagged ID. NULL keeps the ordinary null tag. At execution
+the descriptor maps IDs and exact text to shared immutable label values.
+SQL comparison uses unsigned lexicographic key order. The hash uses the
+type name and ID. Temporary tuples carry the name, ID, label and key so
+that a spill can reconstruct a value without a table descriptor.
+
+Keys represent base-256 fractions strictly between zero and one, with no
+trailing zero. The initial list is recursively bisected. To insert between
+neighbors, copy their common prefix and choose an intermediate digit.
+When digits are adjacent, copy the lower digit and continue below an open
+upper bound. Missing lower digits are zero. This works even for a prefix
+pair. At 32 bytes an exhausted gap raises CS02111. No existing key changes.
+Renumbering would invalidate durable index entries. The B-tree stores the
+escaped binary key, including its terminator, under the usual direction and
+NULL placement transforms. Covered reads binary-search the catalog keys.
+Spilled sorts use the same byte order. Only result delivery and conversions
+to text discard the SQL identity.
+
+ADD VALUE takes the gap immediately to the left or right of the named
+neighbor, or the open upper gap for an append. The ID is one above the
+largest stored ID. Starting with two labels (keys 40 and 80 in hexadecimal),
+254 successive insertions just after the first label fit. The 255th needs
+a 33rd byte. The one-page record limit can be reached earlier (CS05042).
+PostgreSQL REL_16_6 pg_enum.c can renumber float sort positions, since its
+indexes use enum OIDs. Reordering existing binary keys here would require
+an index rewrite.
+
+RENAME VALUE copies the label with new text and preserves its ID and key.
+Stored expressions persist canonical SQL and resolved call identities.
+A bound constant containing an ID lasts only as long as the plan. To avoid
+changing meaning on rebind, the executor follows type, column, domain,
+view and function dependencies, then checks for the exact quoted token.
+A matching DEFAULT, frozen missing value, CHECK, generation expression,
+partial-index predicate, view, SQL function or domain default or CHECK
+blocks the rename with CS03302 naming the dependent. The test is
+conservative within a dependent expression. It also protects stored
+generation and partial-index membership when a cast, concatenation,
+pattern match or function can observe the spelling. Independent enums can reuse
+the same spelling. Plain column references remain valid.
+
+Both changes use the exclusive definition lease and the same explicit
+transaction refusal and ownership checks as other type DDL. The executor
+prepares the replacement bindings before writing. Under the catalog lock
+a single transaction replaces kind 11, advances the DDL generation and
+records any script receipt. Publication swaps in the new definition,
+in-memory table descriptors (including domains over the enum) and binding
+cache. Until the old type catalog becomes unreachable, statements already
+using it can recover its pre-ALTER image. Ordinary stored queries need no
+extra snapshot capture. Table records, heap pages and index pages do not
+change. Newly planned expressions see
+the new labels and the stable enum_first and enum_last functions use the
+argument's declared enum even for NULL.
+
+An enum and TEXT both have the String storage descriptor. The binder looks
+up the SQL type of the whole argument, including a domain's base enum.
+`BindTextArgument` uses the existing cast to TEXT at a text input.
+`BindParameterCoercions` applies it before CHAR bounds and domain checks.
+Groups, grouping sets and windows share `BindAggregateArguments`. Ordering
+expressions bind independently, preserving declaration order. Function
+result validation checks the enum identity as well as the storage tag.
+The argument reader checks evaluated values before the String fast path,
+and JSON operators check text results before reading them as keys or
+documents. An unexpected enum raises CS02055 with the expression name.
+
+## Array storage and ordering in format 44
 
 Each catalog column with type 21 has one extra tagged Int8 component after
 the type, identifying its scalar element. The existing length, precision,
@@ -33,6 +165,168 @@ the whole non-NULL key. Column-level NULL placement remains independent.
 The engine reads the row to recover original elements from a lossy key.
 Hash joins, grouping, DISTINCT and set operations use the same scalar
 comparison and hashing rules for each element.
+
+## Collecting arrays and scanning their elements
+
+The reference is PostgreSQL [REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15/src/backend).
+The transition and final functions in `utils/adt/array_userfuncs.c` retain
+NULL inputs and distinguish a missing transition state from an empty array.
+`SqlArrayAggregateFunction` resolves the input descriptor before the first
+row. A non-strict accumulator starts a builder on the first accepted row.
+The grouping and window operators perform FILTER, duplicate elimination
+and ordering just as they do for JSON aggregates. DISTINCT without explicit
+ordering sorts the retained argument slot. In growing window frames each
+snapshot has independent storage. Replacing a frame releases its builder.
+
+`SqlSubqueryExpression.IsArray` selects array reduction for a one-column
+subquery. The same scope walk, slot numbering and execution frames as a
+scalar subquery preserve correlation. This reduction reads all output rows
+after sorting and pagination and returns an empty typed array on zero rows.
+It never uses the scalar two-row shortcut. Array arguments and projected
+array columns would require a second dimension and fail with CS02096.
+
+Both reductions share `SqlArrayOperations.Result`. It checks CK02007 before
+growth, charges each visit and reserves the retained payload, backing slots,
+replacement capacity and final snapshot against the statement grant.
+Interleaved groups release their own byte counts. The surrounding frame or
+result owns each completed value and statement teardown releases outstanding
+reservations on cancellation or failure. Exceeding the grant reports CS05067.
+
+The function registry binds `unnest` to one nullable column per array,
+including each element's type modifiers and collation. The scan advances
+the inputs in lockstep, padding exhausted arrays with NULL until the longest
+one ends. This follows `array_unnest` in `utils/adt/arrayfuncs.c` and the
+multi-argument expansion in `parser/parse_clause.c`. One ordinality counter
+belongs to the combined scan. Placement follows the FROM-only subset of
+`parser/parse_func.c`. The plan cache admits only ordinary table references
+in FROM and JOIN, so these scans rebind on each execution.
+
+The positional ARE matcher supplies both captures and split offsets for
+`regexp_match`, `regexp_matches`, `regexp_split_to_array` and
+`regexp_split_to_table`. One cursor holds the encoded subject and scalar
+offset vector under the regex cache's grant. Its work counter survives
+suspension while a nested scan uses the same cache. The split cursor follows
+`setup_regexp_matches` in `utils/adt/regexp.c` for zero-width separators.
+Both set forms stream through the existing lateral and independent scans.
+
+No null rejection or partial-index implication is inferred from these forms.
+For immutable index predicates and scalar SQL bodies a row-local
+`ARRAY(SELECT expression)` can use the existing singleton constructor.
+More general array queries use the query scope of a view or SQL function
+and remain forbidden in index definitions, CHECK, DEFAULT and generation.
+Catalog, storage and wire representations are unchanged.
+
+## Array subscripts, predicates and functions
+
+Subscripts and quantified comparisons have separate language and bound nodes.
+Array construction, type names, and quantified subqueries keep their own grammar.
+The new nodes expose their children to validation, correlation, aggregation,
+ordering and the mirrored migration walk. Slice bounds clamp to the value's
+one-based extent. Array subscripts and search use PostgreSQL
+[REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15) as the reference.
+A separate pair of PostgreSQL fixture files covers scalar types, array states,
+mixed numeric types, the comparison folds and JSONB text-array key operands.
+
+The binder resolves the array element type and binds comparison collation once.
+Containment and overlap reuse scalar identity and ignore NULL elements during
+matching. Quantified comparisons stop after the first deciding comparison and
+return the empty OR or AND identity before applying scalar NULL propagation.
+`= ANY (array)` is residual. The existing seek paths use a single equality
+prefix or range, and a separate ordinary comparison can still choose one.
+No seek key is derived from the current array parameter. The array functions
+register in the scalar library. Their binding retains the resolved element type
+even when the runtime array and all appended or prepended elements are NULL.
+An explicit NULL start raises CS02099 (22004) when `array_position` reaches
+its start argument.
+
+Partial-index implication accepts structural identity after column binding.
+Constructors, subscript bounds, collation, resolved element types, function forms
+and quantifiers participate in identity. Array predicates provide no inferred
+range or containment relationship. A mandatory restriction can prove that a
+nullable input contributes no passing null-extended row under these rules.
+
+| Expression | NULL rejection when a source operand becomes NULL |
+| --- | --- |
+| `@>`, `<@`, `&&`, JSONB `?`, `?\|`, `?&` | Either operand. |
+| `x op ANY (a)`, `x op SOME (a)` | Both array and scalar positions. An empty array still gives false with a NULL scalar. |
+| `x op ALL (a)` | Array position. An empty array gives true even with a NULL scalar. |
+| `a[i]` and `a[i:j]` | The array and each supplied bound propagate NULL through a strict comparison or IS NOT NULL. |
+| Array `\|\|` | Either operand can be NULL and yield a present array. Two null-extended array operands produce NULL. |
+
+The flat two-input LEFT path can become INNER when the complete WHERE term
+proves rejection and evaluating the absent row has no other work that could
+fail. The simplification recognizes direct strict and quantified comparisons and
+simple subscript or same-column array-concat NULL tests. More complex Boolean
+terms, potentially failing comparands and normalized join trees keep their
+written boundary. This preserves work and errors that evaluating a synthesized
+row could otherwise expose.
+
+Result construction charges the existing scalar statement ledger for work,
+live buffers and the result. The count check uses CK02007, grant exhaustion
+uses CS05067 and excessive scanning work uses CS05094. The builder observes
+cancellation while examining or copying elements, and releases temporary grants
+on completion or failure. The row collector or consumer owns a returned value.
+Storage format 44 and the existing array cell and catalog descriptors carry the
+results.
+
+## Persisted array expressions
+
+`SqlPersistedExpression` renders the existing expression nodes and reparses
+their canonical text. The CHECK, DEFAULT and STORED generation binders apply
+their own scope and volatility checks. They bind recorded calls again when
+opening the table. Rebinding a CHECK preserves the distinction between a
+declaration restriction and an invalid stored expression. VIRTUAL generation
+retains its array restriction. The frozen value of an added array column uses
+a quoted array literal with SQL apostrophes doubled. The missing-value binder
+uses the full element descriptor. A later SET DEFAULT affects new rows only.
+
+A view freezes the derived column descriptor, including its element and
+modifiers. Both expansion and replacement compare the complete output type.
+The normal view expansion path supplies column dependencies and plan validity.
+SQL function records use canonical type names. Overload identities append
+`[]` to the numeric element type identity, keeping scalar identities unchanged.
+Widening an array argument considers the element type. Recorded calls select
+the same overload after a closer overload is added. No CHECK feeds predicate
+implication, NULL rejection or the plan cache.
+
+### Type changes and publication
+
+The assignment check in `SqlPlanner` follows PostgreSQL REL_16_15
+[`ATPrepAlterColumnType`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/tablecmds.c#L12451).
+An array source carries its element descriptor from the old column or the
+bound USING expression. Binding checks the element cast before scanning rows,
+even when the input is empty. A default undergoes its own assignment check.
+The existing scalar cast slots describe the target element. Array binding
+selects the explicit BOOLEAN and INTEGER conversions and distinguishes JSON
+from JSONB extraction according to [pg_cast.dat](https://github.com/postgres/postgres/blob/REL_16_15/src/include/catalog/pg_cast.dat).
+`SqlCastConverter`
+converts non-NULL elements in order and enforces the target modifiers. Array
+input and output to text use the array grammar and formatter.
+
+A changed element descriptor forces the shared table rewrite. The exclusive
+lock, candidate owner, index rebuild, constraint checks, publication and
+reclamation follow the scalar path. Any conversion error abandons the candidate.
+The crash-image test exercises INT[] to BIGINT[] with a default, CHECK and
+unique key across copy checkpoints, cancellation and publication. Each recovered
+image has one complete owner and the corresponding rows, descriptor and keys.
+
+### Output and discovery
+
+COPY TO first renders the whole array using the rules of
+[`array_out`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/arrayfuncs.c#L1041).
+`SqlCopyEncoder` then escapes the field for
+[text or CSV](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/commands/copyto.c#L995).
+The fixture stores the actual COPY stream as hex, including its last newline.
+The JSON constructor writer visits typed elements directly. Its conversion
+forms share the traversal for [JSON](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/json.c#L712)
+and [JSONB](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb.c#L1200).
+SQL NULL arrays propagate and NULL elements become JSON null.
+
+The [element_types view](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/catalog/information_schema.sql#L2719)
+supplies the identifier convention. COLUMNS and ELEMENT_TYPES use the same
+captured catalog, live ordinal and scalar metadata functions for both table
+and view rows. No query body needs to execute for discovery. SQL function
+declarations remain visible through COHESION_SCHEMA.FUNCTIONS.
 
 ## Set-operation and nested-loop stage spooling (#1789)
 
@@ -1226,7 +1520,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 44 retains index
+format 36 introduced the default key order (#1787); current format 46 retains index
 extension 3 for plain key indexes and adds extension 4 for indexes with included columns. Compiled
 schema v12 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -1354,7 +1648,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 3 or, for an index with included columns, extension 4. Current catalog/record-space format 44 refuses all earlier files before writable data recovery;
+extension 3 or, for an index with included columns, extension 4. Current catalog/record-space format 46 refuses all earlier files before writable data recovery;
 compiled-schema v12 retains CompiledSchemaIndex.Predicate (introduced in v10) and refuses earlier artifacts.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -1438,7 +1732,7 @@ locks. Proposed CHECKs precede arbitration. Sorted batch locking prepares each p
 or records a failure marker per row/index; an errored predicate contributes no lock. No exception
 is retained per failing row. Arbitration visits creation order and stops at the first conflict,
 re-evaluating the immutable predicate to raise its error only when it reaches that
-index. Catalog index lists follow the already persisted registration vector, preserving this
+index. Catalog index lists follow the persisted registration order, preserving this
 order across dropped dictionary slots, reopen and storage rewrites; table-declared primary keys
 precede later indexes. PostgreSQL executor/nodeModifyTable.c:1108 checks constraints first,
 utils/cache/relcache.c:4934 sorts index OIDs, and executor/execIndexing.c:615-653 stops at the first
@@ -1817,7 +2111,7 @@ owner charges each shared payload once.
 Scalar, EXISTS and IN/quantified subquery caches share this admission path. Plain children
 clear their owned source cells and buffers after copying the cached values, including unread
 EXISTS rows, so completed async frames cannot keep discarded payloads alive across admission. Computed IN-list
-inputs use normal expression evaluation and retention; ARRAY subqueries remain unsupported.
+inputs use normal expression evaluation and retention. An ARRAY subquery retains its completed array as one value.
 Eligible window stages can spool partitions (#1789). Success, refusal and cancellation release the entire grant. Window-free
 queries retain their existing layouts and allocation costs. No public accumulator contract,
 compiled-schema/catalog version or wire format changed.
@@ -2604,9 +2898,9 @@ source, including ordinality if reached. Too many aliases give CS05013.
 ### Built-in function scans
 
 `SqlTableFunctions` maps a FROM-only name to a binder. Each binder supplies
-typed argument expressions, one output type, a forward cursor factory and
-optionally an exact count. This internal registry has one entry,
-`SqlGenerateSeries.Bind`. A NULL argument gives an empty scan. Invalid or
+typed argument expressions, output descriptors, a forward cursor factory
+and optionally an exact count. In addition to the [array and regex scans](#collecting-arrays-and-scanning-their-elements),
+the registry provides `SqlGenerateSeries.Bind`. A NULL series argument gives an empty scan. Invalid or
 ambiguous signatures give CS01095. Integer, BIGINT and NUMERIC arguments
 widen in that order with a default step of one. TIMESTAMP takes a mandatory
 fixed-duration INTERVAL. A zero step gives CS02091 in either direction.
@@ -2636,6 +2930,59 @@ and `executor/nodeValuesscan.c`, and the stepping rules in
 `utils/adt/int8.c`, `numeric.c` and `timestamp.c`. PostgreSQL's FunctionScan
 can rewind a tuplestore. The forward cursor here regenerates each series
 from its inputs to keep scan memory independent of its length.
+
+### JSON_TABLE scans
+
+`SqlTableFunctionReference.JsonTable` describes a row selector, its direct
+columns and its nested selectors. The root selector holds the document,
+PASSING operands and table error policy. A null column expression denotes
+FOR ORDINALITY. Each other column uses the existing SQL/JSON expression
+for VALUE, QUERY or EXISTS. The parser derives omitted paths from the
+original names before aliasing. A flat list of the same expressions in
+`Call.Arguments` exposes document, variables and defaults to the ordinary
+walks for scope, function dependencies and volatility. Walkers skip the
+synthetic call itself. The migration walk sees the same operands.
+
+`BindJsonTable` binds paths and conversions with the scalar binder. Each
+level gets an output offset and an INTEGER ordinal local to that selector.
+The planner assigns direct columns first and then child groups in written
+order. The row scan carries evaluated input slots for PASSING followed by
+the document. A correlated FunctionScan fills them from the current left
+frame. Independent rescans reuse the arguments and open fresh cursors.
+The plan cache only admits plain table references as FROM leaves, so these
+statements miss admission. Parameter values never determine the scan shape.
+EXPLAIN and EXPLAIN ANALYZE use the usual FunctionScan node and counters.
+Views and SQL functions use the existing canonical renderer and rebind
+after reopening without storing a new catalog representation.
+
+`ScanJsonTable` retains the admitted document and a sequence per active
+selector. Each sequence finishes before exposing its first item so a
+suppressed structural error can discard a partial result. One active item
+and ordinal per level identify the columns to evaluate against each output
+row. Traversal visits one sibling at a time. Inactive columns remain NULL.
+When no sibling yields a row, the parent yields once. The shared scalar
+evaluator receives the current item directly, preserving its JSON kind,
+the typed variables, behavior expressions and RETURNING conversions.
+Each active column evaluates PASSING in the same frame as the scan,
+except when the executor has prepared subqueries and released their
+slots. Those scans use the prepared values throughout. Only row
+selectors consult the root error policy.
+
+`SqlJsonPathExecution` charges the statement for input values, the admitted
+document, active levels, path items, variable conversions and current row and
+payload. Nested cursors release their own reservations in finally blocks
+because joins can close suspended cursors out of order. Path work, advances
+and column evaluations share the statement visit counter and cancellation
+token. Eligible joins and groups can consume this cursor directly while
+its JSON grant is active. Retained results, groups and sorts continue to
+pay their own charges. LIMIT can close the scan between outputs.
+
+The [dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#json_table)
+records PostgreSQL 17.11 defaults and differences. The PostgreSQL 16
+fixture in `tests/TestObjects/JsonTablePostgres16.sql` pairs engine SQL
+with lateral path queries, an outer join for each child group and UNION ALL
+for siblings. Its header maps each rewrite to the corresponding parser or
+executor function. The replay compares ordered cells and mapped errors.
 
 ## RIGHT normalization and grouped namespaces (#1525, SQ-J1)
 
@@ -2746,7 +3093,7 @@ canonical body. FROM-less correlated projections also retain provenance when the
 display name differs from the referenced column, or that column was already synthesized.
 An authored view name identical to a synthesized name is also expressed
 as a derived column list in that body; different catalog names already prove an explicit
-list supplied them. Star expansion avoids inventing aliases for synthesized names. That change retained SQL format 37; format 38 added applied-schema history and never shipped on its own; current format 44 records physical index owners.
+list supplied them. Star expansion avoids inventing aliases for synthesized names. That change retained SQL format 37; format 38 added applied-schema history and never shipped on its own; current format 46 records physical index owners.
 An older frozen star's same-name AS alias is indistinguishable from an authored re-alias;
 stored-body binding conservatively retains synthesized provenance for that shape (CS01015).
 New fully named same-name re-alias views persist an explicit output list. A mixed view can
@@ -2756,7 +3103,7 @@ An older explicit view column list matching a generated name is ambiguous too: t
 legacy(column1) AS SELECT CAST(1 AS BIGINT) as that body alone plus the name column1.
 It conservatively retains synthesized provenance and refuses NATURAL with CS01015; wrapping
 the view in a derived query with an explicit column list or recreating it resolves this. A reopen fixture writes the base's
-exact body and column contract through the unchanged kind-17 catalog writer in current format 44,
+exact body and column contract through the unchanged kind-17 catalog writer in current format 46,
 alongside a new view whose stored wrapper retains the explicit list. No format changes.
 Each BindItem join checks cancellation; NATURAL skips merged-column scans until a binding
 actually has UsingColumns. A synchronous parameter-read witness tests cancellation after
@@ -3256,11 +3603,10 @@ for compared incompatible non-NULL values and left explicit COLLATE precedence.
 The Boolean result carries no text collation. Child width validation reuses CS05013;
 name errors retain CS01015. No diagnostic identity is allocated.
 Query walkers include the body for functions, aggregate levels, CTE reachability,
-view equivalence and provisioning admission. Row values, arrays and the previously
-excluded expression positions stay excluded. ANY/SOME retain their contextual
-vocabulary rows for array refusals and stable persisted identifier quoting, so
-no persisted contract or wire version changes. No public interface, construction
-bridge, assembly grant or project reference is added.
+view equivalence and provisioning admission. The subquery form retains its
+existing position restrictions. ANY and SOME remain contextual names and
+keep their persisted identifier quoting. Array comparisons use a separate
+expression node and the scalar rules described above.
 
 ## WITH RECURSIVE binding and fixpoints (#1719, SQ-R1/SQ-R2)
 
@@ -4244,8 +4590,9 @@ flowchart LR
   Scalar modifiers and DISTINCT keys outside the argument list fail with CS05032.
   STRING_AGG and ISO LISTAGG are ordinary catalog aggregates with nullable Text results,
   called on NULL input: skip NULL values, omit NULL delimiters, and trim Character inputs.
-  JSON needs an explicit text CAST. Delimiters are literals or parameters. Their StringBuilder
-  limit is checked on every append and during ordered buffering before sorting. Result
+  JSON needs an explicit text CAST. Delimiters are literals, parameters or enum expressions.
+  Before sorting, the length check excludes the longest delimiter because the first
+  sorted row will omit its delimiter. Each append checks the exact length. Result
   collation comes only from the value argument. All walks and persisted equivalence include
   ordering/quantifiers, while collation derivation excludes sort keys. Format 22 fences the
   new function identifier quoting; no old-format reader or boundary grant is introduced.
@@ -5661,7 +6008,8 @@ registrations after it, then one row per special form (`COALESCE`, `NULLIF`, `CA
 `CAST`, `EXTRACT`). Its columns
 are in [Functions (E2)](#functions-e2). Native registrations are frozen at engine build;
 persisted SQL functions come from the same statement catalog image as every other system
-relation. TYPES and DOMAINS combine frozen native types with the image's SQL domains. ISO's `ROUTINES` and
+relation. TYPES and DOMAINS combine frozen native types with the image's SQL domains.
+TYPES also includes SQL enums. ENUM_LABELS lists their labels, positions and owners. ISO's `ROUTINES` and
 `PARAMETERS` describe schema objects a session creates, which engine functions are not
 (they are code, not persisted, and no DDL drops them), and PostgreSQL's `pg_proc` is a
 vendor catalog; the design of record names the relation `sys.functions`, and it lives in
@@ -6348,13 +6696,13 @@ project reference or InternalsVisibleTo change is required.
   format, no upgrade path.** The catalog stores the format version of the whole
   data file set, rows and the index trees that ride it (a kind-4 record for
   versions 1–3, a kind-8 record from version 4). The engine reads and writes
-  format 44 only: format 6's stamped rows in per-object page chains whose index keys use the
+  format 46 only. It retains format 6's stamped rows in per-object page chains whose index keys use the
   temporal identity encoding (#1099, below), in index trees of B-tree page format
-  2, which order entries by key, entry reference and writer (#1194,
+  3, which order entries by key, entry reference and writer (#1194,
   `Database.Indexing` DESIGN), decoded through each table's physical column
   layout, which the catalog's table record carries (including extension version 3's
   dropped physical ordinals, later domain/ownership/resolved-call fields, and the
-  current format's durable reclamation intents, index owner tags and kind-15 SQL namespaces). Earlier versions are history —
+  current format's durable reclamation intents, kind-22 registrations, index owner tags and kind-15 SQL namespaces). Earlier versions are history —
   1 = the pre-MVCC unstamped layout, 2 = stamped rows in the shared page stream,
   3 = per-object chains with the `DateTimeKind` and offset inside temporal keys
   (written through 10.0.0-preview.1), 4 = format 5's rows over index trees of
@@ -7018,12 +7366,12 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 40 and catalog registration kind 21 require a separate owner for every
+SQL record-space format 46 and catalog registration kind 22 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name/kind/uniqueness, fixed root and physical owner id. Root headers must agree
 with that map; owners cannot alias a table, sequence, retired owner or another live tree. The
 recovered read-only preflight refuses earlier formats and malformed maps before writable open.
-Kind 3 registrations are retired; there is no compatibility reader or upgrade path.
+Registration kinds 3 and 21 are retired. There is no compatibility reader or upgrade path.
 
 Before root allocation, the catalog reserves a monotonic identity and a kind-14 abandonment
 intent. Successful registration publication removes that intent in the same catalog commit.
@@ -7068,7 +7416,7 @@ contain indexed values. No new diagnostic identity or wire format is introduced.
 
 ## Included index columns (#1739)
 
-SQL data-storage format 44 stores the ordered names of included columns in catalog index
+SQL data-storage format 46 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a positive count and that many
 binary-collation names. An index with keys alone keeps its extension 3 record and empty leaf
 payload. The engine stamps every new database with 43. The catalog marker gates open before
@@ -7205,7 +7553,7 @@ fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, inclu
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v12 has no
-physical scan field. SQL format 44, catalog index extensions 3/4, B-tree page format 3,
+physical scan field. SQL format 46, catalog index extensions 3/4, B-tree page format 3,
 protocol 2.1 and SQL result-header format 2 retain their encodings. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 
@@ -8813,8 +9161,8 @@ and add it again" as the only remedy.
   as a failure that each use raises, as before. No write, read or DML statement parses
   catalog text or reconverts a literal DEFAULT; `BindCount` lets tests prove it.
 - **Binding is not re-validation.** DDL accepts a CHECK through
-  `SqlPlanExecutor.ValidateCheck`: binding, plus the declaration rules (no casts,
-  no sign over an operand the plan types as non-numeric). Loading binds it through
+  `SqlPlanExecutor.ValidateCheck`. It binds the expression, restricts casts to array
+  expressions and requires numeric operands for signs. Loading binds it through
   `BindPersistedCheck`: columns and collations resolve (`SqlPersistedExpression.Bind`),
   every call binds to its recorded identity and is still Immutable, the predicate is a
   row expression (no parameter, subquery, `*` or aggregate) and a
@@ -9007,8 +9355,8 @@ the in-process message. SQL and Graph compose `CODE: message` for ExecutionFailu
 [negotiated diagnostics](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105) add structured delivery.
 
 `QueryLanguageProfile.Functions` lists executable function tokens. SQL resolves the
-five scalar regular-expression names through its catalog as ordinary identifier calls
-and `generate_series` through the internal FROM binder. Recognized non-executing
+seven scalar regular-expression names through its catalog as ordinary identifier calls
+and `generate_series`, `unnest`, `regexp_matches` and `regexp_split_to_table` through the internal FROM binder. Recognized non-executing
 functions live in each language's unsupported vocabulary and report CK00001 at parse time.
 The single function guard in each engine's execution-conformance suite requires live evidence
 for every declared name and rejects evidence for undeclared names. OQL's
@@ -9970,7 +10318,7 @@ the child even when the planner can see the whole SELECT.
 
 ### Function replacement and publication
 
-SQL catalog format 44 retains this layout. Record kind 10 already stores canonical body text,
+SQL catalog format 46 retains this layout. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
@@ -10158,7 +10506,7 @@ and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#negotiat
 
 ## JSONB storage and comparison
 
-SQL record-space format 44 stores canonical JSONB UTF-8 in the ordinary variable-length
+SQL record-space format 46 stores canonical JSONB UTF-8 in the ordinary variable-length
 heap component. The existing catalog gate returns CS06041 for earlier or newer formats
 before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
 A database must be created with the current engine.
@@ -10197,6 +10545,43 @@ the same key. A primary or unique constraint rejects a second equivalent value.
 A key-only projection cannot recover the original scale. Heap and INCLUDE payloads
 retain it, as do spilled hash groups and sort rows. The dialect specifies how to
 apply the count, type, member and number comparisons in order.
+
+## JSONB containment and existence
+
+Containment and existence bind to ordinary binary expression nodes and return
+BOOLEAN with strict SQL NULL propagation. Binding checks operand SQL types as
+for JSONB comparisons. Evaluation reads admitted JSONB cells and gets each
+parameter through its existing bound operand. The JSONB key-array signature
+accepts strings and JSON null entries, which correspond to PostgreSQL's text
+array elements and skipped nulls.
+
+Containment compares canonical object members with a merge walk in their
+decoded length and UTF-8 order. It searches arrays for an independent match
+for each required element and descends only through matching containers. The
+root scalar exception searches only the immediate children of a root array.
+Canonical escaping makes byte equality sufficient for two JSONB strings.
+Canonical decimal numbers drop their display scale when matched, the same
+numeric identity used by the structural comparator. Existence checks names
+and string elements with ordinal equality. [PostgreSQL 16.15 `jsonb_op.c`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_op.c#L19-L149) · [PostgreSQL 16.15 `JsonbDeepContains`](https://github.com/postgres/postgres/blob/REL_16_15/src/backend/utils/adt/jsonb_util.c#L1057-L1295).
+
+The statement's SQL/JSON scope reserves document and comparison workspace
+and releases it when the operator returns. Document bytes, visited elements
+and comparison lengths count toward the shared one-million-visit work limit. That limit also
+bounds repeated array searches, and work charging checks cancellation. The
+JSONB reader's 128-level limit bounds recursion through both operands.
+
+The syntax renderer writes the operator with its generic precedence. The same
+canonical SQL fields persist the expression for views, defaults, generation,
+CHECK, partial predicates and SQL function bodies. Partial-index implication
+compares the bound operator and both operands through existing expression
+identity, including representation and parameter provenance. Seek predicates,
+comparison inference and join keys admit only their existing comparison
+operators. A JSONB operator inside an ordinary comparison operand also stays
+in the residual. The function binder retains this information for SQL function
+bodies and propagates it through stored calls, so constant folding and index
+bound evaluation leave those calls to execution. Identical predicate identity can make a partial index eligible
+for a separate seek key. The existing plan cache's operator whitelist routes
+these expressions through ordinary binding and execution.
 
 ## SQL/JSON path execution (#1722, #1798)
 
@@ -10295,6 +10680,38 @@ method cases in the engine test suite derive their expectations from
 [PostgreSQL 17.11 path execution](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/utils/adt/jsonpath_exec.c)
 and [SQL behavior evaluation](https://github.com/postgres/postgres/blob/REL_17_11/src/backend/executor/execExprInterp.c).
 
+
+## JSON constructors and aggregates
+
+A SQL/JSON call carries its clauses in the function-call node. The ordinary
+argument, ordering and FILTER walks serve grouping, binding, persisted call
+identities and migration lowering. JSON_ARRAY with a subquery lowers to a
+scalar subquery over JSON_ARRAYAGG. Its derived column list enforces one output
+column after projection expansion.
+
+The function catalog exposes native scalar and aggregate signatures. Binding
+resolves the JSON return family and records the input types and decimal scale
+needed to serialize each argument. Explicit output types use the same
+character width rules as explicit casts. SQL arguments stay in the normal
+execution tree. Parameter contents are never folded into constructor plans.
+The selected aggregate uses the regular grouping and window stages, including
+their ordering, DISTINCT and FILTER paths. Structural comparison includes the
+constructor clauses so that different output and null policies keep separate
+states.
+
+The writer keeps SQL text spelling for JSON results, uses the existing
+normalizer for JSONB results, and tracks coerced keys with ordinal equality
+when uniqueness is requested. A group owns the writer and key set. The
+statement ledger admits builder growth, retained keys, final rendering and
+JSONB normalization scratch. State is released after group completion or
+window frame replacement, and statement teardown releases outstanding charges.
+The normalizer retains its independent per-value admission cap.
+
+The writer reads each SQL array's element descriptor, including its decimal
+scale and JSON identity, and passes elements through scalar serialization. It
+charges each element visit to the statement work limit. The existing builder and
+scalar conversion reservations cover the output and scratch, and array keys
+raise CS02097 when evaluated.
 
 ## JSON access (#1722, SQ-N1)
 
@@ -10516,10 +10933,11 @@ after a match. This work limit is independent of elapsed time and of the
 statement memory grant. Insufficient grant raises CS05067. Existing EXPLAIN
 operators describe scans and filters that consume these Boolean expressions.
 
-The five scalar regex functions register 21 ordinary, strict, immutable catalog
+The seven scalar regex functions register 25 ordinary, strict, immutable catalog
 overloads. The bound call keeps the function's source location. Binding admits
-fixed patterns and flags before opening a scan, and evaluates fully fixed calls
-to check their work and output bounds. Classifying a pattern as fixed may use
+fixed patterns and flags before opening a scan. Calls returning arrays or sets
+evaluate parameter values and build results at execution. The other scalar
+functions also check work and output bounds when all arguments are fixed. Classifying a pattern as fixed may use
 the value produced by ordinary immutable folding. The classifier evaluates
 only built-in immutable operations and standard conversions. At execution, a row-dependent call uses
 the active statement's regex cache, including in a persisted expression. The
@@ -10660,7 +11078,7 @@ two questions for the planner: *what objects exist* (with stable identities) and
 #### Catalog: Standalone sequences and shared allocation (#1717, SQ-S1)
 
 SQL format **28** introduced kind **18** sequence definitions and kind **19** reservations;
-format **29** introduced kind 18 ownership; current format **44** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
+format **29** introduced kind 18 ownership; current format **46** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
 INCREMENT, MINVALUE, MAXVALUE, CACHE and CYCLE as a typed tuple. Kind 19 stores object id,
 durable endpoint and a called flag; a false flag persists an explicit restart before first use.
 Earlier database formats are refused by the existing format gate; compiled-schema v12 is current.
@@ -10988,7 +11406,7 @@ Typed-schema worker handoff and joint crash/wire convergence are described in SQ
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 44); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 46); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -11318,7 +11736,7 @@ domain conversions require opt-in because application casts are unknown to the s
 existing metadata-only gating stays unchanged.
 
 Kind 9 identifies joint jobs with Joint/ step kinds; kind 6 and kind 14 keep their encodings.
-SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 44
+SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 46
 also fences the separate tree owners and classification steps described below; every earlier
 format is refused by the existing read-only gate, with no upgrade reader.
 Compiled-schema v12 stays current. There is no new public interface, reference or wire message.
@@ -11867,7 +12285,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 44 requires the complete table extension 10 record,
+after the existing constraints. Current format 46 requires the complete table extension 10 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -11945,7 +12363,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 44 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 46 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -11994,7 +12412,7 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   record: schema changes rewrite one record (in place when it fits, relocating —
   delete + insert — when it grows). Per-column records would buy nothing at this
   scale and cost multi-record consistency. A record lives in one slotted-page slot,
-  so a table definition, an index description or the registration set is limited to
+  so each table definition, index description and index registration is limited to
   `SlottedPage.MaxRecordSize` (8,092 bytes) encoded. The encoders check that limit
   before storage is touched and throw `SqlCatalogException` naming the object and both
   sizes; the definition in memory and on disk stays the last one that fit (#1157
@@ -12006,7 +12424,7 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   index registrations, and lock resources key off these ids.
 - **Index directory persistence lives here** — the index manager stays a physical
   component (`Database.Indexing`'s documented split): the catalog stores the
-  exported `BTreeIndexRegistration` set and hands it back for re-attachment on
+  individual `BTreeIndexRegistration` records and assembles them for attachment on
   open. A tree's root page stays fixed through splits (#1159), so registrations
   change only through index DDL. Checkpoint and shutdown persist the already
   committed catalog; they never export or save another registration snapshot.
@@ -12016,7 +12434,7 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   separate from the physical registration: the description is schema, the
   registration physical identity, and the planner needs columns/uniqueness the
   registration doesn't carry. **Description and registration writes are atomic** —
-  `CreateIndexAsync`/`DropIndexAsync` take the registration set and persist both
+  `CreateIndexAsync` and `DropIndexAsync` write or remove both
   records in one self-committing transaction, because a crash must never leave a
   description promising an index no tree backs (an unenforced UNIQUE) or a
   registration re-attaching a tree no statement can reach. `DropTableAsync`
@@ -12036,10 +12454,10 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   the table records' physical layout, #1241) is a property of these records
   themselves — so the database-grain marker is catalog
   metadata. (`Database.Indexing` also stamps and checks its own page format on
-  each tree, behind this marker.) The engine writes its version (15) when it
+  each tree, behind this marker.) The engine writes its version (46) when it
   creates a database and refuses to open one whose marker reads anything else; it
   has no upgrade path (owner decisions of 2026-10-01 and 2026-10-02; upgrades are
-  #1152). Versions 5 through 15 are stored as a kind-8 record like version 4. Absent marker
+  #1152). Versions 5 through 46 are stored as a kind-8 record like version 4. Absent marker
   reads as version 1 (pre-marker databases, or a creation interrupted before the
   engine stamped the marker).
 - **From version 4 the marker is a kind-8 record (downgrade fence, #1099).**
@@ -12068,8 +12486,8 @@ registration snapshots are therefore not authoritative replacements for the dire
 Under the catalog metadata lock, `CreateIndexAsync` and `PublishTableAsync` merge only
 the registrations for the new descriptions they publish into the current directory.
 `DropIndexAsync` removes only the named index from that current directory. Table drops
-already remove only that table's registrations. Each merged directory is committed with
-its descriptions, so an unrelated publication cannot erase a completed tree's durable
+already remove only that table's registrations. Each changed registration is committed with
+its description, so an unrelated publication cannot erase a completed tree's durable
 registration. PostgreSQL likewise inserts the affected `pg_index` tuple rather than
 replacing an independently captured directory (`src/backend/catalog/index.c:669`).
 
@@ -12086,7 +12504,7 @@ identify an index incarnation from its table, name and uniqueness: after DROP W 
 OldValue and CREATE W on NewValue, those fields still match the abandoned tree.
 Accepting that tree into a missing registration slot would make the replacement seek
 old keys and stop enforcing its own unique values. Requiring atomic publication closes
-that gap without a new incarnation field or an on-disk format change. Roots stay fixed
+that gap without a new incarnation field. Roots stay fixed
 through splits, so checkpoint and shutdown need no registration-save backstop and
 cannot overwrite a newer tree or resurrect a dropped one.
 
@@ -12243,7 +12661,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 Index extensions 3 and 4 carry `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, allowing schema reconciliation to distinguish it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. The marker gates SQL format 44 before opening the data files.
+names. The marker gates SQL format 46 before opening the data files.
 
 #### Catalog: Persisted SQL expressions are canonical text
 

@@ -16,12 +16,15 @@ namespace Assimalign.Cohesion.Database.Graph.Protocol.Tests;
 
 public sealed class GraphEncodingMessagesTests
 {
-    [Fact(DisplayName = "Cohesion Test [Graph.Protocol] - Headers refuse SQL array columns")]
-    public void ResultHeader_Array_ShouldRejectEncodingAndDecoding()
+    [Theory(DisplayName = "Cohesion Test [Graph.Protocol] - Headers refuse spatial and SQL array columns")]
+    [InlineData(21)]
+    [InlineData(22)]
+    [InlineData(23)]
+    public void ResultHeader_UnsupportedType_ShouldRejectEncodingAndDecoding(byte tag)
     {
-        Should.Throw<ProtocolException>(() => new GraphProtocolResultHeaderMessage([("a", 21)]).Encode());
+        Should.Throw<ProtocolException>(() => new GraphProtocolResultHeaderMessage([("a", tag)]).Encode());
         var bytes = new GraphProtocolResultHeaderMessage([("a", 4)]).Encode();
-        bytes[^1] = 21;
+        bytes[^1] = tag;
         Should.Throw<ProtocolException>(() => GraphProtocolResultHeaderMessage.Decode(bytes));
     }
 
