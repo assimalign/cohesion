@@ -9,7 +9,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// <summary>
 /// The layout of page 0 (the identity block and the two alternating header slots) and of
 /// the checkpoint anchor's overflow pages, with their composition and validation
-/// (storage format 2, #1251). See <see cref="StorageFileHeader"/> for the page diagram.
+/// (storage format 5). See <see cref="StorageFileHeader"/> for the page diagram.
 /// </summary>
 /// <remarks>
 /// <para>

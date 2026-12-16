@@ -153,9 +153,9 @@ public sealed partial class SqlAlterColumnTypeReviewTests
         await Should.ThrowAsync<DatabaseException>(() => ExecAsync(session, "INSERT INTO t VALUES(12345,1)"));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - ALTER TYPE second pass: persisted CHECKs keep declaration exceptions")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - ALTER TYPE second pass: persisted CHECKs retain casts and valid qualifiers")]
     [InlineData("CAST(qty AS BIGINT)>0")]
-    [InlineData("legacy.qty>0")]
+    [InlineData("t.qty>0")]
     public async Task BindPersistedCheck_RetypingExistingDefinition_ShouldKeepLoadRules(string predicate)
     {
         // Arrange

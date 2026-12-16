@@ -207,14 +207,13 @@ public sealed class DatabaseKeyWriter
     /// original spelling. Collation-equal strings encode identically. The original
     /// value belongs in row storage; appending it here would break unique equality.
     /// </remarks>
-    /// <exception cref="DatabaseTypeException">The collation is not index-backed.</exception>
+    /// <exception cref="DatabaseTypeException">The string contains invalid UTF-16.</exception>
     public DatabaseKeyWriter AppendString(string value, Collation collation)
     {
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(collation);
 
-        // Transform before changing writer state, so an unsupported collation or
-        // malformed Unicode leaves a reusable writer intact.
+        // Validate the text before changing writer state.
         byte[] transformed = collation.GetSortKey(value);
         WriteByte((byte)DatabaseType.String);
         WriteByte(collation.Id);

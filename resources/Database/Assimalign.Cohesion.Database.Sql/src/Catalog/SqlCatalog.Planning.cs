@@ -49,6 +49,21 @@ public sealed partial class SqlCatalog
             }
             _tableIndexes.Add(group.Key, indexes);
         }
+
+        // Standalone catalogs can describe a table before any physical storage exists.
+        // The engine stamps its catalog before accepting DDL and publishes keys atomically.
+        if (_formatLocation is not null)
+        {
+            foreach (var slot in _tables.Values)
+            {
+                var table = slot.Table;
+                if (table.PrimaryKeyColumns.Count != 0 &&
+                    (!_tableIndexes.TryGetValue(table.ObjectId, out var indexes) || !indexes.Any(index => index.IsPrimaryKey)))
+                {
+                    throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid);
+                }
+            }
+        }
     }
 
     private IEnumerable<IndexSlot> IndexSlots(ulong tableObjectId)

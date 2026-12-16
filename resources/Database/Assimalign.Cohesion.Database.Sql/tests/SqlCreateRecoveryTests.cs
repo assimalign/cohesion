@@ -41,7 +41,7 @@ public sealed class SqlCreateRecoveryTests
         if (catalogExists)
         {
             using var catalogStorage = crashed.OpenStorage("sales", catalog: true);
-            SqlCatalog.Open(catalogStorage).RecordSpaceFormatVersion.ShouldBe(1);
+            SqlCatalog.Open(catalogStorage).RecordSpaceFormatVersion.ShouldBe(0);
         }
         else
         {

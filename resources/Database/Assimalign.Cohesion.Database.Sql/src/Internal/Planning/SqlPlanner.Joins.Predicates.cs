@@ -154,7 +154,7 @@ internal sealed partial class SqlPlanner
             if (value is null || plan.Bindings[binding].Source.Table is not { } table) { return false; }
             var column = table.Columns[local];
             if ((column.Type.ElementType ?? column.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
-                (!collation.IsIndexBacked || collation != (column.Collation ?? _catalog.DefaultCollation))) { return false; }
+                collation != (column.Collation ?? _catalog.DefaultCollation)) { return false; }
             if (op != SqlBinaryOperator.Equal && !IsRangeSargable(column.Type.Type)) { return false; }
             object? stored;
             try
@@ -185,7 +185,7 @@ internal sealed partial class SqlPlanner
             {
                 // CHAR/text cross-type comparison trims a comparand; it is not a transitive
                 // equivalence over text keys. Inference needs the same type and collation.
-                if (leftColumn.Type.Type != rightColumn.Type.Type || !collation.IsIndexBacked ||
+                if (leftColumn.Type.Type != rightColumn.Type.Type ||
                     collation != (leftColumn.Collation ?? _catalog.DefaultCollation) ||
                     collation != (rightColumn.Collation ?? _catalog.DefaultCollation)) { return; }
             }
@@ -319,7 +319,7 @@ internal sealed partial class SqlPlanner
             case SqlBoundLike like:
                 // Row-dependent patterns/escapes can be malformed. Binding validates and
                 // compiles constant/parameter patterns; only those have a safety proof.
-                return like.Compiled is not null && like.Collation.IsFixed && like.Collation.Resolve(null).IsIndexBacked &&
+                return like.Compiled is not null && like.Collation.IsFixed &&
                     TextOrNull(TypeOf(like.Operand)) && TextOrNull(TypeOf(like.Pattern)) && TextOrNull(TypeOf(like.Escape))
                     ? DatabaseType.Boolean : null;
             default: return null;
@@ -362,7 +362,7 @@ internal sealed partial class SqlPlanner
     private static bool Comparable(DatabaseType? left, DatabaseType? right, SqlBoundCollation collation)
     {
         if (left is null || right is null || !collation.IsFixed) { return false; }
-        if (TextOrNull(left) && TextOrNull(right)) { return collation.Resolve(null).IsIndexBacked; }
+        if (TextOrNull(left) && TextOrNull(right)) { return true; }
         if (left == DatabaseType.Null || right == DatabaseType.Null) { return true; }
         if (SqlFunctionResolver.IsNumeric(left.Value) && SqlFunctionResolver.IsNumeric(right.Value)) { return true; }
         if (left is DatabaseType.Date or DatabaseType.DateTime or DatabaseType.DateTimeOffset &&

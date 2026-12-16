@@ -93,7 +93,7 @@ internal static class SqlTempSortKeyCodec
 
     private static bool TryAppendText(ArrayBufferWriter<byte> writer, string text, Collation collation)
     {
-        if (collation is null || !collation.IsIndexBacked) { return false; }
+        if (collation is null) { return false; }
         // The row codec preserves arbitrary UTF-16. The comparator and stable collations
         // reject malformed UTF-16; never replace surrogates to manufacture a sortable key.
         ReadOnlySpan<char> remaining = text;

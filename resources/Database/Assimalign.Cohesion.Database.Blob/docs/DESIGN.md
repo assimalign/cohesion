@@ -118,7 +118,7 @@ Incomplete undo is different: CK04009 fences every statement except ROLLBACK TO 
 outer retained scope and whole ROLLBACK; reads cannot observe partially undone own work. The
 root reports Faulted while the kernel remains Active and retryable. Pre-canceled controls change
 no scope; admitted undo ignores later cancellation. Root ends/disposal drain it. No disk or wire
-format changes are needed (storage 4); rollback-on-pool-return discards every named scope.
+format changes are needed (storage format 5). Rollback-on-pool-return discards every named scope.
 
 A direct transaction refusal or commit probes disposal/offline state outside root state before
 reporting a live partial-undo fence. Memory-only create/release allocation faults retain the
@@ -151,7 +151,7 @@ including READ COMMITTED during a concurrent replacement. EOF releases the opera
 TransferComplete is written, so immediate host COMMIT cannot encounter the read hold. Protocol
 acknowledgement failures abort the borrowed read operation before disposal and retain their cause.
 Only an automatically created envelope is committed/disposed by the server. No monitor spans a
-transport await; the XT-4 admission and end ordering, public API and storage format 4 are unchanged.
+transport await; the XT-4 admission and end ordering, public API and storage format 5 are unchanged.
 Deterministic tests cover both transports, stale host COMMIT/ROLLBACK, wrong-length completion
 while the lifetime is live, pre-operation failure, failed downloads, immediate commit, and replacement
 of a 20,000-byte version by a 30,000-byte version while the original download remains pinned.
@@ -176,7 +176,7 @@ Full rollback unlinks the same exact catalog references before writer untracking
 the committed predecessor for live reads and the next save's tombstone. The undo observer reuses
 the confirmed stamp-read bytes; chunks receive no second copy for that observer.
 
-Markers remain memory-only. Storage stays at format 4; no model record, catalog, index or wire
+Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
 exercise real writes before/after a marker, undo, write-again and copied live crash images with
 and without the root commit. Live-catalog tests cover full rollback and rollback-to followed by
@@ -300,7 +300,7 @@ cause and page id, naming the database and page, and advising restoration from a
 backup. Its structured diagnostic crosses the existing wire execution-failure path; a
 failed read never becomes an absent row, document, node, key or blob. Legitimate slot
 reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 4
+from the root lifecycle after the model has released its resources. Storage format 5
 reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
 
 Corruption translation searches coded inner exceptions and every aggregate branch with

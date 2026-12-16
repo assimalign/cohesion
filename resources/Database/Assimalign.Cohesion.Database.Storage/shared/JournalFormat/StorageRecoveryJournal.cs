@@ -271,12 +271,10 @@ internal static class StorageRecoveryJournal
     internal const int bodyHeaderSize = 1 + sizeof(long) + sizeof(long) + 1 + sizeof(long);
 
     /// <summary>
-    /// Journal frame format version: 4 since storage format 3 (#1253), whose page records are
-    /// full page images, page deltas and committed page images, encoded as byte runs; 3 was
-    /// storage format 2's (CRC-32C frames carrying full before- and after-images, #1251). A
+    /// Frame version 5 defines the page record numbers used by recovery. A
     /// verified frame of any other version is refused with <see cref="StorageFormatException"/>.
     /// </summary>
-    internal const byte currentVersion = 4;
+    internal const byte currentVersion = 5;
 
     /// <summary>
     /// Journal frame magic value ('WAL2').

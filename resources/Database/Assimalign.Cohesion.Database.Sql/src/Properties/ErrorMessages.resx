@@ -29,7 +29,6 @@
   <data name="MergeRepeatedRow" xml:space="preserve"><value>MERGE cannot affect a target row a second time.</value></data>
   <data name="UpsertTargetRequired" xml:space="preserve"><value>DO UPDATE requires a column or ON CONSTRAINT target.</value></data>
   <data name="UpsertConstraintNotUnique" xml:space="preserve"><value>The constraint has no associated unique index (CHECK and FOREIGN KEY cannot arbitrate).</value></data>
-  <data name="UpsertLegacyPrimaryKey" xml:space="preserve"><value>The legacy primary key has no associated unique index.</value></data>
   <data name="UpsertConstraintMissing" xml:space="preserve"><value>No unique index or constraint with this name exists on the target table.</value></data>
   <data name="UpsertIndexMissing" xml:space="preserve"><value>No unique index or constraint matches the ON CONFLICT specification.</value></data>
   <data name="UpsertAggregate" xml:space="preserve"><value>Aggregate functions are not allowed in ON CONFLICT DO UPDATE.</value></data>
@@ -95,7 +94,6 @@
   <data name="RegexTextRequired" xml:space="preserve"><value>Regular-expression operands must have a text type.</value></data>
   <data name="RegexCollationUnsupported" xml:space="preserve"><value>Regular-expression matching requires a deterministic collation.</value></data>
   <data name="RegexWorkLimit" xml:space="preserve"><value>Regular-expression matching exceeds the work limit for this input and pattern.</value></data>
-  <data name="LikeWorkLimit" xml:space="preserve"><value>LIKE with invariant collation exceeded its work limit for the input and pattern. Simplify the pattern or use an index-backed collation.</value></data>
   <data name="RegexFlag" xml:space="preserve"><value>Invalid regular expression option '{0}'.</value></data>
   <data name="RegexScanArguments" xml:space="preserve"><value>Expected a text subject, pattern and optional flags.</value></data>
   <data name="RegexGlobalFlag" xml:space="preserve"><value>{0} does not support the global option.</value></data>
@@ -307,7 +305,6 @@
   <data name="AlterTypeUsingScalarOnly" xml:space="preserve"><value>ALTER COLUMN TYPE USING requires a scalar row expression without aggregates or window functions.</value></data>
   <data name="AlterColumnImplicitCollation" xml:space="preserve"><value>ALTER COLUMN '{0}' implicitly changes collation through a full definition; specify COLLATE explicitly.</value></data>
   <data name="AlterColumnRewrite" xml:space="preserve"><value>ALTER COLUMN '{0}' would rewrite existing values; use ALTER COLUMN TYPE to convert them.</value></data>
-  <data name="ConstraintCollationUnsupported" xml:space="preserve"><value>Collation 'invariant' is not index-backed; column '{0}' cannot have an index or indexed constraint.</value></data>
   <data name="ExecutionColumnExists" xml:space="preserve"><value>Column '{0}' already exists.</value></data>
   <data name="ExecutionConstraintMissing" xml:space="preserve"><value>Constraint '{0}' does not exist on '{1}'.</value></data>
   <data name="ConstraintIndexDependent" xml:space="preserve"><value>Index '{0}' supports a primary key or foreign key and cannot be dropped.</value></data>
@@ -377,7 +374,7 @@
   <data name="DefaultStorageFailure" xml:space="preserve"><value>Column '{0}': DEFAULT value cannot be stored as {1}</value></data>
   <data name="VolatileDefaultBackfill" xml:space="preserve"><value>Column '{0}': ADD COLUMN with a VOLATILE DEFAULT on a populated table requires a table rewrite (#1447).</value></data>
   <data name="CompiledUpdateActionInvalid" xml:space="preserve"><value>Unknown foreign-key ON UPDATE action '{0}' in the compiled snapshot.</value></data>
-  <data name="CompiledDeleteActionInvalid" xml:space="preserve"><value>Schema-owned foreign keys cannot use ON DELETE {0}; compiled schemas support RESTRICT and CASCADE.</value></data>
+  <data name="CompiledDeleteActionInvalid" xml:space="preserve"><value>Schema-owned foreign keys cannot use ON DELETE {0}. Compiled schemas support NO ACTION, RESTRICT and CASCADE.</value></data>
   <data name="UpdateActionConflict" xml:space="preserve">
     <value>Referential action '{0}' conflicts with an earlier assignment to '{1}.{2}.{3}'.</value>
   </data>
@@ -483,7 +480,6 @@
   <data name="SequenceIdentityDependent" xml:space="preserve"><value>Sequence '{0}.{1}' is required by identity column '{2}.{3}.{4}'.</value></data>
   <data name="SequenceOwnershipInvalid" xml:space="preserve"><value>OWNED BY requires a column of a table in the sequence's schema; an identity sequence cannot change ownership.</value></data>
   <data name="SequenceDefaultDependent" xml:space="preserve"><value>Sequence '{0}.{1}' is required by the default of column '{2}.{3}.{4}'.</value></data>
-  <data name="IdentityCounterMalformed" xml:space="preserve"><value>Malformed or duplicate identity counter record.</value></data>
 
   <data name="IdentityCounterOrphaned" xml:space="preserve"><value>An identity counter has no owning identity column.</value></data>
 
@@ -622,7 +618,6 @@
   <data name="CatalogDropIndexCoreAsyncSqlCatalog" xml:space="preserve"><value>No index named '{0}' exists on object {1}.</value></data>
   <data name="MergePublishedRegistrationsSqlCatalog" xml:space="preserve"><value>Index '{0}' requires exactly one matching B-tree registration with a positive root page id in the same publication.</value></data>
   <data name="CatalogSaveSchemaDocumentSqlCatalog" xml:space="preserve"><value>The applied-schema state does not describe the current DDL generation.</value></data>
-  <data name="SqlCatalogLoadSqlCatalog" xml:space="preserve"><value>Unsupported catalog counter format: DDL generations require record-space format 8. Recreate the database; no upgrade is available.</value></data>
   <data name="SqlCatalogLoadSqlCatalog2" xml:space="preserve"><value>Malformed catalog counter record.</value></data>
   <data name="SqlCatalogLoadSqlCatalog3" xml:space="preserve"><value>The persisted default collation contains trailing values.</value></data>
   <data name="SqlCatalogLoadSqlCatalog4" xml:space="preserve"><value>Duplicate declared script-set marker.</value></data>
@@ -991,7 +986,7 @@
   <data name="SqlRowCodecDecodeDatabaseType3" xml:space="preserve"><value>A component holds a value outside its type: {0}</value></data>
   <data name="SqlRowCodecAppendValueDatabase" xml:space="preserve"><value>Column type {0} cannot be stored yet.</value></data>
   <data name="SqlRowCodecReadValueDatabaseType" xml:space="preserve"><value>A {0} component is stored for a column of type {1}, which stores only NULL.</value></data>
-  <data name="ThrowIfFormatIsNotCurrentFailure2" xml:space="preserve"><value>It has no format marker: its creation was interrupted, or it predates format markers. This engine does not upgrade or repair databases: drop the database (DropDatabaseAsync) and create it again, exporting any data first with the engine that wrote it (on-disk format upgrades are tracked by assimalign/cohesion#1152).</value></data>
+  <data name="MissingFormatMarker" xml:space="preserve"><value>Database '{0}' cannot be opened because its format marker is missing. This engine requires data-storage format {1}. Restore a complete backup or export the data with the engine that wrote it and recreate the database.</value></data>
   <data name="ThrowIfFormatIsNotCurrentFailure3" xml:space="preserve"><value>This engine does not upgrade databases written in an older format: export its data with the engine that wrote it, drop the database (DropDatabaseAsync) and create it again with this engine, then reload the data (on-disk format upgrades are tracked by assimalign/cohesion#1152).</value></data>
   <data name="ThrowIfFormatIsNotCurrentFailure4" xml:space="preserve"><value>The database was written by a newer engine; open it with that engine.</value></data>
   <data name="SqlValueComparerCompareSqlExecution" xml:space="preserve"><value> Use DATE 'yyyy-mm-dd' for a date literal.</value></data>

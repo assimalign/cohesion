@@ -275,7 +275,7 @@ public sealed class SqlSchemaRollbackTests
         while (units.MoveNext())
         {
             var reader = new DatabaseKeyReader(units.Current.Data.Span);
-            if (reader.ReadInt32() != 20) { continue; }
+            if (reader.ReadInt32() != 3) { continue; }
             chunks++;
             bytes += units.Current.Data.Length;
             units.Current.Data.Length.ShouldBeLessThanOrEqualTo(SlottedPage.MaxRecordSize);
@@ -327,7 +327,7 @@ public sealed class SqlSchemaRollbackTests
         var schema = Declare(false).Compile();
         await database.ApplySchemaAsync(schema, timeout.Token);
         var writer = new DatabaseKeyWriter();
-        writer.AppendInt32(20).AppendInt32(defect == "count" ? 0 : 1);
+        writer.AppendInt32(3).AppendInt32(defect == "count" ? 0 : 1);
         if (defect != "count")
         {
             writer.AppendString(defect == "duplicate" ? schema.Hash : "damaged", Collation.Binary)

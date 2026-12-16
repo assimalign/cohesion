@@ -73,7 +73,7 @@ public readonly struct IndexKey : IEquatable<IndexKey>, IComparable<IndexKey>
     /// <param name="value">The string to encode.</param>
     /// <param name="collation">The index-backed collation defining order and equality.</param>
     /// <returns>The encoded string key.</returns>
-    /// <exception cref="DatabaseTypeException">The collation is not index-backed.</exception>
+    /// <exception cref="DatabaseTypeException">The string contains invalid UTF-16.</exception>
     public static IndexKey FromString(string value, Collation collation)
         => From(new DatabaseKeyWriter().AppendString(value, collation));
 

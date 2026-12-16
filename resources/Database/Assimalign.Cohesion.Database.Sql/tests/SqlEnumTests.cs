@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -120,23 +119,6 @@ public sealed class SqlEnumTests
         last[^1] = 1;
         var error = Should.Throw<DatabaseException>(() => SqlEnumDefinition.Between([], last));
         error.Diagnostics.Single().Code.ShouldBe("CS02111");
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - A closed format 44 heap and index survive refusal byte for byte")]
-    public async Task Open_Format44_ShouldRefuseWithoutMutation()
-    {
-        string root = Path.Combine(Path.GetTempPath(), "enum-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            ZipFile.ExtractToDirectory(Fixture("EnumFormat44.zip"), root);
-            var snapshot = FormatProbeCrash.Snapshot(root);
-            await using var engine = SqlDatabaseEngine.Create("refuse", new() { RootPath = root });
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("format-db"));
-            error.Diagnostics.ShouldContain(item => item.Code == "CS06041");
-            error.Message.ShouldContain("uses data-storage format 44, but this engine supports only format 47");
-            FormatProbeCrash.AssertUnchanged(root, snapshot);
-        }
-        finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Shuffled labels agree across comparison, hashing, binary keys, sort and range seek")]

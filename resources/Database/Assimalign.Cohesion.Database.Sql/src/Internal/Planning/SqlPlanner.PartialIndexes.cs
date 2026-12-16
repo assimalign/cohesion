@@ -102,7 +102,7 @@ internal sealed partial class SqlPlanner
                 int local = column.Ordinal - binding.Offset;
                 var metadata = table.Columns[local];
                 if ((metadata.Type.ElementType ?? metadata.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
-                    (!collation.Resolve(null).IsIndexBacked || collation.Resolve(null) != (metadata.Collation ?? _catalog.DefaultCollation))) { continue; }
+                    collation.Resolve(null) != (metadata.Collation ?? _catalog.DefaultCollation)) { continue; }
                 if (op != SqlBinaryOperator.Equal && !IsRangeSargable(metadata.Type.Type)) { continue; }
                 try
                 {

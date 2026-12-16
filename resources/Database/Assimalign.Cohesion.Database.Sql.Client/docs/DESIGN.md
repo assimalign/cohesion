@@ -174,7 +174,7 @@ No client API or value-wire change is needed.
 ## ILIKE and postfix CAST wire conformance (#1721)
 
 The existing exchange carries collation-aware ILIKE/NOT ILIKE, NULL Boolean cells,
-parameter ESCAPE and chained casts over InMemory and TCP. CS02022 and CS05040 retain
+parameter ESCAPE and chained casts over InMemory and TCP. CS02022 retains
 located execution diagnostics and usable connections. Recorded matcher admission drives
 disconnect cancellation for LIKE and ILIKE. No public client API or wire layout changes.
 
@@ -807,8 +807,7 @@ transports. Invalid escape sequences (CS02034) and non-Boolean truth tests
 (CS02003) are ExecutionFailure responses; data and the connection remain usable.
 A volatile application function that raises a stack refusal deterministically pins
 execution-time CS05004 over the wire, including a reusable connection.
-Invariant LIKE work exhaustion uses the existing located ExecutionFailure diagnostic
-CS05040 and leaves the connection reusable (#1166). The real session lifetime token
+The session lifetime token
 reaches row-time LIKE without an application function; disconnect cancellation closes
 the session on both InMemory and TCP. Its regression holds a hook inside Match,
 asserts entry, waits for the server lifetime token after disconnect, then releases

@@ -16,7 +16,7 @@ including READ COMMITTED during a concurrent replacement. EOF releases the opera
 TransferComplete is written, so immediate host COMMIT cannot encounter the read hold. Protocol
 acknowledgement failures abort the borrowed read operation before disposal and retain their cause.
 Only an automatically created envelope is committed/disposed by the server. No monitor spans a
-transport await; the XT-4 admission and end ordering, public API and storage format 4 are unchanged.
+transport await; the XT-4 admission and end ordering, public API and storage format 5 are unchanged.
 Deterministic tests cover both transports, stale host COMMIT/ROLLBACK, wrong-length completion
 while the lifetime is live, pre-operation failure, failed downloads, immediate commit, and replacement
 of a 20,000-byte version by a 30,000-byte version while the original download remains pinned.

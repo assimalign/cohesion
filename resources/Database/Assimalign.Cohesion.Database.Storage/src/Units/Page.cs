@@ -91,7 +91,7 @@ public readonly unsafe struct Page
     /// <remarks>
     /// The LSN enforces the write-ahead rule: a page may only be written to the data
     /// stream once every journal record up to and including this LSN is durable. It also
-    /// chains the page's journal records (storage format 3): a page delta names the LSN it
+    /// chains the page's journal records (storage format 5): a page delta names the LSN it
     /// applies on top of, recovery applies it only to a page rebuilt at exactly that LSN, and
     /// a page at or below the last checkpoint's LSN journals its full image before its next
     /// change. Allocation zeroes it, so a reallocated page is always imaged again.

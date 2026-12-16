@@ -541,7 +541,7 @@ internal sealed partial class SqlPlanner
                         if (inOuter && columns[joined].Type.ElementType?.Type == columns[candidate].Type.ElementType?.Type &&
                             CanSeekJoinEquality(columns[joined].Type.Type, columns[candidate].Type.Type) &&
                             ((columns[joined].Type.ElementType ?? columns[joined].Type).Type is not (DatabaseType.String or DatabaseType.Character or DatabaseType.Json) ||
-                                equality.Collation.IsIndexBacked && equality.Collation == (columns[joined].Collation ?? _catalog.DefaultCollation)))
+                                equality.Collation == (columns[joined].Collation ?? _catalog.DefaultCollation)))
                         {
                             outer = candidate;
                             break;

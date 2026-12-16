@@ -2,7 +2,7 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 
 /// <summary>
-/// The state one header slot of page 0 records (storage format 2).
+/// The state one header slot of page 0 records (storage format 5).
 /// </summary>
 /// <param name="Generation">The header generation; the newest valid slot wins at open.</param>
 /// <param name="LsnFloor">The journal's last LSN when the generation was written: the next LSN after a reopen exceeds it.</param>

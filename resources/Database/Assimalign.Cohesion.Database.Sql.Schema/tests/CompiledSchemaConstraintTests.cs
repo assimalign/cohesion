@@ -40,22 +40,27 @@ public sealed class CompiledSchemaConstraintTests
 
         plan.Operations.Select(operation => operation.Kind).ShouldBe([
             SqlSchemaMigrationOperationKind.DropConstraint, SqlSchemaMigrationOperationKind.AddConstraint]);
-        plan.Operations[0].Constraint!.OnDelete.ShouldBe(CompiledSchemaReferentialAction.Restrict);
+        plan.Operations[0].Constraint!.OnDelete.ShouldBe(CompiledSchemaReferentialAction.NoAction);
         plan.Operations[1].Constraint!.OnDelete.ShouldBe(CompiledSchemaReferentialAction.Cascade);
     }
 
-    [Fact]
-    public void ReferentialAction_ShouldRoundTripWithoutChangingLegacyRestrictDocuments()
+    [Theory(DisplayName = "Cohesion Test [Sql.Schema] - Canonical JSON requires an explicit delete action")]
+    [InlineData(CompiledSchemaReferentialAction.NoAction)]
+    [InlineData(CompiledSchemaReferentialAction.Restrict)]
+    [InlineData(CompiledSchemaReferentialAction.Cascade)]
+    public void Deserialize_ReferentialAction_ShouldRequireAndRoundTripAction(CompiledSchemaReferentialAction action)
     {
-        SqlCompiledSchema restrict = Schema(Table("child", [Reference("fk", "parent")]), Table("parent", []));
-        string legacy = restrict.CanonicalDocument;
-        legacy.ShouldNotContain("onDelete");
-        SqlCompiledSchemaSerializer.Deserialize(legacy).Hash.ShouldBe(restrict.Hash);
+        var reference = Reference("fk", "parent");
+        reference.OnDelete.ShouldBe(CompiledSchemaReferentialAction.NoAction);
+        var schema = Schema(Table("child", [reference with { OnDelete = action }]), Table("parent", []));
+        string field = $"\"onDelete\":{(byte)action},";
+        schema.CanonicalDocument.ShouldContain(field, Case.Sensitive);
 
-        SqlCompiledSchema cascade = Schema(Table("child", [Reference("fk", "parent") with { OnDelete = CompiledSchemaReferentialAction.Cascade }]), Table("parent", []));
-        cascade.CanonicalDocument.ShouldContain("\"onDelete\":1");
-        SqlCompiledSchemaSerializer.Deserialize(cascade.CanonicalDocument).Tables[0].Constraints[0].OnDelete
-            .ShouldBe(CompiledSchemaReferentialAction.Cascade);
+        var restored = SqlCompiledSchemaSerializer.Deserialize(schema.CanonicalDocument);
+        restored.Tables[0].Constraints[0].OnDelete.ShouldBe(action);
+        restored.Hash.ShouldBe(schema.Hash);
+        Should.Throw<SqlSchemaValidationException>(() => SqlCompiledSchemaSerializer.Deserialize(
+            schema.CanonicalDocument.Replace(field, string.Empty, StringComparison.Ordinal)));
     }
 
     [Fact]

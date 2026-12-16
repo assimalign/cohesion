@@ -148,6 +148,26 @@ public sealed class SqlNaturalNameProvenanceTests
         }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - A mixed view stores an authored same-name alias without an output list")]
+    public async Task CreateView_MixedOutputNames_ShouldKeepAuthoredAliasInBody()
+    {
+        await using var engine = SqlDatabaseEngine.Create("view-names", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SetupAsync(session);
+
+        await ExecAsync(session, "CREATE VIEW mixed AS SELECT d.column1 AS column1, CAST(id AS BIGINT) FROM (SELECT CAST(id AS BIGINT), id FROM a) d");
+
+        var views = database.Catalog.Views;
+        views.Single(view => view.Name == "vs").Definition.ShouldNotContain(" AS column1");
+        views.Single(view => view.Name == "vr").Definition.ShouldContain("__view");
+        var mixed = views.Single(view => view.Name == "mixed").Definition;
+        mixed.ShouldContain("d.column1 AS column1");
+        mixed.ShouldNotContain("__view");
+        var failure = await FailureAsync(session, "SELECT * FROM (SELECT column1 FROM mixed) m NATURAL JOIN literal");
+        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS01015");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - NATURAL names: synthesized view outputs and explicit view lists retain provenance through reopen (#1792)")]
     public async Task Open_ViewOutputNames_ShouldRecoverProvenanceWithoutFormatChange()
     {

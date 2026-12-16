@@ -14,7 +14,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// Every database model uses it, through <see cref="Storage.PageManager"/>, for its page storage.
 /// </summary>
 /// <remarks>
-/// Page 0 is the file header (storage format 2). The storage rewrites its header slots in place
+/// Page 0 is the file header (storage format 5). The storage rewrites its header slots in place
 /// with positional writes that bypass the buffer pool, so a pooled copy of page 0 would be stale
 /// after the next header write, and its page checksum is zero, so a stale or damaged copy would
 /// never be caught. A write-back of one, or a journaled image of it that recovery replays, would

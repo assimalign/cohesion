@@ -37,7 +37,7 @@ public sealed class KeyValueIntrospectionTests
         {
             DatabaseType.String, DatabaseType.Int64, DatabaseType.Int32, DatabaseType.String, DatabaseType.String, DatabaseType.Boolean,
         });
-        var expected = new object?[] { "kv", 1L, 4, "key", "BTree", true };
+        var expected = new object?[] { "kv", 1L, 5, "key", "BTree", true };
         (await MaterializeAsync(result)).ShouldHaveSingleItem().ShouldBe(expected);
         (await MaterializeAsync(await session.ExecuteAsync(new KeyValueKeySpacesRequest(), TestTimeout.Token())))
             .ShouldHaveSingleItem().ShouldBe(expected);
@@ -60,11 +60,11 @@ public sealed class KeyValueIntrospectionTests
 
         // A metadata publication after execution cannot alter its returned rows.
         var catalog = database.Catalog;
-        await catalog.SetEntrySpaceFormatVersionAsync(5, TestTimeout.Token());
-        (await MaterializeAsync(previous)).ShouldHaveSingleItem()[2].ShouldBe(4);
+        await catalog.SetEntrySpaceFormatVersionAsync(6, TestTimeout.Token());
+        (await MaterializeAsync(previous)).ShouldHaveSingleItem()[2].ShouldBe(5);
         (await MaterializeAsync(await session.ExecuteCommandTextAsync("KEYSPACES", cancellationToken: TestTimeout.Token())))
-            .ShouldHaveSingleItem()[2].ShouldBe(5);
-        await catalog.SetEntrySpaceFormatVersionAsync(4, TestTimeout.Token());
+            .ShouldHaveSingleItem()[2].ShouldBe(6);
+        await catalog.SetEntrySpaceFormatVersionAsync(5, TestTimeout.Token());
     }
 
     /// <summary>Both databases have the same implicit id, but their catalog values remain isolated.</summary>
@@ -77,12 +77,12 @@ public sealed class KeyValueIntrospectionTests
         var second = await engine.CreateDatabaseAsync("second");
         await using var session = await first.CreateSessionAsync();
         await using var other = await second.CreateSessionAsync();
-        await second.Catalog.SetEntrySpaceFormatVersionAsync(5, TestTimeout.Token());
+        await second.Catalog.SetEntrySpaceFormatVersionAsync(6, TestTimeout.Token());
 
         (await MaterializeAsync(await session.ExecuteCommandTextAsync("KEYSPACES", cancellationToken: TestTimeout.Token())))
-            .ShouldHaveSingleItem().ShouldBe(new object?[] { "first", 1L, 4, "key", "BTree", true });
+            .ShouldHaveSingleItem().ShouldBe(new object?[] { "first", 1L, 5, "key", "BTree", true });
         (await MaterializeAsync(await other.ExecuteAsync(new KeyValueKeySpacesRequest(), TestTimeout.Token())))
-            .ShouldHaveSingleItem().ShouldBe(new object?[] { "second", 1L, 5, "key", "BTree", true });
+            .ShouldHaveSingleItem().ShouldBe(new object?[] { "second", 1L, 6, "key", "BTree", true });
 
         await Should.ThrowAsync<DatabaseParseException>(async () =>
             await session.ExecuteCommandTextAsync("KEYSPACES FROM second", cancellationToken: TestTimeout.Token()));
@@ -105,7 +105,7 @@ public sealed class KeyValueIntrospectionTests
             await session.ExecuteCommandTextAsync(command, cancellationToken: TestTimeout.Token()));
         error.Message.ShouldBe("The KEYSPACES catalog surface is read-only.");
         (await MaterializeAsync(await session.ExecuteCommandTextAsync("KEYSPACES", cancellationToken: TestTimeout.Token())))
-            .ShouldHaveSingleItem().ShouldBe(new object?[] { "kv", 1L, 4, "key", "BTree", true });
+            .ShouldHaveSingleItem().ShouldBe(new object?[] { "kv", 1L, 5, "key", "BTree", true });
 
         var key = KeyValueTestHarness.Bytes("KEYSPACES");
         await database.PutAsync(session, key, KeyValueTestHarness.Bytes("data"), cancellationToken: TestTimeout.Token());
@@ -146,7 +146,7 @@ public sealed class KeyValueIntrospectionTests
         header.Columns[0].ShouldBe(("database_name", (byte)DatabaseType.String));
         header.Columns[1].ShouldBe(("keyspace_id", (byte)DatabaseType.Int64));
         var row = DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray());
-        row.ShouldBe(new object?[] { "other", 1L, 4, "key", "BTree", true });
+        row.ShouldBe(new object?[] { "other", 1L, 5, "key", "BTree", true });
         await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
 
         await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("DELETE KEYSPACES").Encode());

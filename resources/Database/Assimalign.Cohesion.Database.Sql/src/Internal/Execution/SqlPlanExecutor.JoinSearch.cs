@@ -300,7 +300,7 @@ internal sealed partial class SqlPlanExecutor
                         var column = plan.Columns[ordinal];
                         var collation = equality.Collation.Resolve(null);
                         if (column.Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
-                            (!collation.IsIndexBacked || collation != (column.Collation ?? _catalog.DefaultCollation))) { continue; }
+                            collation != (column.Collation ?? _catalog.DefaultCollation)) { continue; }
                         comparand = other;
                         break;
                     }

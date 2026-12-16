@@ -151,7 +151,7 @@ public sealed class SqlArrayAggregateTests
     [InlineData("SELECT array_agg()", "CS01006")]
     [InlineData("SELECT array_agg(1,2)", "CS01006")]
     [InlineData("SELECT array_agg('value')", "CS01006")]
-    [InlineData("SELECT * FROM regexp_matches('a' COLLATE invariant,'a')", "CS02088")]
+    [InlineData("SELECT * FROM regexp_matches('a' COLLATE case_insensitive,'a')", "CS02088")]
     [InlineData("SELECT regexp_match('a','a{65535}')", "CS02086")]
     [InlineData("SELECT regexp_split_to_array(RPAD('x',65536,'x'),'')", "CK02007")]
     [InlineData("SELECT * FROM regexp_split_to_table(RPAD('x',100000,'x'),'abcdefghijklmnop')", "CS05099")]

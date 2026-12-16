@@ -341,7 +341,7 @@ public sealed class KeyValueCatalogClientTests
     {
         var keySpaces = await ReadRowsAsync(session, new KeyValueKeySpacesRequest(),
             row => (row.GetString(0), row.GetInt64(1), row.GetInt32(2), row.GetString(3), row.GetString(4), row.GetBoolean(5)), token);
-        keySpaces.ShouldHaveSingleItem().ShouldBe((databaseName, 1L, 4, "key", "BTree", true));
+        keySpaces.ShouldHaveSingleItem().ShouldBe((databaseName, 1L, 5, "key", "BTree", true));
         var clientSpaces = await connection.GetKeySpacesAsync(token);
         clientSpaces.Select(row => ((string?)row.DatabaseName, row.KeySpaceId, row.EntrySpaceFormatVersion,
             (string?)row.PrimaryIndexName, (string?)row.IndexKind, row.IsUnique)).ShouldBe(keySpaces);
@@ -437,7 +437,7 @@ public sealed class KeyValueCatalogClientTests
         frame.Payload.IsEmpty.ShouldBeTrue();
     }
 
-    private static object?[] KeySpaceRow() => [databaseName, 1L, 4, "key", "BTree", true];
+    private static object?[] KeySpaceRow() => [databaseName, 1L, 5, "key", "BTree", true];
 
     private static async Task WriteResultAsync(ProtocolChannel channel, IReadOnlyList<(string Name, byte Type)> columns,
         object?[] row, CancellationToken token, long affected = -1, int rowCount = 1)

@@ -90,6 +90,7 @@ internal static class SqlSchemaStatementRenderer
                 AppendColumns(builder, constraint.ReferencedColumns);
                 builder.Append(") ON DELETE ").Append(constraint.OnDelete switch
                 {
+                    CompiledSchemaReferentialAction.NoAction => "NO ACTION",
                     CompiledSchemaReferentialAction.Restrict => "RESTRICT",
                     CompiledSchemaReferentialAction.Cascade => "CASCADE",
                     _ => throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererAppendConstraintDatabase, constraint.Name)),

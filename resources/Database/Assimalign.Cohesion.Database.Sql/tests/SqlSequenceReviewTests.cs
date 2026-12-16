@@ -192,7 +192,7 @@ public sealed class SqlSequenceReviewTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Sequence decode: truncated definition and counter retain their corruption identity")]
-    [InlineData(18)][InlineData(19)]
+    [InlineData(18)][InlineData(4)]
     public void Open_TruncatedSequenceRecord_ShouldReportSequenceCorruption(int kind)
     {
         // Arrange

@@ -31,8 +31,6 @@ this project so ordering is consistent across every database model.
   `Collation.Binary` (code-point order), `CaseInsensitive` (Unicode simple case fold),
   and `CaseAccentInsensitive` (canonical decomposition, mark removal, case fold).
   Their Unicode 17.0 transforms are pinned and independent of runtime globalization.
-  Legacy `Collation.Invariant` retains linguistic scan comparison but is explicitly
-  **not index-backed** and rejects invariant-globalization operation.
 - **Key encodings** — `DatabaseKeyWriter` builds self-describing composite keys whose
   unsigned byte-wise comparison equals component-by-component value comparison;
   `DatabaseKeyReader` decodes them back (folding collations return canonical text;

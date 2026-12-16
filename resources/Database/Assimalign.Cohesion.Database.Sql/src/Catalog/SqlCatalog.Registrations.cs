@@ -12,9 +12,8 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
-    // Format 46 retires the single kind-21 directory. Slot reuse and relocation
-    // make scan order unsuitable for deciding which unique index to probe first.
-    private const int indexRegistrationKind = 22;
+    // Slot reuse and relocation make scan order unsuitable for deciding which index to probe first.
+    private const int indexRegistrationKind = 16;
     private sealed record RegistrationSlot(BTreeIndexRegistration Registration, ulong Owner, ulong Order,
         (PageId PageId, int SlotIndex) Location);
 
