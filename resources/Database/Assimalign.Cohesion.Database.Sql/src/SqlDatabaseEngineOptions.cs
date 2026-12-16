@@ -74,8 +74,7 @@ public sealed class SqlDatabaseEngineOptions
     /// an override must remain below RootPath, with a first segment no database could take (a leading dot is safe) and without
     /// link components. In-memory engines have no spill space unless set.</summary>
     /// <remarks>One directory belongs to one spilling engine; choose a different TempDirectory for
-    /// each engine. On a shared root an earlier version left at 0755, run chmod 700 on the root
-    /// first: another engine's custom temp directory is not engine data to this one. A lease conflict warns at startup and refuses a later spill with CK05005.
+    /// each engine. A lease conflict warns at startup and refuses a later spill with CK05005.
     /// Unix directories are created 0700, files 0600; group/other-writable directories are refused.
     /// On Windows an explicit directory keeps its inherited ACL. Data is unencrypted. Unix runs survive a kill until the next sweep; Windows
     /// deletes runs on process exit. Power loss can leave runs on every OS. OS backups of RootPath can capture live temp files.

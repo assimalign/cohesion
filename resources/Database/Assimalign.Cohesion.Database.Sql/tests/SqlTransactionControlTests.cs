@@ -92,7 +92,7 @@ public sealed class SqlTransactionControlTests
         var session = harness.Server.Sessions.ShouldHaveSingleItem().DatabaseSession.ShouldNotBeNull();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute,
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute,
             ProtocolExecuteMessage.Create("START TRANSACTION ISOLATION LEVEL READ").Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
@@ -295,7 +295,7 @@ public sealed class SqlTransactionControlTests
 
     private static async Task<string> ExpectExecutionFailureAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
@@ -304,13 +304,13 @@ public sealed class SqlTransactionControlTests
 
     private static async Task ExecuteAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
     private static async Task ExpectDiagnosticAsync(ProtocolTestClient client, string sql, string code)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
@@ -320,11 +320,11 @@ public sealed class SqlTransactionControlTests
     private static async Task<long> CountAsync(ProtocolTestClient client, string? predicate = null)
     {
         string sql = "SELECT COUNT(*) FROM users" + (predicate is null ? "" : $" WHERE {predicate}");
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        var row = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        var row = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         long count = (long)DatabaseValueCodec.DecodeComponent(row.Payload.Span)!;
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         return count;
     }
 }

@@ -163,13 +163,13 @@ public sealed class SqlUnaryPlusExecutionTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute,
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute,
             ProtocolExecuteMessage.Create("SELECT +id, +(id * 2), - +id FROM users WHERE +id = 2").Encode());
-        var header = ProtocolResultHeaderMessage.Decode((await client.ExpectAsync(ProtocolMessageType.ResultHeader)).Payload.Span);
-        var row = await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        var header = ProtocolResultHeaderMessage.Decode((await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader)).Payload.Span);
+        var row = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
 
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT +name FROM users").Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT +name FROM users").Encode());
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
 
         // Assert

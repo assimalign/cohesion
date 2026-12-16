@@ -82,6 +82,29 @@ public sealed class ConnectionFilePublisherTests
         Directory.GetFiles(program.RunDirectory).ShouldBeEmpty();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Local connection files identify the key-value model using the version 1 schema")]
+    public async Task Start_KeyValuePair_ShouldPublishVersionOneModelName()
+    {
+        // Arrange
+        using var program = new LocalDatabaseProgram();
+        var builder = program.CreateBuilder();
+        await using var engine = new RecordingEngine("keys", EngineModel.KeyValuePair);
+        engine.AddServer(owner => new RecordingServer([], engine: owner)
+        {
+            BoundEndPoint = new IPEndPoint(IPAddress.Loopback, 5740),
+        });
+        builder.AddEngine(engine);
+        await using IDatabaseApplication application = builder.Build();
+
+        // Act
+        await application.StartAsync(TestTimeout.Token());
+
+        // Assert
+        string path = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
+        ConnectionFile.TryRead(path, out var parsed).ShouldBeTrue();
+        parsed.ShouldNotBeNull().Resources.OfType<DatabaseResource>().Single(resource => resource.Engine == "keys").Model.ShouldBe("KeyValueStore");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Stop: applications in one process remove only their own connection files")]
     public async Task Stop_TwoLocalApplications_ShouldLeaveTheOtherFile()
     {

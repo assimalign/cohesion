@@ -292,7 +292,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     /// statement unchanged. Either way the session stays usable.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: a throwing function fails the statement as CS05007 naming it")]
-    public async Task ExecuteAsync_ThrowingFunction_ShouldFailAsCohsqle007()
+    public async Task ExecuteAsync_ThrowingFunction_ShouldFailAsCS05007()
     {
         // Arrange
         await using var engine = await BuildAsync(functions => functions
@@ -394,7 +394,7 @@ public sealed partial class SqlFunctionExtensibilityTests
 
     /// <summary>An aggregate that throws while it accumulates fails the statement as <c>CS05007</c>.</summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: a throwing aggregate fails the statement as CS05007")]
-    public async Task ExecuteAsync_ThrowingAggregate_ShouldFailAsCohsqle007()
+    public async Task ExecuteAsync_ThrowingAggregate_ShouldFailAsCS05007()
     {
         // Arrange
         await using var engine = await BuildAsync(functions => functions.Add(SqlAggregateFunction.Create<long, long, long>("product",

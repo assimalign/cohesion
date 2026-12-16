@@ -43,10 +43,10 @@ public sealed class SqlArrayOperatorParserTests
         doubleAmpersand.Operator.ShouldBe(SqlBinaryOperator.DoubleAmpersand);
         var contains = doubleAmpersand.Left.ShouldBeOfType<SqlBinaryExpression>();
         contains.Operator.ShouldBe(SqlBinaryOperator.Contains);
-        var concat = contains.Left.ShouldBeOfType<SqlBinaryExpression>();
-        concat.Operator.ShouldBe(SqlBinaryOperator.Concat);
-        concat.Left.ShouldBeOfType<SqlArrayExpression>();
-        concat.Right.ShouldBeOfType<SqlArraySubscriptExpression>();
+        var doublePipe = contains.Left.ShouldBeOfType<SqlBinaryExpression>();
+        doublePipe.Operator.ShouldBe(SqlBinaryOperator.DoublePipe);
+        doublePipe.Left.ShouldBeOfType<SqlArrayExpression>();
+        doublePipe.Right.ShouldBeOfType<SqlArraySubscriptExpression>();
         RoundTrip(select);
     }
 
@@ -69,7 +69,7 @@ public sealed class SqlArrayOperatorParserTests
             comparison.Operator.ShouldBe(expected);
             comparison.Quantifier.ShouldBe(quantifier);
             comparison.Operand.ShouldBeOfType<SqlBinaryExpression>().Operator.ShouldBe(SqlBinaryOperator.Add);
-            comparison.Array.ShouldBeOfType<SqlBinaryExpression>().Operator.ShouldBe(SqlBinaryOperator.Concat);
+            comparison.Array.ShouldBeOfType<SqlBinaryExpression>().Operator.ShouldBe(SqlBinaryOperator.DoublePipe);
             RoundTrip(select);
         }
     }

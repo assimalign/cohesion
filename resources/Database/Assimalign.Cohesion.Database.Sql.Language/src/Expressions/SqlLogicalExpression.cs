@@ -17,9 +17,7 @@ using Assimalign.Cohesion.Database.Language;
 /// operator that opens a chain merges into it, the way left associativity read it before
 /// chains were n-ary: <c>(a AND b) AND c</c> is the same node as <c>a AND b AND c</c>. A
 /// parenthesized chain in any later position stays a nested node: <c>a AND (b AND c)</c> has
-/// two. <c>NOT</c> is a <see cref="SqlUnaryExpression"/>, and the parser no longer builds a
-/// <see cref="SqlBinaryExpression"/> with <see cref="SqlBinaryOperator.And"/> or
-/// <see cref="SqlBinaryOperator.Or"/>.
+/// two. <c>NOT</c> is a <see cref="SqlUnaryExpression"/>.
 /// </para>
 /// <para>
 /// The engine evaluates the operands from first to last and stops at the first that decides

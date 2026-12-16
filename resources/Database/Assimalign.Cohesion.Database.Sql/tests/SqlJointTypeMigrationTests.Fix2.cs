@@ -111,11 +111,11 @@ public sealed partial class SqlJointTypeMigrationTests
 
         // Assert.
         database.Provisioning!.FailureCode.ShouldBe("CS03402");
-        var began = events.Events.Where(item => item.EventId == 28).ToArray();
+        var began = events.Events.Where(item => item.EventId == 27).ToArray();
         began.ShouldNotBeEmpty();
         foreach (var start in began)
         {
-            var ended = events.Events.Where(item => item.EventId == 29 && Equals(item.Payload![2], start.Payload![2])).ShouldHaveSingleItem();
+            var ended = events.Events.Where(item => item.EventId == 28 && Equals(item.Payload![2], start.Payload![2])).ShouldHaveSingleItem();
             ended.Payload![3].ShouldBe(false);
         }
     }

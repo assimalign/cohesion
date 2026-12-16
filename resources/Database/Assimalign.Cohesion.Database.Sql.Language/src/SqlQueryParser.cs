@@ -22,20 +22,16 @@ public sealed partial class SqlQueryParser : QueryParser
     /// Initializes a new <see cref="SqlQueryParser"/>.
     /// </summary>
     /// <param name="options">
-    /// Parser options. A <see cref="SqlQueryParserOptions"/> also sets the expression nesting
-    /// limit; any other options, or none, apply
-    /// <see cref="SqlQueryParserOptions.DefaultExpressionNestingLimit"/>.
+    /// SQL parser options, or <see langword="null"/> to use the defaults.
     /// </param>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="SqlQueryParserOptions.ExpressionNestingLimit"/> is outside
     /// <see cref="SqlQueryParserOptions.MinimumExpressionNestingLimit"/>..<see cref="SqlQueryParserOptions.MaximumExpressionNestingLimit"/>.
     /// </exception>
-    public SqlQueryParser(QueryParserOptions? options = null)
-        : base(options ?? new QueryParserOptions())
+    public SqlQueryParser(SqlQueryParserOptions? options = null)
+        : base(options ??= new SqlQueryParserOptions())
     {
-        _nestingLimit = options is SqlQueryParserOptions sqlOptions
-            ? SqlQueryParserOptions.Validate(sqlOptions.ExpressionNestingLimit, nameof(options))
-            : SqlQueryParserOptions.DefaultExpressionNestingLimit;
+        _nestingLimit = SqlQueryParserOptions.Validate(options.ExpressionNestingLimit, nameof(options));
     }
 
     /// <inheritdoc />

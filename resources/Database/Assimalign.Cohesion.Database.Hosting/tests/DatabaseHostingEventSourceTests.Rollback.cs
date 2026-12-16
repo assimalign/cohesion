@@ -53,11 +53,11 @@ public sealed partial class DatabaseHostingEventSourceTests
                 degraded.Description!.ShouldContain(second.Compile().Hash, Case.Sensitive);
                 degraded.Data!["engine.0.provisioning.0.failureCode"].ShouldBe(code);
                 degraded.Data["engine.0.provisioning.0.detail"].ShouldBeOfType<string>().ShouldContain("DropColumn 'items.Added'", Case.Sensitive);
-                var entry = recorder.Events.Single(value => value.EventId == 16);
+                var entry = recorder.Events.Single(value => value.EventId == 14);
                 entry.PayloadNames.ShouldBe(_healthPayload);
                 entry.Payload![11].ShouldBe(code);
                 entry.Payload[12].ShouldBeOfType<string>().ShouldContain("DropColumn 'items.Added'", Case.Sensitive);
-                recorder.Events.ShouldNotContain(value => value.EventId == 17);
+                recorder.Events.ShouldNotContain(value => value.EventId == 15);
                 recorder.Events.ShouldNotContain(value => value.EventId == 0);
             }
             var redeploy = DatabaseApplication.CreateBuilder();

@@ -30,8 +30,8 @@ public sealed class SqlSystemViewProtocolTests
         var query = new ProtocolExecuteMessage(
             "SELECT COLUMN_NAME, ORDINAL_POSITION, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = @table ORDER BY ORDINAL_POSITION DESC",
             new Dictionary<string, byte[]> { ["table"] = DatabaseValueCodec.EncodeComponent("orders") });
-        await client.SendAsync(ProtocolMessageType.Execute, query.Encode());
-        var headerFrame = await client.ExpectAsync(ProtocolMessageType.ResultHeader);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, query.Encode());
+        var headerFrame = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
         var header = ProtocolResultHeaderMessage.Decode(headerFrame.Payload.Span);
         header.Columns.Select(column => column.Item1).ShouldBe(
             ["COLUMN_NAME", "ORDINAL_POSITION", "DATA_TYPE", "IS_NULLABLE", "COLUMN_DEFAULT"]);
@@ -121,7 +121,7 @@ public sealed class SqlSystemViewProtocolTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
 
@@ -136,14 +136,14 @@ public sealed class SqlSystemViewProtocolTests
 
     private static async Task ExecuteAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
     private static async Task<List<object?[]>> QueryAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
         return await ReadRowsAsync(client);
     }
 
@@ -154,12 +154,12 @@ public sealed class SqlSystemViewProtocolTests
         {
             var frame = await client.ReadAsync();
             frame.ShouldNotBeNull();
-            if (frame.Value.Type == ProtocolMessageType.ResultComplete)
+            if (frame.Value.Type == (ProtocolMessageType)SqlProtocolMessageType.ResultComplete)
             {
                 ProtocolResultCompleteMessage.Decode(frame.Value.Payload.Span).AffectedCount.ShouldBe(-1);
                 return rows;
             }
-            frame.Value.Type.ShouldBe(ProtocolMessageType.ResultRow);
+            frame.Value.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
             rows.Add(DecodeRow(frame.Value.Payload.ToArray()));
         }
     }

@@ -34,7 +34,9 @@ internal sealed class ConnectionFilePublisher : RunFilePublisher<DatabaseApplica
                 .Select(endpoint => ConnectionFile.FormatEndpoint("cohesion-db", endpoint))];
             if (endpoints.Length > 0)
             {
-                resources.Add(new DatabaseResource(engine.Name, engine.Model.ToString(), endpoints,
+                // The version 1 connection file schema names this model KeyValueStore.
+                string model = engine.Model == EngineModel.KeyValuePair ? "KeyValueStore" : engine.Model.ToString();
+                resources.Add(new DatabaseResource(engine.Name, model, endpoints,
                     [.. engine.OpenDatabases.Select(database => database.Name.ToString())]));
             }
         }

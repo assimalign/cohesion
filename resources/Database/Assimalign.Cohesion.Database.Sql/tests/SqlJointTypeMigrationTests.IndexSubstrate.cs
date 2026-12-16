@@ -180,9 +180,9 @@ public sealed partial class SqlJointTypeMigrationTests
             for (int row = 0; row < rows; row++) { keptRows[row][0].ShouldBe(row); }
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
             events.Events.ShouldNotContain(item => item.EventId == 0);
-            events.Events.Where(item => item.EventId == 28).ShouldHaveSingleItem().Payload![2].ShouldBe(unchecked((long)owner));
-            events.Events.Count(item => item.EventId == 29).ShouldBe(1);
-            events.Events.Where(item => item.EventId == 30).Sum(item => (int)item.Payload![3]!).ShouldBe(treePages.Length);
+            events.Events.Where(item => item.EventId == 27).ShouldHaveSingleItem().Payload![2].ShouldBe(unchecked((long)owner));
+            events.Events.Count(item => item.EventId == 28).ShouldBe(1);
+            events.Events.Where(item => item.EventId == 29).Sum(item => (int)item.Payload![3]!).ShouldBe(treePages.Length);
             _output.WriteLine($"rows={rows}; heap pages={heapPages.Length}; index pages={treePages.Length}; chunks={chunks}; maximum rows/bracket={largest}; journal peak={journalPeak}");
         }
         finally

@@ -263,7 +263,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     /// is disposed.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: a declaring build fails with CS01009 when a stored CHECK's function changed its result")]
-    public async Task Build_DeclaredDatabaseWhoseCheckFunctionChangedItsResult_ShouldFailWithCohsqle009()
+    public async Task Build_DeclaredDatabaseWhoseCheckFunctionChangedItsResult_ShouldFailWithCS01009()
     {
         string root = NewRoot();
         try
@@ -392,7 +392,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     /// function again succeeds.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: an engine that declares a database whose stored CHECK it cannot resolve fails its build with CS01009")]
-    public async Task Build_DeclaredDatabaseWithUnresolvedStoredCheck_ShouldFailWithCohsqle009()
+    public async Task Build_DeclaredDatabaseWithUnresolvedStoredCheck_ShouldFailWithCS01009()
     {
         string root = NewRoot();
         try

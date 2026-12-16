@@ -572,14 +572,14 @@ public sealed class KeyValueWorkerResilienceTests
         await server.StartAsync(token);
         await using var client = new KeyValueProtocolClient(await listener.CreateFactory().ConnectAsync(listener.EndPoint, token));
         await client.HandshakeAsync(database: healthyDatabaseName);
-        await client.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage("PUT @k @v", new Dictionary<string, byte[]>
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("PUT @k @v", new Dictionary<string, byte[]>
         {
             ["k"] = DatabaseValueCodec.EncodeComponent(Bytes("wire")),
             ["v"] = DatabaseValueCodec.EncodeComponent(Bytes("served")),
         }).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        var written = await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow);
+        var written = await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
 
         // Assert
         passes.ShouldAllBe(passed => passed);

@@ -161,7 +161,7 @@ public class SqlLanguageProfileTests
     public void Parse_UnsupportedClause_IsVisibleToAnalyzers()
     {
         var observer = new UnsupportedClauseObserver();
-        var options = new QueryParserOptions();
+        var options = new SqlQueryParserOptions();
         options.Analyzers.Add(observer);
 
         _ = new SqlQueryParser(options).Parse("SELECT NTH_VALUE(id,1) FROM LAST OVER (ORDER BY id GROUPS CURRENT ROW) FROM t;");

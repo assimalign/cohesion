@@ -696,13 +696,12 @@ public sealed class SqlExpressionDepthTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Language] - Nesting: the default limit is 256, also for options that set none")]
-    public void Constructor_WithoutSqlOptions_ShouldApplyDefaultLimit()
+    public void Constructor_WithoutExplicitLimit_ShouldApplyDefaultLimit()
     {
         // Arrange
         var parsers = new[]
         {
             new SqlQueryParser(),
-            new SqlQueryParser(new QueryParserOptions()),
             new SqlQueryParser(new SqlQueryParserOptions()),
         };
 

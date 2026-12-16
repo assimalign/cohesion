@@ -51,7 +51,7 @@ public sealed class KeyValueEngineLifecycleTests : IDisposable
 
         // Assert
         engine.State.ShouldBe(EngineState.Running);
-        engine.Model.ShouldBe(EngineModel.KeyValueStore);
+        engine.Model.ShouldBe(EngineModel.KeyValuePair);
         engine.Workers.Count.ShouldBe(5);
         engine.Workers.Select(worker => worker.Kind).ShouldBe(
         [

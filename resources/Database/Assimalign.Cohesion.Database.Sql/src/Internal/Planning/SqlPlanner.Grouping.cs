@@ -579,7 +579,7 @@ internal sealed partial class SqlPlanner
             DatabaseType.Float32 => DatabaseType.Float64,
             var type => type,
         },
-        SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.Concat or SqlBinaryOperator.DoubleAmpersand
+        SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.DoublePipe or SqlBinaryOperator.DoubleAmpersand
             or SqlBinaryOperator.QueryPhrase => evaluator.StaticTypeOf(binary),
         SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.Add or SqlBinaryOperator.Subtract
             or SqlBinaryOperator.Multiply or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo

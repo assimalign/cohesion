@@ -17,7 +17,7 @@ public sealed partial class SqlQueryParser
     //   ParseAnd                → ParseNot (AND ParseNot)*     one n-ary node per chain
     //   ParseNot                 → NOT ParseNot | ParseComparison
     //   ParseComparison          → IS (low), comparison, BETWEEN/IN/LIKE/ILIKE/SIMILAR TO (high), nonassociative
-    //   ParseConcat              → ParseAddition (generic operator ParseAddition)*
+    //   ParseGenericOperators    → ParseAddition (generic operator ParseAddition)*
     //   ParseAddition            → ParseMultiplication ((+|-) ParseMultiplication)*
     //   ParseMultiplication     → ParsePower ((*|/|%) ParsePower)*
     //   ParsePower              → ParseCollate (^ ParseCollate)*
@@ -143,7 +143,7 @@ public sealed partial class SqlQueryParser
 
     private SqlExpression ParsePredicates(ref TokenLexer lexer, int minimum, bool restricted = false)
     {
-        var left = !restricted && IsWord(ref lexer, "NOT") ? ParseNot(ref lexer) : ParseConcat(ref lexer);
+        var left = !restricted && IsWord(ref lexer, "NOT") ? ParseNot(ref lexer) : ParseGenericOperators(ref lexer);
         int previous = 0;
         while (!IsAtEnd(ref lexer))
         {
@@ -249,7 +249,7 @@ public sealed partial class SqlQueryParser
             bool generic = TryGetGenericOperator(lexer, out var genericOperator, out int extraTokens);
             var arithmetic = generic ? ((SqlBinaryOperator?)genericOperator, OperandRule.Addition) : lexer.Current.Type switch
             {
-                TokenType.Concat => ((SqlBinaryOperator?)SqlBinaryOperator.Concat, OperandRule.Addition),
+                TokenType.Concat => ((SqlBinaryOperator?)SqlBinaryOperator.DoublePipe, OperandRule.Addition),
                 TokenType.Plus => (SqlBinaryOperator.Add, OperandRule.Multiplication),
                 TokenType.Minus => (SqlBinaryOperator.Subtract, OperandRule.Multiplication),
                 TokenType.Asterisk => (SqlBinaryOperator.Multiply, OperandRule.Power),
@@ -446,13 +446,13 @@ public sealed partial class SqlQueryParser
         };
     }
 
-    private SqlExpression ParseConcat(ref TokenLexer lexer)
+    private SqlExpression ParseGenericOperators(ref TokenLexer lexer)
     {
         var left = ParseAddition(ref lexer);
         while (!IsAtEnd(ref lexer) && TryGetGenericOperator(lexer, out var op, out int extraTokens))
         {
             int pos = lexer.Current.Position;
-            int end = op == SqlBinaryOperator.Concat ? pos : CurrentTokenEnd(ref lexer) + (op == SqlBinaryOperator.QueryPhrase ? 2 : extraTokens);
+            int end = op == SqlBinaryOperator.DoublePipe ? pos : CurrentTokenEnd(ref lexer) + (op == SqlBinaryOperator.QueryPhrase ? 2 : extraTokens);
             AdvanceBinaryOperator(ref lexer, op, extraTokens);
             var right = ParseOperand(ref lexer, OperandRule.Addition);
             left = Nest(ref lexer, new SqlBinaryExpression(left, op, right, Location.Create(1, 1, pos, end)));
@@ -493,7 +493,7 @@ public sealed partial class SqlQueryParser
                     _ => SqlBinaryOperator.RegexMatch,
                 };
                 return true;
-            case TokenType.Concat: op = SqlBinaryOperator.Concat; return true;
+            case TokenType.Concat: op = SqlBinaryOperator.DoublePipe; return true;
             case TokenType.Parameter when lexer.Current.Value.SequenceEqual("@@"):
                 op = SqlBinaryOperator.TextMatch;
                 return true;

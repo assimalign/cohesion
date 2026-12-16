@@ -42,14 +42,14 @@ public sealed class KeyValueArrayRefusalTests
         await using var client = await harness.DialAsync();
         await client.HandshakeAsync();
         var parameters = new Dictionary<string, byte[]> { ["p"] = DatabaseValueCodec.EncodeComponent(new int[] { 1 }) };
-        await client.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage("KEYSPACES", parameters).Encode());
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("KEYSPACES", parameters).Encode());
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         error.Message.ShouldContain("CV02017");
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("KEYSPACES").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("KEYSPACES").Encode());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Argument inspection and binary-compatible arrays retain their CLR behavior")]

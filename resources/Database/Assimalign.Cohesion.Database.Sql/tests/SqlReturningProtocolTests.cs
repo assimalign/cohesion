@@ -22,16 +22,16 @@ public sealed class SqlReturningProtocolTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
 
         // Assert: Error is the first response. Any extra Error or partial result is observed
         // before the next command's header, so the same stream proves exactly one failure.
         var error = await client.ExpectAsync(ProtocolMessageType.Error);
         ProtocolErrorMessage.Decode(error.Payload.Span).Code.ShouldBe(code);
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT 1 FROM users").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT 1 FROM users").Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 }

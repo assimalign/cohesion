@@ -48,8 +48,8 @@ public sealed class SqlDialectDocumentationTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Batch diagnostics distinguish target/deadline refusals, paused health and retired schema codes (#1792, #1283, #1778)")]
-    public void Documentation_BatchDiagnostics_ShouldDistinguishActiveAndRetiredCodes()
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Diagnostics distinguish target limits, admission pauses and schema publication failures")]
+    public void Documentation_Diagnostics_ShouldDistinguishAdmissionAndPublicationFailures()
     {
         // Arrange
         string dialect = ReadDialect();
@@ -57,8 +57,8 @@ public sealed class SqlDialectDocumentationTests
         dialect.ShouldContain("| `CS05097` | Error |", Case.Sensitive);
         dialect.ShouldContain("| `CK04014` | Error |", Case.Sensitive);
         dialect.ShouldContain("Degraded health with CK06006", Case.Sensitive);
-        dialect.ShouldContain("CS03104 is retired", Case.Sensitive);
-        dialect.ShouldNotContain("| `CS03104` | Error |", Case.Sensitive);
+        dialect.ShouldContain("CS03402 for failed preparation", Case.Sensitive);
+        dialect.ShouldContain("CS03403 for unconfirmed publication", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Language] - Joint deferred docs: every job publishes once, failures retain the old schema and default-only and inline paths have joint parity")]

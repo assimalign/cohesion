@@ -108,7 +108,7 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     internal const string ModelName = "Key-value";
 
     private KeyValueDatabaseEngine(string name, KeyValueDatabaseEngineOptions options, KeyValueFunctionCatalog functions)
-        : base(name, EngineModel.KeyValueStore, options.WorkerFailureWindow, options.WorkerFailureMinimumPasses, options.TimeProvider)
+        : base(name, EngineModel.KeyValuePair, options.WorkerFailureWindow, options.WorkerFailureMinimumPasses, options.TimeProvider)
     {
         _options = options;
         Functions = functions;

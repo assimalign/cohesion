@@ -718,7 +718,7 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
 
             foreach (DatabaseEngine engine in engines)
             {
-                if (engine.Model is not (EngineModel.Custom or EngineModel.Sql or EngineModel.Document or EngineModel.KeyValueStore or EngineModel.Blob or EngineModel.Graph))
+                if (engine.Model is not (EngineModel.Custom or EngineModel.Sql or EngineModel.Document or EngineModel.KeyValuePair or EngineModel.Blob or EngineModel.Graph))
                 {
                     throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.BuilderBuildCompositionFailure5, engine.Name));
                 }

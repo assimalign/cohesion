@@ -464,7 +464,7 @@ public sealed class KeyValueDatabaseEventSourceTests
         if (malformedParameter)
         {
             var message = new ProtocolExecuteMessage("GET @broken", new Dictionary<string, byte[]> { ["broken"] = [] });
-            await client.SendAsync(ProtocolMessageType.Execute, message.Encode());
+            await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, message.Encode());
         }
         else
         {
@@ -575,7 +575,7 @@ public sealed class KeyValueDatabaseEventSourceTests
         do
         {
             cancellation.Token.ThrowIfCancellationRequested();
-            await client.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage("FROB @k", new Dictionary<string, byte[]>()).Encode());
+            await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("FROB @k", new Dictionary<string, byte[]>()).Encode());
             error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
             error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
             if (!recorder.Events.Any(e => e.EventId == 10 && Equals(e.Payload![0], sessionId)))

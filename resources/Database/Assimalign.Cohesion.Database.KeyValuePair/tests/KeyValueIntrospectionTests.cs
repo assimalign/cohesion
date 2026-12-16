@@ -140,24 +140,24 @@ public sealed class KeyValueIntrospectionTests
         await using var client = await harness.DialAsync();
         await client.HandshakeAsync(database: "other");
 
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("KEYSPACES").Encode());
-        var header = ProtocolResultHeaderMessage.Decode((await client.ExpectAsync(ProtocolMessageType.ResultHeader)).Payload.Span);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("KEYSPACES").Encode());
+        var header = ProtocolResultHeaderMessage.Decode((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader)).Payload.Span);
         header.Columns.Count.ShouldBe(6);
         header.Columns[0].ShouldBe(("database_name", (byte)DatabaseType.String));
         header.Columns[1].ShouldBe(("keyspace_id", (byte)DatabaseType.Int64));
-        var row = DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray());
+        var row = DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray());
         row.ShouldBe(new object?[] { "other", 1L, 4, "key", "BTree", true });
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
 
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("DELETE KEYSPACES").Encode());
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("DELETE KEYSPACES").Encode());
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
         error.Message.ShouldBe("CV03002: The KEYSPACES catalog surface is read-only.");
 
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("KEYSPACES").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray()).ShouldBe(row);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("KEYSPACES").Encode());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray()).ShouldBe(row);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
     }
 
     private static async Task<List<object?[]>> MaterializeAsync(DatabaseResult result)

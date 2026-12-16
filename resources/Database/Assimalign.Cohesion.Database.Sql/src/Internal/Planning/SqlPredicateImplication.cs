@@ -404,6 +404,8 @@ internal static class SqlPredicateImplication
         SqlBinaryOperator.Equal => "=", SqlBinaryOperator.NotEqual => "<>",
         SqlBinaryOperator.GreaterThan => ">", SqlBinaryOperator.GreaterOrEqual => ">=",
         SqlBinaryOperator.LessThan => "<", SqlBinaryOperator.LessOrEqual => "<=",
+        // Only string concatenation binds || as a binary expression.
+        SqlBinaryOperator.DoublePipe => "Concat",
         SqlBinaryOperator.DoubleAmpersand => "&&",
         _ when SqlJsonbOperators.IsContainmentOrExistence(op) => SqlJsonbOperators.Text(op),
         _ => op.ToString(),

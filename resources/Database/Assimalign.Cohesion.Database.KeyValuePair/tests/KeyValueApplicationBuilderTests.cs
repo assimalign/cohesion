@@ -33,7 +33,7 @@ public class KeyValueApplicationBuilderTests
         builder.Factories.ShouldHaveSingleItem();
         engine.Name.ShouldBe("kv-verb");
         engine.State.ShouldBe(EngineState.Running);
-        engine.Model.ShouldBe(EngineModel.KeyValueStore);
+        engine.Model.ShouldBe(EngineModel.KeyValuePair);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - NestedServer: Registers a per-model server fronting the given engine")]

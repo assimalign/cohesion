@@ -36,7 +36,7 @@ public sealed class KeyValueTransactionFailureWireTests
         await PutAsync(client, "pending");
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, Command("PUT @k", ("k", Bytes("broken"))).Encode());
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("PUT @k", ("k", Bytes("broken"))).Encode());
         var failure = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         var stateAfterFailure = transaction.State;
         await PutAsync(client, "later");
@@ -48,9 +48,9 @@ public sealed class KeyValueTransactionFailureWireTests
         transaction.State.ShouldBe(TransactionState.RolledBack);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(serverSession.Id);
         serverSession.DatabaseSession!.CurrentTransaction.ShouldBeNull();
-        await client.SendAsync(ProtocolMessageType.Execute, Command("SCAN").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("SCAN").Encode());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
     }
 
     /// <summary>A connection that ends rolls its transaction back, and the host's rollback afterwards is a no-op.</summary>
@@ -98,7 +98,7 @@ public sealed class KeyValueTransactionFailureWireTests
         var blocker = await blockingSession.BeginTransactionAsync(TestTimeout.Token());
         await database.PutAsync(blockingSession, Bytes("fresh"), Bytes("blocker"), cancellationToken: TestTimeout.Token());
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(TestTimeout.Token());
-        await client.SendAsync(ProtocolMessageType.Execute, Command("PUT @k @v", ("k", Bytes("fresh")), ("v", Bytes("wire"))).Encode());
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("PUT @k @v", ("k", Bytes("fresh")), ("v", Bytes("wire"))).Encode());
 
         // Once the command is admitted into the transaction, it can only run inside it.
         await KeyValueServerHarness.WaitUntilAsync(() => ((KeyValueDatabaseTransaction)transaction).RunningCommands == 1);
@@ -122,10 +122,10 @@ public sealed class KeyValueTransactionFailureWireTests
 
     private static async Task PutAsync(KeyValueProtocolClient client, string key)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, Command("PUT @k @v", ("k", Bytes(key)), ("v", Bytes(key))).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("PUT @k @v", ("k", Bytes(key)), ("v", Bytes(key))).Encode());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
     }
 
     private static ProtocolExecuteMessage Command(string text, params (string Name, object? Value)[] parameters)

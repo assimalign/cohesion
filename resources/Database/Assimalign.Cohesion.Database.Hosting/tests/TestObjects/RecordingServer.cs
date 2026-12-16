@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -37,6 +38,8 @@ internal sealed class RecordingServer : DatabaseServer
     /// </summary>
     internal int Stops => Volatile.Read(ref _stops);
 
+    internal EndPoint? BoundEndPoint { get; init; }
+
     internal Exception? StartException { get; set; }
 
     internal Exception? StopException { get; set; }
@@ -44,7 +47,9 @@ internal sealed class RecordingServer : DatabaseServer
     protected override Task StartCoreAsync(CancellationToken cancellationToken)
     {
         _log.Add($"{_name}:start");
-        return StartException is { } failure ? Task.FromException(failure) : Task.CompletedTask;
+        if (StartException is { } failure) { return Task.FromException(failure); }
+        if (BoundEndPoint is { } endPoint) { SetEndPoint(endPoint); }
+        return Task.CompletedTask;
     }
 
     protected override Task StopCoreAsync(CancellationToken cancellationToken)

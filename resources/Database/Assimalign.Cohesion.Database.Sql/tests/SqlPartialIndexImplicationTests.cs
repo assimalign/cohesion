@@ -99,6 +99,23 @@ public sealed class SqlPartialIndexImplicationTests
         if (selected) { text.ShouldContain("implied_by=", Case.Sensitive); text.ShouldContain("ix", Case.Sensitive); }
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - EXPLAIN describes string concatenation in a partial index proof")]
+    public async Task ExecuteAsync_TextConcatenation_ShouldDescribeBoundIndexPredicate()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("partial-text-proof", new());
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        await SqlPartialIndexTests.Execute(session, "CREATE TABLE t(k INT, s TEXT)");
+        await SqlPartialIndexTests.Execute(session, "CREATE INDEX ix ON t(k) WHERE s || '!' = 'a!'");
+
+        // Act
+        var plan = await SqlPartialIndexTests.Rows(session, "EXPLAIN SELECT k FROM t WHERE k=1 AND s || '!' = 'a!'");
+
+        // Assert
+        Canonical(plan).ShouldContain("implied_by=((s Concat '!') = 'a!')", Case.Sensitive);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Partial joins: generated inner, outer, grouped and correlated results agree with scans (#1630)")]
     [InlineData("SELECT t.id,u.id FROM u JOIN t ON t.k=u.k AND t.b WHERE u.k>=0 ORDER BY t.id,u.id", true)]
     [InlineData("SELECT t.id,u.id FROM u JOIN t ON t.k=u.k WHERE t.b ORDER BY t.id,u.id", true)]

@@ -93,7 +93,7 @@ public sealed class SqlDiagnosticsFixPassTests
         diagnostic.Start.ShouldBe(request.Statement.SqlExpression.Location!.Start);
         diagnostic.End.ShouldBe(request.Statement.SqlExpression.Location.End);
         diagnostic.Message.ShouldBe(failure.Message);
-        failure.Message.ShouldNotContain("COHSQLE", Case.Sensitive);
+        failure.Message.ShouldNotContain("CS04021", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Diagnostics: scoped column failures use the offending column span")]

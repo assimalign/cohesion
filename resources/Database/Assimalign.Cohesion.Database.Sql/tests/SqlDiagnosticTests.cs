@@ -59,7 +59,7 @@ public sealed class SqlDiagnosticTests
         diagnostic.Start.ShouldBe(7);
         diagnostic.End.ShouldBe(13);
         failure.Message.ShouldBe("Unknown column 'absent'.");
-        failure.Message.ShouldNotContain("COHSQLE", Case.Sensitive);
+        failure.Message.ShouldNotContain("CS01015", Case.Sensitive);
         failure.Message.ShouldNotContain("CK00001:", Case.Sensitive);
     }
 

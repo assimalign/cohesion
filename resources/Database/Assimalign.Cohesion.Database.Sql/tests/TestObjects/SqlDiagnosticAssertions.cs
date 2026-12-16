@@ -55,8 +55,7 @@ internal static partial class SqlDiagnosticAssertions
         return expected;
     }
 
-    // Preserve the former COHSQLE fixture normalization exactly; other legacy message-only
-    // families retain their own assertions. These identities now span several categories.
+    // Only strip prefixes for the execution diagnostics covered by these assertions.
     private static bool IsExecutionCode(ReadOnlySpan<char> code) => code is
         "CS01005" or "CS01006" or "CS01008" or "CS01009" or "CS01014" or
         "CS01015" or "CS01016" or "CS01019" or "CS01020" or "CS01023" or

@@ -122,9 +122,9 @@ binary operators share concatenation precedence. Prefix `!!` has its own
 unary node. The parser uses `DoubleAmpersand` for `&&`, `Contains` for `@>`
 and `ContainedBy` for `<@`. The binder uses operand types to distinguish
 array overlap from query conjunction and array containment from JSONB
-containment in either direction. Likewise, `Concat` represents both
-concatenation and query disjunction. The renderer needs only the spelling
-and precedence.
+containment in either direction. The parser represents `||` as `DoublePipe`.
+The binder selects string or array concatenation, or disjunction for two
+full-text queries. The renderer needs only the spelling and precedence.
 No search word becomes reserved.
 
 The current record-space format is 47. Sql persists index predicates independently
@@ -1066,8 +1066,8 @@ schemas and SDK extraction. No reflection, Regex, new public type, interface or 
 
 MAX means unbounded only on VARCHAR, NVARCHAR and VARBINARY. NCHAR, NATIONAL CHAR and NATIONAL CHARACTER
 retain #1437's padded Character identity. Every temporal precision, including 7, and INTERVAL
-field qualifiers retain #1438's CK00001, because their semantics are not enforced. CS00004
-stays retired for domains. BIT, SMALLDATETIME and TIME WITH TIME ZONE have CS00005 reasons
+field qualifiers retain #1438's CK00001, because their semantics are not enforced.
+BIT, SMALLDATETIME and TIME WITH TIME ZONE have CS00005 reasons
 and replacements. The planner consumes resolved column types directly.
 
 The declaration and cast parser binds one array suffix to the resolved scalar
@@ -1151,8 +1151,8 @@ Malformed suffixes produce `CS00003` instead of silently treating `ROLLBACK TO`
 as a complete rollback. END without a transaction retains the canonical
 `CS04002` message, "COMMIT requires an open transaction."
 
-The uniform `CS00009` language/syntax note (formerly the retired `CS00100`) applies to transaction statements too: omitting `;`
-produces an informational diagnostic, with no error or warning for a valid spelling.
+Omitting `;` on a transaction statement produces the same informational diagnostic
+`CS00009` as on other statements.
 A valid spelling terminated with `;` produces no diagnostics. The transaction corpus
 asserts both forms rather than exempting transaction control from the common policy.
 
@@ -1284,9 +1284,8 @@ checks stay as PostgreSQL's backstop. The parser reports nesting past the limit 
 - **`AND` and `OR` chains are n-ary, PostgreSQL's shape.** `SqlLogicalExpression`
   holds one operator and the chain's terms in source order; `ParseLogicalChain`
   builds one for each run of the operator at its rung, so a chain of any length is
-  one level of the tree and a 10,000-term predicate is three levels deep. The parser
-  no longer builds a `SqlBinaryExpression` with `And` or `Or`; the enum members stay
-  for compatibility. A parenthesized chain of the same operator that opens a chain is
+  one level of the tree and a 10,000-term predicate is three levels deep.
+  A parenthesized chain of the same operator that opens a chain is
   merged into it, which is exactly what left associativity made of it before (both
   `(a AND b) AND c` and `a AND b AND c` were one left-leaning tree); one in a later
   position stays a nested node, as `a AND (b AND c)` stayed a right-nested tree. The
@@ -1313,12 +1312,10 @@ checks stay as PostgreSQL's backstop. The parser reports nesting past the limit 
   not: `+` over BIGINT can overflow at a different point in another grouping, and
   `-`, `/` and `%` do not associate, so every other chain keeps a node per link and
   counts per link, as SQL Server and the first pass both do.
-- **The limit is configured, not compiled in.** `SqlQueryParserOptions`, a
-  `QueryParserOptions` subclass, carries `ExpressionNestingLimit` (default 256) and
-  the range constants; the parser reads and validates it once, in its constructor,
-  and keeps it in `_nestingLimit`. Any other options type gives the default, so
-  existing callers keep a valid parser. The SQL engine passes its own configured
-  value (`SqlDatabaseEngineOptions.ExpressionNestingLimit`).
+- **Expression nesting limit.** `SqlQueryParser` accepts `SqlQueryParserOptions`.
+  Its constructor validates `ExpressionNestingLimit` once and stores it in
+  `_nestingLimit`. The default is 256 when the caller omits the options or the
+  limit. The SQL engine passes `SqlDatabaseEngineOptions.ExpressionNestingLimit`.
 - **Depth is a property of the tree.** Every `SqlExpression` carries an internal
   `Depth`, the node count of its longest path to a leaf, computed by its internal
   constructor from its children (and from `SqlSelectExpression.ExpressionDepth` for

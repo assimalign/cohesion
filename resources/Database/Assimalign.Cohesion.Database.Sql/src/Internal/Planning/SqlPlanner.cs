@@ -1862,10 +1862,6 @@ internal sealed partial class SqlPlanner
                     ValidateBooleanOperand(operand, evaluator, logical.Operator == SqlLogicalOperator.And ? "AND" : "OR", boundSubqueries, boundValues);
                 }
                 break;
-            case SqlBinaryExpression { Operator: SqlBinaryOperator.And or SqlBinaryOperator.Or } binary:
-                ValidateBooleanOperand(binary.Left, evaluator, binary.Operator == SqlBinaryOperator.And ? "AND" : "OR", boundSubqueries, boundValues);
-                ValidateBooleanOperand(binary.Right, evaluator, binary.Operator == SqlBinaryOperator.And ? "AND" : "OR", boundSubqueries, boundValues);
-                break;
             case SqlUnaryExpression { Operator: SqlUnaryOperator.Not } unary:
                 // Preserve NOT's established operator span, including LIMIT/OFFSET diagnostics.
                 ValidateBooleanOperand(unary.Operand, evaluator, "NOT", boundSubqueries, boundValues, unary);
@@ -2064,7 +2060,7 @@ internal sealed partial class SqlPlanner
             SqlLogicalExpression => DatabaseType.Boolean,
             SqlJsonFunctionExpression jsonFunction => evaluator.JsonReturning(jsonFunction).Storage.Type,
             SqlBinaryExpression json when SqlJsonAccess.IsOperator(json.Operator) => evaluator.StaticTypeOf(json),
-            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat or SqlBinaryOperator.DoubleAmpersand
+            SqlBinaryExpression { Operator: SqlBinaryOperator.DoublePipe or SqlBinaryOperator.DoubleAmpersand
                 or SqlBinaryOperator.QueryPhrase } binary => evaluator.StaticTypeOf(binary),
             SqlArraySubscriptExpression subscript => evaluator.StaticTypeOf(subscript),
             SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator) => evaluator.StaticTypeOf(bitwise),
@@ -2162,7 +2158,7 @@ internal sealed partial class SqlPlanner
         if (expression is SqlNextValueExpression || expression is SqlCastExpression { TargetType: "REGCLASS" }) { return true; }
         if (indexBound && (expression is SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression ||
             expression is SqlBinaryExpression binary && (SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ||
-                binary.Operator == SqlBinaryOperator.DoubleAmpersand || binary.Operator == SqlBinaryOperator.Concat &&
+                binary.Operator == SqlBinaryOperator.DoubleAmpersand || binary.Operator == SqlBinaryOperator.DoublePipe &&
                 (MayBeArrayInput(binary.Left) || MayBeArrayInput(binary.Right)))))
         { return true; }
         if (expression is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))

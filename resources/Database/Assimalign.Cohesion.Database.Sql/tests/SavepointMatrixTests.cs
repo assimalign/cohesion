@@ -116,7 +116,7 @@ public sealed class SavepointMatrixTests
             ? new TcpConnectionFactory() : ((InMemoryConnectionListener)listener).CreateFactory();
         await using var transport = factory is null ? null : await factory.ConnectAsync(listener!.EndPoint, token);
         await using var channel = transport is null ? null : new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        var wire = channel is null ? null : new SavepointWireControl(channel, ProtocolMessageType.Execute, ProtocolMessageType.Error,
+        var wire = channel is null ? null : new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
             text => ProtocolExecuteMessage.Create(text).Encode(), frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
         if (wire is not null) { await wire.StartAsync("source"); }
         ProtocolTransactionStatus expectedStatus = ProtocolTransactionStatus.Idle;
@@ -300,7 +300,7 @@ public sealed class SavepointMatrixTests
             ? new TcpConnectionFactory() : ((InMemoryConnectionListener)listener).CreateFactory();
         await using var transport = factory is null ? null : await factory.ConnectAsync(listener!.EndPoint, token);
         await using var channel = transport is null ? null : new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        var wire = channel is null ? null : new SavepointWireControl(channel, ProtocolMessageType.Execute, ProtocolMessageType.Error,
+        var wire = channel is null ? null : new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
             text => ProtocolExecuteMessage.Create(text).Encode(), frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
         if (wire is not null) { await wire.StartAsync("source"); }
         ProtocolTransactionStatus expectedStatus = ProtocolTransactionStatus.Idle;

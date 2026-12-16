@@ -774,9 +774,8 @@ engine-facing visibility grant is needed. The parser accepts only right-hand MET
 equality and keeps JOIN/NEST contextual.
 General forms, ON KEYS and UPDATE/DELETE source joins retain CK00001. Collections supply their
 implicit aliases when omitted; inferred UNNEST aliases are valid in joined statements too. Duplicate
-explicit or implicit names use CD00010 in text and CD01023 in direct ASTs. CD00016 stays retired
-and reserved (#1767). Metadata validation
-processes bindings in declaration order: UNNEST removes a shadowed captured receiver, while JOIN
+explicit or implicit names use CD00010 in text and CD01023 in direct ASTs.
+Metadata validation processes bindings in declaration order: UNNEST removes a shadowed captured receiver, while JOIN
 and NEST introduce their local receiver after validating the preceding key scope.
 The [dialect](DIALECT.md#key-join-and-nest-1732-oq-j1) records scalar/unknown keys, metadata,
 star shape, paging, cache/budget defaults and pinned SQL++ references. OqlKeyJoinParserTests,
@@ -952,7 +951,6 @@ The keyword-disposition corpus covers these identifiers both with and without th
 | Code | Meaning |
 | --- | --- |
 | `CK00001` | A recognized clause or operation lies outside the executable profile, reported once at the word that names it (see Keyword disposition) |
-| `CD05022` | Retired and reserved for the former MERGE execution refusal |
 | `CD05023` | MERGE selects two inserts for the same destination key |
 | `CD01046` | MERGE selects two matched mutations for the same target |
 | `CD00001` | Empty statement, including whitespace/comment-only text |
@@ -969,7 +967,6 @@ The keyword-disposition corpus covers these identifiers both with and without th
 | `CD00013` | NULLS without FIRST or LAST, at the expected option |
 | `CD00014` | IN subquery requires SELECT RAW or SELECT VALUE (direct SELECT or compound, including a parenthesized first operand) |
 | `CD00015` | Derived FROM subquery requires an alias |
-| `CD00016` | Retired and reserved: former joined-statement explicit-alias requirement (#1767) |
 | `CD01033` | FROM expression requires an explicit alias or implicit field name |
 | `CD01039` | Direct MERGE AST has an invalid source, form or action shape |
 | `CD01034` | Unbound FROM expression variable; there is no implicit input-row scope |
