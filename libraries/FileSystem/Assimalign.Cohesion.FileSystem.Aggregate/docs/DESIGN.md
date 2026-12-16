@@ -8,6 +8,13 @@ longest-prefix matching against a pre-sorted mount table; results are
 re-wrapped so paths flowing back to callers live in aggregate-space, not
 provider-relative form.
 
+## Factory registration
+
+`AddAggregateFileSystem(name, configure)` requires both the name and the
+callback. On first use the factory runs the callback to configure mounts
+and read-only behavior, then builds the aggregate with the registration
+name as its `IFileSystem.Name`. Only mount paths participate in routing.
+
 ## Routing
 
 `AggregateRouter.SortByLongestPrefix` sorts the mount table once at

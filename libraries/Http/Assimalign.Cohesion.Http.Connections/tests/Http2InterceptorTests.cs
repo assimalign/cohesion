@@ -85,7 +85,7 @@ public class Http2InterceptorTests
         HttpConnectionListenerOptions options = new();
         DisposableFeatureAttachingInterceptor first = new();
         WrappingInterceptor wrapper = new("inner");
-        BodyRejectingInterceptor rejecting = new(HttpStatusCode.UnProcessableEntity);
+        BodyRejectingInterceptor rejecting = new(HttpStatusCode.UnprocessableContent);
         options.Interceptors.Add(first);
         options.Interceptors.Add(wrapper);
         options.Interceptors.Add(rejecting);

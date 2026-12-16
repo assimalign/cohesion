@@ -33,19 +33,12 @@ public static class YamlText
     /// Parses YAML text into a stream of documents.
     /// </summary>
     /// <param name="text">The YAML text.</param>
-    /// <returns>The parsed stream.</returns>
-    /// <exception cref="YamlException">Thrown when the input is malformed.</exception>
-    /// <exception cref="System.ArgumentNullException">The YAML text is null.</exception>
-    public static YamlStream Parse(string text) => Parse(text, null);
-
-    /// <summary>Parses YAML text with resource limits.</summary>
-    /// <param name="text">The YAML text.</param>
-    /// <param name="options">The limits, or null for defaults.</param>
+    /// <param name="options">The parser limits, or <see langword="null"/> to use the defaults.</param>
     /// <returns>The parsed stream.</returns>
     /// <exception cref="ArgumentNullException">The text is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is outside its documented range.</exception>
     /// <exception cref="YamlException">The input is malformed or exceeds a resource limit.</exception>
-    public static YamlStream Parse(string text, YamlParserOptions? options)
+    public static YamlStream Parse(string text, YamlParserOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         return YamlComposer.Compose(YamlEventParser.Parse(text, options ?? YamlParserOptions.Default), text);
@@ -54,25 +47,16 @@ public static class YamlText
     /// <summary>
     /// Parses YAML from a stream, detecting the Unicode encoding from its leading bytes.
     /// </summary>
-    /// <param name="stream">The readable stream carrying the YAML bytes. Read to its end; not disposed.</param>
+    /// <param name="stream">The stream of YAML bytes. The parser reads to the end and leaves the stream open.</param>
+    /// <param name="options">The parser limits, or <see langword="null"/> to use the defaults.</param>
     /// <returns>The parsed stream of documents.</returns>
-    /// <exception cref="YamlException">Thrown when the input is malformed.</exception>
-    /// <exception cref="System.NotSupportedException">The source stream does not support reading.</exception>
-    /// <exception cref="System.ObjectDisposedException">The source stream has been disposed.</exception>
-    /// <exception cref="System.IO.IOException">Reading the source fails.</exception>
-    public static YamlStream Parse(Stream stream) => Parse(stream, null);
-
-    /// <summary>Parses a Unicode byte stream with resource limits.</summary>
-    /// <param name="stream">The readable stream. Read to its end; not disposed.</param>
-    /// <param name="options">The limits, or null for defaults.</param>
-    /// <returns>The parsed stream.</returns>
     /// <exception cref="ArgumentNullException">The stream is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is outside its documented range.</exception>
     /// <exception cref="YamlException">The decoded input is malformed or exceeds a resource limit.</exception>
     /// <exception cref="System.NotSupportedException">The source stream does not support reading.</exception>
     /// <exception cref="System.ObjectDisposedException">The source stream has been disposed.</exception>
     /// <exception cref="System.IO.IOException">Reading the source fails.</exception>
-    public static YamlStream Parse(Stream stream, YamlParserOptions? options)
+    public static YamlStream Parse(Stream stream, YamlParserOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         (options ?? YamlParserOptions.Default).Validate();
@@ -88,22 +72,11 @@ public static class YamlText
     }
 
     /// <summary>
-    /// Parses YAML from text content.
+    /// Parses YAML from text content into a stream of documents.
     /// </summary>
     /// <param name="content">The text content carrying the YAML.</param>
+    /// <param name="options">The parser limits, or <see langword="null"/> to use the defaults.</param>
     /// <returns>The parsed stream of documents.</returns>
-    /// <exception cref="YamlException">Thrown when the input is malformed.</exception>
-    /// <exception cref="ContentFormatException">The content's strict decoder rejected malformed bytes; the error code is InvalidValue and the position is a byte offset when known.</exception>
-    /// <exception cref="ContentException">The content cannot be reopened, or its reader reports a content failure.</exception>
-    /// <exception cref="System.ObjectDisposedException">The text content or its source has been disposed.</exception>
-    /// <exception cref="System.NotSupportedException">The text content has no readable representation.</exception>
-    /// <exception cref="System.IO.IOException">Reading the text content fails.</exception>
-    public static YamlStream Parse(ITextContent content) => Parse(content, null);
-
-    /// <summary>Parses text content with resource limits.</summary>
-    /// <param name="content">The text content carrying YAML.</param>
-    /// <param name="options">The limits, or null for defaults.</param>
-    /// <returns>The parsed stream.</returns>
     /// <exception cref="ArgumentNullException">The content is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is outside its documented range.</exception>
     /// <exception cref="YamlException">The decoded input is malformed or exceeds a resource limit.</exception>
@@ -112,7 +85,7 @@ public static class YamlText
     /// <exception cref="System.ObjectDisposedException">The text content or its source has been disposed.</exception>
     /// <exception cref="System.NotSupportedException">The text content has no readable representation.</exception>
     /// <exception cref="System.IO.IOException">Reading the text content fails.</exception>
-    public static YamlStream Parse(ITextContent content, YamlParserOptions? options)
+    public static YamlStream Parse(ITextContent content, YamlParserOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(content);
         (options ?? YamlParserOptions.Default).Validate();
@@ -124,19 +97,12 @@ public static class YamlText
     /// Parses YAML text that must contain exactly one document.
     /// </summary>
     /// <param name="text">The YAML text.</param>
+    /// <param name="options">The parser limits, or <see langword="null"/> to use the defaults.</param>
     /// <returns>The single parsed document.</returns>
-    /// <exception cref="YamlException">Thrown when the input is malformed or does not contain exactly one document.</exception>
-    /// <exception cref="System.ArgumentNullException">The YAML text is null.</exception>
-    public static YamlDocument ParseDocument(string text) => ParseDocument(text, null);
-
-    /// <summary>Parses exactly one YAML document with resource limits.</summary>
-    /// <param name="text">The YAML text.</param>
-    /// <param name="options">The limits, or null for defaults.</param>
-    /// <returns>The single document.</returns>
     /// <exception cref="ArgumentNullException">The text is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is outside its documented range.</exception>
     /// <exception cref="YamlException">The input is malformed, exceeds a limit, or does not contain exactly one document.</exception>
-    public static YamlDocument ParseDocument(string text, YamlParserOptions? options)
+    public static YamlDocument ParseDocument(string text, YamlParserOptions? options = null)
     {
         var stream = Parse(text, options);
         return stream.Count == 1
@@ -146,23 +112,15 @@ public static class YamlText
     }
 
     /// <summary>
-    /// Parses YAML text into the parse-event pipeline, for streaming consumers that do not need the
-    /// document model.
+    /// Parses YAML text into events without building the document model.
     /// </summary>
     /// <param name="text">The YAML text.</param>
-    /// <returns>The events, in document order.</returns>
-    /// <exception cref="YamlException">Thrown when the input is malformed.</exception>
-    /// <exception cref="System.ArgumentNullException">The YAML text is null.</exception>
-    public static IReadOnlyList<YamlEvent> ParseEvents(string text) => ParseEvents(text, null);
-
-    /// <summary>Parses YAML events with the same depth and alias budgets as document parsing.</summary>
-    /// <param name="text">The YAML text.</param>
-    /// <param name="options">The limits, or null for defaults.</param>
+    /// <param name="options">The parser limits, or <see langword="null"/> to use the defaults.</param>
     /// <returns>The events in document order.</returns>
     /// <exception cref="ArgumentNullException">The text is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is outside its documented range.</exception>
     /// <exception cref="YamlException">The input is malformed or exceeds a resource limit.</exception>
-    public static IReadOnlyList<YamlEvent> ParseEvents(string text, YamlParserOptions? options)
+    public static IReadOnlyList<YamlEvent> ParseEvents(string text, YamlParserOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(text);
         return YamlEventParser.Parse(text, options ?? YamlParserOptions.Default);
@@ -220,14 +178,10 @@ public static class YamlText
     /// <summary>
     /// Creates a reader implementing the content family's parser seam.
     /// </summary>
+    /// <param name="options">The parser limits for each read, or <see langword="null"/> to use the defaults.</param>
     /// <returns>A reader producing <see cref="YamlStream"/> documents.</returns>
-    public static IContentReader<YamlStream> CreateReader() => CreateReader(null);
-
-    /// <summary>Creates a content reader with resource limits.</summary>
-    /// <param name="options">The limits applied to each read, or null for defaults.</param>
-    /// <returns>A reader producing YAML document streams.</returns>
     /// <exception cref="ArgumentOutOfRangeException">An option is outside its documented range.</exception>
-    public static IContentReader<YamlStream> CreateReader(YamlParserOptions? options) => new YamlStreamReader(options ?? YamlParserOptions.Default);
+    public static IContentReader<YamlStream> CreateReader(YamlParserOptions? options = null) => new YamlStreamReader(options ?? YamlParserOptions.Default);
 
     /// <summary>
     /// Creates a writer implementing the content family's serializer seam.

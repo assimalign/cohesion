@@ -30,6 +30,9 @@ public sealed class StaticFilesShortNameAliasTests : IDisposable
     private readonly string _uploads;
     private readonly PhysicalFileSystem _mount;
 
+    /// <summary>
+    /// Creates a read-only mount containing uploads with long extensions.
+    /// </summary>
     public StaticFilesShortNameAliasTests()
     {
         _root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"cohesion-short-name-{Guid.NewGuid():N}")).FullName;
@@ -42,7 +45,6 @@ public sealed class StaticFilesShortNameAliasTests : IDisposable
         {
             Root = FileSystemPath.Parse(_root),
             IsReadOnly = true,
-            Name = "short-name-site",
         });
     }
 

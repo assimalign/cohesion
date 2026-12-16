@@ -24,7 +24,7 @@ namespace Assimalign.Cohesion.OpenApi.Fluent;
 ///     .Build();
 /// </code>
 /// </example>
-// Deviates from AGENTS.md interface-first rule per design decision: OpenApi is a published standard, so the builders are concrete conveniences over the public model rather than an imposed interface contract.
+// Deviates from the repo interface-first rule per design decision: OpenApi is a published standard, so the builders are concrete conveniences over the public model rather than an imposed interface contract.
 [global::System.Diagnostics.DebuggerDisplay("OpenApiDocumentBuilder")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 public sealed class OpenApiDocumentBuilder

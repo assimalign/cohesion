@@ -235,7 +235,12 @@ public readonly struct HttpStatusCode : IEquatable<HttpStatusCode>
     /// <summary>Gets the reserved <c>306 (Unused)</c> (RFC 9110 &#167; 15.4.7), which no response should carry.</summary>
     [Obsolete("306 is reserved (RFC 9110 §15.4.7) and is no longer used.")]
     public static HttpStatusCode Unused => 306;
-    public static HttpStatusCode RedirectKeepVerb => 307;
+
+    /// <summary>
+    /// Gets <c>307 Temporary Redirect</c> (RFC 9110 &#167; 15.4.8).
+    /// </summary>
+    public static HttpStatusCode TemporaryRedirect => 307;
+
     public static HttpStatusCode PermanentRedirect => 308;
     public static HttpStatusCode BadRequest => 400;
     public static HttpStatusCode Unauthorized => 401;
@@ -250,13 +255,32 @@ public readonly struct HttpStatusCode : IEquatable<HttpStatusCode>
     public static HttpStatusCode Gone => 410;
     public static HttpStatusCode LengthRequired => 411;
     public static HttpStatusCode PreconditionFailed => 412;
-    public static HttpStatusCode RequestEntityTooLarge => 413;
-    public static HttpStatusCode RequestUriTooLong => 414;
+
+    /// <summary>
+    /// Gets <c>413 Content Too Large</c> (RFC 9110 &#167; 15.5.14).
+    /// </summary>
+    public static HttpStatusCode ContentTooLarge => 413;
+
+    /// <summary>
+    /// Gets <c>414 URI Too Long</c> (RFC 9110 &#167; 15.5.15).
+    /// </summary>
+    public static HttpStatusCode UriTooLong => 414;
+
     public static HttpStatusCode UnsupportedMediaType => 415;
-    public static HttpStatusCode RequestedRangeNotSatisfiable => 416;
+
+    /// <summary>
+    /// Gets <c>416 Range Not Satisfiable</c> (RFC 9110 &#167; 15.5.17).
+    /// </summary>
+    public static HttpStatusCode RangeNotSatisfiable => 416;
+
     public static HttpStatusCode ExpectationFailed => 417;
     public static HttpStatusCode MisdirectedRequest => 421;
-    public static HttpStatusCode UnProcessableEntity => 422;
+
+    /// <summary>
+    /// Gets <c>422 Unprocessable Content</c> (RFC 9110 &#167; 15.5.21).
+    /// </summary>
+    public static HttpStatusCode UnprocessableContent => 422;
+
     public static HttpStatusCode Locked => 423;
     public static HttpStatusCode FailedDependency => 424;
     public static HttpStatusCode TooEarly => 425;

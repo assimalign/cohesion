@@ -74,7 +74,15 @@ internal sealed partial class DocumentPlanner
 
     private DocumentStatementPlan PlanCore(OqlExpression expression,
         IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? nested = null, IReadOnlySet<string>? outerNames = null,
-        IReadOnlyDictionary<OqlQueryExpression, IReadOnlySet<string>>? queryOuterNames = null) => expression switch
+        IReadOnlyDictionary<OqlQueryExpression, IReadOnlySet<string>>? queryOuterNames = null)
+    {
+        var plan = PlanStatement(expression, nested, outerNames, queryOuterNames);
+        return nested is not null && MayContainSearch(expression) ? BindSearch(expression, plan) : plan;
+    }
+
+    private DocumentStatementPlan PlanStatement(OqlExpression expression,
+        IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? nested, IReadOnlySet<string>? outerNames,
+        IReadOnlyDictionary<OqlQueryExpression, IReadOnlySet<string>>? queryOuterNames) => expression switch
     {
         OqlInsertExpression insert => PlanWrite(insert, insert.Collection, insert.Values, insert.Select, insert.KeyName, insert.ValueName, nested, queryOuterNames),
         OqlUpsertExpression upsert => PlanWrite(upsert, upsert.Collection, upsert.Values, upsert.Select, upsert.KeyName, upsert.ValueName, nested, queryOuterNames),
@@ -168,7 +176,8 @@ internal sealed partial class DocumentPlanner
         { throw new DocumentPlanningException("CD03025", ErrorMessages.ArrayIndexDefinitionInvalid, create.Location); }
         if (keys.Distinct().Count() != keys.Length)
         { throw new DocumentPlanningException("CD05001", ErrorMessages.IndexPathsDuplicate, create.Location); }
-        return new DocumentCreateIndexPlan(ResolveCollection(create.Collection, create.Location), create.IndexName, keys, create.IsUnique, create.IfNotExists, create.IncludeMissing);
+        return new DocumentCreateIndexPlan(ResolveCollection(create.Collection, create.Location), create.IndexName, keys, create.IsUnique, create.IfNotExists, create.IncludeMissing,
+            DocumentTextAnalysis.AnalyzerId(create.FullTextAnalyzer));
     }
 
     private DocumentDropIndexPlan PlanDropIndex(OqlDropIndexExpression drop)
@@ -354,6 +363,7 @@ internal sealed partial class DocumentPlanner
         foreach (var index in indexes.OrderBy(index => index.Name, StringComparer.Ordinal))
         {
             _cancellationToken.ThrowIfCancellationRequested();
+            if (index.AnalyzerId != 0) { continue; }
             // Paths is empty for array indexes. Scalar-only queries never allocate
             // array scope state or enumerate keys merely to detect an array key.
             if (index.Paths.Count > 0) { AddCandidate(index, null); continue; }

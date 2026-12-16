@@ -7,11 +7,13 @@ the longest matching path prefix.
 ```csharp
 using Assimalign.Cohesion.FileSystem;
 
-using var aggregate = new AggregateFileSystemBuilder()
-    .Mount("/data",  new PhysicalFileSystem(new PhysicalFileSystemOptions { Root = "/var/data" }), ownsFileSystem: true)
-    .Mount("/cache", new InMemoryFileSystem(new InMemoryFileSystemOptions()),                       ownsFileSystem: true)
+using var factory = new FileSystemFactoryBuilder()
+    .AddAggregateFileSystem("workspace", mounts => mounts
+        .Mount("/data", new PhysicalFileSystem("/var/data"), ownsFileSystem: true)
+        .Mount("/cache", new InMemoryFileSystem(new InMemoryFileSystemOptions()), ownsFileSystem: true))
     .Build();
 
+IFileSystem aggregate = factory.Create("workspace");
 aggregate.CreateFile("/cache/transient.bin"); // routed to InMemory
 aggregate.CreateFile("/data/payload.bin");    // routed to Physical
 ```

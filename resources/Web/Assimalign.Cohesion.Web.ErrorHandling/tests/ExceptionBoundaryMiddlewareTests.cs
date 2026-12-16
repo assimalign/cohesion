@@ -123,7 +123,7 @@ public class ExceptionBoundaryMiddlewareTests
             },
             _ => throw new IOException("The request body exceeds the size cap."),
             streaming: new FakeResponseStreamingFeature(hasStarted: true),
-            clientFault: new FakeClientFaultFeature(HttpStatusCode.RequestEntityTooLarge));
+            clientFault: new FakeClientFaultFeature(HttpStatusCode.ContentTooLarge));
 
         // Assert — the started response cannot be replaced, so it is aborted, as for any other fault.
         observed.ShouldBeFalse();
