@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -29,8 +30,25 @@ public sealed class SqlArrayWireTests
     [InlineData("15040000000100800000")]
     [InlineData("15040000000000")]
     [InlineData("15040000000180")]
-    public void Decode_InvalidCell_ShouldFailWithProtocolError(string hex)
-        => Should.Throw<ProtocolException>(() => Decode(Convert.FromHexString(hex))).Message.ShouldStartWith("CK02008");
+    public async Task Decode_InvalidCell_ShouldFailWithProtocolError(string hex)
+    {
+        var bytes = Convert.FromHexString(hex);
+        var local = Should.Throw<ProtocolException>(() => Decode(bytes));
+        local.Message.ShouldBe("Invalid SQL array cell for parameter 'p'.");
+        await using var harness = await ServerTestHarness.StartAsync();
+        await using var client = await harness.DialAsync();
+        await client.HandshakeAsync();
+
+        var request = new ProtocolExecuteMessage("SELECT @p", new Dictionary<string, byte[]> { ["p"] = bytes });
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, request.Encode());
+        var frame = await client.ExpectAsync(ProtocolMessageType.Error);
+
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK02008");
+        var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
+        error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+        error.Message.ShouldBe(local.Message);
+        (await client.ReadAsync()).ShouldBeNull();
+    }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Array truncation and deterministic bit flips cannot escape the protocol boundary")]
     public void Decode_DamagedCells_ShouldFailSafely()

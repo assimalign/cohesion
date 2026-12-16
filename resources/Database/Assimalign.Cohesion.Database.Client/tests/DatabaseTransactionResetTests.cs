@@ -20,7 +20,6 @@ public sealed class DatabaseTransactionResetTests
     [InlineData("primary-error")]
     [InlineData("rollback-error")]
     [InlineData("rollback-still-active")]
-    [InlineData("legacy")]
     public async Task DisposeAsync_UncertifiedReset_ShouldRequireNewHandshake(string scenario)
     {
         // A 30-second hang guard bounds a broken scripted-peer protocol; duration decides nothing.
@@ -75,27 +74,23 @@ public sealed class DatabaseTransactionResetTests
                     var startup = ProtocolStartupMessage.Decode((await ReadAsync(channel, token)).Payload.Span);
                     await WriteAsync(channel, ProtocolMessageType.Authenticate, [], token);
                     (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-                    bool legacy = scenario == "legacy" && accepted == 0;
-                    byte[] ready = legacy ? [] : channel.Negotiate(startup.Version, startup.Capabilities).Encode();
+                    byte[] ready = channel.Negotiate(startup.Version, startup.Capabilities).Encode();
                     await WriteAsync(channel, ProtocolMessageType.Ready, ready, token);
-                    (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)5);
-                    await WriteAsync(channel, (ProtocolMessageType)8, new ProtocolResultCompleteMessage(0).Encode(), token);
-                    if (!legacy)
-                    {
-                        var type = scenario == "wrong-frame" && accepted == 0 ? ProtocolMessageType.Pong : ProtocolMessageType.Ready;
-                        byte[] status = accepted == 1 ? [(byte)'I', 0] : scenario is "invalid-status" or "primary-error" ? [0] : [(byte)'T', 0];
-                        await WriteAsync(channel, type, status, token);
-                    }
+                    (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)64);
+                    await WriteAsync(channel, (ProtocolMessageType)67, new ProtocolResultCompleteMessage(0).Encode(), token);
+                    var type = scenario == "wrong-frame" && accepted == 0 ? ProtocolMessageType.Pong : ProtocolMessageType.Ready;
+                    byte[] status = accepted == 1 ? [(byte)'I', 0] : scenario is "invalid-status" or "primary-error" ? [0] : [(byte)'T', 0];
+                    await WriteAsync(channel, type, status, token);
                     if (accepted == 0 && scenario.StartsWith("rollback-", StringComparison.Ordinal))
                     {
                         var rollback = await ReadAsync(channel, token);
-                        rollback.Type.ShouldBe((ProtocolMessageType)5);
+                        rollback.Type.ShouldBe((ProtocolMessageType)64);
                         ProtocolExecuteMessage.Decode(rollback.Payload.Span).Statement.ShouldBe("ROLLBACK");
                         if (scenario == "rollback-error")
                         { await WriteAsync(channel, ProtocolMessageType.Error, new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "Reset refused.").Encode(), token); }
                         else
                         {
-                            await WriteAsync(channel, (ProtocolMessageType)8, new ProtocolResultCompleteMessage(0).Encode(), token);
+                            await WriteAsync(channel, (ProtocolMessageType)67, new ProtocolResultCompleteMessage(0).Encode(), token);
                             await WriteAsync(channel, ProtocolMessageType.Ready, [(byte)'T', 0], token);
                         }
                     }
@@ -129,9 +124,9 @@ public sealed class DatabaseTransactionResetTests
 
         protected override async ValueTask<bool> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken token)
         {
-            await writer.WriteFrameAsync(new((ProtocolMessageType)5, ProtocolExecuteMessage.Create("BEGIN").Encode()), token);
+            await writer.WriteFrameAsync(new((ProtocolMessageType)64, ProtocolExecuteMessage.Create("BEGIN").Encode()), token);
             await writer.FlushAsync(token);
-            (await reader.ReadFrameAsync(token))!.Value.Type.ShouldBe((ProtocolMessageType)8);
+            (await reader.ReadFrameAsync(token))!.Value.Type.ShouldBe((ProtocolMessageType)67);
             MarkResponseComplete();
             throw _failure;
         }

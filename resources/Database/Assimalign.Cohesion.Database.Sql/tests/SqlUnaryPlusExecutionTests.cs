@@ -176,7 +176,8 @@ public sealed class SqlUnaryPlusExecutionTests
         header.Columns.Select(column => column.Item2).ShouldBe([(byte)DatabaseType.Int32, (byte)DatabaseType.Int64, (byte)DatabaseType.Int64]);
         DecodeRow(row.Payload.ToArray()).ShouldBe(new object?[] { 2, 4L, -2L });
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ShouldStartWithMessage(invalidOperandType + ":", Case.Sensitive);
+        client.Diagnostics.ShouldContain(item => item.Code == invalidOperandType);
+        error.Message.ShouldNotContain(invalidOperandType + ":", Case.Sensitive);
         harness.Server.Sessions.Count.ShouldBe(1);
     }
 

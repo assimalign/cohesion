@@ -105,7 +105,10 @@ public sealed class StorageCorruptionTests
             failure.Message.ShouldContain("page " + (long)pageId, Case.Sensitive);
             faults.RottenPageReads.ShouldBeGreaterThan(0);
             var aborted = await Should.ThrowAsync<DatabaseException>(() => database.GetNodeAsync(session, node.Id, CancellationToken.None).AsTask());
-            aborted.Message.Split("CK06003:", StringSplitOptions.None).Length.ShouldBe(2);
+            aborted.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04007");
+            aborted.InnerException.ShouldBeSameAs(failure);
+            aborted.Message.ShouldContain(failure.Message, Case.Sensitive);
+            aborted.Message.ShouldNotContain("CK06003:", Case.Sensitive);
         }
         finally { faults.Clear(); }
     }

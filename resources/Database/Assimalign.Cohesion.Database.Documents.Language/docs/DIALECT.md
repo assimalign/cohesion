@@ -73,15 +73,9 @@ SAVEPOINT, RELEASE and ROLLBACK TO follow the named-scope contract above; SET TR
 remains CK00001. EXPLAIN accepts no
 transaction control. Unsupported isolation spellings are CD00002.
 
-On InMemory and TCP, controls require the negotiated transaction-status capability; every control
-from a 2.0 or unnegotiated 2.1 peer receives CD07002 before touching a transaction. The session
-remains usable for ordinary autocommit work. Controls run on the connection-owned session. Documents negotiates
-transaction-status and sends Ready after Execute and Command, including complete failures.
-Returning a pooled connection rolls back active or faulted work and requires Idle before reuse;
-legacy peers without negotiated status are discarded. Cancellation or disconnect before a terminal
-response discards the session and leaves an unacknowledged commit's outcome unknown. Once Complete
-has arrived, bounded status cleanup ignores caller cancellation. No request identifier, protocol
-version or persisted format changes. CD07002 remains live for this capability requirement.
+On InMemory and TCP, transaction controls run on the connection-owned session.
+Ready follows Execute and Command, including statement failures. Pool return rolls
+back active or faulted work and checks for idle status before reuse.
 
 ## Expression subqueries and EXISTS (#1731, OQ-Q1)
 
@@ -547,16 +541,9 @@ SELECT source and group staging share this counter; UPDATE, DELETE, INSERT and U
 An over-deep array/object constructor gives CD05015 naming RETURNING at its expression span;
 other serialization failures retain their own diagnostic identity.
 
-The existing Complete payload carries both result and affected counts, without negotiation,
-a capability flag, a frame-layout change or a disk-format change. With RETURNING the counts
-are equal and nonnegative; read-only results keep affected count -1. Updated clients accept
-this combination. Older clients that require -1 for every result header reject it, as accepted
-by owner decision 8 (2026-10-25).
-Their rejection is a client-side ProtocolViolation that closes the connection after an
-autocommit statement has already committed. Retrying a non-idempotent write can apply it
-again: `SET n = n + 10` can change 1 to 11 despite that client error, then 11 to 21 on retry.
-In an explicit transaction the disconnect rolls back the uncommitted work. Use an updated
-client for RETURNING; an old client's rejection does not prove an autocommit rollback.
+Complete carries the result and affected counts. RETURNING reports two equal nonnegative counts.
+Read-only queries report an affected count of -1. An autocommit write may have committed
+before a connection failure. A disconnect rolls back explicit uncommitted work.
 
 The image/projection basis follows Couchbase's [INSERT RETURNING](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/insert.html#returning-clause),
 [UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html#returning-clause)
@@ -1623,7 +1610,7 @@ application functions. META and lazy COALESCE/IFMISSING/IFNULL/IFMISSINGORNULL r
 forms. NULL/MISSING truth rules, Unicode operations, size limits, transaction clocks, native
 arithmetic/domain codes, index selection and rollback semantics retain the existing contract.
 External callback/result/accumulator failures use CD05017; structured diagnostic messages remain
-unprefixed and wire formatting adds the code once. DatabaseException, out-of-memory, insufficient
+unprefixed and the wire carries structured diagnostics. DatabaseException, out-of-memory, insufficient
 stack and actual statement cancellation retain their identity; application I/O, storage and timeout
 exceptions use CD05017 and leave the wire session reusable. No SQLSTATE or format/version bump.
 

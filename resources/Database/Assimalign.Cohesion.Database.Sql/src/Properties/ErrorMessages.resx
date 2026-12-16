@@ -13,7 +13,7 @@
   <data name="CopyRowMalformed" xml:space="preserve"><value>A scanned SQL row is shorter than its version header.</value></data>
   <data name="CopyPhysicalTableRequired" xml:space="preserve"><value>COPY TO supports physical tables only.</value></data>
   <data name="CopyStatementRequired" xml:space="preserve"><value>The streaming operation requires COPY table TO STDOUT.</value></data>
-  <data name="CopyStreamRequired" xml:space="preserve"><value>COPY TO requires the negotiated sql.outbound-window capability and streaming consumer API.</value></data>
+  <data name="CopyStreamRequired" xml:space="preserve"><value>COPY TO requires the streaming consumer API.</value></data>
   <data name="UpsertPredicateInvalid" xml:space="preserve">
     <value>ON CONFLICT target WHERE must use row-local scalar expressions.</value>
   </data>
@@ -734,7 +734,8 @@
   <data name="ServerSessionExecuteAsyncProtocol" xml:space="preserve"><value>Malformed component encoding for parameter '{0}'.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
-  <data name="ServerSessionExecuteAsyncValueTask" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="ErrorWithContext" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="CopyRequestInvalid" xml:space="preserve"><value>The SQL export request is invalid.</value></data>
   <data name="SessionWriteResultAsyncValueTask" xml:space="preserve"><value>The statement completed with status {0}.</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
   <data name="SqlValueThrowNullComparedArgument" xml:space="preserve"><value>NULL has no place in the order; test IsNull first.</value></data>

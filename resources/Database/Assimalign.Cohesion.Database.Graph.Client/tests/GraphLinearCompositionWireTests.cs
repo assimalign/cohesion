@@ -70,7 +70,7 @@ public sealed class GraphLinearCompositionWireTests
             foreach (string prefix in item.Code is "CG05001" or "CG03003" or "CG01015" ? new[] { "", "EXPLAIN " } : new[] { "" })
             {
                 var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(prefix + item.Source, cancellationToken: harness.Token));
-                error.Message.ShouldContain(item.Code, Case.Sensitive);
+                error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == item.Code);
                 error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(item.Code);
                 (await connection.QueryAsync("RETURN 7", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(7L);
                 harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
@@ -208,7 +208,8 @@ public sealed class GraphLinearCompositionWireTests
         {
             var error = await Should.ThrowAsync<GraphClientException>(async () =>
             { await foreach (var path in connection.QueryPathsAsync(source, cancellationToken: harness.Token)) { } });
-            error.Message.ShouldContain("CG05001", Case.Sensitive);
+            error.Diagnostics.ShouldContain(item => item.Code == "CG05001");
+            error.Message.ShouldNotContain("CG05001:", Case.Sensitive);
         }
         (await connection.QueryAsync("MATCH (a:P) RETURN count(a)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(2L);
     }

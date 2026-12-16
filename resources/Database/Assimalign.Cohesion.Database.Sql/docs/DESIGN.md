@@ -1444,12 +1444,9 @@ reservations before the enclosing statement releases its snapshot and admission.
 The encoder uses its existing 16 KiB UTF-8 buffer and space for the current rendered
 row. A registered cast determines the length of its rendered value.
 
-Remote COPY uses the separately negotiated `sql.outbound-window` capability and
-[Sql.Protocol frames 80–84](../../Assimalign.Cohesion.Database.Sql.Protocol/docs/DESIGN.md).
-The streaming API requires this capability before sending a request. Without it,
-the server refuses a CopyTo request with CS05096 before CopyStart and accepts the
-next request. Ordinary Execute has no export destination and also returns CS05096
-for COPY. The same Ready status rules apply to both refusals.
+Remote COPY uses [Sql.Protocol frames 68–72](../../Assimalign.Cohesion.Database.Sql.Protocol/docs/DESIGN.md).
+CopyTo opens a streaming export. Ordinary Execute has no export destination and returns
+CS05096 for COPY. Ready follows completion or a statement error.
 
 CopyStart advertises eight frames. The client writes each CopyData directly to its
 destination and sends the cumulative number delivered after every eight successful writes.
@@ -1477,7 +1474,7 @@ Statement errors before CopyStart preserve the connection and transaction. For a
 error, the SQL client surfaces the diagnostic, leaves partial destination bytes in place and discards
 the rental.
 Incomplete responses, cancellation and destination failures discard the rental. COPY drains the
-existing negotiated Ready postamble; ordinary Execute framing, protocol version and disk formats
+existing Ready postamble; ordinary Execute framing, protocol version and disk formats
 remain unchanged. EOF or peer-close cancellation while awaiting a delivery acknowledgment closes as PeerClosed; malformed
 acknowledgments remain protocol violations. Blank COPY-frame text receives CS00003 ParseFailure
 and retains the session. Session disposal cancels an active embedded COPY and joins snapshot cleanup;
@@ -1495,7 +1492,7 @@ See Sql.Language DIALECT for defaults, PostgreSQL references and representation 
 | CS05067 | Query result or its reader exceeds the statement grant and available spill headroom |
 | CS05045 | Malformed Unicode in rendered text (existing result-encoding condition) |
 | CS05095 | Streaming API received another statement kind |
-| CS05096 | Missing export sink or negotiated capability |
+| CS05096 | COPY through Execute without an export destination |
 | CS07001 | No progress for 30 seconds waiting for credit at a full COPY window |
 | CS07002 | Invalid, out-of-order or unexpected COPY acknowledgment |
 | CK07005 | Invalid export request or response envelope, order or counters |
@@ -2474,7 +2471,7 @@ form genuine cycles; the lock manager detects them. setval uses the same durable
 counter record and invalidates unused reservations; session updates occur only after that commit.
 SQL allocation resolves the stable ObjectId after locking and calls SQ-S1 with that current incarnation. No second
 allocator, public interface, shipped visibility grant, project reference or disk format bump is added.
-The negotiated statement Ready payload changes to two bytes, as specified in Protocol DESIGN.
+The statement Ready payload changes to two bytes, as specified in Protocol DESIGN.
 SqlCatalogSnapshot now captures immutable internal sequence descriptions for information schema;
 empty directories reuse the empty list. Cached bound nextval adds 24 managed bytes for its BIGINT result box, while the shared allocator adds none. The reservation-commit monitor still blocks relation
 lookups; SQL scalar planning remains monitor-free as SQ-S1 established. RETURNING lists containing
@@ -7563,7 +7560,7 @@ finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v13 has no
 physical scan field. SQL format 48, B-tree index extension 4, B-tree page format 3,
-protocol 2.1 and SQL result-header format 2 retain their encodings. The eight EXPLAIN columns
+ResultHeader starts with the column count. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 
 ## Secondary indexes
@@ -8395,8 +8392,8 @@ registration before their creation bracket ends. UNIQUE/PRIMARY KEY publication 
 LockManager.EnterLockTimeout scopes a duration to the execution flow, so nested BTreeIndex
 unique-key acquisitions use the same policy. Each contended wait arms a fresh timer; granted
 requests allocate no timer. Lock expiration becomes SqlTimeoutException with CS04044 /
-SQLSTATE 55P03. Both errors carry a statement location and a public SqlState. Negotiated
-wire diagnostics carry the corresponding CS code and the error kind is ExecutionFailure.
+SQLSTATE 55P03. Both errors carry a statement location and a public SqlState. Wire
+diagnostics carry the corresponding CS code and the error kind is ExecutionFailure.
 The kernel's LockWaitStop outcome is Timeout for a lock timer, Cancelled for a statement token.
 The cause that removes a queued wait fixes its exception and event outcome. A later statement
 deadline cannot overwrite an earlier lock timeout while a continuation is delayed (PostgreSQL
@@ -9359,8 +9356,7 @@ first-error Message and carry every diagnostic on `DatabaseParseException`. A se
 the same parsed typed statement with the identical exception contract; no error AST executes.
 The documented SQL/GQL parser-out-of-stack translations remain engine complexity failures.
 Planner rejections carry stable codes and AST offsets where available; codes are separate from
-the in-process message. SQL and Graph compose `CODE: message` for ExecutionFailure;
-[negotiated diagnostics](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105) add structured delivery.
+the in-process message. The wire carries the same codes in structured diagnostic fields.
 
 `QueryLanguageProfile.Functions` lists executable function tokens. SQL resolves the
 seven scalar regular-expression names through its catalog as ordinary identifier calls
@@ -9404,7 +9400,7 @@ their exact exception identity and recorded cause (#1364). Open-time failures ha
 carrier and cause. Persisted CHECK/DEFAULT bindings and evaluations discard synthetic offsets before
 statement fallback, as does compiled CHECK provisioning; numeric containment alone cannot establish provenance.
 Definition dependency/native-drop codes CS03302/003 move from message
-prefixes into the carrier, so the wire composes one prefix. Successful statements allocate no
+prefixes into the carrier, so the wire can carry codes separately. Successful statements allocate no
 diagnostics or additional async state. Messages at the changed executor sites use generated
 resources; the remaining SQL resource migration is left to #1470.
 Namespace failures retain CS01028/030 without embedded resource prefixes. Catalog script
@@ -9444,7 +9440,7 @@ remain inside the pre-apply release scope: sorted key locks precede try-acquired
 refused rows cause new keys to release before waiting. A size refusal releases all new grants,
 including rows retained after a completed wait, and preserves earlier transaction work and locks.
 The coordinator gate and storage page latches are acquired only after this preparation succeeds.
-The error code is structured in Diagnostics; only the wire writer adds the message prefix.
+The error code is structured in Diagnostics and remains separate from the detail.
 PostgreSQL rejects an oversized tuple before mutation using the same SQLSTATE in the local
 reference clone, `src/backend/access/heap/hio.c:527-534`. Live size-limit conformance covers both
 execution boundaries, statement atomicity, exact limits and a repeated, observed upsert row wait.
@@ -9479,8 +9475,8 @@ This applies to read/statement and transaction failures as well as synchronous a
 create/open failures. A refused open retains any existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph abort messages prefix a cause's code only
-when the message does not already contain that prefix.
+the inner cause, preserving its page context. Graph sends the cause diagnostics after
+the transaction diagnostic. Source offsets belong only to the original failed statement.
 
 `DatabaseException` (area root) for everything user-facing: plan-time
 validation and execution errors. Named integrity violations use
@@ -9497,7 +9493,7 @@ The session attaches the enclosing statement span when available; construction w
 text leaves the diagnostic unlocated. Messages name the constraint and table and omit raw
 unique keys and unrelated row values; OffendingValue retains its existing disclosure policy.
 The existing server DatabaseException path sends ExecutionFailure, the code-prefixed message
-and the negotiated diagnostic, keeping the session and explicit transaction usable. No public
+and the structured diagnostic, keeping the session and explicit transaction usable. No public
 member, visibility grant, storage/catalog format or wire format changes.
 Parse failures
 (`SqlQueryRequest.FromSql`, and therefore the session's text-execute seam) throw
@@ -9831,28 +9827,27 @@ scalars at this layer; span-based row codecs below.
 Sql.Protocol owns the Sql request and tabular result codecs; the shared protocol
 contains only mechanism. [Wire format](WIRE-PROTOCOL.md) specifies every message and
 scalar component for independent clients. The server binds SqlProtocol.Family
-once on accept and retains its existing model payloads. The shared startup version advances
-to 2.1 for #1105 negotiation, retaining #1126's major-2 Documents projection contract, and rejects incompatible majors before
-authentication. Result materialization belongs to
+once on accept and retains its existing model payloads. The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication. Result materialization belongs to
 Database.Sql.Client. The TCP Listen(Uri) extension lives in the optional Database.Tcp composition package; this engine references only generic Connections.
 
-Payload offsets are zero-based and exclude the shared five-byte frame header. `Execute` (5)
+Payload offsets are zero-based and exclude the shared five-byte frame header. `Execute` (64)
 starts with a signed 32-bit big-endian statement byte length `S` at bytes 0–3, followed by
 `S` UTF-8 statement bytes at byte 4 and a nonnegative signed 32-bit big-endian parameter
 count at bytes `4 + S`–`7 + S`. Each parameter beginning at byte `Q` has a nonnegative
 signed 32-bit big-endian name length `N` at bytes `Q`–`Q + 3`, `N` UTF-8 name bytes at
 byte `Q + 4`, a nonnegative signed 32-bit big-endian encoded-value length `V` at bytes
 `Q + 4 + N`–`Q + 7 + N`, and `V` self-describing scalar-component bytes at byte
-`Q + 8 + N`. `ResultHeader` (6) starts with the signed 32-bit big-endian format marker -2
-at bytes 0–3 and a nonnegative signed 32-bit big-endian column count at bytes 4–7; each
+`Q + 8 + N`. `ResultHeader` (65) starts with a nonnegative signed 32-bit big-endian column count at bytes 0–3; each
 repeated column has the same four-byte name length and UTF-8 name, then one unsigned
 `DatabaseType` byte, then a signed 32-bit big-endian `MaxLength` (-1 when unbounded; 0 and
-values below -1 are refused). `ResultRow` (7) concatenates one
+values below -1 are refused). `ResultRow` (66) concatenates one
 self-describing scalar component per result field from byte 0 through the payload end, with
-no count prefix. `Transaction` (9) is reserved and has no implemented payload; SQL
+no count prefix. SQL
 transaction commands travel as statement text in `Execute`.
 
-`ResultComplete` (8) is the implemented family's one fixed-width payload. Its encoder emits
+`ResultComplete` (67) is the implemented family's one fixed-width payload. Its encoder emits
 exactly eight bytes: bytes 0–7 (bits 0–63) are the signed 64-bit affected count in big-endian
 order. SQL uses `-1` when the returned row stream is the count and otherwise reports the
 statement's affected count. The packet view below shows that complete fixed-width payload.
@@ -10471,7 +10466,7 @@ fallback; a DEFAULT span must not be used for an unrelated COLLATE failure.
 Evaluator unsupported nodes/operators use CS05013, operand-type failures use CS02003,
 and CAST range failures use CS02002 (PostgreSQL 22003). CAST invalid text uses the new
 CS02022 (22P02); division/remainder by zero keeps CS02001 (22012). The dialect records
-the complete code mapping. Messages remain unprefixed; servers compose the code once.
+the complete code mapping. The server sends each code in Diagnostics and plain text in Error.
 
 ### Statement rejection carriers (second #1103 review)
 
@@ -10487,28 +10482,19 @@ CREATE TABLE c (id INT CHECK (id)). It reports the predicate span before any tab
 PostgreSQL likewise rejects a non-Boolean CHECK operand during coercion and reports its expression
 position (src/backend/parser/parse_coerce.c:1163-1191). No runtime row-value failure is converted.
 
-## Negotiated statement diagnostics (#1105)
+## Statement diagnostics
 
-The shared protocol is 2.1. Startup optionally appends the client's capability names;
-Ready returns the agreed version and the two-sided intersection. A negotiated 2.0
-session retains empty Ready and the existing model and Error bytes. An empty Ready
-from an older endpoint means 2.0 with no capabilities. Different majors are refused.
-Capability names are ordinal and append-only; model names are scoped with the
-lowercase endpoint family followed by a dot. The core owns `diagnostics` and frame 14.
-
-SQL and Graph register `ProtocolCapability.Diagnostics`. When agreed, one Diagnostics
-frame carries the bounded Warning/Error list immediately before Error on failure,
-or immediately before ResultComplete (PathsComplete for graph paths) on success.
-Information, including CS00009, is never sent. Error and result payloads are unchanged.
-Statement failures leave the server session ready. Model clients validate diagnostic
-ordering and preserve every code, severity, message, nullable offset and source line.
+If a statement has warnings or errors, the server sends one bounded Diagnostics frame
+immediately before Error, ResultComplete or CopyComplete. Error carries the protocol
+category and plain detail. The client preserves codes, severity, messages and source
+locations in the diagnostic collection. Ready carries the resulting transaction status.
 
 The owning SQL test assembly supplies a result double through an internal server-session execution hook to verify success warnings and Information filtering. This adds no public seam or friend assembly.
 
 Diagnostic overflow is preflighted before output and retains a source-order prefix plus
 CK07001 with exact retained/omitted counts; the original Error category/message or
 successful result is preserved and the session stays reusable. Both the 4,096-entry
-and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#negotiated-statement-diagnostics-1105).
+and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#statement-diagnostics).
 
 
 ## JSONB storage and comparison
@@ -12991,16 +12977,14 @@ for publication scope, callback isolation and the limits of the wait budgets.
 
 Hard lock deadlocks retain `DatabaseTransactionDeadlockException` with structured
 `CS04065`, mapped to SQLSTATE `40P01` (PostgreSQL `src/backend/utils/errcodes.txt:334`).
-Embedded and negotiated wire failures carry that diagnostic; SQLSTATE is the documented
+Embedded and wire failures carry that diagnostic; SQLSTATE is the documented
 code mapping rather than an additional wire field. Under statement atomicity, earlier
 work and locks of an explicit victim remain until its caller rolls the transaction back.
 Auto-commit rolls its one-statement transaction back before translating the failure.
 
 The root statement-failure event reads `DatabaseException.Diagnostics`, preferring the first
 Error diagnostic and then the first entry. Offline refusals and unconfirmed commits carry the
-model's existing code there, with unprefixed Message detail and the original cause. The wire
-writer supplies the legacy error prefix once; negotiated peers also receive the existing
-structured diagnostics. No public signature, on-disk format, protocol version, event schema
+model's existing code there, with unprefixed Message detail and the original cause. The wire carries the model code in structured diagnostic fields. No public signature, on-disk format, protocol version, event schema
 or counter changes. See the root DESIGN, structured failure-event codes, for selection and
 its PostgreSQL `src/backend/utils/error/elog.c:875-884` precedent; no reference code is copied.
 
@@ -13692,18 +13676,13 @@ remains 4280 B/query in three runs, below its unchanged 4293.296 bound.
 
 ## Server-reported transaction reset (#1540)
 
-SQL/Graph transaction-status negotiation adds an existing Ready I/T/E frame after Execute
-completion or a statement error. The shared client drains it before returning, rolls back open
-or failed transactions on pool return, and only reuses an Idle session. Cleanup runs outside the
-pool lock. Rollback reply and Ready drain each have a five-second internal bound (up to ten
-seconds total). Missing/invalid state or legacy transaction-capable peers
-are discarded. SQL's formerly skipped pool-rollback regression is enabled. No new wire identifier,
-public interface, protocol version or persistent format is introduced.
+The shared client drains statement status before returning to the caller. Cleanup runs
+outside the pool lock. The rollback reply and its Ready drain each have a five-second
+bound. A missing or invalid status discards the connector.
 
 An idle open wire transaction keeps the table-intent and row/key locks it has acquired until
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
-short: an idle transaction blocks writers that need the same rows or keys. New clients discard sessions against pre-#1540 servers
-that cannot negotiate transaction-status, so those servers are not pooled.
+short: an idle transaction blocks writers that need the same rows or keys.
 
 ## Shared server options and TCP composition (#1391, D7 B)
 

@@ -77,7 +77,9 @@ public class KeyValueServerTests
         await using var client = await harness.DialAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(new ProtocolVersion(99, 0), KeyValueServerHarness.DatabaseName, "tester").Encode());
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, KeyValueServerHarness.DatabaseName, "tester").Encode();
+        startup[1] = 99;
+        await client.SendAsync(ProtocolMessageType.Startup, startup);
 
         // Assert
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);

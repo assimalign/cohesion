@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Threading.Tasks;
 
@@ -37,9 +38,30 @@ internal sealed class GraphProtocolClient : IAsyncDisposable
     public Task SendAsync(GraphProtocolMessageType type, ReadOnlyMemory<byte> payload = default)
         => SendAsync((ProtocolMessageType)type, payload);
 
-    public async Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 10)
+    internal IReadOnlyList<ProtocolDiagnostic> Diagnostics { get; private set; } = [];
+
+    public async Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 10) => await ReadResponseAsync(timeoutSeconds, false);
+
+    private async Task<ProtocolFrame?> ReadResponseAsync(int timeoutSeconds, bool expectDiagnostics)
     {
         ProtocolFrame? frame = await _reader.ReadFrameAsync(TestTimeout.Token(timeoutSeconds));
+        Diagnostics = [];
+        if (frame is { Type: ProtocolMessageType.Diagnostics } diagnosticFrame && !expectDiagnostics)
+        {
+            Diagnostics = ProtocolDiagnosticsMessage.Decode(diagnosticFrame.Payload.Span).Entries;
+            frame = await _reader.ReadFrameAsync(TestTimeout.Token(timeoutSeconds));
+            frame.ShouldNotBeNull().Type.ShouldBeOneOf(ProtocolMessageType.Error,
+                (ProtocolMessageType)GraphProtocolMessageType.ResultComplete, (ProtocolMessageType)GraphProtocolMessageType.PathsComplete);
+        }
+        if (frame is { } response && (response.Type is (ProtocolMessageType)GraphProtocolMessageType.ResultComplete
+            or (ProtocolMessageType)GraphProtocolMessageType.PathsComplete ||
+            response.Type == ProtocolMessageType.Error && ProtocolErrorMessage.Decode(response.Payload.Span).Code is
+                ProtocolErrorCode.ParseFailure or ProtocolErrorCode.ExecutionFailure))
+        {
+            var ready = (await _reader.ReadFrameAsync(TestTimeout.Token(timeoutSeconds))).ShouldNotBeNull();
+            ready.Type.ShouldBe(ProtocolMessageType.Ready);
+            ProtocolTransactionStatusMessage.Decode(ready.Payload.Span);
+        }
         // After observing the server's EOF, close the peer half so terminal drains can join.
         if (frame is null) { await _connection.Output.CompleteAsync(); }
         return frame;
@@ -50,7 +72,7 @@ internal sealed class GraphProtocolClient : IAsyncDisposable
     /// </summary>
     public async Task<ProtocolFrame> ExpectAsync(ProtocolMessageType type)
     {
-        ProtocolFrame? frame = await ReadAsync();
+        ProtocolFrame? frame = await ReadResponseAsync(10, type == ProtocolMessageType.Diagnostics);
 
         frame.ShouldNotBeNull();
         frame.Value.Type.ShouldBe(type);

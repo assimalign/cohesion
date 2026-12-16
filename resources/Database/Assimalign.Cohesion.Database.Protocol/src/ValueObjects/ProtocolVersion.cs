@@ -18,16 +18,16 @@ public readonly record struct ProtocolVersion(ushort Major, ushort Minor) : ICom
     /// <summary>
     /// Gets the current protocol version implemented by this assembly.
     /// </summary>
-    public static ProtocolVersion Current => new(2, 1);
+    public static ProtocolVersion Current => new(3, 0);
 
     /// <summary>Negotiates the common version while rejecting incompatible major versions.</summary>
     /// <param name="requested">The peer's requested version.</param>
     /// <param name="negotiated">The supported version, or default on rejection.</param>
-    /// <returns>True when the requested major version is supported.</returns>
+    /// <returns>True when the peer can use the current version.</returns>
     public static bool TryNegotiate(ProtocolVersion requested, out ProtocolVersion negotiated)
     {
         negotiated = default;
-        if (requested.Major != Current.Major)
+        if (requested.Major != Current.Major || requested.Minor < Current.Minor)
         {
             return false;
         }

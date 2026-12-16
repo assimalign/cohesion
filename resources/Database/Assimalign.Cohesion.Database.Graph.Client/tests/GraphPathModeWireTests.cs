@@ -89,7 +89,7 @@ public sealed class GraphPathModeWireTests
         await connection.ExecuteAsync("INSERT (:Pending)", cancellationToken: harness.Token);
         await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("MATCH WALK (a)->*(b) RETURN a.k", cancellationToken: harness.Token));
         var aborted = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("RETURN 1", cancellationToken: harness.Token));
-        aborted.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04007");
+        aborted.Diagnostics.Select(item => item.Code).ShouldBe(["CG04007", "CK00001"]);
         await connection.ExecuteAsync("ROLLBACK", cancellationToken: harness.Token);
         (await connection.QueryAsync("MATCH (n) RETURN count(*)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(0L);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);

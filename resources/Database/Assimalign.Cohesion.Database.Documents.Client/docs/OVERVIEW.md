@@ -9,8 +9,8 @@ The application chooses a transport factory and endpoint. `DocumentClient` owns 
 `Database.Client` pool; disposing a `DocumentConnection` returns its healthy session to that
 pool. One database is selected during authentication and remains bound for the connection's
 lifetime. Operations are serialized. OQL BEGIN/START, COMMIT and ROLLBACK control this session;
-returning it rolls back open or failed work and requires negotiated Idle status before reuse.
-The server refuses text controls without negotiated transaction-status with CD07002.
+returning it rolls back open or failed work and requires Idle status before reuse.
+Ready follows every statement response.
 
 ```csharp
 await using var client = DocumentClient.Create(new()
@@ -64,8 +64,7 @@ index seek. UPSERT inserts or wholly replaces using INSERT's KEY/VALUE grammar a
 written-document count; EXPLAIN UPSERT describes its VALUES or SELECT source. A path-rule failure preserves its diagnostic and leaves the connection reusable.
 
 `DocumentClientException.Code` describes the wire failure; its locally declared `Diagnostics`
-retains the server's codes and source locations, and its message preserves the composed `CODE: message`
-text. A rejected statement leaves the session usable. A malformed or
+retains the server's codes and source locations, and its message carries the plain detail. A rejected statement leaves the session usable. A malformed or
 unfinished exchange invalidates it. Cancellation of a write does not establish whether it committed.
 
 [DESIGN.md](DESIGN.md) explains the exchange and ownership contracts; the
@@ -107,7 +106,7 @@ Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Datab
 QueryAsync and ExecuteAsync can call scalar and aggregate functions registered on the server's
 engine builder. The client sends ordinary OQL text and receives the existing typed rows and
 structured errors. CD05017 identifies an external callback/result/accumulator failure; its code
-appears once in the composed wire message. No client registration or new protocol is required.
+appears once in the structured diagnostics. No client registration or new protocol is required.
 
 
 The existing NativeAOT consumer sample registers typed scalar/aggregate functions and a derived

@@ -71,7 +71,7 @@ public sealed class BlobProtocolTests
             negotiated.ShouldBe(ProtocolVersion.Current);
             await WriteAsync(server, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, token);
             (await ReadAsync(server, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-            await WriteAsync(server, ProtocolMessageType.Ready, ReadOnlyMemory<byte>.Empty, token);
+            await WriteAsync(server, ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), token);
             ProtocolFrame request = await ReadAsync(server, token);
             if (upload)
             {
@@ -88,6 +88,32 @@ public sealed class BlobProtocolTests
                 (await BlobProtocolTransfer.SendAsync(server, source, metadata, token)).ShouldBe(length);
             }
         }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Blob.Protocol] - Transfer diagnostics require a terminal error")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReceiveAsync_Diagnostics_ShouldRequireError(bool valid)
+    {
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = cancellation.Token;
+        var pair = InMemoryConnectionPair.Create();
+        await using var clientConnection = pair.Client;
+        await using var serverConnection = pair.Server;
+        await using var client = new ProtocolChannel(clientConnection.AsStream(), BlobProtocol.Family);
+        await using var server = new ProtocolChannel(serverConnection.AsStream(), BlobProtocol.Family);
+        using var destination = new MemoryStream();
+        var diagnostics = new ProtocolDiagnosticsMessage(
+            [new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Error, "CB01002", "Missing object.", null, null, 1)]);
+        await WriteAsync(server, ProtocolMessageType.Diagnostics, diagnostics.Encode(), token);
+        await WriteAsync(server, valid ? ProtocolMessageType.Error : ProtocolMessageType.Pong,
+            valid ? new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "Missing object.").Encode() : Array.Empty<byte>(), token);
+
+        var error = await Should.ThrowAsync<ProtocolException>(async () =>
+            await BlobProtocolTransfer.ReceiveAsync(client, destination, token));
+
+        error.Message.ShouldContain(valid ? "Missing object." : "Expected an Error frame", Case.Sensitive);
+        destination.Length.ShouldBe(0);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database] - Blob transfer: Empty streams complete without chunks")]

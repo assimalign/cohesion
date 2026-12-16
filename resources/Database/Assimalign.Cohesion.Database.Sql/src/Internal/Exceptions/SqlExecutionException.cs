@@ -88,7 +88,7 @@ internal sealed class SqlExecutionException : DatabaseException
         }], cause);
 
     internal SqlExecutionException WithContext(string context)
-        => new(Diagnostics[0].Code!, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, context, Message), this, _location);
+        => new(Diagnostics[0].Code!, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ErrorWithContext, context, Message), this, _location);
 
     /// <summary>Preserves a wrapped carrier, coding an unclassified inner failure when necessary.</summary>
     internal static IReadOnlyList<Diagnostic> DiagnosticsOf(DatabaseException failure, string fallbackCode = InternalErrorCode,

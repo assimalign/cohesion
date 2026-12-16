@@ -441,13 +441,15 @@ public sealed class DocumentClientWireTests
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
         failure.Diagnostics[0].Message.ShouldBe("UPSERT KEY must evaluate to a nonblank string.");
-        failure.Message.ShouldBe("CD02008: UPSERT KEY must evaluate to a nonblank string.");
+        failure.Diagnostics.ShouldContain(item => item.Code == "CD02008");
+        failure.Message.ShouldBe("UPSERT KEY must evaluate to a nonblank string.");
         var repeated = await Should.ThrowAsync<DocumentClientException>(async () => await connection.ExecuteAsync(
             "UPSERT INTO items (KEY, VALUE) VALUES ('n', 1), ('n', 2)", cancellationToken: harness.Token));
         repeated.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         repeated.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD03012");
         repeated.Diagnostics[0].Message.ShouldBe("Document key 'n' appears more than once in one statement.");
-        repeated.Message.ShouldBe("CD03012: Document key 'n' appears more than once in one statement.");
+        repeated.Diagnostics.ShouldContain(item => item.Code == "CD03012");
+        repeated.Message.ShouldBe("Document key 'n' appears more than once in one statement.");
         (await connection.GetAsync("items", "n", harness.Token)).ShouldBeNull();
         (await connection.QueryAsync("SELECT name FROM items ORDER BY name", cancellationToken: harness.Token))
             .Select(row => row[0]).ShouldBe(new object?[] { "alpha2", "zeta" });

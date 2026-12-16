@@ -159,7 +159,6 @@ public sealed class DocumentDatabaseTransaction : DatabaseTransaction
     /// <inheritdoc />
     protected override DatabaseException CreateAbortedException(Exception? cause, bool commit)
     {
-        // The cause travels in the message as well, so it survives any boundary that keeps only text.
         string reason = cause is null ? string.Empty : string.Format(CultureInfo.CurrentCulture, ErrorMessages.TransactionFailureCause, cause.Message);
         string message = commit
             ? ErrorMessages.TransactionCommitAborted + reason

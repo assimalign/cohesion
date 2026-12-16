@@ -48,6 +48,7 @@ public sealed class SqlCopyQueryDeliveryTests : IDisposable
         first.Type.ShouldBe(ProtocolMessageType.Diagnostics);
         ProtocolDiagnosticsMessage.Decode(first.Payload.Span).Entries.ShouldContain(d => d.Code == "CS05067");
         (await probe.ReadAsync(token)).Type.ShouldBe(ProtocolMessageType.Error);
+        (await probe.ReadAsync(token)).Type.ShouldBe(ProtocolMessageType.Ready);
         AssertReleased(session);
         await probe.SendAsync((ProtocolMessageType)SqlProtocolMessageType.CopyTo, new ProtocolCopyToMessage("COPY (SELECT 42 AS answer) TO STDOUT").Encode(), token);
         (await probe.ReadAsync(token)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyStart);
@@ -189,11 +190,14 @@ public sealed class SqlCopyQueryDeliveryTests : IDisposable
             data.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.CopyData);
             data.Payload.Length.ShouldBe(16384);
         }
+        var diagnostics = await probe.ReadAsync(token);
+        diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+        ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CS07001");
         var terminal = await probe.ReadAsync(token);
         terminal.Type.ShouldBe(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(terminal.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
-        error.Message.ShouldStartWith("CS07001:");
+        error.Message.ShouldNotContain("CS07001");
         AssertReleased(session);
         await probe.CloseOutputAsync();
         await pump.Completion.WaitAsync(token);
@@ -240,6 +244,7 @@ public sealed class SqlCopyQueryDeliveryTests : IDisposable
 
         frames.ShouldBe(33);
         AssertReleased(session);
+        (await probe.ReadAsync(token)).Type.ShouldBe(ProtocolMessageType.Ready);
         await probe.SendAsync(ProtocolMessageType.Ping, ReadOnlyMemory<byte>.Empty, token);
         (await probe.ReadAsync(token)).Type.ShouldBe(ProtocolMessageType.Pong);
     }

@@ -56,7 +56,8 @@ public sealed class DocumentInsertNumericWireTests
         diagnostic.Code.ShouldBe("CD02007");
         diagnostic.Start.ShouldBe(statement.IndexOf(operand, StringComparison.Ordinal));
         diagnostic.End.ShouldBe(diagnostic.Start + operand.Length);
-        failure.Message.ShouldBe($"CD02007: {diagnostic.Message}");
+        failure.Diagnostics.ShouldContain(item => item.Code == "CD02007");
+        failure.Message.ShouldBe($"{diagnostic.Message}");
         var saved = (await connection.GetAsync("items", "seed", harness.Token)).ShouldNotBeNull();
         saved.Version.ShouldBe(original.Version);
         saved.Content.ToArray().ShouldBe(original.Content.ToArray());

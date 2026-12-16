@@ -79,29 +79,27 @@ public sealed class KeyValueCatalogClientTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [KeyValuePair.Client] - An older peer receives no function listing and still serves KEYSPACES")]
+    [Theory(DisplayName = "Cohesion Test [KeyValuePair.Client] - GetFunctionsAsync works with an empty capability list")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task GetFunctionsAsync_OlderPeer_ShouldRefuseLocally(bool tcp)
+    public async Task GetFunctionsAsync_EmptyCapabilityList_ShouldServeRequestAndKeySpaces(bool tcp)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var token = timeout.Token;
         await using var listener = CreateListener(tcp);
         await listener.BindAsync(token);
         await using var client = CreateClient(listener);
-        var oldFamily = new ProtocolMessageFamily("KeyValuePair", 5, 6, 7, 8, 9);
-        Task peer = ServeAsync(listener, oldFamily, async channel =>
+        Task peer = ServeAsync(listener, KeyValueProtocol.Family, async channel =>
         {
+            await ExpectFunctionListAsync(channel, token);
+            await WriteResultAsync(channel, _functionColumns,
+                ["Describe", new byte[] { (byte)DatabaseType.Int64 }, (sbyte)DatabaseType.String, false], token);
             await ExpectKeySpacesAsync(channel, token);
             await WriteResultAsync(channel, _keySpaceColumns, KeySpaceRow(), token);
         }, token);
         await using var connection = await client.ConnectAsync(token);
 
-        var error = await Should.ThrowAsync<KeyValueClientException>(async () => await connection.GetFunctionsAsync(token));
-
-        error.Kind.ShouldBe(KeyValueClientErrorKind.UnsupportedCapability);
-        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ConnectionUsable.ShouldBeTrue();
+        (await connection.GetFunctionsAsync(token)).ShouldHaveSingleItem().ParameterTypes.ShouldBe([DatabaseType.Int64]);
         connection.IsOpen.ShouldBeTrue();
         (await connection.GetKeySpacesAsync(token)).ShouldHaveSingleItem().DatabaseName.ShouldBe(databaseName);
         await peer.WaitAsync(token);
@@ -187,30 +185,26 @@ public sealed class KeyValueCatalogClientTests
         await peer.WaitAsync(token);
     }
 
-    [Theory(DisplayName = "Cohesion Test [KeyValuePair.Client] - A listing-only peer gets no statistics request and can still serve KEYSPACES")]
+    [Theory(DisplayName = "Cohesion Test [KeyValuePair.Client] - GetStatisticsAsync works with an empty capability list")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task GetStatisticsAsync_OlderPeer_ShouldRefuseBeforeSending(bool tcp)
+    public async Task GetStatisticsAsync_EmptyCapabilityList_ShouldServeRequestAndKeySpaces(bool tcp)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var token = timeout.Token;
         await using var listener = CreateListener(tcp);
         await listener.BindAsync(token);
         await using var client = CreateClient(listener);
-        var family = new ProtocolMessageFamily("KeyValuePair",
-            [new ProtocolCapability("keyvaluepair.function-list", 64)], null, 5, 6, 7, 8, 9, 64);
-        Task peer = ServeAsync(listener, family, async channel =>
+        Task peer = ServeAsync(listener, KeyValueProtocol.Family, async channel =>
         {
+            await ExpectStatisticsAsync(channel, token);
+            await WriteResultAsync(channel, _statisticsColumns, [3L, 11L], token);
             await ExpectKeySpacesAsync(channel, token);
             await WriteResultAsync(channel, _keySpaceColumns, KeySpaceRow(), token);
         }, token);
         await using var connection = await client.ConnectAsync(token);
 
-        var error = await Should.ThrowAsync<KeyValueClientException>(async () => await connection.GetStatisticsAsync(token));
-
-        error.Kind.ShouldBe(KeyValueClientErrorKind.UnsupportedCapability);
-        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ConnectionUsable.ShouldBeTrue();
+        (await connection.GetStatisticsAsync(token)).EntryCount.ShouldBe(3);
         connection.IsOpen.ShouldBeTrue();
         (await connection.GetKeySpacesAsync(token)).ShouldHaveSingleItem().DatabaseName.ShouldBe(databaseName);
         await peer.WaitAsync(token);
@@ -405,8 +399,7 @@ public sealed class KeyValueCatalogClientTests
         var startup = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
         startup.Type.ShouldBe(ProtocolMessageType.Startup);
         var offer = ProtocolStartupMessage.Decode(startup.Payload.Span);
-        offer.Capabilities.ShouldContain("keyvaluepair.function-list");
-        offer.Capabilities.ShouldContain("keyvaluepair.statistics");
+        offer.Capabilities.ShouldBeEmpty();
         await WriteFrameAsync(channel, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, token);
         (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
         var ready = channel.Negotiate(offer.Version, offer.Capabilities);

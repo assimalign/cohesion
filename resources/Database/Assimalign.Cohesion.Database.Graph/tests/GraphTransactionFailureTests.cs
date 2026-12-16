@@ -270,7 +270,9 @@ public sealed class GraphTransactionFailureTests
 
         // Assert
         refused.Diagnostics[0].Code.ShouldBe("CG04007");
-        refused.Message.ShouldContain(failure.Message, Case.Sensitive);
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        refused.Message.ShouldContain(diagnostic.Message!, Case.Sensitive);
+        refused.Message.ShouldNotContain(diagnostic.Code + ":", Case.Sensitive);
         refused.InnerException.ShouldBeSameAs(failure);
         faultedState.ShouldBe(TransactionState.Faulted);
         (await Rows(session, "SHOW LABELS")).ShouldBeEmpty();
@@ -465,7 +467,9 @@ public sealed class GraphTransactionFailureTests
 
         // Assert
         first.Message.ShouldStartWith("The session's transaction is aborted and cannot commit; nothing was committed.", Case.Sensitive);
-        first.Diagnostics[0].Code.ShouldBe("CG04007");
+        first.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04007");
+        first.Message.ShouldNotContain("CG05001:");
+        failure.Diagnostics.ShouldContain(item => item.Code == "CG05001");
         second.Message.ShouldBe(first.Message);
         second.InnerException.ShouldBeSameAs(failure);
         transaction.State.ShouldBe(TransactionState.RolledBack);

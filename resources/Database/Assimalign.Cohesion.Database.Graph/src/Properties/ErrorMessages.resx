@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <root>
   <data name="SchemaNameDuplicate" xml:space="preserve"><value>Schema name '{0}' already identifies an index or constraint in this database.</value></data>
-  <data name="SchemaExplicitTransaction" xml:space="preserve"><value>CG04025: Cohesion requires schema DDL to run outside an explicit transaction.</value></data>
-  <data name="SchemaDefinitionDuplicate" xml:space="preserve"><value>CG03003: The schema definition '{0}' already exists.</value></data>
+  <data name="SchemaExplicitTransaction" xml:space="preserve"><value>Cohesion requires schema DDL to run outside an explicit transaction.</value></data>
+  <data name="SchemaDefinitionDuplicate" xml:space="preserve"><value>The schema definition '{0}' already exists.</value></data>
   <data name="SchemaStandaloneRequired" xml:space="preserve"><value>Schema DDL requires a standalone row request.</value></data>
   <data name="SchemaNameMissing" xml:space="preserve"><value>{0} '{1}' does not exist in this database.</value></data>
   <data name="ConstraintConflict" xml:space="preserve"><value>A constraint or property definition already constrains '{0}' with an incompatible type or the same constraint kind.</value></data>
@@ -109,7 +109,6 @@
   <data name="ListOperationInvalid" xml:space="preserve">
     <value>A list operation requires a list source and numeric slice bounds in the signed 32-bit range.</value>
   </data>
-  <data name="CompositeCapabilityRequired" xml:space="preserve"><value>Graph composite values require the graph.composite-values capability.</value></data>
   <data name="CaseInvalid" xml:space="preserve"><value>A CASE requires alternatives and COALESCE requires at least two operands.</value></data>
   <data name="PageValueInvalid" xml:space="preserve"><value>Paging requires a non-negative integer value in the signed 64-bit range.</value></data>
   <data name="PageExpressionRequired" xml:space="preserve"><value>Paging requires an unsigned integer literal or parameter.</value></data>
@@ -230,11 +229,11 @@
   <data name="SessionExecuteCoreAsyncGraphPlanning" xml:space="preserve"><value>EXPLAIN returns rows and cannot run on ExecutePaths.</value></data>
   <data name="SessionDisposeAsyncCoreDatabase" xml:space="preserve"><value>The graph session closed while the operation was running.</value></data>
   <data name="GraphQueryRequestFromGqlDatabaseParse" xml:space="preserve"><value>GQL parse error {0}: {1}</value></data>
-  <data name="SchemaSavePropertyKeyAsyncDatabase" xml:space="preserve"><value>CG03003: Property type '{0}' is not supported by graph storage.</value></data>
-  <data name="SchemaSavePropertyKeyAsyncDatabase2" xml:space="preserve"><value>CG03003: Existing graph data violates property '{0}'.</value></data>
-  <data name="GraphSchemaDropLabelAsyncDatabase" xml:space="preserve"><value>CG03003: The label is in use.</value></data>
-  <data name="DropRelationshipTypeAsyncDatabase" xml:space="preserve"><value>CG03003: The relationship type is in use.</value></data>
-  <data name="GraphSchemaLabelDatabase" xml:space="preserve"><value>CG01002: Unknown label '{0}'.</value></data>
+  <data name="SchemaSavePropertyKeyAsyncDatabase" xml:space="preserve"><value>Property type '{0}' is not supported by graph storage.</value></data>
+  <data name="SchemaSavePropertyKeyAsyncDatabase2" xml:space="preserve"><value>Existing graph data violates property '{0}'.</value></data>
+  <data name="GraphSchemaDropLabelAsyncDatabase" xml:space="preserve"><value>The label is in use.</value></data>
+  <data name="DropRelationshipTypeAsyncDatabase" xml:space="preserve"><value>The relationship type is in use.</value></data>
+  <data name="GraphSchemaLabelDatabase" xml:space="preserve"><value>Unknown label '{0}'.</value></data>
   <data name="GraphCatalogConflictGraphCatalog" xml:space="preserve"><value>Graph catalog write conflict: the definition changed after the transaction snapshot.</value></data>
   <data name="GraphCatalogEnsureActiveFailure" xml:space="preserve"><value>Catalog mutations require an active transaction.</value></data>
   <data name="IntrospectionExecuteGraphPlanning" xml:space="preserve"><value>Graph catalog introspection is read-only.</value></data>
@@ -247,8 +246,6 @@
   <data name="ServerSessionWriteResultAsyncDatabase" xml:space="preserve"><value>The statement completed with status {0}.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
-  <data name="ServerSessionExecuteAsyncValueTask" xml:space="preserve"><value>{0}: {1}</value></data>
-  <data name="ServerSessionExecuteAsyncValueTask2" xml:space="preserve"><value>CG09019: {0}</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
   <data name="StoreCreateRelationshipAsyncFailure" xml:space="preserve"><value>A relationship requires two visible existing endpoints.</value></data>
   <data name="GraphStoreLockAsyncFailure" xml:space="preserve"><value>Graph mutation requires an active transaction.</value></data>
@@ -332,7 +329,6 @@
   <data name="DatabaseNotFound" xml:space="preserve"><value>The server's engine has no database named '{0}'.</value></data>
   <data name="AuthenticationResponseExpected" xml:space="preserve"><value>Expected an authenticate response but received {0}.</value></data>
   <data name="AuthenticationFailed" xml:space="preserve"><value>Authentication failed for principal '{0}'.</value></data>
-  <data name="DiagnosticsOverflow" xml:space="preserve"><value>Diagnostic overflow: retained the first {0} of {1} Warning/Error entries in source order; omitted the remaining {2}. Limits: 4096 entries and 1048576 encoded bytes.</value></data>
   <data name="FunctionCallbackFailure" xml:space="preserve"><value>Graph function '{0}' failed: {1}</value></data>
   <data name="FunctionUnknown" xml:space="preserve"><value>Unknown function '{0}'.</value></data>
   <data name="FunctionUnboundCall" xml:space="preserve"><value>The named function call has not been bound to an engine.</value></data>

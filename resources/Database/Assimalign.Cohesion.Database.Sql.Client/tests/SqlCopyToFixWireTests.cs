@@ -70,7 +70,10 @@ public sealed class SqlCopyToFixWireTests
                     acknowledgments++;
                 }
             }
-            _output.WriteLine($"{(tcp ? "TCP" : "InMemory")} rows={size}, bytes={output.Length}, data frames={frames}, acknowledgements={acknowledgments}, total server frames={frames + 2}.");
+            var ready = await probe.ReadAsync(timeout.Token);
+            ready.Type.ShouldBe(ProtocolMessageType.Ready);
+            ProtocolTransactionStatusMessage.Decode(ready.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Idle);
+            _output.WriteLine($"{(tcp ? "TCP" : "InMemory")} rows={size}, bytes={output.Length}, data frames={frames}, acknowledgements={acknowledgments}, total server frames={frames + 3}.");
             // Assert
             output.ToArray().ShouldBe(expected);
             complete.RowCount.ShouldBe(size);
@@ -100,6 +103,7 @@ public sealed class SqlCopyToFixWireTests
         var frame = await probe.ReadAsync(timeout.Token);
         frame.Type.ShouldBe(ProtocolMessageType.Error);
         ProtocolErrorMessage.Decode(frame.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ParseFailure);
+        (await probe.ReadAsync(timeout.Token)).Type.ShouldBe(ProtocolMessageType.Ready);
         await probe.SendAsync(ProtocolMessageType.Ping, ReadOnlyMemory<byte>.Empty, timeout.Token);
         (await probe.ReadAsync(timeout.Token)).Type.ShouldBe(ProtocolMessageType.Pong);
         harness.Server.Sessions.Count.ShouldBe(1);

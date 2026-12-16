@@ -82,7 +82,14 @@ public sealed class BlobDatabaseServerTests
         BlobOperationCompleteMessage.Decode((await ReadAsync(channel, token)).Payload.Span).Count.ShouldBe(1);
         (await ownFiles.GetPropertiesAsync("item", token)).ShouldBeNull();
         await WriteAsync(channel, BlobProtocolMessageType.Read, new BlobReadMessage("other/files", "item").Encode(), token);
-        ProtocolErrorMessage.Decode((await ReadAsync(channel, token)).Payload.Span).Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        var diagnostics = await ReadAsync(channel, token);
+        diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+        ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CB01001");
+        var error = await ReadAsync(channel, token);
+        error.Type.ShouldBe(ProtocolMessageType.Error);
+        var refusal = ProtocolErrorMessage.Decode(error.Payload.Span);
+        refusal.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        refusal.Message.ShouldNotContain("CB01001:");
         (await ReadBlobAsync(otherFiles, "item", token)).ShouldBe("other"u8.ToArray());
         (await ReadBlobAsync(remoteFiles, "item", token)).ShouldBe("remote"u8.ToArray());
     }
@@ -295,7 +302,7 @@ public sealed class BlobDatabaseServerTests
         // The failing database's handshake is refused.
         await using IDuplexConnection refusedConnection = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
         await using var refusedChannel = new ProtocolChannel(refusedConnection.AsStream(), BlobProtocol.Family);
-        var handshakeRefusal = await HandshakeRefusedAsync(refusedChannel, "failing", token);
+        var handshakeRefusal = await HandshakeRefusedAsync(refusedChannel, "failing", "CB06003", token);
 
         // A pass finishes the failing work: the database is served again.
         worker.Failure = null;
@@ -312,6 +319,7 @@ public sealed class BlobDatabaseServerTests
         worker.Failure = new IOException("Injected checkpoint failure");
         worker.RunIteration(token);
         await WriteAsync(failingChannel, BlobProtocolMessageType.List, new BlobListMessage("files", "").Encode(), token);
+        await ExpectDiagnosticAsync(failingChannel, "CB06003", token);
         var exchangeFrame = await ReadAsync(failingChannel, token);
         var closedAfterTheRefusal = await failingChannel.Reader.ReadFrameAsync(token);
         await WriteAsync(healthyChannel, BlobProtocolMessageType.GetProperties, new BlobGetPropertiesMessage("files", "item").Encode(), token);
@@ -323,14 +331,14 @@ public sealed class BlobDatabaseServerTests
         worker.Fault.ShouldNotBeNull().Message.ShouldBe("Injected checkpoint failure");
         written.Length.ShouldBe(7);
         handshakeRefusal.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        handshakeRefusal.Message.ShouldStartWith("CB06003", Case.Sensitive);
+        handshakeRefusal.Message.ShouldNotContain("CB06003", Case.Sensitive);
         handshakeRefusal.Message.ShouldContain("Database 'failing'");
         recovered.ShouldBe((EngineState.Running, false));
         listed.Count.ShouldBe(0);
         exchangeFrame.Type.ShouldBe(ProtocolMessageType.Error);
         var exchangeRefusal = ProtocolErrorMessage.Decode(exchangeFrame.Payload.Span);
         exchangeRefusal.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        exchangeRefusal.Message.ShouldStartWith("CB06003", Case.Sensitive);
+        exchangeRefusal.Message.ShouldNotContain("CB06003", Case.Sensitive);
         closedAfterTheRefusal.ShouldBeNull();
         properties.Properties.Length.ShouldBe(7);
         served.Count.ShouldBe(1);
@@ -376,19 +384,20 @@ public sealed class BlobDatabaseServerTests
         bool lingering = engine.HasFailingWorker("failing");
         await using IDuplexConnection refusedConnection = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
         await using var refusedChannel = new ProtocolChannel(refusedConnection.AsStream(), BlobProtocol.Family);
-        var handshakeRefusal = await HandshakeRefusedAsync(refusedChannel, "failing", token);
+        var handshakeRefusal = await HandshakeRefusedAsync(refusedChannel, "failing", "CB06002", token);
         await WriteAsync(openChannel, BlobProtocolMessageType.List, new BlobListMessage("files", "").Encode(), token);
+        await ExpectDiagnosticAsync(openChannel, "CB06002", token);
         var exchangeFrame = await ReadAsync(openChannel, token);
 
         // Assert
         takenOffline.ShouldBeTrue();
         lingering.ShouldBeTrue();
         handshakeRefusal.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        handshakeRefusal.Message.ShouldStartWith("CB06002", Case.Sensitive);
+        handshakeRefusal.Message.ShouldNotContain("CB06002", Case.Sensitive);
         exchangeFrame.Type.ShouldBe(ProtocolMessageType.Error);
         var exchangeRefusal = ProtocolErrorMessage.Decode(exchangeFrame.Payload.Span);
         exchangeRefusal.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        exchangeRefusal.Message.ShouldStartWith("CB06002", Case.Sensitive);
+        exchangeRefusal.Message.ShouldNotContain("CB06002", Case.Sensitive);
     }
 
     /// <summary>
@@ -427,6 +436,7 @@ public sealed class BlobDatabaseServerTests
         worker.Failure = new IOException("Injected checkpoint failure");
         worker.RunIteration(token);
         await WriteAsync(channel, BlobProtocolMessageType.List, new BlobListMessage("files", "").Encode(), token);
+        await ExpectDiagnosticAsync(channel, "CB06003", token);
         var refusalFrame = await ReadAsync(channel, token);
         var commit = await Should.ThrowAsync<DatabaseException>(async () => await transaction.CommitAsync(token));
 
@@ -435,7 +445,7 @@ public sealed class BlobDatabaseServerTests
         refusalFrame.Type.ShouldBe(ProtocolMessageType.Error);
         var refusal = ProtocolErrorMessage.Decode(refusalFrame.Payload.Span);
         refusal.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        refusal.Message.ShouldStartWith("CB06003", Case.Sensitive);
+        refusal.Message.ShouldNotContain("CB06003", Case.Sensitive);
         commit.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB04001");
         commit.Message.ShouldContain(refusal.Message, Case.Sensitive);
         transaction.State.ShouldBe(TransactionState.RolledBack);
@@ -607,11 +617,19 @@ public sealed class BlobDatabaseServerTests
     }
 
     // A handshake the server refuses after authentication: the refusal's error message.
-    private static async Task<ProtocolErrorMessage> HandshakeRefusedAsync(ProtocolChannel channel, string database, CancellationToken token)
+    private static async Task ExpectDiagnosticAsync(ProtocolChannel channel, string code, CancellationToken token)
+    {
+        var diagnostics = await ReadAsync(channel, token);
+        diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+        ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe(code);
+    }
+
+    private static async Task<ProtocolErrorMessage> HandshakeRefusedAsync(ProtocolChannel channel, string database, string code, CancellationToken token)
     {
         await WriteAsync(channel, ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, database, "tester").Encode(), token);
         (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await WriteAsync(channel, ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, token);
+        await ExpectDiagnosticAsync(channel, code, token);
         var frame = await ReadAsync(channel, token);
         frame.Type.ShouldBe(ProtocolMessageType.Error);
         return ProtocolErrorMessage.Decode(frame.Payload.Span);

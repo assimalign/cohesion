@@ -124,8 +124,8 @@ public sealed class BlobContainerStatisticsClientTests
         var error = await Should.ThrowAsync<BlobClientException>(() => connection.GetContainerStatisticsAsync("missing", token).AsTask());
 
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.IsCapabilityMissing.ShouldBeFalse();
-        error.Message.ShouldStartWith("CB01001:", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CB01001");
+        error.Message.ShouldNotContain("CB01001:", Case.Sensitive);
         connection.IsOpen.ShouldBeFalse();
     }
 

@@ -24,7 +24,7 @@ internal static class HealthEndpointSmoke
         reservation.Stop();
         await ((IHost)application).StartAsync(cancellationToken);
         using var client = new HttpClient { BaseAddress = endpoint };
-        foreach (string path in new[] { "/cohesion/v1/readyz", "/cohesion/v1/livez" })
+        foreach (string path in new[] { "/readyz", "/livez" })
         {
             using HttpResponseMessage response = await client.GetAsync(path, cancellationToken);
             response.EnsureSuccessStatusCode();

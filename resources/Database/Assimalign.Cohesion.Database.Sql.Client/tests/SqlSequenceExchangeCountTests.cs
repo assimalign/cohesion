@@ -48,7 +48,7 @@ public sealed class SqlSequenceExchangeCountTests
         }
 
         // Assert: the stream writer reports each Execute frame once, including pool cleanup.
-        int exchanges = recorder.Events.Count(item => item.EventName == "FrameWritten" && item.Payload?[0] is "5");
+        int exchanges = recorder.Events.Count(item => item.EventName == "FrameWritten" && item.Payload?[0] is "64");
         _output.WriteLine($"transport={(tcp ? "TCP" : "InMemory")}; lease={scenario}; exchanges={exchanges}");
         exchanges.ShouldBe(expected);
         await using var next = await waiter!;

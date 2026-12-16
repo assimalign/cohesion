@@ -4,13 +4,13 @@ using System.Collections.Generic;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Types;
 
-using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Client;
 
 using Assimalign.Cohesion.Database.Client.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Client;
 
-/// <summary>A document wire failure retaining its protocol code, composed server text and structured diagnostics.</summary>
+/// <summary>A document wire failure retaining its protocol code, message detail and structured diagnostics.</summary>
 public sealed class DocumentClientException : Exception
 {
     /// <summary>Gets the complete read-only diagnostic snapshot, ordered by source offset; empty when none were supplied.</summary>
@@ -26,7 +26,7 @@ public sealed class DocumentClientException : Exception
         : base(message, innerException)
     {
         Code = code;
-        Diagnostics = ClientDiagnostics.Snapshot(diagnostics ?? []);
+        Diagnostics = ClientDiagnostics.Snapshot(diagnostics ?? (innerException as DatabaseClientException)?.Diagnostics ?? []);
     }
 
     /// <summary>Gets the stable protocol error code.</summary>

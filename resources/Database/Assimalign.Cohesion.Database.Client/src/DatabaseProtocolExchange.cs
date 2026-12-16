@@ -13,7 +13,8 @@ namespace Assimalign.Cohesion.Database.Client;
 /// A model client derives from this type and implements
 /// <see cref="ExecuteCoreAsync(ProtocolFrameReader, ProtocolFrameWriter, CancellationToken)"/>: it writes
 /// the request and consumes the entire model response before it returns. The connector consumes
-/// the negotiated transaction-status Ready postamble after Execute/ExecutePaths. Only
+/// the statement Ready frame after SQL Execute or CopyTo, Graph Execute or ExecutePaths,
+/// and Documents Execute or Command. Only
 /// <see cref="DatabaseConnection.ExecuteAsync{TResult}(DatabaseProtocolExchange{TResult}, CancellationToken)"/>
 /// runs an exchange, so the entry point is internal to Database.Client and the constructor is protected:
 /// Database.Client drives the type, and the model clients and the application implement it. The frame
@@ -40,7 +41,7 @@ public abstract class DatabaseProtocolExchange<TResult>
     /// <remarks>
     /// Protected, not private protected: the exchanges live in the Sql, KeyValuePair, Graph and Blob
     /// clients as well as here. Execute/ExecutePaths status is detected from written frames, so
-    /// application exchanges using this constructor also drain their negotiated postamble.
+    /// application exchanges using this constructor also drain their postamble.
     /// </remarks>
     protected DatabaseProtocolExchange(ProtocolMessageFamily family)
         : this(family, false)
@@ -50,7 +51,7 @@ public abstract class DatabaseProtocolExchange<TResult>
     /// <summary>Initializes an exchange with an explicit transaction-status requirement.</summary>
     /// <param name="family">The exact message family required by this operation.</param>
     /// <param name="transactionStatus">Whether to require a status postamble explicitly. The connector
-    /// also detects Execute/ExecutePaths frames and consumes their negotiated status regardless of this value.</param>
+    /// also detects Execute/ExecutePaths frames and consumes their status regardless of this value.</param>
     /// <exception cref="ArgumentNullException">The family is null.</exception>
     protected DatabaseProtocolExchange(ProtocolMessageFamily family, bool transactionStatus)
     {

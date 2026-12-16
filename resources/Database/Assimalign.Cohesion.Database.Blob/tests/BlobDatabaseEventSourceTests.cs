@@ -154,7 +154,6 @@ public sealed class BlobDatabaseEventSourceTests
         await using var client = await harness.DialAsync();
         // A name the area's name rule refuses (#1392) names no database, so it is not found either.
         string database = refusal switch { "DatabaseNotFound" => "no-such-db", "InvalidDatabaseName" => "CON", _ => BlobServerHarness.DatabaseName };
-        var version = refusal == "UnsupportedVersion" ? new ProtocolVersion(99, 0) : ProtocolVersion.Current;
 
         // Act
         if (refusal == "StartupExpected")
@@ -163,7 +162,9 @@ public sealed class BlobDatabaseEventSourceTests
         }
         else
         {
-            await client.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(version, database, "mallory").Encode());
+            var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, "mallory").Encode();
+            if (refusal == "UnsupportedVersion") { startup[1] = 99; }
+            await client.SendAsync(ProtocolMessageType.Startup, startup);
             if (refusal is "AuthenticateResponseExpected" or "AuthenticationFailed" or "DatabaseOffline")
             {
                 await client.ExpectAsync(ProtocolMessageType.Authenticate);
@@ -256,7 +257,9 @@ public sealed class BlobDatabaseEventSourceTests
         await using var client = await harness.DialAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(new ProtocolVersion(99, 0), new string('d', 100_000), new string('p', 100_000)).Encode());
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, new string('d', 100_000), new string('p', 100_000)).Encode();
+        startup[1] = 99;
+        await client.SendAsync(ProtocolMessageType.Startup, startup);
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         (await client.ReadAsync()).ShouldBeNull();
         Guid sessionId = await AcceptedSessionAsync(recorder, engineName);
@@ -486,8 +489,8 @@ public sealed class BlobDatabaseEventSourceTests
         await recorder.WaitForAsync(e => IsFor(e, 5, servedSession), TestTimeout.Token(30));
 
         // Assert
-        handshakeRefusal.Message.ShouldStartWith("CB06003", Case.Sensitive);
-        exchangeRefusal.Message.ShouldStartWith("CB06003", Case.Sensitive);
+        refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB06003");
+        served.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB06003");
         var atHandshake = recorder.Events.Where(e => IsFor(e, 10, refusedSession)).ShouldHaveSingleItem();
         atHandshake.EventName.ShouldBe("DatabaseRefused");
         atHandshake.Level.ShouldBe(EventLevel.Warning);
@@ -560,7 +563,8 @@ public sealed class BlobDatabaseEventSourceTests
         // Assert: the client gets the engine's message; the event names the container but not the
         // blob, which may be user data (plan D8, Q3).
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldBe("CB01002: Blob 'missing' does not exist.");
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB01002");
+        error.Message.ShouldBe("Blob 'missing' does not exist.");
         var failed = recorder.Events.Where(e => IsFor(e, 13, sessionId)).ShouldHaveSingleItem();
         failed.EventName.ShouldBe("TransferFailed");
         failed.Level.ShouldBe(EventLevel.Error);

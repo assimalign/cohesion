@@ -25,8 +25,7 @@ namespace Assimalign.Cohesion.Database.Sql.Client;
 /// Pool return rolls back an unfinished explicit transaction and discards logical-session state
 /// before reusing its session. Ordinary rollback preserves sequence state.
 /// After acquiring the database writer lock, an idle transaction holds it until COMMIT, ROLLBACK,
-/// disconnect, pool return or server IdleTimeout (30 minutes by default). Servers without
-/// negotiated transaction-status (pre-#1540) are not pooled.
+/// disconnect, pool return or server IdleTimeout (30 minutes by default).
 /// </para>
 /// <para>
 /// Disposal is final for this instance: the pool may rent the session to another caller, so every

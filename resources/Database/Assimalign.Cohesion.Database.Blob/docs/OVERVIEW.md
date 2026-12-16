@@ -200,7 +200,7 @@ The [design](DESIGN.md) specifies the binary format and recovery invariants.
 
 Offline refusals and unconfirmed commits expose their existing model code through Diagnostics,
 with unprefixed exception detail and the original cause. Failure tracing reads that carrier;
-legacy wire error text keeps its existing code prefix. See DESIGN, structured failure codes (#1350).
+the server sends codes in structured diagnostic fields. See DESIGN, structured failure codes (#1350).
 
 ## Dedicated test actors (#1285)
 

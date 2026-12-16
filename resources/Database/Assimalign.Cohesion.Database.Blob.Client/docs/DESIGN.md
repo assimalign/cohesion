@@ -236,12 +236,7 @@ properties and deletion misses are normal null/false results; downloading a miss
 ordering mistakes, and truncation map to `ProtocolViolation`; transport failures map to `Internal`.
 Deadline behavior comes from supplied cancellation tokens and server lifecycle options.
 
-Container listing requires `blob.container-list` in the startup agreement. Statistics require
-`blob.container-statistics`. If the relevant capability is absent, the client reports
-`BlobClientException` with `IsCapabilityMissing` set to true before sending the request. Both
-refusals carry `ExecutionFailure` and message code `CB07001`. The connection remains available
-for supported operations.
-The engine handles container creation through the builder or a session and container drop through a session.
+Container listing and statistics are available on every Blob session. Both requests are scoped to the database selected by Startup.
 
 A failed dial is the one transport failure with its own code. It reaches `ConnectAsync` as the
 core's `DatabaseClientException` with `ProtocolErrorCode.ConnectionFailure` (owner decision 39;

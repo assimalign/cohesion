@@ -55,7 +55,7 @@ public sealed class GraphPathSelectorWireTests
         refusal.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05004");
         var aborted = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("RETURN 1", cancellationToken: harness.Token));
-        aborted.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04007");
+        aborted.Diagnostics.Select(item => item.Code).ShouldBe(["CG04007", "CG05004"]);
         await connection.ExecuteAsync("ROLLBACK", cancellationToken: harness.Token);
         (await connection.QueryAsync("MATCH (n:Pending) RETURN count(*)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(0L);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);

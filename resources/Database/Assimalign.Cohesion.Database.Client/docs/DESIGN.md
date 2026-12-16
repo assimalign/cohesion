@@ -219,22 +219,12 @@ unacknowledged command; transaction outcome and reconciliation remain model conc
 
 ### Transaction reset (#1540)
 
-SQL, Graph and Documents negotiate transaction-status. The connector consumes the terminal Ready status
-before completing an Execute exchange, including complete statement errors. Pool return sends
-ROLLBACK for active or failed transactions, then requires a successful zero-count completion and
-Idle status before reuse. It performs this I/O outside the pool lock, after joining the last
-lease operation. The rollback reply and its Ready drain each have a five-second internal bound
-(up to ten seconds in total). Failure, missing/invalid status, cancellation
-or an unnegotiated transaction-capable peer discards the connector. Idle sessions need no reset
-exchange. No state is inferred from statement text. Reset keeps SQL/Graph Execute 5 / completion 8
-(one zero Int64); Documents uses Execute 64
-with empty JSON parameters / Complete 66 (two zero Int64 counts). The family's TransactionStatus
-capability, absence of Execute 5 and presence of Command 69 select the Documents envelope without
-a model reference or new public seam. Blob also defines byte 69 for ChunkAcknowledgement, so
-identifiers alone cannot identify Documents. The connector observes Execute (5),
-ExecutePaths / Documents Execute (64), and Documents Command (69) frames and drains negotiated
-status even for application exchanges using the one-argument constructor. The explicit
-transactionStatus flag can still require a postamble.
+The connector recognizes SQL, Graph and Documents requests 64 and 68 by family.
+It drains Ready after completion and after a statement error, including for application
+exchanges that use the one-argument constructor. An exchange can also request status
+explicitly. Blob and Key-Value use the same identifier range for their own exchanges.
+The rollback reply and Ready drain each have a five-second bound. A missing or invalid
+status discards the connector. The client infers no state from statement text.
 After a complete result or statement error, status is read with a bounded five-second internal
 token; caller cancellation in that window does not turn an acknowledged COMMIT into cancellation.
 Ping and other exchanges retain their existing completion contract. Documents Command drains
@@ -368,9 +358,9 @@ typed `IDuplexConnectionFactory` options, composed statically. Typed endpoints a
 support in-memory transports. The endpoint selects the model; startup carries no
 model discriminator.
 
-The shared startup version is 2.1 since #1105's additive negotiation change. SQL and
-Key-Value model payloads are unchanged by that bump. Moving APIs is a managed API
-migration: direct SQL callers import `Database.Sql.Client` and bind
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication. Direct SQL callers import `Database.Sql.Client` and bind
 `SqlProtocol.Family`, or use the existing typed client. `DatabaseClientResult`
 and `DatabaseClientColumn` now live in the SQL client's namespace. New model
 clients derive from the exchange bases using their model's exact family.
@@ -470,23 +460,16 @@ can derive from `DuplexConnectionFactory`, implement `ConnectCoreAsync` returnin
 InMemory and TLS-layered duplex factories already satisfy the new contract. Database wire
 framing, handshake and model messages are unchanged.
 
-## Negotiated statement diagnostics (#1105)
+## Statement diagnostics
 
-The shared protocol is 2.1. Startup optionally appends the client's capability names;
-Ready returns the agreed version and the two-sided intersection. A negotiated 2.0
-session retains empty Ready and the existing model and Error bytes. An empty Ready
-from an older endpoint means 2.0 with no capabilities. Different majors are refused.
-Capability names are ordinal and append-only; model names are scoped with the
-lowercase endpoint family followed by a dot. The core owns `diagnostics` and frame 14.
+When a statement has warnings or errors, SQL and Graph send one bounded Diagnostics
+frame immediately before Error, ResultComplete, CopyComplete or PathsComplete.
+Blob and Key-Value send Diagnostics before coded failures. Documents carries its
+statement diagnostics in Failure. A coded handshake refusal uses Diagnostics before
+Error. Error carries the protocol category and plain detail. Clients preserve model
+codes, severity, message and source locations in the diagnostic collection.
 
-SQL and Graph register `ProtocolCapability.Diagnostics`. When agreed, one Diagnostics
-frame carries the complete Warning/Error list immediately before Error on failure,
-or immediately before ResultComplete (PathsComplete for graph paths) on success.
-Information, including CS00009, is never sent. Error and result payloads are unchanged.
-Statement failures leave the server session ready. Model clients validate diagnostic
-ordering and preserve every code, severity, message, nullable offset and source line.
-
-DatabaseConnection.ServerVersion and Capabilities expose the actual agreement. An empty Ready reports 2.0 rather than assuming Current. DatabaseClientException retains structured diagnostics through its locally declared read-only Diagnostics snapshot.
+DatabaseConnection.ServerVersion and Capabilities expose the agreement.
 
 ## Dedicated test actors (#1285)
 
@@ -496,11 +479,10 @@ Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPage
 
 ## Server-reported transaction reset (#1540)
 
-The exact two-byte statement Ready carries transaction I/T/E plus retained state 0/1. The public
-record and payload replace the former one-byte form without a compatibility shim (#1717).
+The exact two-byte statement Ready carries transaction I/T/E plus retained state 0/1.
 SQL reports currval/lastval entries and settings different from their initial reset values;
 Graph/Documents report zero. ProtocolMessageFamily declares the reset statement (SQL: DISCARD ALL),
-so the shared client selects no behavior by a family name. Pool return rolls back an open transaction,
+which the client uses to clear retained state. Pool return rolls back an open transaction,
 reads its Ready, and resets only when that Ready still reports retained state. An already clean
 Idle return sends nothing and allocates no reset timer. A user DISCARD avoids another reset.
 Reuse requires Idle and zero retained state after cleanup. Reset failure or timeout closes the
@@ -508,13 +490,9 @@ connector. Scripted peers and live InMemory/TCP stream counters cover idle, SELE
 nextval and user-discarded leases, including waiters in a one-slot pool. No model reference,
 public bridge, new message identifier or capability is introduced.
 
-SQL/Graph transaction-status negotiation adds an existing Ready I/T/E frame after Execute
-completion or a statement error. The shared client drains it before returning, rolls back open
-or failed transactions on pool return, and only reuses an Idle session. Cleanup runs outside the
-pool lock. Rollback reply and Ready drain each have a five-second internal bound (up to ten
-seconds total). Missing/invalid state or legacy transaction-capable peers
-are discarded. SQL's formerly skipped pool-rollback regression is enabled. No new wire identifier,
-public interface, protocol version or persistent format is introduced.
+The shared client drains statement status before returning to the caller. Cleanup runs
+outside the pool lock. The rollback reply and its Ready drain each have a five-second
+bound. A missing or invalid status discards the connector.
 
 ## Error and construction conventions (#1470)
 
@@ -525,7 +503,7 @@ structured diagnostic carrier exists. Standard .NET guards retain their argument
 
 ## Explicit pool-reset construction
 
-The private rollback exchange and its failure-test exchange use explicit constructors. The family and transaction-status setting still reach the exchange base at construction, and the test retains the same failure instance. Pool-reset timing, completion evidence, cancellation and connection-reuse rules are unchanged. Private names follow the field convention without changing endpoint or transport text.
+The private rollback exchange and its failure-test exchange use explicit constructors. The family and statement status setting still reach the exchange base at construction, and the test retains the same failure instance. Pool-reset timing, completion evidence, cancellation and connection-reuse rules are unchanged. Private names follow the field convention without changing endpoint or transport text.
 
 
 ## Debugger inspection (#1470)
@@ -577,4 +555,4 @@ the exchange-join guarantee of #1313.
 
 This package supplies wire clients. The old application model's Database integration was removed
 in #1869. The retired HTTP command client used command and observation envelopes and a bootstrap
-credential. The `/cohesion/v1/commands` route returns 403.
+credential. Health checks use the hosting listener’s bare routes.

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -130,12 +131,13 @@ internal sealed class SavepointWireControl
     private readonly ProtocolMessageType _execute;
     private readonly ProtocolMessageType _failure;
     private readonly Func<string, ReadOnlyMemory<byte>> _encode;
-    private readonly Func<ProtocolFrame, string> _decodeFailure;
+    private readonly Func<ProtocolFrame, (string Message, string? Code)> _decodeFailure;
     private readonly CancellationToken _token;
     internal string? LastFailure;
+    internal string? LastCode;
 
     internal SavepointWireControl(ProtocolChannel channel, ProtocolMessageType execute, ProtocolMessageType failure,
-        Func<string, ReadOnlyMemory<byte>> encode, Func<ProtocolFrame, string> decodeFailure, CancellationToken token)
+        Func<string, ReadOnlyMemory<byte>> encode, Func<ProtocolFrame, (string Message, string? Code)> decodeFailure, CancellationToken token)
     {
         _channel = channel;
         _execute = execute;
@@ -147,8 +149,7 @@ internal sealed class SavepointWireControl
 
     internal async Task StartAsync(string database)
     {
-        await SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, database, "tester")
-            { Capabilities = [ProtocolCapability.TransactionStatus.Name, ProtocolCapability.Diagnostics.Name] }.Encode());
+        await SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, database, "tester").Encode());
         (await ReadAsync()).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await SendAsync(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty);
         var ready = await ReadAsync();
@@ -159,11 +160,22 @@ internal sealed class SavepointWireControl
     internal async Task<bool> ExecuteAsync(string statement, ProtocolTransactionStatus expectedStatus)
     {
         LastFailure = null;
+        LastCode = null;
         await SendAsync(_execute, _encode(statement));
         while (true)
         {
             var frame = await ReadAsync();
-            if (frame.Type == _failure) { LastFailure = _decodeFailure(frame); }
+            if (frame.Type == ProtocolMessageType.Diagnostics)
+            {
+                LastCode = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries
+                    .First(item => item.Severity == ProtocolDiagnosticSeverity.Error).Code;
+            }
+            if (frame.Type == _failure)
+            {
+                var failure = _decodeFailure(frame);
+                LastFailure = failure.Message;
+                LastCode = failure.Code ?? LastCode;
+            }
             if (frame.Type != ProtocolMessageType.Ready) { continue; }
             var status = ProtocolTransactionStatusMessage.Decode(frame.Payload.Span).Status;
             status.ShouldBe(expectedStatus);

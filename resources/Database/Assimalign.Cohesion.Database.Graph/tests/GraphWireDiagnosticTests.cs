@@ -58,7 +58,8 @@ public sealed class GraphWireDiagnosticTests
         // Assert
         AssertDiagnostic(captured.ShouldNotBeNull(), "CG00001", Location.Create(1, 1, 0, text.Length));
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldBe("CG00001: A graph statement must not be empty.");
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG00001");
+        error.Message.ShouldBe("A graph statement must not be empty.");
         transaction.State.ShouldBe(Transactions.TransactionState.Active);
         await client.SendAsync(ProtocolMessageType.Ping);
         await client.ExpectAsync(ProtocolMessageType.Pong);
@@ -89,7 +90,8 @@ public sealed class GraphWireDiagnosticTests
         // Assert
         AssertDiagnostic(failure, "CG05001", location);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldBe("CG05001: " + failure.Message);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05001");
+        error.Message.ShouldBe(failure.Message);
         await client.SendAsync(ProtocolMessageType.Ping);
         await client.ExpectAsync(ProtocolMessageType.Pong);
     }

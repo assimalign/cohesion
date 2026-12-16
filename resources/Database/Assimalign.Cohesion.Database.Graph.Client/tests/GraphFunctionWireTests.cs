@@ -148,7 +148,7 @@ public sealed class GraphFunctionWireTests
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Functions: unnegotiated composite calls and value errors send Error before ResultHeader")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Functions: value errors send Error before ResultHeader")]
     public async Task Execute_FunctionErrors_ShouldPrecedeResultHeaderAsync()
     {
         // Arrange
@@ -163,20 +163,30 @@ public sealed class GraphFunctionWireTests
         channel.SetAgreement(ProtocolReadyMessage.Decode((await ReadAsync()).Payload.Span));
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
         // Act / Assert
+        foreach (string source in new[] { "MATCH (a:P) RETURN labels(a)", "MATCH (a:P) RETURN keys(a)", "MATCH (a:P) RETURN properties(a)", "RETURN properties({nested:{x:1}}).nested" })
+        {
+            await ExecuteAsync(source);
+            (await ReadAsync()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);
+            (await ReadAsync()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultRow);
+            (await ReadAsync()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultComplete);
+            (await ReadAsync()).Type.ShouldBe(ProtocolMessageType.Ready);
+        }
         foreach (var (source, code) in new[]
         {
-            ("MATCH (a:P) RETURN labels(a)", "CG07016"),
-            ("MATCH (a:P) RETURN keys(a)", "CG07016"),
-            ("MATCH (a:P) RETURN properties(a)", "CG07016"),
-            ("RETURN properties({nested:{x:1}}).nested", "CG07016"),
             ("MATCH (a:P) RETURN upper(a.age)", "CG02013"),
             ("RETURN sqrt(-1)", "CG02013"),
         })
         {
             await ExecuteAsync(source);
-            var frame = await ReadAsync(); frame.Type.ShouldBe(ProtocolMessageType.Error);
+            var diagnostics = await ReadAsync();
+            diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldContain(item => item.Code == code);
+            var frame = await ReadAsync();
+            frame.Type.ShouldBe(ProtocolMessageType.Error);
             var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
-            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure); error.Message.ShouldStartWith(code + ": ", Case.Sensitive);
+            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            error.Message.ShouldNotContain(code + ":", Case.Sensitive);
+            (await ReadAsync()).Type.ShouldBe(ProtocolMessageType.Ready);
         }
         await ExecuteAsync("RETURN CURRENT_TIMESTAMP AS t");
         (await ReadAsync()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);

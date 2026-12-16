@@ -164,9 +164,9 @@ public sealed class BlobStorageOperationsTests
         containerRefusals.ShouldAllBe(refusal => refusal.Code == "CB06002");
         closedState.ShouldBe(TransactionState.Faulted);
         operationError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        operationError.Message.ShouldStartWith("CB06002", Case.Sensitive);
+        operationError.Message.ShouldNotContain("CB06002:", Case.Sensitive);
         handshakeError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        handshakeError.Message.ShouldStartWith("CB06002", Case.Sensitive);
+        handshakeError.Message.ShouldNotContain("CB06002:", Case.Sensitive);
         engine.State.ShouldBe(EngineState.Running);
         beforeTheReopen.Data.ShouldBe(atTheFailure.Data);
         beforeTheReopen.Journal.ShouldBe(atTheFailure.Journal);
@@ -453,6 +453,9 @@ public sealed class BlobStorageOperationsTests
 
     private static async Task<ProtocolErrorMessage> ReadErrorAsync(ProtocolChannel channel, CancellationToken token)
     {
+        var diagnostics = await ReadAsync(channel, token);
+        diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+        ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CB06002");
         var frame = await ReadAsync(channel, token);
         frame.Type.ShouldBe(ProtocolMessageType.Error);
         return ProtocolErrorMessage.Decode(frame.Payload.Span);

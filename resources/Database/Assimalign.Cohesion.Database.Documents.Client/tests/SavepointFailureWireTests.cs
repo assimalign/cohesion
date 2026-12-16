@@ -49,8 +49,7 @@ public sealed class SavepointFailureWireTests
         var factory = harness.Factory;
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), DocumentProtocol.Family, true);
-        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "documents", "tester")
-            { Capabilities = [ProtocolCapability.TransactionStatus.Name, ProtocolCapability.Diagnostics.Name] }.Encode());
+        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "documents", "tester").Encode());
         (await Read()).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await Send(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty);
         var startup = await Read();
@@ -80,7 +79,7 @@ public sealed class SavepointFailureWireTests
             error.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Failure);
             var failure = DocumentProtocolFailureMessage.Decode(error.Payload.Span);
             failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            failure.Message.ShouldStartWith("CK04009:", Case.Sensitive);
+            failure.Diagnostics.ShouldContain(item => item.Code == "CK04009");
             var ready = await Read();
             ready.Type.ShouldBe(ProtocolMessageType.Ready);
             ProtocolTransactionStatusMessage.Decode(ready.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Failed);
@@ -92,9 +91,8 @@ public sealed class SavepointFailureWireTests
         {
             await Send((ProtocolMessageType)DocumentProtocolMessageType.Execute, DocumentProtocolExecuteMessage.Create(refused).Encode());
             var rejected = await Read();
-            if (rejected.Type == ProtocolMessageType.Diagnostics) { rejected = await Read(); }
             rejected.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Failure);
-            DocumentProtocolFailureMessage.Decode(rejected.Payload.Span).Message.ShouldStartWith("CK04009:", Case.Sensitive);
+            DocumentProtocolFailureMessage.Decode(rejected.Payload.Span).Diagnostics.ShouldContain(item => item.Code == "CK04009");
             var fencedReady = await Read();
             fencedReady.Type.ShouldBe(ProtocolMessageType.Ready);
             ProtocolTransactionStatusMessage.Decode(fencedReady.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Failed);
@@ -370,7 +368,11 @@ public sealed class SavepointFailureWireTests
         await using var channel = new ProtocolChannel(transport.AsStream(), DocumentProtocol.Family, true);
         var wire = new SavepointWireControl(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute, (ProtocolMessageType)DocumentProtocolMessageType.Failure,
             statement => DocumentProtocolExecuteMessage.Create(statement).Encode(),
-            frame => DocumentProtocolFailureMessage.Decode(frame.Payload.Span).Message, token);
+            frame =>
+            {
+                var failure = DocumentProtocolFailureMessage.Decode(frame.Payload.Span);
+                return (failure.Message, failure.Diagnostics.First(item => item.Severity == Types.DiagnosticSeverity.Error).Code);
+            }, token);
         await wire.StartAsync("documents");
         (await wire.ExecuteAsync("CREATE COLLECTION items", ProtocolTransactionStatus.Idle)).ShouldBeTrue();
         (await wire.ExecuteAsync("BEGIN", ProtocolTransactionStatus.Active)).ShouldBeTrue();
@@ -382,7 +384,7 @@ public sealed class SavepointFailureWireTests
         using var fault = new SavepointUndoFault(coordinator, context, 3);
         try { (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse(); }
         finally { fault.Disarm(); }
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CK04009:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CK04009");
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeTrue();
 
         // Act
@@ -391,7 +393,7 @@ public sealed class SavepointFailureWireTests
         (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse();
 
         // Assert: a complete failure/Ready E exchange, with the lifecycle cause first.
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CD06102:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CD06102");
         session.State.ShouldBe(SessionState.Open);
     }
 
@@ -410,7 +412,11 @@ public sealed class SavepointFailureWireTests
         await using var channel = new ProtocolChannel(transport.AsStream(), DocumentProtocol.Family, true);
         var wire = new SavepointWireControl(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute, (ProtocolMessageType)DocumentProtocolMessageType.Failure,
             statement => DocumentProtocolExecuteMessage.Create(statement).Encode(),
-            frame => DocumentProtocolFailureMessage.Decode(frame.Payload.Span).Message, token);
+            frame =>
+            {
+                var failure = DocumentProtocolFailureMessage.Decode(frame.Payload.Span);
+                return (failure.Message, failure.Diagnostics.First(item => item.Severity == Types.DiagnosticSeverity.Error).Code);
+            }, token);
         await wire.StartAsync("documents");
         (await wire.ExecuteAsync("CREATE COLLECTION items", ProtocolTransactionStatus.Idle)).ShouldBeTrue();
         (await wire.ExecuteAsync("BEGIN", ProtocolTransactionStatus.Active)).ShouldBeTrue();
@@ -422,7 +428,7 @@ public sealed class SavepointFailureWireTests
         using var fault = new SavepointUndoFault(coordinator, context, 3);
         try { (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse(); }
         finally { fault.Disarm(); }
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CK04009:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CK04009");
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeTrue();
 
         // Act: OQL's existing disposed preflight is terminal on the wire. It must
@@ -455,7 +461,11 @@ public sealed class SavepointFailureWireTests
         await using var channel = new ProtocolChannel(transport.AsStream(), DocumentProtocol.Family, true);
         var wire = new SavepointWireControl(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute, (ProtocolMessageType)DocumentProtocolMessageType.Failure,
             statement => DocumentProtocolExecuteMessage.Create(statement).Encode(),
-            frame => DocumentProtocolFailureMessage.Decode(frame.Payload.Span).Message, token);
+            frame =>
+            {
+                var failure = DocumentProtocolFailureMessage.Decode(frame.Payload.Span);
+                return (failure.Message, failure.Diagnostics.First(item => item.Severity == Types.DiagnosticSeverity.Error).Code);
+            }, token);
         await wire.StartAsync("documents");
         (await wire.ExecuteAsync("CREATE COLLECTION items", ProtocolTransactionStatus.Idle)).ShouldBeTrue();
         (await wire.ExecuteAsync("BEGIN", ProtocolTransactionStatus.Active)).ShouldBeTrue();
@@ -473,7 +483,7 @@ public sealed class SavepointFailureWireTests
 
         // Assert
         visits.ShouldBe(1);
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CK06003:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CK06003");
         context.State.ShouldNotBe(TransactionState.Active);
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeFalse();
         session.CurrentTransaction.ShouldNotBeNull().State.ShouldBe(TransactionState.Faulted);

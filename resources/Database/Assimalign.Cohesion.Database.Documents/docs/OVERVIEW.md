@@ -60,7 +60,7 @@ serves OQL and document/collection commands on a consumer-supplied listener. Eac
 connection binds one database. [Documents.Client](../../Assimalign.Cohesion.Database.Documents.Client/docs/OVERVIEW.md)
 provides pooled concrete client APIs, whole-document and row results, versioned mutations and
 structured diagnostics. Text transactions run on the connection-owned session. Pool return rolls
-back active or failed work, requiring negotiated Idle status before reuse.
+back active or failed work, requiring Idle status before reuse.
 
 The public entry points are `DocumentDatabaseEngine.Create(name, options)` and the builder from
 `DocumentDatabaseEngine.CreateBuilder(name)`; no options type carries the engine name. A created database is a
@@ -79,9 +79,7 @@ caller rolls back, and a commit fails without committing.
 In-process and wire OQL accept BEGIN/START, COMMIT and ROLLBACK on the session's transaction, with
 Snapshot by default and optional SNAPSHOT or READ COMMITTED isolation. Text ROLLBACK recovers
 a faulted session. COMMIT/ROLLBACK without an open transaction gives CD04104; nested BEGIN gives
-CK04004 and faults the transaction. Documents negotiates Ready status after Execute and Command;
-text controls without negotiated status receive CD07002 and leave the session usable for
-autocommit work. The shared client discards unnegotiated peers on pool return. The language DIALECT lists spellings.
+CK04004 and faults the transaction. Ready follows each Execute and Command. The language DIALECT lists spellings.
 
 OQL INSERT creates externally keyed documents from VALUES pairs or SELECT output names and
 reports the number inserted. META([alias]).id and .version read stored identity and version;
@@ -229,7 +227,7 @@ for the exact format, compatibility policy, and recovery order.
 
 Offline refusals and unconfirmed commits expose their existing model code through Diagnostics,
 with unprefixed exception detail and the original cause. Failure tracing reads that carrier;
-legacy wire error text keeps its existing code prefix. See DESIGN, structured failure codes (#1350).
+the server sends codes in structured diagnostic fields. See DESIGN, structured failure codes (#1350).
 
 ## Dedicated test actors (#1285)
 

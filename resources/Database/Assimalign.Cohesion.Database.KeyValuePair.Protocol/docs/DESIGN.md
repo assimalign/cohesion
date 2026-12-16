@@ -32,18 +32,15 @@ It adds one public top-level type (with its generated nested JSON converter) wit
 The engine owns function metadata/resolution and the client owns CALL construction; both use
 this shared name grammar. No function implementation or catalog enters this contract package.
 
-## Function listing capability
+## Function listing
 
-Startup and Ready negotiate `keyvaluepair.function-list` for `ListFunctions` (64).
+ListFunctions (68) requests the connected database’s functions.
 `KeyValueListFunctionsMessage` validates the empty request payload. Responses reuse
 ResultHeader, ResultRow and ResultComplete. See the [wire specification](../../Assimalign.Cohesion.Database.KeyValuePair/docs/WIRE-PROTOCOL.md#catalog-reads).
 
-## Database statistics capability
+## Database statistics
 
-Startup and Ready negotiate `keyvaluepair.statistics` independently of function
-listing. `KeyValueStatisticsMessage` encodes an empty `Statistics` request (65).
-The channel rejects an unnegotiated identifier and the decoder rejects payload
-bytes. The existing ResultHeader describes `entry_count` and `approximate_bytes`
+`KeyValueStatisticsMessage` encodes an empty Statistics request (69). The decoder rejects payload bytes. The existing ResultHeader describes `entry_count` and `approximate_bytes`
 in that order, both Int64. One ResultRow carries the two nonnegative totals and
 ResultComplete carries affected count `-1`.
 

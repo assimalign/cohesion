@@ -51,10 +51,12 @@ public sealed class SqlInsertValuesWireTests
         updated.ShouldBe(1);
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldBe("CS03024: Column 'id' does not allow NULL.");
+        failure.Diagnostics.ShouldContain(item => item.Code == "CS03024");
+        failure.Message.ShouldBe("Column 'id' does not allow NULL.");
         failure.ConnectionUsable.ShouldBeTrue();
         invalid.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        invalid.Message.ShouldContain("CS00003", Case.Sensitive);
+        invalid.Diagnostics.ShouldContain(item => item.Code == "CS00003");
+        invalid.Message.ShouldNotContain("CS00003:", Case.Sensitive);
         invalid.ConnectionUsable.ShouldBeTrue();
         var rows = await connection.QueryAsync("SELECT id, label, note FROM defaults ORDER BY id",
             cancellationToken: SqlClientTestHarness.Timeout());
@@ -87,9 +89,10 @@ public sealed class SqlInsertValuesWireTests
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03024");
         failure.Message.ShouldBe(missingDefault
-            ? "CS03024: Column 'id' does not allow NULL and has no default."
-            : "CS03024: Column 'id' does not allow NULL.");
+            ? "Column 'id' does not allow NULL and has no default."
+            : "Column 'id' does not allow NULL.");
         failure.ConnectionUsable.ShouldBeTrue();
         var rows = await connection.QueryAsync("SELECT id FROM n", cancellationToken: SqlClientTestHarness.Timeout());
         rows.ShouldHaveSingleItem()["id"].ShouldBe(1);
@@ -114,7 +117,8 @@ public sealed class SqlInsertValuesWireTests
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
-        failure.Message.ShouldBe($"{columnReferenceNotAllowed}: Column reference '{reference}' is not allowed in INSERT ... VALUES, " +
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(columnReferenceNotAllowed);
+        failure.Message.ShouldBe($"Column reference '{reference}' is not allowed in INSERT ... VALUES, " +
             "which has no columns in scope. Use literals, parameters and expressions over them, or INSERT ... SELECT to read values from a table.");
         SqlResultSet ones = await connection.QueryAsync("SELECT 1 AS one FROM users", cancellationToken: SqlClientTestHarness.Timeout());
         ones.Select(row => row["one"]).ShouldBe(new object?[] { 1L, 1L });

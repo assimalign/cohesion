@@ -104,7 +104,8 @@ public sealed class SqlReturningWireTests
 
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        failure.Message.ShouldContain("CK00001", Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == "CK00001");
+        failure.Message.ShouldNotContain("CK00001:", Case.Sensitive);
         failure.ConnectionUsable.ShouldBeTrue();
         var result = await connection.QueryAsync("SELECT id, age FROM t", cancellationToken: SqlClientTestHarness.Timeout());
         result.ShouldHaveSingleItem()["age"].ShouldBe(5);
@@ -128,7 +129,8 @@ public sealed class SqlReturningWireTests
 
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-        failure.Message.ShouldContain(code, Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == code);
+        failure.Message.ShouldNotContain(code + ":", Case.Sensitive);
         failure.ConnectionUsable.ShouldBeTrue();
         await connection.ExecuteAsync("COMMIT", cancellationToken: SqlClientTestHarness.Timeout());
         (await connection.QueryAsync("SELECT age FROM t", cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe(5);

@@ -384,13 +384,11 @@ The engine binds only the target image (alias or implicit collection binding), v
 contexts before writes, and uses SELECT projection names/types and JSON semantics. Aggregate
 placement fails CD05001; duplicate output names retain CD01003; parameters retain CD01005.
 The [dialect contract](DIALECT.md#returning-1727) records pre/post images, stable output order,
-owned rows, budget CD05018 and the unnegotiated existing-wire completion contract. EXPLAIN adds
+owned rows, budget CD05018 and the statement completion and Ready contract. EXPLAIN adds
 Returning/ReturningValue while retaining its nonexecuting behavior. OqlReturningParserTests,
 OqlExecutionConformanceTests, DocumentReturningTests and DocumentReturningWireTests cover the
 parser, in-process execution and both transports. No disk or frame format changes.
-Older clients can reject the successful completion after an autocommit write has committed,
-so retrying may repeat the write; disconnect rolls back explicit uncommitted work. The dialect
-states both outcomes beside the compatibility contract, and permanent wire probes cover them.
+A disconnect rolls back explicit uncommitted work. An autocommit write may already have committed.
 
 ## Window AST and grammar (#1805)
 
@@ -1071,11 +1069,7 @@ and EXPLAIN transaction control remain unsupported. Each parse accepts only one 
 OqlTransactionParserTests covers commands, isolation, spans, malformed text, contextual names and
 savepoint refusals. The keyword-disposition corpus and Documents' advertised-clause execution
 corpus include the enabled transaction capabilities. In-process and wire sessions accept these
-controls. Documents negotiates Ready transaction-status after Execute and Command; pooled reset
-uses Execute 64 / Complete 66 and requires both completion counts zero and Idle status. Legacy
-peers without status cannot certify reuse and are discarded. A server refuses text transaction
-control with CD07002 when the peer did not negotiate transaction-status, before any transaction
-is touched, so a legacy pool cannot inherit an open transaction.
+controls. Ready follows Execute and Command. A pooled reset uses Execute 64 and Complete 66, then checks both counts and the idle status.
 No wire request identifier, protocol version or persisted format changes (#1725 OQ-T2).
 
 ### UPDATE (#1133)

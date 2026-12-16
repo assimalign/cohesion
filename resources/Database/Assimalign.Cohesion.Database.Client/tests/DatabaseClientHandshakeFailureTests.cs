@@ -169,10 +169,13 @@ public sealed class DatabaseClientHandshakeFailureTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Client] - malformed Ready agreements break the handshake and free the pool slot")]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task RentAsync_MalformedReady_ShouldRejectAndFreeSlot(int invalid)
+    [InlineData(0, ProtocolErrorCode.ProtocolViolation)]
+    [InlineData(1, ProtocolErrorCode.ProtocolViolation)]
+    [InlineData(2, ProtocolErrorCode.ProtocolViolation)]
+    [InlineData(3, ProtocolErrorCode.UnsupportedVersion)]
+    [InlineData(4, ProtocolErrorCode.ProtocolViolation)]
+    [InlineData(5, ProtocolErrorCode.ProtocolViolation)]
+    public async Task RentAsync_MalformedReady_ShouldRejectAndFreeSlot(int invalid, ProtocolErrorCode expected)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -182,7 +185,10 @@ public sealed class DatabaseClientHandshakeFailureTests
         {
             0 => [0],
             1 => new ProtocolReadyMessage(ProtocolVersion.Current, ["unknown"]).Encode(),
-            _ => new ProtocolReadyMessage(new ProtocolVersion(2, 99), []).Encode(),
+            2 => [0, 3, 0, 99, 0, 0],
+            3 => [0, 2, 0, 1, 0, 0],
+            4 => [0, 3, 0, 0],
+            _ => [],
         };
         Task server = DedicatedTestTask.Run(async () =>
         {
@@ -191,7 +197,7 @@ public sealed class DatabaseClientHandshakeFailureTests
                 await using IDuplexConnection transport = await listener.AcceptAsync(timeout.Token);
                 await using var channel = new ProtocolChannel(transport.AsStream(), SqlProtocol.Family);
                 var startup = ProtocolStartupMessage.Decode((await ReadAsync(channel.Reader, timeout.Token)).Payload.Span);
-                startup.Capabilities.ShouldContain("diagnostics");
+                startup.Capabilities.ShouldBeEmpty();
                 await WriteAsync(channel.Writer, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, timeout.Token);
                 await ReadAsync(channel.Reader, timeout.Token);
                 await WriteAsync(channel.Writer, ProtocolMessageType.Ready, payload, timeout.Token);
@@ -202,7 +208,7 @@ public sealed class DatabaseClientHandshakeFailureTests
         for (int attempt = 0; attempt < 2; attempt++)
         {
             var error = await Should.ThrowAsync<DatabaseClientException>(async () => await client.RentAsync(timeout.Token));
-            error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+            error.Code.ShouldBe(expected);
         }
         await server;
     }
@@ -237,7 +243,7 @@ public sealed class DatabaseClientHandshakeFailureTests
         (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe(ProtocolMessageType.Startup);
         await WriteAsync(channel.Writer, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, cancellationToken);
         (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-        await WriteAsync(channel.Writer, ProtocolMessageType.Ready, ReadOnlyMemory<byte>.Empty, cancellationToken);
+        await WriteAsync(channel.Writer, ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), cancellationToken);
         (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.Execute);
         await WriteAsync(channel.Writer, ProtocolMessageType.Error,
             new ProtocolErrorMessage(ProtocolErrorCode.ConnectionFailure, "Spoofed dial failure.").Encode(), cancellationToken);

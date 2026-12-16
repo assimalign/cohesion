@@ -656,7 +656,7 @@ Registration order, parameter order, return type and the declared NULL behavior 
 preserved. Listing reads registration metadata and requires no function invocation or
 entry access. The builder rejects command names as registrations.
 
-The server dispatches the negotiated `ListFunctions` request to the same typed session
+The server dispatches the `ListFunctions` request to the same typed session
 entry and uses the existing query result frames. The catalog reflects the current
 engine's registrations. Reopening a database under the same registrations produces
 the same signatures.
@@ -664,7 +664,7 @@ the same signatures.
 ## Database statistics
 
 `KeyValueStatisticsRequest` uses the read-only `KeyValueOperation.KeySpaces`
-category. The typed executor and the negotiated `Statistics` message return
+category. The typed executor and the `Statistics` message return
 the same [one-row result](COMMANDS.md#database-statistics). The request reads
 a fresh committed snapshot plus the issuing transaction's net changes, including
 under Snapshot isolation. Like key-space discovery, this observation refreshes
@@ -1149,8 +1149,8 @@ This applies to read/statement and transaction failures as well as synchronous a
 create/open failures. A refused open retains any existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph abort messages prefix a cause's code only
-when the message does not already contain that prefix.
+the inner cause, preserving its page context. Graph sends the cause diagnostics after
+the transaction diagnostic. Source offsets belong only to the original failed statement.
 
 `DatabaseException` (area root) for misuse and model errors;
 `DatabaseNotFoundException` for an open request whose storage does not exist;
@@ -1250,28 +1250,25 @@ boxed scalars only at the result-row boundary (the Execution family's shape).
 KeyValuePair.Protocol owns the KeyValuePair request and tabular result codecs; the shared protocol
 contains only mechanism. [Wire format](WIRE-PROTOCOL.md) specifies every message and
 scalar component for independent clients. The server binds KeyValueProtocol.Family
-once on accept and retains its existing model payloads. The shared startup version advances
-to 2.1 for #1105 negotiation, retaining #1126's major-2 Documents projection contract, and rejects incompatible majors before
-authentication. Result materialization belongs to
+once on accept and retains its existing model payloads. Result materialization belongs to
 Database.KeyValuePair.Client. Transport listeners remain supplied through generic IDuplexConnectionListener.
 
-Payload offsets are zero-based and exclude the shared five-byte frame header. `Execute` (5)
+Payload offsets are zero-based and exclude the shared five-byte frame header. `Execute` (64)
 starts with a signed 32-bit big-endian statement byte length `S` at bytes 0–3, followed by
 `S` UTF-8 statement bytes at byte 4 and a nonnegative signed 32-bit big-endian parameter
 count at bytes `4 + S`–`7 + S`. Each parameter beginning at byte `Q` has a nonnegative
 signed 32-bit big-endian name length `N` at bytes `Q`–`Q + 3`, `N` UTF-8 name bytes at
 byte `Q + 4`, a nonnegative signed 32-bit big-endian encoded-value length `V` at bytes
 `Q + 4 + N`–`Q + 7 + N`, and `V` self-describing scalar-component bytes at byte
-`Q + 8 + N`. `ResultHeader` (6) starts with a nonnegative signed 32-bit big-endian column
+`Q + 8 + N`. `ResultHeader` (65) starts with a nonnegative signed 32-bit big-endian column
 count at bytes 0–3; each repeated column has the same four-byte name length and UTF-8 name,
-followed immediately by one unsigned `DatabaseType` byte. `ResultRow` (7) concatenates one
+followed immediately by one unsigned `DatabaseType` byte. `ResultRow` (66) concatenates one
 self-describing scalar component per result field from byte 0 through the payload end, with
-no count prefix. `ListFunctions` (64) has an empty payload and requires
-`keyvaluepair.function-list`. `Transaction` (9) is reserved and has no implemented payload; the command
+no count prefix. `ListFunctions` (68) and `Statistics` (69) have empty payloads. The command
 grammar has no transaction verbs, so an explicit transaction exists only in process
 (`KeyValueDatabaseSession.BeginTransactionAsync`); each wire command auto-commits.
 
-`ResultComplete` (8) is the implemented family's one fixed-width payload. Its encoder emits
+`ResultComplete` (67) is the implemented family's one fixed-width payload. Its encoder emits
 exactly eight bytes: bytes 0–7 (bits 0–63) are the signed 64-bit affected count in big-endian
 order. Key-value query sets use `-1`; outcome sets preserve their affected count of `1` or
 `0`. The packet view below shows that complete fixed-width payload.
@@ -1548,12 +1545,13 @@ Model statement, parameter-name and result-header strings use that same shared s
 
 ## Shared startup negotiation (#1105)
 
-The endpoint participates in protocol 2.1. Startup may offer `keyvaluepair.function-list`,
-which Ready includes when agreed. A negotiated 2.0 session sends empty Ready. The channel
-rejects `ListFunctions` without the agreement and rejects the core Diagnostics frame in
-both directions. Different majors are refused. ParseFailure and ExecutionFailure keep the
-existing Error layout, with CODE: message text. Parser codes CV00001–019 and fallback
-CV04019 are published in COMMANDS.md.
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication.
+A coded command error arrives as Diagnostics followed by Error. The client exposes
+the model code through KeyValueClientException.Diagnostics and the protocol category
+through KeyValueClientException.Code. ListFunctions (68) and Statistics (69) are
+available on every connection.
 
 ## Interrupted drop and missing sidecars (#1158)
 
@@ -1754,9 +1752,7 @@ for publication scope, callback isolation and the limits of the wait budgets.
 
 The root statement-failure event reads `DatabaseException.Diagnostics`, preferring the first
 Error diagnostic and then the first entry. Offline refusals and unconfirmed commits carry the
-model's existing code there, with unprefixed Message detail and the original cause. The wire
-writer supplies the legacy error prefix once; negotiated peers also receive the existing
-structured diagnostics. No public signature, on-disk format, protocol version, event schema
+model's existing code there, with unprefixed Message detail and the original cause. The wire carries the model code in structured diagnostic fields. No public signature, on-disk format, protocol version, event schema
 or counter changes. See the root DESIGN, structured failure-event codes, for selection and
 its PostgreSQL `src/backend/utils/error/elog.c:875-884` precedent; no reference code is copied.
 

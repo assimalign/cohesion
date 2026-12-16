@@ -64,9 +64,7 @@ or malformed frames map to `ProtocolViolation`, a failed dial in `ConnectAsync` 
 `ConnectionFailure` (the transport's exception stays inside), and other transport failures map
 to `Internal`.
 Every failed Blob exchange closes its connection, including rejected metadata operations.
-If an older server omits the capability for `GetContainersAsync` or `GetContainerStatisticsAsync`,
-the client reports `BlobClientException.IsCapabilityMissing` before sending the request and keeps
-the connection usable. Rent a fresh connection after a failed exchange. Missing blob metadata
+Server codes are available in `BlobClientException.Diagnostics`. Rent a fresh connection after a failed exchange. Missing blob metadata
 returns null, deletion of a missing object returns false, and downloading a missing object throws.
 
 The token passed to `DownloadAsync` remains active after that method returns. A canceled

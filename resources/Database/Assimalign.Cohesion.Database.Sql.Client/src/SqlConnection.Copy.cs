@@ -1,14 +1,12 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Client.Internal;
-using Assimalign.Cohesion.Database.Sql.Protocol;
 
 namespace Assimalign.Cohesion.Database.Sql.Client;
 
@@ -26,12 +24,12 @@ public sealed partial class SqlConnection
     /// <exception cref="ObjectDisposedException">This connection is disposed or aborted.</exception>
     /// <exception cref="InvalidOperationException">Another command is active.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled; its connection is discarded.</exception>
-    /// <exception cref="SqlClientException">The capability is absent or the server or protocol rejects the export.</exception>
+    /// <exception cref="SqlClientException">The server or protocol rejects the export.</exception>
     /// <exception cref="Exception">The destination's original exception is rethrown unchanged after
     /// the incomplete exchange is torn down and its connection discarded.</exception>
     /// <remarks>Retains bounded buffers. Failure may leave a partial export in the destination.
     /// Coded statement errors before streaming preserve the connection and transaction. Late, canceled or
-    /// malformed transfers discard the connection; missing capability refuses before sending.
+    /// malformed transfers discard the connection.
     /// The destination must honor cancellation and must not reenter this connection from its write callbacks.</remarks>
     public async ValueTask<long> CopyToAsync(string statement, Stream destination, CancellationToken cancellationToken = default)
     {
@@ -49,11 +47,6 @@ public sealed partial class SqlConnection
         SqlCopyExchange? exchange = null;
         try
         {
-            if (!_connection.Capabilities.Contains(SqlProtocol.OutboundWindow.Name))
-            {
-                throw new DatabaseClientException(ProtocolErrorCode.ExecutionFailure, ErrorMessages.CopyCapabilityRequired,
-                    [new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Error, "CS05096", ErrorMessages.CopyCapabilityRequired, null, null, 1)], null);
-            }
             exchange = new SqlCopyExchange(statement, destination);
             rows = await _connection.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
         }

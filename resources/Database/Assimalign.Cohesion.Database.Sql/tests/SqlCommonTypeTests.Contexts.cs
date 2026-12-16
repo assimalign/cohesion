@@ -120,9 +120,11 @@ public sealed partial class SqlCommonTypeTests
         var values = DecodeRow((await Expect((ProtocolMessageType)SqlProtocolMessageType.ResultRow)).Payload);
         values.ShouldBe(new object?[] { 2.5m, 3, null, 1f });
         await Expect((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
+        await Expect(ProtocolMessageType.Ready);
         await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT COALESCE(1,'x')").Encode());
+        ProtocolDiagnosticsMessage.Decode((await Expect(ProtocolMessageType.Diagnostics)).Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CS02022");
         var error = ProtocolErrorMessage.Decode((await Expect(ProtocolMessageType.Error)).Payload.Span);
-        error.Message.ShouldContain("CS02022", Case.Sensitive);
+        error.Message.ShouldNotContain("CS02022", Case.Sensitive);
 
         async Task Send(ProtocolMessageType type, ReadOnlyMemory<byte> payload = default)
         {

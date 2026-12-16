@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Client.Tests;
 
 public sealed class DatabaseApplicationExchangeTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Client] - Application Execute exchanges drain negotiated status before the next exchange (w11 review)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Client] - Application Execute exchanges drain transaction status before the next exchange")]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
@@ -72,9 +72,9 @@ public sealed class DatabaseApplicationExchangeTests
                     var next = await channel.Reader.ReadFrameAsync(timeout.Token);
                     if (next is null || next.Value.Type == ProtocolMessageType.Terminate) { return; }
                     var request = next.Value;
-                    request.Type.ShouldBe((ProtocolMessageType)(paths ? 64 : 5));
+                    request.Type.ShouldBe((ProtocolMessageType)(paths ? 68 : 64));
                     ProtocolExecuteMessage.Decode(request.Payload.Span).Statement.ShouldBe(paths ? "MATCH (n) RETURN n" : "COMMIT");
-                    await SendAsync((ProtocolMessageType)(paths ? 66 : 8), new ProtocolResultCompleteMessage(0).Encode());
+                    await SendAsync((ProtocolMessageType)(paths ? 70 : 67), new ProtocolResultCompleteMessage(0).Encode());
                     await SendAsync(ProtocolMessageType.Ready, [(byte)'I', 0]);
                 }
                 (await channel.Reader.ReadFrameAsync(timeout.Token))!.Value.Type.ShouldBe(ProtocolMessageType.Terminate);
@@ -108,11 +108,11 @@ public sealed class DatabaseApplicationExchangeTests
 
         protected override async ValueTask<long> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken token)
         {
-            await writer.WriteFrameAsync(new((ProtocolMessageType)(_paths ? 64 : 5),
+            await writer.WriteFrameAsync(new((ProtocolMessageType)(_paths ? 68 : 64),
                 ProtocolExecuteMessage.Create(_paths ? "MATCH (n) RETURN n" : "COMMIT").Encode()), token);
             await writer.FlushAsync(token);
             var result = (await reader.ReadFrameAsync(token))!.Value;
-            result.Type.ShouldBe((ProtocolMessageType)(_paths ? 66 : 8));
+            result.Type.ShouldBe((ProtocolMessageType)(_paths ? 70 : 67));
             long count = ProtocolResultCompleteMessage.Decode(result.Payload.Span).AffectedCount;
             _caller?.Cancel();
             if (_fail)

@@ -42,7 +42,7 @@ public sealed class GraphCompositeWireTests
         {
             const string query = "RETURN $a, $b";
             var parameters = new Dictionary<string, object?> { ["a"] = array, ["b"] = list };
-            var request = GraphRequestEncoder.Create(query, parameters, compositeValues: true);
+            var request = GraphRequestEncoder.Create(query, parameters);
             request.Parameters["a"].ShouldBe(request.Parameters["b"]);
             await using var local = (DatabaseResultSet)await session.ExecuteAsync(query, parameters, harness.Token);
             int count = 0;
@@ -130,7 +130,7 @@ public sealed class GraphCompositeWireTests
     public void Create_ArrayParameter_ShouldWriteListBytes()
     {
         var parameters = new Dictionary<string, object?> { ["v"] = new int?[] { 21, null } };
-        var request = GraphRequestEncoder.Create("RETURN $v", parameters, compositeValues: true);
+        var request = GraphRequestEncoder.Create("RETURN $v", parameters);
         byte[] encoded = GraphProtocolExecuteMessage.Decode(request.Encode()).Parameters["v"];
         // The value 21 belongs to the integer payload. Only component tags identify scalar types.
         encoded.ShouldBe(new byte[]
@@ -139,7 +139,6 @@ public sealed class GraphCompositeWireTests
             0, 5, 0, 0, 0, (byte)Types.DatabaseType.Int32, 128, 0, 0, 21,
             0, 1, 0, 0, 0, (byte)Types.DatabaseType.Null,
         });
-        Should.Throw<GraphClientException>(() => GraphRequestEncoder.Create("RETURN $v", parameters, compositeValues: false));
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph.Client] - A SQL array scalar hidden inside a list fails statement admission")]
@@ -148,8 +147,7 @@ public sealed class GraphCompositeWireTests
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var transport = await harness.ConnectionFactory.ConnectAsync(harness.Listener.EndPoint, harness.Token);
         await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family, true);
-        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "graph", "tester")
-            { Capabilities = [GraphProtocol.CompositeValues.Name] }.Encode());
+        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "graph", "tester").Encode());
         (await Read()).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await Send(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty);
         channel.SetAgreement(ProtocolReadyMessage.Decode((await Read()).Payload.Span));
@@ -158,9 +156,12 @@ public sealed class GraphCompositeWireTests
         byte[] raw = [1, 1, 0, 0, 0, 0, (byte)cell.Length, 0, 0, 0, .. cell];
         await Send((ProtocolMessageType)GraphProtocolMessageType.Execute,
             new GraphProtocolExecuteMessage("RETURN 1", new Dictionary<string, byte[]> { ["p"] = raw }).Encode());
+        var diagnostics = await Read();
+        diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+        ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldContain(item => item.Code == "CG03003");
         var error = ProtocolErrorMessage.Decode((await Read()).Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG03003", Case.Sensitive);
+        error.Message.ShouldNotContain("CG03003:", Case.Sensitive);
 
         async Task Send(ProtocolMessageType type, ReadOnlyMemory<byte> payload)
         { await channel.Writer.WriteFrameAsync(new(type, payload), harness.Token); await channel.Writer.FlushAsync(harness.Token); }
@@ -232,19 +233,20 @@ public sealed class GraphCompositeWireTests
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(2)]
+    [InlineData(3)]
     public async Task Execute_MalformedCompositeParameter_ShouldReportProtocolViolation(int form)
     {
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var transport = await harness.ConnectionFactory.ConnectAsync(harness.Listener.EndPoint, harness.Token);
         await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family, true);
-        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "graph", "tester")
-            { Capabilities = [GraphProtocol.CompositeValues.Name] }.Encode());
+        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "graph", "tester").Encode());
         (await Read()).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await Send(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty);
         var ready = await Read(); channel.SetAgreement(ProtocolReadyMessage.Decode(ready.Payload.Span));
         byte[] component = form switch
         {
+            3 => [(byte)Types.DatabaseType.Int32, 128, 0, 0, 21],
             0 => [255],
             1 => [1, 255, 255, 255, 127],
             _ => Enumerable.Repeat(new byte[] { 1, 1, 0, 0, 0 }, GraphValueCodec.MaxDepth + 1)
@@ -292,61 +294,49 @@ public sealed class GraphCompositeWireTests
         paths.ShouldBe(1);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Composite values: unnegotiated results fail before a header and reuse the session")]
-    [InlineData(0, false)]
-    [InlineData(1, false)]
-    [InlineData(0, true)]
-    [InlineData(1, true)]
-    public async Task Execute_WithoutCapability_ShouldRejectBeforeHeader(ushort minor, bool tcp)
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Graph parameters require a tagged value and scalar result rows use tuple bytes")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Execute_TaggedParameters_ShouldPreserveScalarResultFraming(bool tcp)
     {
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync(tcp);
         await using var transport = await harness.ConnectionFactory.ConnectAsync(harness.Listener.EndPoint, harness.Token);
         await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family, true);
-        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(new(2, minor), "graph", "tester").Encode());
+        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "graph", "tester").Encode());
         (await Read()).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await Send(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty);
         var ready = await Read();
         channel.SetAgreement(ProtocolReadyMessage.Decode(ready.Payload.Span));
         Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
         // Act
-        foreach (string statement in new[] { "MATCH (a)-[r:T*0]->(b) RETURN r", "MATCH (a)-[r]->{1,3}(b) RETURN r", "MATCH ((x)->(y)){1,3} RETURN *", "MATCH (a)-[r]->{1,3}(b) WITH r RETURN r", "LET l = [1,2] RETURN l", "LET l = [[1]] FOR x IN l RETURN x", "LET l = [1] WITH l RETURN l", "RETURN [1] AS l NEXT RETURN l", "RETURN [1,NULL]", "RETURN NULL AS x UNION RETURN [1] AS x", "RETURN NULL AS x UNION ALL MATCH (n:Missing) RETURN [n] AS x", "RETURN {k:1}", "INSERT (:Unwritten) RETURN [1]", "INSERT (:Unwritten) RETURN {k:1}" })
+        foreach (var cell in new[]
         {
-            await Execute(statement);
+            Types.DatabaseValueCodec.EncodeComponent(new int?[] { 1, null }),
+            Types.DatabaseValueCodec.EncodeComponent(Types.DatabaseVector.Create([1f])),
+        })
+        {
+            byte[] raw = [0, (byte)cell.Length, 0, 0, 0, .. cell];
+            await Send((ProtocolMessageType)GraphProtocolMessageType.Execute,
+                new GraphProtocolExecuteMessage("RETURN $v", new Dictionary<string, byte[]> { ["v"] = raw }).Encode());
+            var diagnostics = await Read();
+            diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldContain(item => item.Code == "CG03003");
             var failure = await Read();
-            // Assert
             failure.Type.ShouldBe(ProtocolMessageType.Error);
-            var error = ProtocolErrorMessage.Decode(failure.Payload.Span);
-            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.Message.ShouldContain("CG07016", Case.Sensitive);
+            ProtocolErrorMessage.Decode(failure.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            (await Read()).Type.ShouldBe(ProtocolMessageType.Ready);
         }
-        var array = Types.DatabaseValueCodec.EncodeComponent(new int?[] { 1, null });
-        await Send((ProtocolMessageType)GraphProtocolMessageType.Execute,
-            new GraphProtocolExecuteMessage("RETURN $v", new Dictionary<string, byte[]> { ["v"] = array }).Encode());
-        var arrayError = ProtocolErrorMessage.Decode((await Read()).Payload.Span);
-        arrayError.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        arrayError.Message.ShouldContain("CG03003", Case.Sensitive);
-        var vector = Types.DatabaseValueCodec.EncodeComponent(Types.DatabaseVector.Create([1f]));
-        await Send((ProtocolMessageType)GraphProtocolMessageType.Execute,
-            new GraphProtocolExecuteMessage("RETURN $v", new Dictionary<string, byte[]> { ["v"] = vector }).Encode());
-        var vectorFailure = await Read();
-        vectorFailure.Type.ShouldBe(ProtocolMessageType.Error);
-        var vectorError = ProtocolErrorMessage.Decode(vectorFailure.Payload.Span);
-        vectorError.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        vectorError.Message.ShouldContain("CG03003", Case.Sensitive);
-        await Execute("MATCH (n:Unwritten) RETURN 1");
-        (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);
-        (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultComplete);
-        await Execute("SHOW LABELS");
-        (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);
-        (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultComplete);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
         await Execute("RETURN 42");
         (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);
         var scalar = await Read();
         scalar.Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultRow);
-        scalar.Payload.ToArray().ShouldBe(Assimalign.Cohesion.Database.Types.DatabaseValueCodec.EncodeComponent(42L));
+        scalar.Payload.ToArray().ShouldBe(Types.DatabaseValueCodec.EncodeComponent(42L));
         (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultComplete);
+        var status = await Read();
+        status.Type.ShouldBe(ProtocolMessageType.Ready);
+        ProtocolTransactionStatusMessage.Decode(status.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Idle);
 
         async Task Send(ProtocolMessageType type, ReadOnlyMemory<byte> payload)
         { await channel.Writer.WriteFrameAsync(new(type, payload), harness.Token); await channel.Writer.FlushAsync(harness.Token); }
@@ -397,7 +387,7 @@ public sealed class GraphCompositeWireTests
             "INSERT (:Unwritten) RETURN " + value, parameters, harness.Token));
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG02013", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG02013");
         (await connection.QueryAsync("MATCH (n:Unwritten) RETURN 1", cancellationToken: harness.Token)).ShouldBeEmpty();
         (await connection.QueryAsync("RETURN 42", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(42L);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
@@ -419,7 +409,7 @@ public sealed class GraphCompositeWireTests
             {
                 var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(query + suffix, cancellationToken: harness.Token));
                 error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-                error.Message.ShouldContain("CG00002", Case.Sensitive);
+                error.Diagnostics.ShouldContain(item => item.Code == "CG00002");
             }
         }
         // The server parses on a thread pool thread whose stack is 8 MB on Linux against 1 to 1.5 MB
@@ -428,19 +418,19 @@ public sealed class GraphCompositeWireTests
         var deep = "RETURN " + string.Concat(Enumerable.Repeat("0[", depth)) + "0" + new string(']', depth);
         var nesting = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(deep, cancellationToken: harness.Token));
         nesting.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        nesting.Message.ShouldContain("CG05008", Case.Sensitive);
+        nesting.Diagnostics.ShouldContain(item => item.Code == "CG05008");
         (await connection.QueryAsync("RETURN 42", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(42L);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Composite values: unnegotiated parameter rejection happens before exchange creation")]
-    public void Create_WithoutCapability_ShouldRefuseCompositeParametersLocally()
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Graph parameters carry the value tag for scalars, lists and maps")]
+    public void Create_GraphParameters_ShouldUseGraphValueCodec()
     {
         // Arrange / Act / Assert
-        foreach (object value in new object[] { new List<long> { 1 }, new Dictionary<string, object?> { ["k"] = 1 } })
+        foreach (object value in new object[] { 42L, new List<long> { 1 }, new Dictionary<string, object?> { ["k"] = 1 } })
         {
-            var error = Should.Throw<GraphClientException>(() => GraphRequestEncoder.Create("RETURN $p", new Dictionary<string, object?> { ["p"] = value }));
-            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            var request = GraphRequestEncoder.Create("RETURN $p", new Dictionary<string, object?> { ["p"] = value });
+            request.Parameters["p"].ShouldBe(GraphValueCodec.Encode(value));
         }
     }
 }

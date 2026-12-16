@@ -37,10 +37,10 @@ internal sealed class GraphPathsExchange : DatabaseProtocolExchange<bool>
 
     internal IReadOnlyList<ProtocolDiagnostic> Diagnostics => _diagnostics;
 
-    internal GraphPathsExchange(string statement, IReadOnlyDictionary<string, object?>? parameters, bool compositeValues = false)
+    internal GraphPathsExchange(string statement, IReadOnlyDictionary<string, object?>? parameters)
         : base(GraphProtocol.Family, transactionStatus: true)
     {
-        _request = GraphRequestEncoder.Create(statement, parameters, compositeValues);
+        _request = GraphRequestEncoder.Create(statement, parameters);
         _consumeFrame = ConsumeFrame;
     }
 

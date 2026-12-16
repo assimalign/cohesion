@@ -529,7 +529,8 @@ public sealed class SqlArithmeticFaultTests
         // Assert: the statement failed; the session did not terminate and runs the next one.
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ShouldStartWithMessage(code + ":", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
         harness.Server.Sessions.Count.ShouldBe(1);
         (await CountAsync(client)).ShouldBe(2L);
         (await CountAsync(client, "id = 2")).ShouldBe(1L);
@@ -552,7 +553,8 @@ public sealed class SqlArithmeticFaultTests
         // Assert
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CS02055: Cannot compare values of types", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02055");
+        error.Message.ShouldStartWith("Cannot compare values of types", Case.Sensitive);
         harness.Server.Sessions.Count.ShouldBe(1);
         (await CountAsync(client)).ShouldBe(2L);
     }
@@ -576,7 +578,8 @@ public sealed class SqlArithmeticFaultTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ShouldStartWithMessage(divisionByZero + ":", Case.Sensitive);
+        writer.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(divisionByZero);
+        error.Message.ShouldNotContain(divisionByZero + ":", Case.Sensitive);
         (await CountAsync(writer)).ShouldBe(3L);
         (await CountAsync(observer)).ShouldBe(2L);
         await ExecuteAsync(writer, "COMMIT");

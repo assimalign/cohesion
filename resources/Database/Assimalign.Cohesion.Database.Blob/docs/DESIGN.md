@@ -264,8 +264,8 @@ specific to uploads. The storage component retains its independent vocabulary. U
 and `ObjectDisposedException` pass through unchanged. An upload cannot accept buffered writes
 after rollback or a failed write, and cannot publish its partial content. Both explicit and
 automatic begin use the full failure translator. Wire exchange failures retain Blob's terminal
-connection rule. Aborted-transaction refusals carry `CB04001` in Diagnostics; only wire
-writers add its message prefix. The internal begin seam exercises both callers without a new
+connection rule. Aborted-transaction refusals carry `CB04001` in Diagnostics.
+The internal begin seam exercises both callers without a new
 coordinator API or visibility grant.
 
 
@@ -309,8 +309,8 @@ This applies to read/statement and transaction failures as well as synchronous a
 create/open failures. A refused open retains any existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph abort messages prefix a cause's code only
-when the message does not already contain that prefix.
+the inner cause, preserving its page context. Graph sends the cause diagnostics after
+the transaction diagnostic. Source offsets belong only to the original failed statement.
 
 ## Wire contract ownership
 
@@ -970,9 +970,7 @@ the server uses it to open storage with the declared content type before accepti
 The caller must retain exclusive access throughout and discard the exchange after failure.
 No concrete transport is referenced here.
 Public codecs use explicit binary operations and strict UTF-8, with no reflection or object
-serialization. The shared startup version is 2.1. `blob.container-list` gates identifiers 75
-and 76, and `blob.container-statistics` gates 77 and 78. The 2.0 baseline frames remain usable
-without either capability. See the
+serialization. Every Blob connection supports container listing (75–76) and statistics (77–78). See the
 [Blob.Protocol design](../../Assimalign.Cohesion.Database.Blob.Protocol/docs/DESIGN.md#message-identifiers-and-protocol-version)
 for negotiation and frame examples.
 
@@ -1456,7 +1454,7 @@ SQL and Key-Value execution-completion cases prove the session cancellation fix 
 Child-root storage and catalog failures cross the engine boundary as DatabaseException with
 Error entries in Diagnostics and the original InnerException (#1247). Offline and common
 CK06003 corruption translations take precedence. A failed operation aborts an explicit
-transaction; after rollback the in-process session remains usable. Blob wire errors remain terminal: the Error message receives the first diagnostic code only when it lacks that prefix, then the connection closes.
+transaction; after rollback the in-process session remains usable. Blob sends Diagnostics before a coded Error and closes the connection.
 
 
 | Code | Meaning |
@@ -1603,7 +1601,12 @@ Blob metadata already uses its own strict, length-bounded reader; content remain
 
 ## Shared startup negotiation (#1105)
 
-The endpoint participates in protocol 2.1: Startup may carry capability names and Ready returns the agreed version with an empty capability list. Negotiated 2.0 still sends empty Ready. Different majors are refused. This model does not register the core Diagnostics capability and its channel rejects that frame in both directions. Blob request/result payloads remain unchanged.
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication.
+ListContainers and GetContainerStatistics are available on every connection.
+A coded failure sends Diagnostics before the terminal Error, including when a
+database worker refuses a connection or an operation.
 
 
 ## Catalog component
@@ -1950,9 +1953,7 @@ for publication scope, callback isolation and the limits of the wait budgets.
 
 The root statement-failure event reads `DatabaseException.Diagnostics`, preferring the first
 Error diagnostic and then the first entry. Offline refusals and unconfirmed commits carry the
-model's existing code there, with unprefixed Message detail and the original cause. The wire
-writer supplies the legacy error prefix once; negotiated peers also receive the existing
-structured diagnostics. No public signature, on-disk format, protocol version, event schema
+model's existing code there, with unprefixed Message detail and the original cause. The wire carries the model code in structured diagnostic fields. No public signature, on-disk format, protocol version, event schema
 or counter changes. See the root DESIGN, structured failure-event codes, for selection and
 its PostgreSQL `src/backend/utils/error/elog.c:875-884` precedent; no reference code is copied.
 
@@ -2107,7 +2108,7 @@ exceptions retain their identity, and transaction disposal retains its original 
 
 The normal successful paths add no diagnostic allocation, counter or process-wide atomic.
 There is no storage-format or protocol-version change and no new SQLSTATE mapping.
-The existing wire formatter emits each new code once as `CODE: message`; Blob statement errors
+The server sends model codes in Diagnostics before Error. Blob statement errors
 remain terminal. The existing `CB06003` worker refusal text is resource-backed and cached,
 retaining its current prefix and offline precedence.
 Handshake refusal descriptions resolve through resources with their existing text and numeric

@@ -102,8 +102,8 @@ public sealed class GraphAggregateWireTests
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Aggregates: collect requires composite negotiation and errors are sent before a result header")]
-    public async Task Execute_UnnegotiatedCollectAndOverflow_ShouldRejectBeforeHeaderAsync()
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Aggregates: errors are sent before a result header")]
+    public async Task Execute_InvalidInputAndOverflow_ShouldRejectBeforeHeaderAsync()
     {
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
@@ -117,21 +117,33 @@ public sealed class GraphAggregateWireTests
         channel.SetAgreement(ProtocolReadyMessage.Decode((await Read()).Payload.Span));
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
         // Act / Assert
+        foreach (string source in new[] { "RETURN collect_list(1)", "RETURN collect(1)" })
+        {
+            await Execute(source);
+            (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);
+            (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultRow);
+            (await Read()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultComplete);
+            (await Read()).Type.ShouldBe(ProtocolMessageType.Ready);
+        }
         foreach (var (source, code) in new[]
         {
-            ("RETURN collect_list(1)", "CG07016"),
-            ("RETURN collect(1)", "CG07016"),
             ("RETURN sum('text')", "CG02013"),
             ("RETURN avg('text')", "CG02013"),
             ("MATCH (a:Value) RETURN sum(9223372036854775807)", "CG02013"),
         })
         {
             await Execute(source);
-            var frame = await Read(); frame.Type.ShouldBe(ProtocolMessageType.Error);
+            var diagnostics = await Read();
+            diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldContain(item => item.Code == code);
+            var frame = await Read();
+            frame.Type.ShouldBe(ProtocolMessageType.Error);
             var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
-            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure); error.Message.ShouldStartWith(code + ": ", Case.Sensitive);
+            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            error.Message.ShouldNotContain(code + ":", Case.Sensitive);
+            (await Read()).Type.ShouldBe(ProtocolMessageType.Ready);
             if (source is "RETURN sum('text')" or "RETURN avg('text')")
-            { error.Message.ShouldBe(code + (source.Contains("sum(", StringComparison.Ordinal) ? ": SUM requires numeric operands." : ": AVG requires numeric operands.")); }
+            { error.Message.ShouldBe(source.Contains("sum(", StringComparison.Ordinal) ? "SUM requires numeric operands." : "AVG requires numeric operands."); }
         }
         await Execute("RETURN count(*) AS n");
         var header = await Read(); header.Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);

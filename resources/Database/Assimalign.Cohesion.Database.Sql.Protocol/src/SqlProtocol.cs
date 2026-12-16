@@ -6,10 +6,16 @@ namespace Assimalign.Cohesion.Database.Sql.Protocol;
 public static class SqlProtocol
 {
     /// <summary>
-    /// Gets the SQL export capability with a server-selected window of unacknowledged data frames.
+    /// Gets the message family for this endpoint.
     /// </summary>
-    public static ProtocolCapability OutboundWindow { get; } = new("sql.outbound-window", 80, 81, 82, 83, 84);
-
-    /// <summary>Gets the family bound to every Sql protocol connection.</summary>
-    public static ProtocolMessageFamily Family { get; } = new("Sql", [ProtocolCapability.Diagnostics, ProtocolCapability.TransactionStatus, OutboundWindow], "DISCARD ALL", 5, 6, 7, 8, 9, 80, 81, 82, 83, 84);
+    public static ProtocolMessageFamily Family { get; } = new("Sql", [], "DISCARD ALL",
+        (byte)SqlProtocolMessageType.Execute,
+        (byte)SqlProtocolMessageType.ResultHeader,
+        (byte)SqlProtocolMessageType.ResultRow,
+        (byte)SqlProtocolMessageType.ResultComplete,
+        (byte)SqlProtocolMessageType.CopyTo,
+        (byte)SqlProtocolMessageType.CopyStart,
+        (byte)SqlProtocolMessageType.CopyData,
+        (byte)SqlProtocolMessageType.CopyComplete,
+        (byte)SqlProtocolMessageType.CopyAcknowledged);
 }

@@ -43,19 +43,19 @@ public sealed class BlobContainerListingServerTests
         }
 
         await using var primaryPeer = await harness.DialAsync();
-        await primaryPeer.HandshakeAsync("primary", containerListing: true);
+        await primaryPeer.HandshakeAsync("primary");
         var rows = await ListAsync(primaryPeer);
         rows.Select(row => row.Name).ShouldBe(["Z", "z", "Å", "λ", "\U00010000", "\uE000"]);
         (rows[0].Owner, rows[0].OwningSchema).ShouldBe(("Schema", "primary"));
         rows.Skip(1).ShouldAllBe(row => row.Owner == "Adhoc" && row.OwningSchema == null);
 
         await using var otherPeer = await harness.DialAsync();
-        await otherPeer.HandshakeAsync("other", containerListing: true);
+        await otherPeer.HandshakeAsync("other");
         var other = (await ListAsync(otherPeer)).ShouldHaveSingleItem();
         (other.Name, other.Owner, other.OwningSchema).ShouldBe(("only-other", "Schema", "other"));
 
         await using var emptyPeer = await harness.DialAsync();
-        await emptyPeer.HandshakeAsync("empty", containerListing: true);
+        await emptyPeer.HandshakeAsync("empty");
         (await ListAsync(emptyPeer)).ShouldBeEmpty();
     }
 
@@ -67,14 +67,14 @@ public sealed class BlobContainerListingServerTests
         var database = await harness.Engine.OpenDatabaseAsync(BlobServerHarness.DatabaseName, token);
         await using var writer = await database.CreateSessionAsync(token);
         await using var peer = await harness.DialAsync();
-        await peer.HandshakeAsync(containerListing: true);
+        await peer.HandshakeAsync();
         var host = harness.Server.Sessions.ShouldHaveSingleItem().DatabaseSession.ShouldNotBeNull();
         await using var heldSnapshot = await host.BeginTransactionAsync(IsolationLevel.Snapshot, token);
         await using var changes = await writer.BeginTransactionAsync(IsolationLevel.Snapshot, token);
         await writer.CreateContainerAsync("new", token);
         await writer.DropContainerAsync(BlobServerHarness.ContainerName, token);
         await using var currentPeer = await harness.DialAsync();
-        await currentPeer.HandshakeAsync(containerListing: true);
+        await currentPeer.HandshakeAsync();
 
         (await ListAsync(currentPeer)).ShouldHaveSingleItem().Name.ShouldBe(BlobServerHarness.ContainerName);
         await changes.CommitAsync(token);
@@ -87,13 +87,13 @@ public sealed class BlobContainerListingServerTests
     [Theory(DisplayName = "Cohesion Test [Blob] - Container listing: Invalid requests fail with the terminal protocol code")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ListContainers_WithoutCapabilityOrWithPayload_ShouldReturnProtocolViolation(bool negotiate)
+    public async Task ListContainers_WithPayload_ShouldReturnProtocolViolation(bool truncate)
     {
         await using var harness = await BlobServerHarness.StartAsync();
         await using var peer = await harness.DialAsync();
-        await peer.HandshakeAsync(containerListing: negotiate);
+        await peer.HandshakeAsync();
 
-        ReadOnlyMemory<byte> payload = negotiate ? "other"u8.ToArray() : ReadOnlyMemory<byte>.Empty;
+        ReadOnlyMemory<byte> payload = truncate ? "x"u8.ToArray() : "other"u8.ToArray();
         await peer.SendAsync(BlobProtocolMessageType.ListContainers, payload);
 
         var error = await peer.ExpectAsync(ProtocolMessageType.Error);
@@ -101,17 +101,17 @@ public sealed class BlobContainerListingServerTests
         (await peer.ReadAsync()).ShouldBeNull();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Blob] - Container statistics: Unnegotiated or invalid requests fail at the protocol boundary")]
+    [Theory(DisplayName = "Cohesion Test [Blob] - Container statistics: Malformed requests fail at the protocol boundary")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task GetContainerStatistics_WithoutCapabilityOrWithMalformedPayload_ShouldReturnProtocolViolation(bool negotiate)
+    public async Task GetContainerStatistics_WithMalformedPayload_ShouldReturnProtocolViolation(bool truncate)
     {
         await using var harness = await BlobServerHarness.StartAsync();
         await using var peer = await harness.DialAsync();
-        await peer.HandshakeAsync(containerListing: true, containerStatistics: negotiate);
+        await peer.HandshakeAsync();
 
         byte[] payload = new BlobGetContainerStatisticsMessage(BlobServerHarness.ContainerName).Encode();
-        await peer.SendAsync(BlobProtocolMessageType.GetContainerStatistics, negotiate ? payload.AsMemory(0, payload.Length - 1) : payload);
+        await peer.SendAsync(BlobProtocolMessageType.GetContainerStatistics, truncate ? payload.AsMemory(0, payload.Length - 1) : (byte[])[.. payload, 1]);
 
         var error = await peer.ExpectAsync(ProtocolMessageType.Error);
         ProtocolErrorMessage.Decode(error.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
@@ -150,7 +150,7 @@ public sealed class BlobContainerListingServerTests
         await using var server = BlobDatabaseServer.Create(engine, new() { Listener = listener });
         await server.StartAsync(token);
         await using var peer = new BlobProtocolClient(await listener.Factory.ConnectAsync(listener.EndPoint, token));
-        await peer.HandshakeAsync("app", containerListing: true);
+        await peer.HandshakeAsync("app");
         var transport = await listener.Accepted.WaitAsync(token);
 
         // The first row blocks and its continuation can move threads. From the second row on,

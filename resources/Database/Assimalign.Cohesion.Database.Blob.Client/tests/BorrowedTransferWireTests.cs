@@ -55,8 +55,11 @@ public sealed class BorrowedTransferWireTests
 
         // Assert
         crossings.ShouldBe(1);
+        refusal.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+        ProtocolDiagnosticsMessage.Decode(refusal.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CK04005");
+        refusal = await ReadAsync(channel, token);
         refusal.Type.ShouldBe(ProtocolMessageType.Error);
-        ProtocolErrorMessage.Decode(refusal.Payload.Span).Message.ShouldStartWith("CK04005:", Case.Sensitive);
+        ProtocolErrorMessage.Decode(refusal.Payload.Span).Message.ShouldNotContain("CK04005:", Case.Sensitive);
         await AssertContentAsync(harness.Container, "one", 20_000, token);
     }
 

@@ -44,7 +44,7 @@ internal static class KeyValueFunctionSmoke
             new ProtocolStartupMessage(ProtocolVersion.Current, "app", "kv-functions-aot").Encode());
         await ExpectAsync(ProtocolMessageType.Authenticate);
         await SendAsync(ProtocolMessageType.AuthenticateResponse, []);
-        await ExpectAsync(ProtocolMessageType.Ready);
+        await ExpectAsync(ProtocolMessageType.Ready, payload => channel.SetAgreement(ProtocolReadyMessage.Decode(payload.Span)));
         var parameter = new DatabaseKeyWriter();
         DatabaseValueCodec.Append(parameter, 41L);
         await CallAsync("CALL increment @p0", new Dictionary<string, byte[]> { ["p0"] = parameter.ToArray() });

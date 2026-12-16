@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static partial class GraphPlanExecutor
 {
-    private static void ValidateCompositeResult(GraphCompositePlan composite, bool scalarsOnly, bool compositeValues)
+    private static void ValidateCompositeResult(GraphCompositePlan composite, bool scalarsOnly)
     {
         // Admission visits every operand, even empty ones, before any iterator can execute.
         foreach (var plan in composite.Operands)
@@ -23,8 +23,6 @@ internal static partial class GraphPlanExecutor
             { headerLength += 5L + System.Text.Encoding.UTF8.GetByteCount(projection.Name); }
             if (headerLength > GraphValueCodec.MaxPayloadLength)
             { throw new GraphPlanningException("CG02013", ErrorMessages.CompositeLimit, plan.Query.Location); }
-            if (!compositeValues && plan.Projections.Any(projection => projection.MayBeComposite))
-            { throw new GraphPlanningException("CG07016", ErrorMessages.CompositeCapabilityRequired, plan.Query.Location); }
             if (scalarsOnly && plan.Projections.Any(projection => projection.Kind == GraphProjectionKind.EntityValue && projection.MayBeComposite))
             { throw new GraphPlanningException("CG05001", ErrorMessages.EntityListWireUnsupported, plan.Query.Location); }
             if (scalarsOnly && plan.Projections.Any(projection => projection.Kind != GraphProjectionKind.Scalar))
@@ -33,10 +31,10 @@ internal static partial class GraphPlanExecutor
     }
 
     private static async ValueTask<DatabaseResult> ExecuteCompositeAsync(GraphDatabase database, GraphOperation operation,
-        GraphCompositePlan composite, CancellationToken token, bool paths, bool scalarsOnly, bool compositeValues,
+        GraphCompositePlan composite, CancellationToken token, bool paths, bool scalarsOnly,
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>>? incoming = null)
     {
-        ValidateCompositeResult(composite, scalarsOnly, compositeValues);
+        ValidateCompositeResult(composite, scalarsOnly);
         var types = composite.Projections.Select(projection => projection.Type).ToArray();
         var dynamicTypes = new bool[types.Length];
         var nullable = new bool[types.Length];
@@ -57,9 +55,7 @@ internal static partial class GraphPlanExecutor
                 for (int i = 0; i < row.Length; i++)
                 {
                     bool unsigned = row[i] is byte or ushort or uint or ulong;
-                    if (unsigned && !compositeValues)
-                    { throw new GraphPlanningException("CG07016", ErrorMessages.CompositeCapabilityRequired, composite.Query.Location); }
-                    if (unsigned || compositeValues && row[i] is decimal) { compositeColumns[i] = true; }
+                    if (unsigned || row[i] is decimal) { compositeColumns[i] = true; }
                 }
             }
             if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns); }

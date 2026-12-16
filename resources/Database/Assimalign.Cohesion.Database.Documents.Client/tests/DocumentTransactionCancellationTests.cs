@@ -82,8 +82,7 @@ public sealed class DocumentTransactionCancellationTests
         await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
         await using var transport = await harness.Factory.ConnectAsync(harness.Listener.EndPoint, harness.Token);
         await using var channel = new ProtocolChannel(transport.AsStream(), DocumentProtocol.Family, leaveOpen: true);
-        await WriteAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "documents", "tester")
-            { Capabilities = [ProtocolCapability.TransactionStatus.Name] }.Encode());
+        await WriteAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "documents", "tester").Encode());
         (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Authenticate);
         await WriteAsync(ProtocolMessageType.AuthenticateResponse, []);
         (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Ready);
