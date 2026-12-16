@@ -40,7 +40,7 @@ namespace Assimalign.Cohesion.Http;
 /// an empty one. Form values are never comma-joined.
 /// </para>
 /// </remarks>
-// Deviates from AGENTS.md interface-first rule per design decision:
+// Deviates from the repo interface-first rule per design decision:
 // Assimalign.Cohesion.Web.Forms.UseForms() and the forms integration tests
 // construct this concrete feature directly across assembly boundaries, so it
 // stays public rather than an internal IHttpFormFeature impl. See docs/DESIGN.md.

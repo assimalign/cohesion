@@ -239,7 +239,7 @@ public sealed class IsolatedStorageFileSystemWatchLifetimeTests
     private static IsolatedStorageFileSystem CreateFileSystem(ManualWatchTimeProvider timeProvider)
     {
         IsolatedStorageFileSystemTestFixture.ClearUserStoreForAssembly();
-        return new IsolatedStorageFileSystem(new IsolatedStorageFileSystemOptions
+        return new IsolatedStorageFileSystem("watched", new IsolatedStorageFileSystemOptions
         {
             WatchPollInterval = TimeSpan.FromMilliseconds(50),
         }, timeProvider);

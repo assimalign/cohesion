@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal static class DocumentCatalogCodec
 {
-    internal const byte IndexRecordVersion = 4;
+    internal const byte IndexRecordVersion = 5;
     private static readonly UTF8Encoding _utf8 = new(false, true);
 
     internal static byte[] Encode(CatalogRecord record, TransactionSequence writer)
@@ -55,7 +55,7 @@ internal static class DocumentCatalogCodec
                     DocumentIndexPredicateCodec.Write(binary, key.When);
                 }
             }
-            binary.Write((byte)((index.IsUnique ? 1 : 0) | (index.IncludeMissing ? 2 : 0)));
+            binary.Write((byte)((index.IsUnique ? 1 : 0) | (index.IncludeMissing ? 2 : 0) | index.AnalyzerId << 2));
             binary.Write(index.ObjectId);
         }
         return stream.ToArray();
@@ -151,17 +151,18 @@ internal static class DocumentCatalogCodec
                         };
                     }
                     byte flags = reader.ReadByte();
-                    if (flags > 3) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexFlagsInvalid); }
+                    if (flags > 3 && flags is not (4 or 8)) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexFlagsInvalid); }
                     ulong objectId = reader.ReadUInt64();
                     if (objectId == 0)
                     {
                         throw new DocumentCatalogException("CD06105", ErrorMessages.CatalogCodecDecodeDocumentCatalog5);
                     }
                     if (System.Linq.Enumerable.Count(keys, key => key.ArraySource is not null) > 1 ||
-                        (flags & 1) != 0 && System.Linq.Enumerable.Any(keys, key => key.ArraySource is not null) ||
+                        (flags & ~2) != 0 && System.Linq.Enumerable.Any(keys, key => key.ArraySource is not null) ||
                         (flags & 2) != 0 && keys[0].ArraySource is not null)
                     { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid); }
-                    result = new CatalogRecord(null, null, new DocumentIndexMetadata(id, name, keys, (flags & 1) != 0, (flags & 2) != 0, objectId));
+                    result = new CatalogRecord(null, null, new DocumentIndexMetadata(id, name, keys, (flags & 1) != 0, (flags & 2) != 0, objectId)
+                    { AnalyzerId = (byte)(flags >> 2) });
                     break;
                 default:
                     throw new DocumentCatalogException("CD06105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogCodecDecodeDocumentCatalog6, kind));

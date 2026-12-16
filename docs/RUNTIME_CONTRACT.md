@@ -1,7 +1,9 @@
-# Cohesion Runtime Contract v2
+# Cohesion Runtime Contract
 
 This is the language-neutral environment contract between a Cohesion platform and the programs
-it runs. Changing a variable name or its meaning is a breaking wire change.
+it runs. Until the first public release, a variable's name and meaning change on their merits:
+a change updates `AppEnvironment.Variables`, every platform and this table together, and keeps no
+old name beside the new one.
 .NET consumers take the names from `AppEnvironment.Variables` in Core
 (namespace `Assimalign.Cohesion`), the contract's only .NET home for every variable below and the
 name builders, and read values through `AppEnvironment`'s readers (`GetValue`, `TryGetPort`,

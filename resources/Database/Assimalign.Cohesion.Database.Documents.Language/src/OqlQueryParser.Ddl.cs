@@ -120,7 +120,27 @@ public sealed partial class OqlQueryParser
         } while (Take(TokenType.Comma));
         if (!Failed) { Expect(TokenType.RightParen, "')'"); }
 
-        return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing);
+        string? analyzer = null;
+        if (!Failed && Take("USING"))
+        {
+            Expect("FTS");
+            if (!Failed && (unique || includeMissing || paths.Any(path => path is OqlComprehensionExpression)))
+            { Error("CD03029", ErrorMessages.FullTextDefinition, Previous); }
+            analyzer = "simple";
+            if (!Failed && Take("WITH"))
+            {
+                var option = SearchOption("analyzer");
+                if (!Failed && option.Members[0].Value is OqlLiteralExpression { Value: string name })
+                {
+                    analyzer = name;
+                    if (name is not ("simple" or "english"))
+                    { Error("CD03030", ErrorMessages.FullTextAnalyzer, _tokens[_position - 2]); }
+                }
+            }
+            if (!Failed && Is("WHERE")) { Error("CD03029", ErrorMessages.FullTextDefinition, Current); }
+        }
+        return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing)
+        { FullTextAnalyzer = analyzer };
     }
 
     private OqlDropIndexExpression ParseDropIndex()

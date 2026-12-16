@@ -31,6 +31,9 @@ public sealed class SendFilePathSafetyTests : IDisposable
     private readonly string _secretPath;
     private readonly PhysicalFileSystem _mount;
 
+    /// <summary>
+    /// Creates a read-only mount with a public file inside the root and a private file beside it.
+    /// </summary>
     public SendFilePathSafetyTests()
     {
         _root = Path.Combine(Path.GetTempPath(), $"cohesion-send-file-{Guid.NewGuid():N}");
@@ -43,7 +46,6 @@ public sealed class SendFilePathSafetyTests : IDisposable
         {
             Root = FileSystemPath.Parse(publicDirectory),
             IsReadOnly = true,
-            Name = "public",
         });
     }
 
