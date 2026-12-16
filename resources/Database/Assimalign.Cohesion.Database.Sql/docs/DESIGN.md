@@ -47,8 +47,8 @@ owner through the usual snapshot horizon, including its directory pages.
 The scalar registry describes seven names with 18 signatures. Internally
 typed expression forms carry TextVector and TextQuery between operators.
 Results cross the SQL boundary as canonical strings and ranks as REAL.
-Storage types and system view columns remain unchanged. Both index views
-show FULLTEXT and its configuration in DIRECTION, with NULL placement.
+Storage types and system view columns remain unchanged. `COHESION_SCHEMA.INDEXES`
+shows FULLTEXT and its configuration in DIRECTION, with NULL placement.
 
 The parser has one node kind for `&&`. The binder inspects both bound operands
 before their wire representation can erase query identity. Query conjunction
@@ -1568,7 +1568,7 @@ column. CREATE INDEX accepts ASC/DESC and explicit NULL placement, including par
 constraint column lists remain column-only. Omitted order is ASC NULLS FIRST, and DESC defaults
 to NULLS LAST (#1787, SQ-K4), matching ORDER BY and deliberately differing from PostgreSQL
 src/backend/commands/indexcmds.c:2263-2270. Canonical DDL omits
-ASC and each direction's default NULL placement. Both INDEXES metadata views expose nullable
+ASC and each direction's default NULL placement. `COHESION_SCHEMA.INDEXES` exposes nullable
 DIRECTION and NULL_PLACEMENT, emitting DESC and only the non-default NULL placement.
 
 SQL owns the transform over the shared ascending component codec: complement every byte of
@@ -1801,8 +1801,7 @@ stamp mutation and keeps the same undo ledger and recovery stamps. The handle is
 by the canonical tree identity, never published, and used only for NULL-containing partial keys.
 Deferred-error preparation is allocated only for statements with partial arbiters; ordinary
 upserts retain their established proposal buffers and exact allocation shape.
-INFORMATION_SCHEMA.INDEXES is an explicitly nonstandard alias of
-COHESION_SCHEMA.INDEXES; both expose nullable canonical PREDICATE text, including through
+`COHESION_SCHEMA.INDEXES` exposes nullable canonical PREDICATE text, including through
 user views. Partial unique indexes are absent from TABLE_CONSTRAINTS. The conformance oracle
 compares live cursor entries with full predicate scans after generated writes, rewrites and
 TRUNCATE; crash images and counter-driven nonparallel races cover publication and key waits.
@@ -5926,8 +5925,8 @@ maintenance and RETURNING consume the coerced replacement values.
 
 ## Virtual system relations (C1)
 
-The catalog is the sole data source for seven `INFORMATION_SCHEMA` relations and
-five Cohesion extensions. Their complete MVP column matrix is in
+`INFORMATION_SCHEMA` exposes a subset of the views and columns defined by ISO 9075-11.
+Engine-specific views live in `COHESION_SCHEMA`. The column matrix is in
 [DIALECT.md](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1).
 Every row describes an object in the session's current database. The catalog
 name columns contain that database's name; schema qualification continues to
@@ -6001,8 +6000,7 @@ flowchart LR
 
 ### Deliberate extension: index metadata
 
-ISO `INFORMATION_SCHEMA` has no general index relation. Cohesion exposes
-`COHESION_SCHEMA.INDEXES` and its `INFORMATION_SCHEMA.INDEXES` alias with one row per column.
+`COHESION_SCHEMA.INDEXES` exposes one row per index column.
 Key rows precede included rows in `ORDINAL_POSITION` order. Each included row has
 `DIRECTION = 'INCLUDE'` and NULL for `NULL_PLACEMENT`. Repeating the table/index identity on each row supports ordinary column projection,
 filtering, and ordering without parsing a vendor-specific DDL string or encoded
@@ -7448,8 +7446,7 @@ planner and serializer consume only typed documents. Joint migration preserves s
 owned indexes on kept heaps and builds them on replacement heaps. Removing an included column
 from a retained index during joint preparation fails the dependency check. A typed declaration
 that tries to adopt an INCLUDE index by name fails with CS03105 before publication. Exporting
-the typed schema preserves its hash. The live INCLUDE definition is available through the SQL
-index metadata relations.
+the typed schema preserves its hash. `COHESION_SCHEMA.INDEXES` shows the live INCLUDE definition.
 
 ### Covered SELECT access
 

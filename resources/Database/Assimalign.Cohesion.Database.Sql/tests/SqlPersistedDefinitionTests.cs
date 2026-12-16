@@ -26,7 +26,68 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// </summary>
 public sealed class SqlPersistedDefinitionTests : IDisposable
 {
+    private const string missingIndexSource = "INFORMATION_SCHEMA.INDEXES";
+    private const string missingIndexQuery = $"SELECT i.ORDINAL_POSITION FROM {missingIndexSource} AS i";
     private readonly string _rootPath = Path.Combine(Path.GetTempPath(), "cohesion-persisted-definitions", Guid.NewGuid().ToString("N"));
+
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - A missing system relation fails a stored view only on read")]
+    public async Task Open_ViewOverMissingSystemRelation_ShouldDeferFailureUntilRead()
+    {
+        // Arrange
+        await using (var engine = CreateEngine("positions", _rootPath))
+        {
+            var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            await using var session = await database.CreateSessionAsync(CancellationToken.None);
+            await session.ExecuteAsync("CREATE TABLE items(id INT)", cancellationToken: CancellationToken.None);
+            await session.ExecuteAsync("CREATE INDEX ix ON items(id)", cancellationToken: CancellationToken.None);
+            await session.ExecuteAsync("CREATE VIEW current_positions AS SELECT ORDINAL_POSITION FROM COHESION_SCHEMA.INDEXES",
+                cancellationToken: CancellationToken.None);
+
+            // Write the stored body and frozen column directly because CREATE VIEW binds its source.
+            var view = new SqlCatalogView("dbo", "index_positions", missingIndexQuery,
+                [new SqlCatalogColumn("ORDINAL_POSITION", new(DatabaseType.Int64))], [], [], []);
+            await database.Catalog.CreateViewAsync(view, cancellationToken: CancellationToken.None);
+        }
+
+        // Act
+        await using var reopened = CreateEngine("positions", _rootPath);
+        var restored = await reopened.OpenDatabaseAsync("db", CancellationToken.None);
+        await using var reader = await restored.CreateSessionAsync(CancellationToken.None);
+        var failure = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(reader, "SELECT * FROM index_positions"));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01014");
+        failure.Message.ShouldContain("dbo.index_positions", Case.Sensitive);
+        failure.Message.ShouldContain(missingIndexSource, Case.Sensitive);
+        (await RowsAsync(reader, "SELECT VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_NAME = 'index_positions'"))
+            .ShouldHaveSingleItem().ShouldBe([missingIndexQuery]);
+        (await RowsAsync(reader, "SELECT * FROM current_positions")).ShouldHaveSingleItem().ShouldBe([1L]);
+        await reader.ExecuteAsync("DROP VIEW index_positions", cancellationToken: CancellationToken.None);
+        restored.Catalog.Views.ShouldHaveSingleItem().Name.ShouldBe("current_positions");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - A missing system relation in a stored SQL function prevents open")]
+    [InlineData("BIGINT")]
+    [InlineData("SETOF BIGINT")]
+    public async Task Open_FunctionOverMissingSystemRelation_ShouldReportMissingTable(string returnType)
+    {
+        // Arrange
+        await using (var engine = CreateEngine("positions", _rootPath))
+        {
+            var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            var function = new SqlCatalogFunction("position_of_key", SqlDefinitionBinder.Signature("position_of_key", []),
+                [], [], returnType, "STABLE", false, "(" + missingIndexQuery + ")", [], DatabaseObjectOwner.Adhoc, null);
+            await database.Catalog.CreateFunctionAsync(function, CancellationToken.None);
+        }
+
+        // Act
+        await using var reopened = CreateEngine("positions", _rootPath);
+        var failure = await Should.ThrowAsync<DatabaseException>(() => reopened.OpenDatabaseAsync("db", CancellationToken.None).AsTask());
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01014");
+        failure.Message.ShouldContain(missingIndexSource, Case.Sensitive);
+    }
 
     /// <summary>The catalog keeps the canonical predicate, not the spelling, comments or layout it was declared with.</summary>
     /// <param name="ddl">A statement declaring the check <c>ck</c> on <c>t</c>.</param>

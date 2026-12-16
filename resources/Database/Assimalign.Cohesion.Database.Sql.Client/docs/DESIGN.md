@@ -78,7 +78,7 @@ Recorded-adapter I/O failures and second-batch physical undo failures are statem
 ## Directed index keys over the existing exchange (#1631, SQ-K1)
 
 InMemory and TCP carry per-column directions and NULL placement, composite seeks/ranges,
-canonical INDEXES metadata and CS00003 constraint-list refusals. Tests retain usable connections
+`COHESION_SCHEMA.INDEXES` rows and CS00003 constraint-list refusals. Tests retain usable connections
 and verify that matching ORDER BY retains its ordering keys. SQ-K3 adds equality-prefix mixed
 orders, fully reversed scans, partial-index implication, LIMIT/OFFSET and OrderedIndexScan EXPLAIN
 with direction and sort_removed=true on both transports. No client API or wire format change is
@@ -91,7 +91,7 @@ FIRST for DESC NULLS FIRST through the existing metadata columns.
 ## Partial indexes over the existing exchange (#1630, SQ-P1/SQ-P2)
 
 InMemory and TCP execute CREATE INDEX WHERE, predicate transitions, NULL-distinct partial
-uniqueness, canonical metadata views and coded predicate refusals. Failed transitions leave
+uniqueness, views over `COHESION_SCHEMA.INDEXES` and coded predicate refusals. Failed transitions leave
 rows intact and connections usable. ON CONFLICT target-WHERE inference, subset access and EXPLAIN proof text use the same exchanges
 on both transports. Untargeted and unproven targets retain their prior refusal/membership behavior.
 No client API or protocol format changes are required.

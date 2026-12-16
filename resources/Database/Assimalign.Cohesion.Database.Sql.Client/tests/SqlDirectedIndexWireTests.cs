@@ -48,7 +48,7 @@ public sealed class SqlDirectedIndexWireTests
 
         // Act
         var rows = await connection.QueryAsync("SELECT id FROM t WHERE a=1 AND b>=2 AND b<=3 ORDER BY b DESC", cancellationToken: SqlClientTestHarness.Timeout(30));
-        var metadata = await connection.QueryAsync("SELECT DIRECTION,NULL_PLACEMENT FROM INFORMATION_SCHEMA.INDEXES WHERE INDEX_NAME='ix' ORDER BY ORDINAL_POSITION", cancellationToken: SqlClientTestHarness.Timeout(30));
+        var metadata = await connection.QueryAsync("SELECT DIRECTION,NULL_PLACEMENT FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME='ix' ORDER BY ORDINAL_POSITION", cancellationToken: SqlClientTestHarness.Timeout(30));
         var failure = await Should.ThrowAsync<SqlClientException>(async () => await connection.ExecuteAsync(
             "CREATE TABLE bad(a INT,PRIMARY KEY(a DESC))", cancellationToken: SqlClientTestHarness.Timeout(30)));
 

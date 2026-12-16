@@ -165,10 +165,8 @@ public sealed class SqlFullTextIntegrationTests
         (await RowsAsync(session, "SELECT matches_cat('cats')")).Single()[0].ShouldBe(true);
         (await RowsAsync(session, "SELECT v FROM found")).Single()[0].ShouldBe("'cat':1");
         (await RowsAsync(session, "SELECT ts_rank(v,tsquery 'cat') FROM found WHERE tsquery 'cat' @@ v")).Count.ShouldBe(1);
-        foreach (string schema in new[] { "information_schema", "cohesion_schema" })
-        {
-            (await RowsAsync(session, $"SELECT direction FROM {schema}.indexes WHERE index_name='words'")).Single()[0].ShouldBe("FULLTEXT (english)");
-        }
+        (await RowsAsync(session, "SELECT direction FROM cohesion_schema.indexes WHERE index_name='words'"))
+            .Single()[0].ShouldBe("FULLTEXT (english)");
         (await RowsAsync(session, "SELECT return_type FROM cohesion_schema.functions WHERE function_name='TO_TSQUERY'"))
             .Select(row => row[0]).ShouldBe(new object?[] { "TSQUERY", "TSQUERY" });
     }
