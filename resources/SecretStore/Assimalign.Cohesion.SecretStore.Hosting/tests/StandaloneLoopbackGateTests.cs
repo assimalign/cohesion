@@ -13,13 +13,19 @@ using HttpStatusCode = Assimalign.Cohesion.Http.HttpStatusCode;
 
 namespace Assimalign.Cohesion.SecretStore.Hosting.Tests;
 
+/// <summary>
+/// Verifies how SecretStore routes requests from loopback and remote peers.
+/// </summary>
 public sealed class StandaloneLoopbackGateTests
 {
+    /// <summary>
+    /// Verifies that the host rejects remote peers before dispatching a versioned request.
+    /// </summary>
+    /// <param name="path">The requested path in the API namespace.</param>
+    /// <param name="method">The HTTP method to send.</param>
+    /// <returns>A task that completes when the response has been checked.</returns>
     [Theory(DisplayName = "Cohesion Test [SecretStore.Hosting] - Standalone: non-loopback peers cannot reach namespaced routes")]
     [InlineData("/cohesion/v1", "GET")]
-    [InlineData("/cohesion/v1/healthz", "GET")]
-    [InlineData("/cohesion/v1/readyz", "GET")]
-    [InlineData("/cohesion/v1/livez", "GET")]
     [InlineData("/cohesion/v1/endpoints", "GET")]
     [InlineData("/cohesion/v1/secrets", "GET")]
     [InlineData("/cohesion/v1/certificates", "GET")]
@@ -109,6 +115,42 @@ public sealed class StandaloneLoopbackGateTests
 
         // Assert
         exchange.Response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    /// <summary>
+    /// Verifies that even a loopback peer can reach health probes only at their bare paths.
+    /// </summary>
+    /// <param name="path">The bare probe path.</param>
+    /// <param name="method">The HTTP method to send.</param>
+    /// <param name="status">The expected probe status before the host starts.</param>
+    /// <returns>A task that completes when both responses have been checked.</returns>
+    [Theory(DisplayName = "Cohesion Test [SecretStore.Hosting] - Standalone: health probes match only bare paths")]
+    [InlineData("/healthz", "GET", 200)]
+    [InlineData("/healthz", "HEAD", 200)]
+    [InlineData("/readyz", "GET", 503)]
+    [InlineData("/readyz", "HEAD", 503)]
+    [InlineData("/livez", "GET", 200)]
+    [InlineData("/livez", "HEAD", 200)]
+    public async Task InvokeAsync_LoopbackHealthProbe_ShouldMatchOnlyBarePath(string path, string method, int status)
+    {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        using IDisposable scope = SecretStoreTestHost.EnterEnvironment();
+        await using SecretStoreApplication application = CreateStandaloneBuilder(directory.Path).Build();
+        SecretsEndpointService endpoint = application.Context.HostedServices.OfType<SecretsEndpointService>().Single();
+        var peer = new IPEndPoint(IPAddress.Loopback, 50000);
+        var requestMethod = new HttpMethod(method);
+        await using var bare = new TestHttpExchange(path, requestMethod, peer);
+        await using var namespaced = new TestHttpExchange("/cohesion/v1" + path, requestMethod, peer);
+
+        // Act
+        await endpoint.InvokeAsync(bare, _ => throw new InvalidOperationException("Health routes are terminal."));
+        await endpoint.InvokeAsync(namespaced, _ => throw new InvalidOperationException("Namespaced routes are terminal."));
+
+        // Assert
+        bare.Response.StatusCode.ShouldBe(new HttpStatusCode(status));
+        namespaced.Response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        namespaced.Response.Body.Length.ShouldBe(0);
     }
 
     [Theory(DisplayName = "Cohesion Test [SecretStore.Hosting] - Standalone: bare probes remain available to remote callers")]
