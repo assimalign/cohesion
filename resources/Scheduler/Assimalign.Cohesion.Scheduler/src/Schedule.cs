@@ -83,9 +83,6 @@ public abstract class Schedule<TContext> : ISchedule
     }
 
     /// <inheritdoc />
-    public virtual SchedulePriority Priority => SchedulePriority.Normal;
-
-    /// <inheritdoc />
     public IEnumerable<IScheduleJob> Jobs
     {
         get
