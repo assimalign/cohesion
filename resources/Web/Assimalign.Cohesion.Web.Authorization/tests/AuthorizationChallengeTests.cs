@@ -14,6 +14,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
 using Assimalign.Cohesion.Security.DataProtection;
 using Assimalign.Cohesion.Web.Authentication;
 using Assimalign.Cohesion.Web.Authentication.Bearer;
@@ -226,6 +227,10 @@ public sealed class AuthorizationChallengeTests : IDisposable
         (await bearer.Content.ReadAsStringAsync(cancellation.Token)).ShouldBe("ok:bob");
     }
 
+    /// <summary>
+    /// Checks that challenges appear in the order the policy lists the schemes.
+    /// </summary>
+    /// <returns>The task that verifies the challenge headers.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Authorization] - Multiple schemes preserve challenges before and after Bearer")]
     public async Task UseAuthorization_MultipleSchemesIncludingBearer_ChallengesEveryScheme()
     {
@@ -240,7 +245,7 @@ public sealed class AuthorizationChallengeTests : IDisposable
             authentication.AddScheme(TestEndpoints.Scheme(TestEndpoints.Secondary));
             authentication.AddJwtBearer(options =>
             {
-                options.SigningKeys.Add(HmacJwtSignatureVerifier.Create(_signingKey));
+                options.SigningKeys.Add(HmacJsonWebTokenSignatureVerifier.Create(_signingKey));
                 options.ValidIssuers.Add(TestJwt.Issuer);
                 options.ValidAudiences.Add(TestJwt.Audience);
             });
@@ -274,7 +279,7 @@ public sealed class AuthorizationChallengeTests : IDisposable
                 .AddCookie()
                 .AddJwtBearer(options =>
                 {
-                    options.SigningKeys.Add(HmacJwtSignatureVerifier.Create(_signingKey));
+                    options.SigningKeys.Add(HmacJsonWebTokenSignatureVerifier.Create(_signingKey));
                     options.ValidIssuers.Add(TestJwt.Issuer);
                     options.ValidAudiences.Add(TestJwt.Audience);
                 });
