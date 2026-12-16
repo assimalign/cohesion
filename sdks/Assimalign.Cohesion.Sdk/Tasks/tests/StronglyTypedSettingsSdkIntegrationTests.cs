@@ -9,10 +9,17 @@ using Xunit;
 
 namespace Assimalign.Cohesion.Sdk.Tests;
 
+/// <summary>
+/// Verifies strongly typed settings generation in projects that consume the packed SDK.
+/// </summary>
 public sealed class StronglyTypedSettingsSdkIntegrationTests
 {
+    /// <summary>
+    /// Verifies that a namespace alone does not enable settings generation.
+    /// </summary>
+    /// <returns>A task that completes after checking the build outputs and compile items.</returns>
     [Fact(DisplayName = "Cohesion Test [Sdk] - StronglyTypedSettings opt-out generates and compiles nothing")]
-    public async Task Build_WithoutCohesionAppSettingsClass_GeneratesAndCompilesNothing()
+    public async Task Build_WithoutCohesionAppConfigClass_GeneratesAndCompilesNothing()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -21,6 +28,7 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
         // Act
         DotNetBuildResult result = await workspace.BuildAsync(
             "StronglyTypedSettingsOptOut",
+            ["CohesionAppConfigNamespace=Catalog.Configuration"],
             timeout.Token);
 
         // Assert
@@ -34,8 +42,34 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
         File.ReadAllText(compileItemsPath).ShouldNotContain(".generated.cs");
     }
 
+    /// <summary>
+    /// Verifies that the generated settings use the configured namespace even when the project root namespace differs.
+    /// </summary>
+    /// <returns>A task that completes after compiling the consumer.</returns>
+    [Fact(DisplayName = "Cohesion Test [Sdk] - CohesionAppConfigNamespace overrides RootNamespace")]
+    public async Task Build_WithCohesionAppConfigNamespace_OverridesRootNamespace()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using ConsumerWorkspace workspace = ConsumerWorkspace.Create("StronglyTypedSettingsOptIn");
+
+        // Act
+        DotNetBuildResult result = await workspace.BuildAsync(
+            "StronglyTypedSettingsOptIn",
+            ["RootNamespace=Catalog", "CohesionAppConfigNamespace=StronglyTypedSettingsOptIn"],
+            timeout.Token);
+
+        // Assert
+        // SettingsSmoke.cs uses CatalogSettings in the StronglyTypedSettingsOptIn namespace.
+        result.ExitCode.ShouldBe(0, result.Output);
+    }
+
+    /// <summary>
+    /// Verifies the generated settings and binder before and after an appconfig.json change.
+    /// </summary>
+    /// <returns>A task that completes after checking both builds.</returns>
     [Fact(DisplayName = "Cohesion Test [Sdk] - StronglyTypedSettings opt-in generates a public AOT-safe Bind")]
-    public async Task Build_WithCohesionAppSettingsClass_GeneratesPublicTypeAndAotSafeBind()
+    public async Task Build_WithCohesionAppConfigClass_GeneratesPublicTypeAndAotSafeBind()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -63,6 +97,7 @@ public sealed class StronglyTypedSettingsSdkIntegrationTests
         source.ShouldContain("using System.Collections.Generic;");
         source.ShouldContain("using System.Globalization;");
         source.ShouldContain("using Assimalign.Cohesion.Configuration;");
+        source.ShouldContain("namespace StronglyTypedSettingsOptIn;", Case.Sensitive);
         source.ShouldContain("public class CatalogSettings");
         source.ShouldContain("public class CatalogSettingsService");
         source.ShouldContain("public class CatalogSettingsReplicas");
