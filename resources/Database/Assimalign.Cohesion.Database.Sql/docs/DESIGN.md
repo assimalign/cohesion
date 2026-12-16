@@ -4751,7 +4751,8 @@ stateDiagram-v2
 | Built-in | Leaf | Parameters → result | Behavior |
 |---|---|---|---|
 | `UPPER`, `LOWER` | `SqlBuiltinScalarFunction` | `TEXT` → `TEXT` | Invariant case conversion after CHAR padding removal |
-| `LENGTH` | `SqlBuiltinScalarFunction` | `TEXT` → `INTEGER` | Counts Unicode scalars |
+| `LENGTH`, `CHAR_LENGTH`, `CHARACTER_LENGTH` | `SqlBuiltinScalarFunction` | `TEXT` → `INTEGER` | Count Unicode scalars |
+| `POSITION`, `STRPOS` | `SqlBuiltinScalarFunction` | `TEXT, TEXT` → `INTEGER` | Return the first one-based Unicode scalar position or zero for no match |
 | `ABS` | `SqlBuiltinScalarFunction` | One signature per signed integer width, REAL, DOUBLE and NUMERIC → same type | Each signed integer minimum raises `CS02002` |
 | `COUNT` | `SqlCountFunction` ×2 | `()` called as `COUNT(*)`, and `ANY`, → `BIGINT` | never NULL; 0 for an empty group |
 | `SUM`, `AVG` | `SqlSumFunction` | numeric → `NUMERIC` | decimal accumulation; overflow is `CS02002` |
@@ -4769,8 +4770,15 @@ CHECK or partial-index predicate prevents dependent writes with `CS01009`.
 A compiled schema that declares such a CHECK fails its build. An unresolved
 generation expression prevents opening the database. A view must bind all its
 signatures and reproduce its recorded output types. Reading a view that violates
-either condition fails with `CS01009`. Assignment to a declared column still
-allows implicit widening, including an INTEGER length assigned to BIGINT.
+either condition fails with `CS01009`. For example, a view that records a bare
+`CHAR_LENGTH` result as BIGINT cannot reproduce that type. A view that explicitly
+casts the result to BIGINT retains its output type.
+
+Text lengths and positions return INTEGER. A CHECK or partial-index predicate
+can compare the result after reopening because the input signature is unchanged.
+The index stores the declared key columns. Defaults and generated expressions
+assign to the declared column type, including widening INTEGER to BIGINT.
+Compiled CHECKs retain the same canonical SQL and function identities.
 
 **The NativeAOT guard** (`samples/Assimalign.Cohesion.Database.Sql.AotSample`, part 2). It
 registers a typed scalar of every `Create` arity over text, BIGINT, NUMERIC, BOOLEAN and UUID,
