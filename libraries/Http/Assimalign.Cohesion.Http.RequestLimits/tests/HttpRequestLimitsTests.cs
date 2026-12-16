@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,17 +14,26 @@ using Assimalign.Cohesion.Http;
 
 public class HttpRequestLimitsTests
 {
-    [Fact(DisplayName = "Cohesion Test [Http.RequestLimits] - Interceptor: Head hook should attach the typed feature")]
-    public void AfterRequestHead_ShouldAttachFeature()
+    /// <summary>
+    /// Verifies that the body-size interceptor registers only the cap under its own name.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http.RequestLimits] - Body-size interceptor: Should expose only the body-size cap")]
+    public void AfterRequestHead_BodySizeOnly_ShouldAttachOnlyTheCap()
     {
+        // Arrange
         HttpExchangeInterceptorRequestContext context = CreateContext(maxRequestBodySize: 1024);
-        HttpMaxRequestBodySizeInterceptor interceptor = new HttpMaxRequestBodySizeInterceptor();
+        HttpMaxRequestBodySizeInterceptor interceptor = new();
 
+        // Act
         interceptor.AfterRequestHead(context);
 
-        IHttpMaxRequestBodySizeFeature? feature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
-        feature.ShouldNotBeNull();
-        feature!.MaxRequestBodySize.ShouldBe(1024);
+        // Assert
+        IHttpMaxRequestBodySizeFeature feature = context.Features.Get<IHttpMaxRequestBodySizeFeature>().ShouldNotBeNull();
+        context.Features.ShouldHaveSingleItem().ShouldBeSameAs(feature);
+        feature.Name.ShouldBe("Assimalign.Cohesion.Http.MaxRequestBodySize");
+        context.Features.Get<IHttpMinRequestBodyDataRateFeature>().ShouldBeNull();
+        context.Features.Get<IHttpMinResponseDataRateFeature>().ShouldBeNull();
+        feature.MaxRequestBodySize.ShouldBe(1024);
         feature.IsReadOnly.ShouldBeFalse();
     }
 
@@ -69,28 +77,31 @@ public class HttpRequestLimitsTests
         Should.Throw<ArgumentOutOfRangeException>(() => feature.MaxRequestBodySize = -1);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.RequestLimits] - Limits interceptor: Should attach one feature carrying the body-size cap and the request-body data rate")]
+    /// <summary>
+    /// Verifies that the package name and all three limit contracts resolve to one feature.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http.RequestLimits] - Limits interceptor: Should register all three limits in one RequestLimits slot")]
     public void AfterRequestHead_CombinedLimits_ShouldAttachOneFeatureForEveryLimit()
     {
         // Arrange
         HttpMinDataRate seeded = new(240, TimeSpan.FromSeconds(5));
         HttpExchangeInterceptorRequestContext context = CreateContext(maxRequestBodySize: 1024);
         context.MinRequestBodyDataRate = seeded;
+        HttpRequestLimitsInterceptor interceptor = new();
 
         // Act
-        HttpRequestLimitsInterceptor interceptor = new HttpRequestLimitsInterceptor();
         interceptor.AfterRequestHead(context);
 
-        // Assert — one object, under the body-size feature's historical name, found by either contract.
-        IHttpMaxRequestBodySizeFeature? size = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
-        IHttpMinRequestBodyDataRateFeature? rate = context.Features.Get<IHttpMinRequestBodyDataRateFeature>();
-        size.ShouldNotBeNull();
-        rate.ShouldNotBeNull();
-        rate.ShouldBeSameAs(size);
-        context.Features.Count().ShouldBe(1);
-        context.Features.Get("Assimalign.Cohesion.Http.MaxRequestBodySize").ShouldBeSameAs(size);
-        size!.MaxRequestBodySize.ShouldBe(1024);
-        rate!.MinDataRate.ShouldBeSameAs(seeded);
+        // Assert
+        IHttpFeature limits = context.Features.ShouldHaveSingleItem();
+        context.Features.Get("Assimalign.Cohesion.Http.RequestLimits").ShouldBeSameAs(limits);
+        IHttpMaxRequestBodySizeFeature size = context.Features.Get<IHttpMaxRequestBodySizeFeature>().ShouldNotBeNull();
+        IHttpMinRequestBodyDataRateFeature rate = context.Features.Get<IHttpMinRequestBodyDataRateFeature>().ShouldNotBeNull();
+        size.ShouldBeSameAs(limits);
+        rate.ShouldBeSameAs(limits);
+        context.Features.Get<IHttpMinResponseDataRateFeature>().ShouldBeSameAs(limits);
+        size.MaxRequestBodySize.ShouldBe(1024);
+        rate.MinDataRate.ShouldBeSameAs(seeded);
         rate.IsReadOnly.ShouldBeFalse();
     }
 
@@ -190,6 +201,9 @@ public class HttpRequestLimitsTests
         feature.ShouldBeSameAs(parse.Features.Get<IHttpMinRequestBodyDataRateFeature>());
     }
 
+    /// <summary>
+    /// Checks that the inherited body hook passes the stream through to the next interceptor.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Http.RequestLimits] - Interceptor: Should chain body-stream wrapping in registration order")]
     public void BodyHooks_ShouldChainWrappersInRegistrationOrder()
     {
@@ -208,7 +222,6 @@ public class HttpRequestLimitsTests
             result = interceptor.AfterRequestBody(context, result);
         }
 
-        // The limits interceptor passes through (DIM default); the wrapper decorates.
         ReadOnlyStream wrapped = result.ShouldBeOfType<ReadOnlyStream>();
         wrapped.CanWrite.ShouldBeFalse();
         byte[] buffer = new byte[3];
@@ -225,10 +238,13 @@ public class HttpRequestLimitsTests
             Path = new HttpPath("/upload"),
             Scheme = HttpScheme.Http,
             Host = new HttpHost("api.test"),
+            CanHaveBody = true,
             Headers = new HttpHeaderCollection().AsReadOnly(),
             Features = new HttpFeatureCollection(),
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = maxRequestBodySize,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         };
     }
 

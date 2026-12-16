@@ -12,6 +12,10 @@ family keystone,
 [`Assimalign.Cohesion.IdentityModel/docs/DESIGN.md`](../../Assimalign.Cohesion.IdentityModel/docs/DESIGN.md).
 This document records the project-boundary specifics.
 
+The writer and validator support only ES256. Each public sealed implementation has a
+private constructor and a single `Create` method that returns the concrete type (owner
+decision 59, #1465). Callers can depend on `IJsonWebTokenWriter` and `IJsonWebTokenValidator`.
+
 ## The cryptographic boundary is format execution versus key management
 
 Design item 25b (#970) placed ES256 writing and RSA/ECDSA verification here so headless
@@ -20,15 +24,15 @@ the part of 25b that kept a separate Bearer verifier contract. HMAC verification
 alongside RSA and ECDSA, which gives `Web.Authentication.Bearer` and headless callers the
 same contract for key selection and signature verification.
 
-- **This package executes format-specific BCL primitives.** `JsonWebTokenWriter.CreateEs256`
-  returns a public sealed `JsonWebTokenWriter` implementing `IJsonWebTokenWriter` that writes compact JWS
-  and calls `ECDsa.SignData` with SHA-256 and the IEEE P1363 fixed-field `r||s` format.
+- **This package executes format-specific BCL primitives.** `JsonWebTokenWriter` signs compact
+  JWS values using `ECDsa.SignData` with SHA-256 and the IEEE P1363 fixed-field `r||s` format.
   `HmacJsonWebTokenSignatureVerifier.Create`, `RsaJsonWebTokenSignatureVerifier.Create`, and
   `EcdsaJsonWebTokenSignatureVerifier.Create` each return a public sealed implementation of
   `IJsonWebTokenSignatureVerifier`.
 - **Callers own keys and trust policy.** The writer and asymmetric verifiers borrow key
-  instances for their lifetime. The HMAC verifier copies the supplied secret at creation.
-  Public JWK parsing, RFC 7638 thumbprints, and the ES256 validator (below) live here. JWKS retrieval,
+  instances for their lifetime; they never generate, persist, rotate, dispose, or publish keys.
+  The HMAC verifier copies the supplied secret at creation. Public JWK parsing, RFC 7638
+  thumbprints, and the ES256 validator (below) live here. JWKS retrieval,
   trusted-issuer storage, and revocation remain outside this package. The validator resolves an
   issuer's keys through a caller-supplied delegate, so the trust store stays with the caller.
 - **`JsonWebToken.Validate` remains document-only.** It composes issuer, audience, temporal,
@@ -45,10 +49,9 @@ whitespace-only header or payload instead of throwing through the three-argument
 (#1699). Direct constructors retain their existing validation and exception behavior. This is
 a malformed-input failure-behavior correction with no public signature change.
 
-The public sealed `JsonWebTokenWriter` implements `IJsonWebTokenWriter`; its private constructor
-is reached through `CreateEs256`, which returns the concrete writer. Creation requires a
-NIST P-256 ECDSA key and a non-empty `kid`; the writer owns both `alg=ES256` and `kid`, rejects those
-parameters if the descriptor also supplies them, and never mutates the descriptor.
+`JsonWebTokenWriter.Create(privateKey, keyId)` requires a NIST P-256 ECDSA private key and a
+nonblank key identifier. The writer sets both `alg=ES256` and `kid`, rejects those parameters if
+the descriptor also supplies them, and never mutates the descriptor.
 
 Payloads use the existing `JsonWebTokenDescriptor` model rather than an object-valued or
 serializer-specific claim bag:
@@ -112,8 +115,9 @@ consumer carries its own copy:
   and a strict trusted-issuer store share one type without either changing which keys it accepts.
 - **`JsonWebKeySet`** — an issuer's keys; `Find(kid)` selects by exact `kid` and never matches a
   missing `kid`, so every accepted token names its key.
-- **`IJsonWebTokenValidator`** from `JsonWebTokenValidator.CreateEs256(profile)` — verifies and
-  validates in one call. `JsonWebTokenValidationProfile` supplies the issuer-to-key-set resolver,
+- **`JsonWebTokenValidator.Create(profile)`** returns an ES256 validator whose `TryValidate`
+  method verifies the signature and validates claims in one call.
+  `JsonWebTokenValidationProfile` supplies the issuer-to-key-set resolver,
   the lifetime ceiling, the clock skew (default five minutes), and the subject rule (an exact
   expected `sub`, a non-empty `sub`, or none when the caller applies a scope-dependent rule).
 
@@ -133,9 +137,10 @@ profile requires `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, and `jti`, a non-blan
 later than now plus the skew, `exp` after both `iat` and `nbf`, and `exp - iat` within the ceiling.
 Audience is deliberately **not** part of the profile: a caller distinguishes an unauthenticated token
 (401) from an authentic token for another audience (403), so it calls
-`token.HasAudience(...)` from IdentityModel.Token after validation. The ECDSA key is created per validation and disposed before the call
-returns, so `JsonWebKey` and the validator hold no disposable state; an unusable trusted key
-rejects the token instead of throwing.
+`token.HasAudience(audience)` from IdentityModel.Token after validation. This extension requires
+a nonblank audience. The validator creates the ECDSA key per call and disposes it before
+returning, so neither `JsonWebKey` nor the validator holds disposable state. An unusable trusted
+key causes validation to return `false`.
 
 The stateless `Es256JsonWebTokenValidation` helper in this project's `shared/` folder holds these
 rules in one source location (#1412). The public validator compiles that helper with its existing
@@ -144,8 +149,7 @@ per-call key ownership. Web.Hosting also compiles it and supplies an
 owner is present. The helper still resolves the issuer, selects the trusted `kid`, enforces ES256,
 and applies the same document and profile rules before accepting a token. Its caller must bind a
 borrowed verifier to the selected trusted key and coordinate verification with disposal. The helper
-has no mutable static state, no handle ownership, and no public API. Public validators retain their
-existing contract and token acceptance relative to 10.0.0-preview.1.
+has no mutable static state, no handle ownership, and no public API.
 
 No Cohesion-specific claim names or lifetime ceilings are defined here: a caller that needs them
 owns them and passes them into its profile.

@@ -16,14 +16,17 @@ using Xunit;
 
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.IdentityHub;
+using Assimalign.Cohesion.IdentityModel;
 using Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
 
 namespace Assimalign.Cohesion.IdentityHub.Hosting.Tests;
 
 public sealed class IdentityHubProtocolTests
 {
+    private static readonly string _serviceAppId = IdentityAppId.FromName("orders-api").ToString();
+
     [Fact(DisplayName = "Cohesion Test [IdentityHub.Hosting] - OIDC: discovery, persisted JWKS, client credentials, and device grant round trip")]
-    public async Task Oidc_WithRegisteredClients_ShouldRoundTripSignedTokensAndPersistKey()
+    public async Task Oidc_WithRegisteredApps_ShouldRoundTripSignedTokensAndPersistKey()
     {
         // Arrange
         using var data = new TemporaryDirectory();
@@ -54,7 +57,7 @@ public sealed class IdentityHubProtocolTests
             firstX = jwk.GetProperty("x").GetString()!;
             firstY = jwk.GetProperty("y").GetString()!;
 
-            using HttpResponseMessage unknownClient = await PostFormAsync(
+            using HttpResponseMessage unknownApp = await PostFormAsync(
                 client,
                 new Uri(endpoint, "/oauth2/token"),
                 new Dictionary<string, string>
@@ -71,7 +74,7 @@ public sealed class IdentityHubProtocolTests
                 new Dictionary<string, string>
                 {
                     ["grant_type"] = "client_credentials",
-                    ["client_id"] = "service",
+                    ["client_id"] = _serviceAppId,
                     ["client_secret"] = "wrong",
                     ["audience"] = "api",
                 },
@@ -82,7 +85,7 @@ public sealed class IdentityHubProtocolTests
                 new Dictionary<string, string>
                 {
                     ["grant_type"] = "client_credentials",
-                    ["client_id"] = "service",
+                    ["client_id"] = _serviceAppId,
                     ["client_secret"] = "correct-horse",
                     ["audience"] = "other",
                 },
@@ -93,7 +96,7 @@ public sealed class IdentityHubProtocolTests
                 new Dictionary<string, string>
                 {
                     ["grant_type"] = "client_credentials",
-                    ["client_id"] = "service",
+                    ["client_id"] = _serviceAppId,
                     ["client_secret"] = "correct-horse",
                     ["audience"] = "api",
                     ["scope"] = "openid",
@@ -131,10 +134,8 @@ public sealed class IdentityHubProtocolTests
             {
                 Content = new FormUrlEncodedContent(devicePoll),
             };
-            substitutedRequest.Headers.Authorization = new AuthenticationHeaderValue(
-                "Basic",
-                Convert.ToBase64String(Encoding.UTF8.GetBytes("service:correct-horse")));
-            using HttpResponseMessage substitutedClient = await client.SendAsync(
+            substitutedRequest.Headers.Authorization = CreateBasicAuthorization(_serviceAppId, "correct-horse");
+            using HttpResponseMessage substitutedApp = await client.SendAsync(
                 substitutedRequest,
                 timeout.Token);
             using HttpResponseMessage pending = await PostFormAsync(
@@ -172,7 +173,7 @@ public sealed class IdentityHubProtocolTests
             discovery.RootElement.GetProperty("scopes_supported")[0].GetString().ShouldBe("openid");
             discovery.RootElement.GetProperty("token_endpoint_auth_methods_supported")
                 .EnumerateArray().Select(value => value.GetString()).ShouldContain("none");
-            unknownClient.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+            unknownApp.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
             badSecret.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
             badAudience.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
             tokenResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -180,9 +181,9 @@ public sealed class IdentityHubProtocolTests
             tokenResponse.Headers.Pragma.ToString().ShouldBe("no-cache");
             deviceResponse.Headers.CacheControl!.NoStore.ShouldBeTrue();
             deviceResponse.Headers.Pragma.ToString().ShouldBe("no-cache");
-            ValidateToken(accessToken, jwk, endpoint.ToString().TrimEnd('/'), "api", "service");
-            substitutedClient.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-            (await substitutedClient.Content.ReadAsStringAsync(timeout.Token))
+            ValidateToken(accessToken, jwk, endpoint.ToString().TrimEnd('/'), "api", _serviceAppId, _serviceAppId);
+            substitutedApp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            (await substitutedApp.Content.ReadAsStringAsync(timeout.Token))
                 .ShouldContain("invalid_request");
             pending.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
             (await pending.Content.ReadAsStringAsync(timeout.Token)).ShouldContain("authorization_pending");
@@ -195,13 +196,15 @@ public sealed class IdentityHubProtocolTests
                 jwk,
                 endpoint.ToString().TrimEnd('/'),
                 "api",
-                "development-user");
+                "development-user",
+                "device");
             ValidateToken(
                 identityToken,
                 jwk,
                 endpoint.ToString().TrimEnd('/'),
                 "device",
-                "development-user");
+                "development-user",
+                "device");
         }
         finally
         {
@@ -248,7 +251,7 @@ public sealed class IdentityHubProtocolTests
             var clientCredentials = new Dictionary<string, string>
             {
                 ["grant_type"] = "client_credentials",
-                ["client_id"] = "service",
+                ["client_id"] = _serviceAppId,
                 ["client_secret"] = "correct-horse",
                 ["audience"] = "api",
             };
@@ -310,7 +313,7 @@ public sealed class IdentityHubProtocolTests
                 Content = new FormUrlEncodedContent(clientCredentials),
             };
             mixedTokenRequest.Headers.Authorization = CreateBasicAuthorization(
-                "service",
+                _serviceAppId,
                 "correct-horse");
             using HttpResponseMessage mixedTokenCredentials = await client.SendAsync(
                 mixedTokenRequest,
@@ -346,6 +349,43 @@ public sealed class IdentityHubProtocolTests
             mixedDeviceCredentials.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
             (await mixedDeviceCredentials.Content.ReadAsStringAsync(timeout.Token))
                 .ShouldContain("invalid_request");
+        }
+        finally
+        {
+            await ((IHost)application).StopAsync(timeout.Token);
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [IdentityHub.Hosting] - OAuth: oversized and malformed forms return invalid_request")]
+    [InlineData("/oauth2/token")]
+    [InlineData("/oauth2/device_authorization")]
+    [InlineData("/oauth2/device")]
+    public async Task PostFormAsync_UnreadableForm_ShouldReturnInvalidRequest(string path)
+    {
+        // Arrange
+        using var data = new TemporaryDirectory();
+        Uri endpoint = IdentityHubTestHost.GetEndpoint();
+        await using IdentityHubApplication application = CreateConfiguredBuilder(data.Path, endpoint).Build();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await ((IHost)application).StartAsync(timeout.Token);
+
+        try
+        {
+            using var client = new HttpClient { BaseAddress = endpoint };
+            using var oversized = new FormUrlEncodedContent(new Dictionary<string, string> { [new string('k', 2049)] = "v" });
+            using var malformed = new StringContent("--B\r\ninvalid header\r\n\r\nv\r\n--B--\r\n");
+            malformed.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=B");
+
+            foreach (HttpContent form in new HttpContent[] { oversized, malformed })
+            {
+                // Act
+                using HttpResponseMessage response = await client.PostAsync(path, form, timeout.Token);
+
+                // Assert
+                response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+                using JsonDocument error = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
+                error.RootElement.GetProperty("error").GetString().ShouldBe("invalid_request");
+            }
         }
         finally
         {
@@ -402,12 +442,12 @@ public sealed class IdentityHubProtocolTests
     {
         IdentityHubApplicationBuilder builder = IdentityHubTestHost.CreateBuilder(dataPath, endpoint);
         builder.AddAudience("api");
-        builder.AddClient("service", options =>
+        builder.AddApp(appId: _serviceAppId, configure: options =>
         {
             options.ClientSecret = "correct-horse";
             options.Audiences.Add("api");
         });
-        builder.AddClient("device", options =>
+        builder.AddApp("device", options =>
         {
             options.ClientSecret = "device-secret";
             options.AllowDeviceAuthorization = true;
@@ -443,10 +483,12 @@ public sealed class IdentityHubProtocolTests
         JsonElement jwk,
         string issuer,
         string audience,
-        string subject)
+        string subject,
+        string appId)
     {
         JsonWebToken token = JsonWebToken.Parse(compact);
         token.Subject!.Value.ShouldBe(subject);
+        token.Claims.GetString("client_id").ShouldBe(appId);
         var options = new JsonWebTokenValidationOptions(DateTimeOffset.UtcNow)
         {
             ExpectedIssuer = issuer,

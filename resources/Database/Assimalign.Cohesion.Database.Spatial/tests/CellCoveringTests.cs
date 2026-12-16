@@ -60,7 +60,7 @@ public sealed class CellCoveringTests
             var shape = (i % 5) switch
             {
                 0 => CellData.GeographicRegion(p, random.Next(1, 29)),
-                1 => DatabaseGeography.Create(DatabaseGeometry.Create(GeometryKind.LineString,
+                1 => DatabaseGeography.Create(DatabaseGeometry.Create(DatabaseGeometryKind.LineString,
                     [p, new(random.NextDouble() * 360 - 180, random.NextDouble() * 180 - 90)])),
                 _ => SphereShapes.Next(random, random.Next(4))
             };
@@ -70,7 +70,7 @@ public sealed class CellCoveringTests
             var cells = index.Cover(shape, distance);
             CheckBudget(index, cells, index.Cover(shape, distance));
             var geometry = shape.Geometry;
-            bool polygon = geometry.Kind == GeometryKind.Polygon;
+            bool polygon = geometry.Kind == DatabaseGeometryKind.Polygon;
             var path = polygon ? geometry.Parts[0].Coordinates : geometry.Coordinates;
             double x = 0, y = 0, z = 0;
             for (int j = 0; j < path.Length; j++)
@@ -140,7 +140,7 @@ public sealed class CellCoveringTests
         globe.Cover(cap, double.MaxValue).Length.ShouldBe(6);
         var a = CellData.GeographicPoint(new(-0.00000000004, 0));
         var b = CellData.GeographicPoint(new(0.00000000004, 0));
-        Sphere.Intersects(a, b).ShouldBeTrue();
+        SphericalGeography.Intersects(a, b).ShouldBeTrue();
         CheckSample(globe, globe.Cover(a), b.Geometry.Coordinates[0], 0);
     }
 

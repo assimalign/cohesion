@@ -13,9 +13,10 @@ takes the neutral token base (`…Token`) to OIDC-grade JWT document fidelity:
 - **Parsing** — `JsonWebToken.Parse` / `TryParse`: reflection-free compact-serialization
   parsing (base64url + `System.Text.Json` readers) that rejects the RFC 8725 §2.3
   duplicate-member ambiguity, bounds NumericDate conversion, and folds string-or-array `aud`.
-- **Writing** — `JsonWebTokenWriter.CreateEs256`: compact JWS creation over the existing
-  `JsonWebTokenDescriptor`, with `alg`/`kid` headers, registered-claim helpers, NIST P-256
-  curve binding, and IEEE P1363 signatures produced by `ECDsa.SignData`.
+- **Writing** — `JsonWebTokenWriter.Create(privateKey, keyId)` creates an ES256 writer that
+  borrows the caller's NIST P-256 key. `Write` turns a `JsonWebTokenDescriptor` into a compact
+  JWS with `alg` and `kid` headers, registered claims, and an IEEE P1363 signature from
+  `ECDsa.SignData`.
 - **Signature verification** — `IJsonWebTokenSignatureVerifier` selects a key by `alg` and
   optional `kid` and verifies the decoded signature over the original compact signing input.
   `HmacJsonWebTokenSignatureVerifier.Create` copies a shared secret for `HS*`.
@@ -25,11 +26,11 @@ takes the neutral token base (`…Token`) to OIDC-grade JWT document fidelity:
   `CreateECDsa`, the lenient `TryValidateEcdsaVerificationKey` rule, and the strict
   `TryValidateEs256SigningKey` profile) and `JsonWebKeySet`
   (`Keys`, `Find(kid)`).
-- **Verify-and-validate** — `JsonWebTokenValidator.CreateEs256(JsonWebTokenValidationProfile)`:
-  one ES256 call that resolves the issuer's key set, selects the key by `kid`, verifies the
-  signature, and applies the required-claim, temporal, lifetime, and subject rules the Cohesion
-  resource and gateway credential verifiers share; `token.HasAudience(...)` in IdentityModel.Token leaves the 401/403 audience
-  decision to the caller.
+- **Verify-and-validate** — `JsonWebTokenValidator.Create(profile)` creates an ES256 validator
+  from a `JsonWebTokenValidationProfile`. `TryValidate` resolves the issuer's key set, selects
+  the key by `kid`, verifies the signature, and applies the required-claim, temporal, lifetime,
+  and subject rules. Callers use `token.HasAudience(...)` in IdentityModel.Token to distinguish
+  authentication failures (401) from audience mismatches (403).
 - **Validation** — `JsonWebToken.Validate(JsonWebTokenValidationOptions)`: algorithm presence /
   `none` rejection (RFC 8725) / allowed-set membership, required-claim presence, `b64`/`crit`
   constraints, and the **keyless** `at_hash`/`c_hash` value comparison (OIDC Core §3.1.3.6 /
@@ -37,8 +38,8 @@ takes the neutral token base (`…Token`) to OIDC-grade JWT document fidelity:
 - **Constants** — `JoseAlgorithms`, `JoseHeaderParameterNames`, `JsonWebTokenClaimTypes`,
   `JsonWebTokenValidationCodes`.
 
-The writer, validator, and verifiers are public sealed implementations with private constructors.
-Their creation methods return the concrete types. Consumers can depend on the corresponding interfaces.
+The writer, validator and verifiers are public sealed types with private constructors.
+Each `Create` method returns the concrete type. Consumers can depend on the corresponding interfaces.
 
 ## Status
 

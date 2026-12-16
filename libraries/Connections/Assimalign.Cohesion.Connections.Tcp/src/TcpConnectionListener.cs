@@ -14,8 +14,8 @@ namespace Assimalign.Cohesion.Connections.Tcp;
 /// Listens for inbound, reliable, ordered single-stream TCP connections on a local endpoint.
 /// </summary>
 /// <remarks>
-/// <see cref="BindAsync(CancellationToken)"/> acquires the listening socket explicitly.
-/// <see cref="AcceptAsync(CancellationToken)"/> binds the listener when necessary.
+/// Await <see cref="BindAsync(CancellationToken)"/> to acquire the listening socket before calling
+/// <see cref="AcceptAsync(CancellationToken)"/>.
 /// Each accepted connection is returned as a live <see cref="DuplexConnection"/> whose IO loops are
 /// already running.
 /// </remarks>
@@ -156,10 +156,9 @@ public sealed class TcpConnectionListener : DuplexConnectionListener
     /// Any other failure of the accept escapes, because it leaves the listening socket unable to accept.
     /// </para>
     /// </remarks>
+    /// <exception cref="InvalidOperationException">Thrown when the listener has not been bound.</exception>
     protected override async ValueTask<IDuplexConnection> AcceptCoreAsync(CancellationToken cancellationToken = default)
     {
-        await BindAsync(cancellationToken).ConfigureAwait(false);
-
         // The current back-off. It is local to this call, so the schedule starts over after a successful accept.
         TimeSpan backoff = TimeSpan.Zero;
 
@@ -170,7 +169,7 @@ public sealed class TcpConnectionListener : DuplexConnectionListener
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_isDisposed, this);
-                listenerSocket = _socket!;
+                listenerSocket = _socket ?? throw new InvalidOperationException(ErrorMessages.ListenerNotBound);
             }
 
             Socket socket;

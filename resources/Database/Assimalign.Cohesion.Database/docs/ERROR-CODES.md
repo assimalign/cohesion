@@ -511,6 +511,9 @@ payload accepts rows plus a matching affected count without capability negotiati
 | New (#1805) | CD01055 | A RANGE offset is not a nonnegative numeric literal exactly representable as Decimal |
 | New (#1805) | CD01056 | A GROUPS offset is not a nonnegative Int64 integer literal |
 | New (#1805) | CD01057 | EXCLUDE appears without an explicit window frame |
+| New | CD01058 | SEARCH needs a visible full-text index covering the requested paths and matching the optional index name |
+| New | CD01059 | SEARCH requires a collection source alias or its path in a supported filter |
+| New | CD01060 | SEARCH_SCORE requires a matching SEARCH in this query block and a projection or ordering context |
 | New (#1767) | CD01036 | Binding/names — VALUES references its destination binding without a source row or local declaration |
 | New (#1803, OQ-S1) | CD01037 | Binding/names — ORDER BY over an all-RAW/VALUE compound has no named result members |
 | New (#1803, OQ-S1) | CD01038 | Binding/names — compound ORDER BY uses an unbound result member, source metadata or star |
@@ -522,9 +525,12 @@ payload accepts rows plus a matching affected count without capability negotiati
 | COHDOC018 | CD02018 | Values/types |
 | COHDOC019 | CD02019 | Values/types |
 | COHDOC021 | CD02021 | Values/types |
-| COHDOC026 | CD02026 | Values/types |
+| COHDOC026 | CD02026 | Index key or full-text term including any field tag exceeds 1,024 bytes |
 | New (#1530, OQ-I2) | CD02027 | Values/types — array index WHEN constant is not a supported scalar literal |
 | New (#1732) | CD02028 | Values/types — JOIN/NEST key is neither a string, NULL nor MISSING (arrays unsupported) |
+| New | CD02029 | Invalid search argument or option object for SEARCH or USING FTS |
+| New | CD02030 | Invalid query string, unsupported operator, positional query limit or prefix expansion limit |
+| New | CD02031 | Analyzed document vector exceeds the full-text payload limit |
 | COHDOC010 | CD03010 | Schema/constraints |
 | COHDOC011 | CD03011 | Schema/constraints |
 | COHDOC012 | CD03012 | Schema/constraints |
@@ -535,6 +541,8 @@ payload accepts rows plus a matching affected count without capability negotiati
 | New (#1530) | CD03026 | Schema/constraints — encoded index definition exceeds the 8,092-byte catalog record limit; refused before posting extraction or tree creation |
 | New (#1530, OQ-I2) | CD03027 | Schema/constraints — array key source, projection or WHEN is outside the restricted expression grammar |
 | New (#1530, OQ-I2) | CD03028 | Schema/constraints — array index WHEN exceeds 32 levels or 128 predicate nodes |
+| New | CD03029 | USING FTS conflicts with UNIQUE, DISTINCT ARRAY, INCLUDE MISSING or WHERE |
+| New | CD03030 | Unknown full-text analyzer |
 | COHDOC004 | CD04004 | Transactions/locking |
 | COHDBD001 | CD04101 | Transactions/locking |
 | COHDOC001 | CD05001 | Execution/budgets |
@@ -786,7 +794,7 @@ failures use the binding category; return-type failures use the value category.
 ## Planar operations
 
 `Database.Spatial` owns `SpatialException.Code`. Models can translate its
-`SpatialErrorCode` independently. `IsValid` reports a `GeometryValidity`
+`SpatialErrorCode` independently. `IsValid` reports a `SpatialValidity`
 reason for invalid topology without throwing.
 
 Geometry and geography remain unsupported in model columns and parameters.

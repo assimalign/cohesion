@@ -1632,6 +1632,7 @@ Decision 32 is the owner's, made on 2026-10-09 after the lineup.
       - `ResourceControlPlane` and `JsonWebTokenWriter` keep their names as public types, so Database's calls compile unchanged.
       - Web.Health's `HealthChecks.CreateBuilder()`, which Database.Hosting calls, waits.
       - #1470 records all three conventions for the Database area.
+    - **Both waits are over (2026-12-16).** The static `HealthChecks` class is gone and Database.Hosting calls `new HealthChecksBuilder()`. The owner's breaking-change audit removed the last deferral: the ES256 factories are `JsonWebTokenWriter.Create(privateKey, keyId)` and `JsonWebTokenValidator.Create(profile)` (audit row R12).
 60. **PR #1094 merged; the value-object adoption approved (owner, 2026-10-14; #1463).**
     - **The merge.** The owner squash-merged PR #1094 into main (`1ccedc73`). The value-object follow-ups continue on `feature/L03.01.01.49-value-object-adoption` and land as a new PR.
     - **Every recommendation in `VALUE_OBJECT_ADOPTION_SCOPE.md` §5 is approved:**

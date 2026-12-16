@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>StronglyTypedSettingsOptIn</RootNamespace>
-    <CohesionAppSettingsClass>CatalogSettings</CohesionAppSettingsClass>
+    <CohesionAppConfigClass>CatalogSettings</CohesionAppConfigClass>
   </PropertyGroup>
 
   <ItemGroup>

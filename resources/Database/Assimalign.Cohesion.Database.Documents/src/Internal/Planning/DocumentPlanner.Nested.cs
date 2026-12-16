@@ -23,6 +23,9 @@ internal sealed partial class DocumentPlanner
             { if (HasSubquery(compound.OrderBy[index].Expression, cancellationToken)) { return true; } }
             return false;
         }
+        // Search membership and rank live for the pinned statement, including
+        // across invocations of a correlated query block.
+        if (expression is OqlCallExpression { Name: "SEARCH" or "SEARCH_SCORE" }) { return true; }
         // Windows use the budgeted async row pipeline even without expression subqueries.
         if (expression is OqlSubqueryExpression or OqlWindowExpression) { return true; }
         if (expression is OqlMergeExpression merge)

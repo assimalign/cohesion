@@ -16,8 +16,9 @@ namespace Assimalign.Cohesion.Connections.NamedPipes;
 /// (the Windows-native local IPC equivalent of a Unix domain socket listener).
 /// </summary>
 /// <remarks>
-/// <see cref="BindAsync(CancellationToken)"/> creates the initial server instance and reserves the pipe
-/// name. Each accept consumes a <see cref="NamedPipeServerStream"/> instance, and the next accept creates
+/// Await <see cref="BindAsync(CancellationToken)"/> to reserve the pipe name and create the initial
+/// server instance before calling <see cref="AcceptAsync(CancellationToken)"/>.
+/// Each accept consumes a <see cref="NamedPipeServerStream"/> instance, and the next accept creates
 /// a fresh instance that shares the name, so the listener keeps serving new clients as prior connections
 /// stay live. Access control is applied at creation time via <see cref="NamedPipeConnectionListenerOptions.PipeSecurity"/>
 /// (Windows) or <see cref="NamedPipeConnectionListenerOptions.CurrentUserOnly"/>.
@@ -107,9 +108,22 @@ public sealed class NamedPipeConnectionListener : DuplexConnectionListener
     }
 
     /// <inheritdoc />
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when the listener has not been bound or another accept is already pending.
+    /// </exception>
     protected override async ValueTask<IDuplexConnection> AcceptCoreAsync(CancellationToken cancellationToken = default)
     {
-        await BindAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+
+            if (!_isBound)
+            {
+                throw new InvalidOperationException(ErrorMessages.ListenerNotBound);
+            }
+        }
 
         while (!cancellationToken.IsCancellationRequested)
         {

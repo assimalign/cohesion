@@ -20,8 +20,8 @@ rules.
 | Type | Role |
 |------|------|
 | `InMemoryFileSystem` | The provider. Implements `IFileSystem`. |
-| `InMemoryFileSystemOptions` | `Name`, `IsReadOnly`, `Size` quota (default 32 MB), `IgnoreCase`, `CultureInfo`, `RootPath`, `IgnoreAttributes`. |
-| `FileSystemFactoryBuilder.AddInMemoryFileSystem` | Factory-builder extension for `Assimalign.Cohesion.FileSystem`. |
+| `InMemoryFileSystemOptions` | `IsReadOnly`, `Size` quota (default 32 MB), `IgnoreCase`, `CultureInfo`, `RootPath`, `IgnoreAttributes`. |
+| `FileSystemFactoryBuilder.AddInMemoryFileSystem(name, configure)` | Registers a separate tree under the required name. Omit `configure` for the defaults. |
 
 Internal directory / file / dispatcher / locking types are kept under
 `src/Internal/` and not surfaced through the public API.

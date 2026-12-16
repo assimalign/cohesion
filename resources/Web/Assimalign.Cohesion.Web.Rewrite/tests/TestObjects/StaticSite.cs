@@ -10,12 +10,14 @@ namespace Assimalign.Cohesion.Web.Rewrite.Tests.TestObjects;
 /// </summary>
 internal static class StaticSite
 {
+    /// <summary>
+    /// Creates an in-memory site for rewrite tests.
+    /// </summary>
+    /// <param name="files">Paths and UTF-8 text to store in the site.</param>
+    /// <returns>The populated file system, owned by the caller.</returns>
     public static InMemoryFileSystem Create(params (string Path, string Content)[] files)
     {
-        InMemoryFileSystem fileSystem = new(new InMemoryFileSystemOptions
-        {
-            Name = "rewrite-site",
-        });
+        InMemoryFileSystem fileSystem = new(new InMemoryFileSystemOptions());
 
         foreach ((string path, string content) in files)
         {

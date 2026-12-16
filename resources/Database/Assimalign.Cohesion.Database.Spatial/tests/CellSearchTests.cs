@@ -179,8 +179,8 @@ public sealed class CellSearchTests
 
         double Measure(ulong id)
         {
-            if (!index.IsGeography) { return Planar.Distance(CellData.Point(position), CellData.Point(points[id]))!.Value; }
-            return index.Radius is { } r ? Sphere.Distance(position, points[id], r) : Wgs84.Distance(position, points[id]);
+            if (!index.IsGeography) { return PlanarGeometry.Distance(CellData.Point(position), CellData.Point(points[id]))!.Value; }
+            return index.Radius is { } r ? SphericalGeography.Distance(position, points[id], r) : Wgs84Geography.Distance(position, points[id]);
         }
     }
 }

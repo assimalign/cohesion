@@ -21,6 +21,7 @@ internal sealed class DocumentAggregateMemory
     internal int WindowRestartVisits => _windowRestartVisits;
 
     internal long Bytes => _bytes;
+    internal long Remaining => _limit - _bytes;
     internal int Generation => _generation;
     internal long PeakBytes { get; private set; }
 

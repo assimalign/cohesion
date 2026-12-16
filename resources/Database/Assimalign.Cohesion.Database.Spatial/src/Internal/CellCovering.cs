@@ -33,19 +33,19 @@ internal static class CellCovering
         {
             token.ThrowIfCancellationRequested();
             if (component.IsEmpty) { return; }
-            if (component.Kind > GeometryKind.Polygon)
+            if (component.Kind > DatabaseGeometryKind.Polygon)
             {
                 foreach (var part in component.Parts) { Visit(part); }
                 return;
             }
             if (index.IsGeography)
             {
-                var shell = component.Kind == GeometryKind.Polygon ? component.Parts[0] : component;
+                var shell = component.Kind == DatabaseGeometryKind.Polygon ? component.Parts[0] : component;
                 CellRectangle.AddGeography(rectangles, shell.Coordinates, padding, token);
             }
             else
             {
-                var (min, max) = Planar.Envelope(component, token)!.Value;
+                var (min, max) = PlanarGeometry.Envelope(component, token)!.Value;
                 var x = new PlanarAxis(index.Min.X, index.Max.X);
                 var y = new PlanarAxis(index.Min.Y, index.Max.Y);
                 rectangles.Add(new(0, x.Leaf(min.X, -distance), y.Leaf(min.Y, -distance),
@@ -56,7 +56,7 @@ internal static class CellCovering
 
     private static long Padding(SpatialCellIndex index, double distance)
     {
-        // Include Sphere.Intersects even when the caller requests no buffer.
+        // Include SphericalGeography.Intersects even when the caller requests no buffer.
         // Round up before division for subnormal spherical radii and distances.
         double angle = double.BitIncrement(distance) / index.DistanceScale;
         return (long)Math.Ceiling(Math.Min(2, (angle + SpatialCellIndex.AngleGuard) * 2.5) * CubeVector.Scale);

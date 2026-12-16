@@ -12,25 +12,18 @@ namespace Assimalign.Cohesion.Http.Internal;
 /// transport-owned freeze flag of its knob.
 /// </summary>
 /// <remarks>
-/// <para>
-/// One object, one slot: the feature collection is keyed by <see cref="Name"/>, and a typed lookup
-/// returns the first feature implementing the requested contract, so
-/// <c>Features.Get&lt;IHttpMaxRequestBodySizeFeature&gt;()</c>,
-/// <c>Features.Get&lt;IHttpMinRequestBodyDataRateFeature&gt;()</c> and
-/// <c>Features.Get&lt;IHttpMinResponseDataRateFeature&gt;()</c> all find this object. Every exchange
-/// pays one allocation and one dictionary slot for all the limits, which keeps the web host's
-/// presized feature collection (#1381) the size it was with the body-size feature alone.
-/// </para>
-/// <para>
-/// It registers under the body-size feature's historical name
-/// (<see cref="HttpMaxRequestBodySizeFeature.FeatureName"/>), so a name-keyed lookup that found the
-/// body-size feature before still finds it.
-/// </para>
+/// The collection stores this object once under <see cref="FeatureName"/>. Typed lookups for
+/// the body-size cap and both data rates resolve to that same object.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("HttpRequestLimitsFeature {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class HttpRequestLimitsFeature : IHttpMaxRequestBodySizeFeature, IHttpMinRequestBodyDataRateFeature, IHttpMinResponseDataRateFeature
 {
+    /// <summary>
+    /// The feature collection key for the combined request limits.
+    /// </summary>
+    public const string FeatureName = "Assimalign.Cohesion.Http.RequestLimits";
+
     private readonly HttpExchangeInterceptorRequestContext _context;
 
     /// <summary>
@@ -45,7 +38,7 @@ internal sealed class HttpRequestLimitsFeature : IHttpMaxRequestBodySizeFeature,
     }
 
     /// <inheritdoc />
-    public string Name => HttpMaxRequestBodySizeFeature.FeatureName;
+    public string Name => FeatureName;
 
     /// <inheritdoc />
     bool IHttpMaxRequestBodySizeFeature.IsReadOnly => _context.IsMaxRequestBodySizeReadOnly;

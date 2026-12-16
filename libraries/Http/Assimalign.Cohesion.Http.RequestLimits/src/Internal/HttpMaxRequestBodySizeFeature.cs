@@ -3,20 +3,15 @@ using System;
 namespace Assimalign.Cohesion.Http.Internal;
 
 /// <summary>
-/// Write-through <see cref="IHttpMaxRequestBodySizeFeature"/> implementation: a typed view over
-/// the parse context's <see cref="HttpExchangeInterceptorRequestContext.MaxRequestBodySize"/> knob.
-/// Reads and writes flow to the context — the value the transport actually enforces — and the
-/// read-only lifecycle delegates to the transport-owned freeze flag, so the feature's contract
-/// survives the transport changing <em>when</em> it freezes (buffered materialization today,
-/// first body byte once bodies stream).
+/// Exposes only the parse context's <see cref="HttpExchangeInterceptorRequestContext.MaxRequestBodySize"/>
+/// through <see cref="IHttpMaxRequestBodySizeFeature"/>. The transport controls when the cap becomes read-only.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("HttpMaxRequestBodySizeFeature {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class HttpMaxRequestBodySizeFeature : IHttpMaxRequestBodySizeFeature
 {
     /// <summary>
-    /// The name this feature registers under in the exchange's feature collection. Kept
-    /// identical to the historical transport-seeded value so name-keyed lookups are stable.
+    /// The feature collection key for the standalone request body-size cap.
     /// </summary>
     public const string FeatureName = "Assimalign.Cohesion.Http.MaxRequestBodySize";
 

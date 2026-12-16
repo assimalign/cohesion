@@ -354,7 +354,7 @@ internal sealed class Http1RequestBodyStream : Stream
         if (_mode == Http1RequestBodyMode.ContentLength && _cap is { } cap && _contentLength > cap)
         {
             throw Reject(
-                HttpStatusCode.RequestEntityTooLarge,
+                HttpStatusCode.ContentTooLarge,
                 string.Format(CultureInfo.CurrentCulture, ErrorMessages.ContentLengthTooLarge, _contentLength, cap));
         }
 
@@ -526,7 +526,7 @@ internal sealed class Http1RequestBodyStream : Stream
                     // RFC 9110 §15.5.14 — reject a chunked body that would exceed the cap before the
                     // offending chunk is delivered.
                     throw Reject(
-                        HttpStatusCode.RequestEntityTooLarge,
+                        HttpStatusCode.ContentTooLarge,
                         string.Format(CultureInfo.CurrentCulture, ErrorMessages.ChunkedRequestBodyTooLarge, cap, chunkSize, _totalRead));
                 }
 

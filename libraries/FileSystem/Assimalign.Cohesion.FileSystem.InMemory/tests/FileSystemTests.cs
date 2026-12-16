@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 
+using Shouldly;
 using Xunit;
 
 namespace Assimalign.Cohesion.FileSystem.Tests;
@@ -16,17 +17,18 @@ namespace Assimalign.Cohesion.FileSystem.Tests;
 /// </summary>
 public class InMemoryFileSystemStandardTests : FileSystemStandardTests
 {
+    /// <inheritdoc />
     public override IFileSystem GetFileSystem()
     {
         var factory = new FileSystemFactoryBuilder()
-            .AddInMemoryFileSystem(options =>
+            .AddInMemoryFileSystem("contract", options =>
             {
                 options.Size = Size.FromGigabytes(1);
                 options.RootPath = "/";
             })
             .Build();
 
-        return factory.Create("InMemoryFileSystem");
+        return factory.Create("contract");
     }
 }
 
@@ -39,7 +41,7 @@ public class InMemoryFileSystemTests
     private IFileSystem CreateFileSystem(long sizeMb = 256, string rootPath = "/", bool isReadOnly = false)
     {
         var factory = new FileSystemFactoryBuilder()
-            .AddInMemoryFileSystem(options =>
+            .AddInMemoryFileSystem("scratch", options =>
             {
                 options.Size = Size.FromMegabytes(sizeMb);
                 options.RootPath = rootPath;
@@ -47,36 +49,55 @@ public class InMemoryFileSystemTests
             })
             .Build();
 
-        return factory.Create("InMemoryFileSystem");
+        return factory.Create("scratch");
     }
 
     // ================================================================
     // Factory and Initialization Tests
     // ================================================================
 
-    [Fact(DisplayName = "Cohesion Test [InMemoryFileSystem] - Factory: Should create file system via factory builder")]
-    public void Factory_Create_ShouldReturnFileSystem()
+    /// <summary>
+    /// Verifies that a name is unique even when its casing changes.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [InMemoryFileSystem] - AddInMemoryFileSystem: Rejects duplicate names regardless of case")]
+    public void AddInMemoryFileSystem_DuplicateName_Throws()
     {
-        var fileSystem = CreateFileSystem();
+        var builder = new FileSystemFactoryBuilder().AddInMemoryFileSystem("scratch");
 
-        Assert.NotNull(fileSystem);
-        Assert.Equal("InMemoryFileSystem", fileSystem.Name);
+        Should.Throw<InvalidOperationException>(() => builder.AddInMemoryFileSystem("SCRATCH"));
     }
 
-    [Fact(DisplayName = "Cohesion Test [InMemoryFileSystem] - Factory: Should create with custom name")]
-    public void Factory_Create_WithCustomName()
+    /// <summary>
+    /// Verifies that two names select independently configured, cached file systems.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [InMemoryFileSystem] - AddInMemoryFileSystem: Keeps two named file systems independent")]
+    public void AddInMemoryFileSystem_TwoNames_ResolvesIndependentInstances()
     {
-        var factory = new FileSystemFactoryBuilder()
-            .AddInMemoryFileSystem(options =>
+        int configured = 0;
+        using var factory = new FileSystemFactoryBuilder()
+            .AddInMemoryFileSystem("scratch", options =>
             {
-                options.Name = "TestFS";
+                configured++;
                 options.Size = Size.FromMegabytes(64);
             })
+            .AddInMemoryFileSystem("cache")
             .Build();
 
-        var fileSystem = factory.Create("InMemoryFileSystem");
+        factory.Names.Count.ShouldBe(2);
+        factory.Names.ShouldContain("scratch");
+        factory.Names.ShouldContain("cache");
+        var cache = factory.Create("cache");
+        configured.ShouldBe(0);
 
-        Assert.Equal("TestFS", fileSystem.Name);
+        var scratch = factory.Create("SCRATCH");
+        scratch.CreateFile("only-here.txt");
+
+        scratch.Name.ShouldBe("scratch");
+        scratch.Size.ShouldBe(Size.FromMegabytes(64));
+        cache.Name.ShouldBe("cache");
+        cache.Exists("only-here.txt").ShouldBeFalse();
+        factory.Create("scratch").ShouldBeSameAs(scratch);
+        configured.ShouldBe(1);
     }
 
     [Fact(DisplayName = "Cohesion Test [InMemoryFileSystem] - Properties: Should report correct size")]
@@ -1128,24 +1149,27 @@ public class InMemoryFileSystemTests
     // Network Share Root Path Test
     // ================================================================
 
+    /// <summary>
+    /// Verifies that a named registration honors a UNC root.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [InMemoryFileSystem] - NetworkRoot: Should support UNC-style paths")]
     public void NetworkRoot_UncPath_ShouldWork()
     {
-        var factory = new FileSystemFactoryBuilder()
-            .AddInMemoryFileSystem(options =>
+        using var factory = new FileSystemFactoryBuilder()
+            .AddInMemoryFileSystem("network", options =>
             {
                 options.Size = Size.FromMegabytes(64);
                 options.RootPath = "//share/data";
             })
             .Build();
 
-        var fileSystem = factory.Create("InMemoryFileSystem");
+        var fileSystem = factory.Create("network");
 
         fileSystem.CreateDirectory("documents");
         fileSystem.CreateFile("documents/report.txt");
 
-        Assert.True(fileSystem.Exists("documents"));
-        Assert.True(fileSystem.Exists("documents/report.txt"));
+        fileSystem.Exists("documents").ShouldBeTrue();
+        fileSystem.Exists("documents/report.txt").ShouldBeTrue();
     }
 
     // ================================================================

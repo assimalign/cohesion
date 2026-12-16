@@ -957,7 +957,9 @@ The family's NativeAOT evidence has two complementary layers, both delivered by
   `libraries/IdentityModel/Assimalign.Cohesion.IdentityModel/samples/Assimalign.Cohesion.IdentityModel.AotSample/`
   references all seven assemblies and exercises their representative surfaces
   under the same promoted set; the IdentityModel CI workflow builds it (and all
-  seven projects) on every push.
+  seven projects) on every push. The sample uses `JsonWebTokenWriter.Create` to write an
+  ES256 token and exercises both `EcdsaJsonWebTokenSignatureVerifier.Create` and
+  `RsaJsonWebTokenSignatureVerifier.Create`.
 - **Point-in-time (publish and run).** Refreshed 2026-09-06, SDK `10.0.400`
   (`global.json` pin `10.0.300` with `latestFeature` roll-forward), Visual Studio 2026 (v18) MSVC toolchain,
   ARM64 host:

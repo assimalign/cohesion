@@ -74,6 +74,7 @@ internal sealed class Http3InMemoryPeer : IAsyncDisposable
         options.UseHttp3(new TestMultiplexedConnectionListener(decorate?.Invoke(server) ?? server), configure ?? (static _ => { }));
 
         HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         return new Http3InMemoryPeer(client, server, listener, connectionContext);

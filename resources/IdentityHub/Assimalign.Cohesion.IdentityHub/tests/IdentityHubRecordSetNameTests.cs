@@ -9,7 +9,7 @@ public class IdentityHubRecordSetNameTests
 {
     [Theory(DisplayName = "Cohesion Test [IdentityHub] - IsValid: Should accept a record set name")]
     [InlineData("a")]
-    [InlineData("clients")]
+    [InlineData("apps")]
     [InlineData("device-authorizations")]
     [InlineData("identityhub.signing-keys")]
     [InlineData("v2.grants")]
@@ -27,21 +27,21 @@ public class IdentityHubRecordSetNameTests
 
     [Theory(DisplayName = "Cohesion Test [IdentityHub] - IsValid: Should refuse a value that is not a record set name")]
     [InlineData("")]
-    [InlineData("Clients")]
-    [InlineData("cLients")]
-    [InlineData("1clients")]
-    [InlineData("-clients")]
-    [InlineData(".clients")]
-    [InlineData("clients-")]
-    [InlineData("clients.")]
+    [InlineData("Apps")]
+    [InlineData("aPps")]
+    [InlineData("1apps")]
+    [InlineData("-apps")]
+    [InlineData(".apps")]
+    [InlineData("apps-")]
+    [InlineData("apps.")]
     [InlineData("device..authorizations")]
     [InlineData("device.-authorizations")]
     [InlineData("device--authorizations")]
     [InlineData("device_authorizations")]
     [InlineData("device authorizations")]
-    [InlineData("clients/keys")]
+    [InlineData("apps/keys")]
     [InlineData("clés")]
-    [InlineData("clients\n")]
+    [InlineData("apps\n")]
     public void IsValid_WithAValueOutsideTheGrammar_ShouldReturnFalseWithAReason(string value)
     {
         // Act
@@ -73,28 +73,28 @@ public class IdentityHubRecordSetNameTests
     {
         // Act
         bool fromNull = IdentityHubRecordSetName.TryCreate(null, out IdentityHubRecordSetName none);
-        bool fromName = IdentityHubRecordSetName.TryCreate("clients", out IdentityHubRecordSetName name);
+        bool fromName = IdentityHubRecordSetName.TryCreate("apps", out IdentityHubRecordSetName name);
 
         // Assert
         fromNull.ShouldBeFalse();
         none.Value.ShouldBeNull();
         fromName.ShouldBeTrue();
-        name.Value.ShouldBe("clients");
+        name.Value.ShouldBe("apps");
     }
 
     [Fact(DisplayName = "Cohesion Test [IdentityHub] - Equals: Should compare names ordinally")]
     public void Equals_WithAnotherName_ShouldCompareOrdinally()
     {
         // Arrange
-        IdentityHubRecordSetName name = "clients";
+        IdentityHubRecordSetName name = "apps";
 
         // Act & Assert
-        (name == new IdentityHubRecordSetName("clients")).ShouldBeTrue();
-        (name != new IdentityHubRecordSetName("client")).ShouldBeTrue();
-        name.GetHashCode().ShouldBe(new IdentityHubRecordSetName("clients").GetHashCode());
-        name.ToString().ShouldBe("clients");
+        (name == new IdentityHubRecordSetName("apps")).ShouldBeTrue();
+        (name != new IdentityHubRecordSetName("app")).ShouldBeTrue();
+        name.GetHashCode().ShouldBe(new IdentityHubRecordSetName("apps").GetHashCode());
+        name.ToString().ShouldBe("apps");
         string text = name;
-        text.ShouldBe("clients");
+        text.ShouldBe("apps");
     }
 
     [Fact(DisplayName = "Cohesion Test [IdentityHub] - Default: Should hold no name")]
@@ -106,6 +106,6 @@ public class IdentityHubRecordSetNameTests
         // Assert
         name.Value.ShouldBeNull();
         name.ToString().ShouldBe(string.Empty);
-        (name == new IdentityHubRecordSetName("clients")).ShouldBeFalse();
+        (name == new IdentityHubRecordSetName("apps")).ShouldBeFalse();
     }
 }

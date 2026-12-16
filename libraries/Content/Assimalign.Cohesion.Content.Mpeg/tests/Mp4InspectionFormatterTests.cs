@@ -9,6 +9,9 @@ namespace Assimalign.Cohesion.Content.Mpeg.Tests;
 
 public sealed class Mp4InspectionFormatterTests
 {
+    /// <summary>
+    /// Verifies the formatted progressive MP4 tree against the expected box hierarchy and field values.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content.Mpeg] - Inspection: progressive MP4 tree matches golden text")]
     public void Format_ProgressiveMp4Fixture_MatchesGoldenText()
     {
@@ -18,7 +21,7 @@ public sealed class Mp4InspectionFormatterTests
         using var document = Mp4Profile.LoadDocument(source);
         source.Dispose();
         var expected = """
-            ftyp @0x0 size=24 major=mp42 minor=0 brands=[isom,mp42]
+            ftyp @0x0 size=24 major=mp42 minor-version=0 brands=[isom,mp42]
             free @0x18 size=4064 lazy-payload=4056
             mdat @0xFF8 size=14 lazy-payload=6
             free @0x1006 size=4082 lazy-payload=4074

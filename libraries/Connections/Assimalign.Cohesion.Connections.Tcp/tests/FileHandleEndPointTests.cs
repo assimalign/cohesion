@@ -34,6 +34,7 @@ public class FileHandleEndPointTests
 
         await using TcpConnectionListener listener = TcpConnectionListener.Create(
             options => options.EndPoint = new FileHandleEndPoint(fileHandle, FileHandleType.Tcp));
+        await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 

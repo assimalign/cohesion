@@ -11,7 +11,7 @@ internal sealed class TestGrantCodec : IIdentityHubRecordCodec<TestGrant>
 {
     public static readonly IdentityHubRecordIndexName UserCode = "user-code";
 
-    public static readonly IdentityHubRecordIndexName Client = "client";
+    public static readonly IdentityHubRecordIndexName App = "app";
 
     public IdentityHubRecordSetName Set => "test.grants";
 
@@ -24,7 +24,7 @@ internal sealed class TestGrantCodec : IIdentityHubRecordCodec<TestGrant>
             value.ExpiresAt,
             [
                 new IdentityHubRecordIndex(UserCode, value.UserCode, isUnique: true),
-                new IdentityHubRecordIndex(Client, value.ClientId),
+                new IdentityHubRecordIndex(App, value.AppId),
             ]);
     }
 

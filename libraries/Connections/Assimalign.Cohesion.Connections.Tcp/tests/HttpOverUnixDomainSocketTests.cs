@@ -41,12 +41,13 @@ public class HttpOverUnixDomainSocketTests
             await using HttpConnectionListener httpListener = HttpConnectionListener.Create(
                 options => options.UseHttp1(driverListener));
 
+            await httpListener.BindAsync(cancellationToken);
             Task serverTask = RunServerAsync(httpListener, cancellationToken);
 
             TcpConnectionFactory factory = new();
 
-            // Act — dial the socket (retrying until the server has lazily bound) and speak a raw request.
-            await using IDuplexConnection client = await ConnectWithRetryAsync(factory, path, cancellationToken);
+            // Act — dial the bound socket and send a raw request.
+            await using IDuplexConnection client = await factory.ConnectAsync(driverListener.EndPoint, cancellationToken);
 
             byte[] request = Encoding.ASCII.GetBytes(
                 "GET /hello?name=uds HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n");
@@ -65,29 +66,6 @@ public class HttpOverUnixDomainSocketTests
         finally
         {
             SafeDelete(path);
-        }
-    }
-
-    private static async Task<IDuplexConnection> ConnectWithRetryAsync(
-        TcpConnectionFactory factory,
-        string path,
-        CancellationToken cancellationToken)
-    {
-        // The HTTP listener binds the underlying Unix socket lazily on its first accept, and a UDS
-        // connect (unlike a named-pipe connect) does not wait for the socket to appear, so retry until
-        // the server is listening.
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            try
-            {
-                return await factory.ConnectAsync(new UnixDomainSocketEndPoint(path), cancellationToken);
-            }
-            catch (SocketException)
-            {
-                await Task.Delay(25, cancellationToken);
-            }
         }
     }
 

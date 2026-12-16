@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Connections;
@@ -150,6 +151,7 @@ public class HttpRequestSchemeTests
 
         await using (HttpConnectionListener listener = new(options))
         {
+            await listener.BindAsync(CancellationToken.None);
             await using IHttpConnection connection = await listener.AcceptAsync();
             IHttpConnectionContext connectionContext = await connection.OpenAsync();
 
@@ -172,6 +174,7 @@ public class HttpRequestSchemeTests
         options.UseHttp2(new TestConnectionListener(TestConnection.DefaultCapabilities with { Security = security }, connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext context = await (await listener.AcceptAsync()).OpenAsync();
 
         await using IAsyncEnumerator<IHttpContext> enumerator = context.ReceiveAsync().GetAsyncEnumerator();

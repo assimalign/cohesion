@@ -32,8 +32,8 @@ public sealed class CellOracleTests
                 var p = CellData.PlanarPosition(random, i);
                 return (p, CellData.Point(p), CellData.Triangle(p, random.Next(1, 33)), random.Next(81));
             },
-            (a, b) => Planar.Intersects(a, b), (a, b, d) => Planar.WithinDistance(a, b, d),
-            (a, b) => Planar.Distance(a, b)!.Value);
+            (a, b) => PlanarGeometry.Intersects(a, b), (a, b, d) => PlanarGeometry.WithinDistance(a, b, d),
+            (a, b) => PlanarGeometry.Distance(a, b)!.Value);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Spatial] - Geographic cell scans agree with every row across seams and poles")]
@@ -41,7 +41,7 @@ public sealed class CellOracleTests
     [InlineData(false)]
     public async Task Scan_GeographyTree_ShouldMatchFullScan(bool spherical)
     {
-        const double radius = Sphere.PostGisRadius;
+        const double radius = SphericalGeography.PostGisRadius;
         var index = SpatialCellIndex.CreateGeography(radius: spherical ? radius : null);
         var values = CellData.GeographicValues(new Random(72789), 256);
         await CompareAsync(index, values, 5000, (shape, d) => index.Cover(shape, d),
@@ -51,9 +51,9 @@ public sealed class CellOracleTests
                 var p = CellData.GeographicPosition(random, i);
                 return (p, CellData.GeographicPoint(p), CellData.GeographicRegion(p, random.Next(1, 13)), random.Next(900_000));
             },
-            (a, b) => Sphere.Intersects(a, b),
-            (a, b, d) => spherical ? Sphere.WithinDistance(a, b, d, radius) : Wgs84.WithinDistance(a, b, d),
-            (a, b) => (spherical ? Sphere.Distance(a, b, radius) : Wgs84.Distance(a, b))!.Value);
+            (a, b) => SphericalGeography.Intersects(a, b),
+            (a, b, d) => spherical ? SphericalGeography.WithinDistance(a, b, d, radius) : Wgs84Geography.WithinDistance(a, b, d),
+            (a, b) => (spherical ? SphericalGeography.Distance(a, b, radius) : Wgs84Geography.Distance(a, b))!.Value);
     }
 
     private async Task CompareAsync<T>(SpatialCellIndex index, T[] values, int count, Func<T, double, SpatialCell[]> cover,

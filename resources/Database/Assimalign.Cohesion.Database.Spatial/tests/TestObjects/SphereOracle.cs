@@ -18,7 +18,7 @@ internal sealed class SphereOracle
     internal SphereOracle(DatabaseGeography shape)
     {
         var geometry = shape.Geometry;
-        bool polygon = geometry.Kind == GeometryKind.Polygon;
+        bool polygon = geometry.Kind == DatabaseGeometryKind.Polygon;
         var path = polygon ? geometry.Parts[0].Coordinates[..^1] : geometry.Coordinates;
         _vertices = path.ToArray().Select(Direction.From).ToArray();
         _edges = new Segment[polygon ? path.Length : path.Length - 1];

@@ -1226,11 +1226,9 @@ the request context carries it as a generic fact, as it carries `Protocol` for a
   drivers without observed completion remain conservative. The in-memory pipe reports FIN directly.
 - **CONNECT** never has one: the octets after its head are tunnel traffic, not content.
 
-The alternative #1378 weighed — a host that joins every HTTP/2 and HTTP/3 exchange — gives up the fast
-path for every one of them, a `GET` included, to learn what the transport already knows. The property
-is optional and defaults to `true`: a context built outside a transport, a test fake, can have a body
-until it says it cannot, which errs toward taking the response phase rather than toward missing a
-fault.
+`CanHaveBody` is required because only the transport sees all the framing signals. Assuming
+`true` would make a host join the response phase for bodyless requests. Assuming `false` could
+hide a client fault. The transport sets the flag before the first request hook runs.
 
 ## The exchange interceptor seam
 
@@ -1248,18 +1246,10 @@ stateless class participating in both phases) into two factories and two
 registrations, a distinction users had to learn that encoded no real layer
 boundary.
 
-Three contract mechanics carry the design:
-
-- **The guided abstract base is the implementation path.**
-  `HttpExchangeInterceptor` implements the interface with virtual no-op
-  members, so an implementation derives from it and overrides only the hooks it
-  participates in. The base is the seam's compatibility surface: future hooks
-  are added there as virtual no-ops (with matching interface members), so
-  implementations built on it keep compiling. The interface itself carries
-  plain members (no default implementations) — it is the contract the transport
-  consumes; implementing it directly is permitted but opts out of the
-  compatibility guarantee. This is the repo's recorded "interface-first with a
-  guided abstract base" pattern.
+- **The transport consumes the interface.** Implement `IHttpExchangeInterceptor`
+  directly to supply every hook, or derive from `HttpExchangeInterceptor` to
+  override only the hooks you need. The base passes the request body through
+  unchanged and does no work in the other hooks.
 - **`Scopes` declares interest.** `HttpInterceptorScopes` (Request / Response /
   All, default All on the base) tells the transport which phases to invoke the
   interceptor for. The transport snapshots the single list once and partitions
@@ -1284,7 +1274,7 @@ Three contract mechanics carry the design:
   public contracts nor preview.1 behavior: per-exchange response joining was
   introduced after preview.1.
 - **The sync/async split encodes pump safety.** The four parse-path hooks are
-  `void` and must be CPU-only — on HTTP/2 they run on the connection's single
+  synchronous and must be CPU-only — on HTTP/2 they run on the connection's single
   frame pump, where a stalled hook stalls every multiplexed stream; the two
   send-path hooks are `ValueTask`-returning because awaiting is safe there.
   The asymmetric signatures are the constraint, stated in the type system.
@@ -1332,11 +1322,6 @@ referencing any feature package. In lifecycle order:
   materialized: return the stream unchanged or a wrapper (read-only decorators,
   digest hashing, decompression). Wrappers own what they wrap.
 
-Defaults live on the `HttpExchangeInterceptor` base (virtual no-ops), so
-implementers override only the hooks they need; future hook points (a trailer
-hook is the known candidate) are added to the base the same way without
-breaking anyone built on it.
-
 ### Why the seam is core and the features are not
 
 This is the same taxonomy as `IHttpFeature` vs. the feature packages: **seams
@@ -1375,6 +1360,14 @@ out in #1367 (TLS) and #1368 (extended CONNECT).
 
 ### Contract details that are load-bearing
 
+- **Request context construction.** The transport supplies `Version`, `Method`, `Path`,
+  `Scheme`, `Host`, `CanHaveBody`, `Headers`, `Features` and `ConnectionInfo` for each
+  request. `Protocol` alone is optional at construction. Its `null` default means
+  the request has no extended CONNECT protocol. The transport also initializes
+  `MaxRequestBodySize`, `MinRequestBodyDataRate` and `MinResponseDataRate` from the
+  listener. Each setting is required even when its value is `null`, since omitting a
+  configured limit would silently disable enforcement. All three start writable.
+  The response interceptor list starts empty and request hooks can add to it.
 - **`Headers` is a read-only view** (`HttpHeaderCollection.AsReadOnly()`, a
   shared-store view with fail-loud mutation). The transport derives framing,
   keep-alive, and host resolution from the same collection after hooks run;
@@ -1403,19 +1396,13 @@ out in #1367 (TLS) and #1368 (extended CONNECT).
   `IsMinResponseDataRateReadOnly`), independently of the request-body knobs. The context therefore
   lives as long as the exchange that ran request hooks, not only until its body is consumed: the
   transport hands it to the exchange so the response can read the knob when it starts.
-- **Interceptor instances are shared across all connections/requests** and must
-  be stateless; per-request state goes in `Features`. Hooks are CPU-only.
+- **Interceptor instances are shared across all connections and requests** and must
+  be stateless. Per-request state goes in `Features`. Request hooks are CPU-only.
 - **Rejection is typed.** `HttpRequestRejectedException` carries a 4xx/5xx
   status the transport answers before closing. It exists because an untyped
   `IOException`/`InvalidDataException` thrown from a hook is indistinguishable
   from a wire failure and would be silently swallowed by the transport's
   failure classifier.
-- **Evolution rules:** v1 context members are `required` (init-only, except the
-  deliberately-mutable body-size knob); all future members must be optional
-  with defaults so existing construction sites (including test fakes — the
-  context is deliberately constructible in tests) keep compiling. `Protocol`,
-  `MinRequestBodyDataRate` and `MinResponseDataRate` are such members: a context built without them
-  reads `null`.
 
 ### AOT posture
 
@@ -1672,7 +1659,10 @@ word — it fires immediately before the commit on whichever path commits first.
   abort), and the control's probes observe it: a cancelled exchange reports
   `CanWriteInterimResponse == false`, `CanTakeOver == false` and
   `CanAcceptTunnel == false`.
-- **`Control` is optional** (`null` in hand-built test contexts).
+- **All response context members are required.** The transport supplies the exchange's
+  `Version`, response `Headers`, `Features`, `ConnectionInfo`, raw `ResponseBody` and
+  non-null `Control` together. An exchange with no response hooks needs no response
+  context, sink or control.
 
 ### AOT posture
 
@@ -1825,6 +1815,12 @@ reflection, no runtime codegen, no dynamic dispatch. Trim-safe by construction
 first installed feature that implements `TFeature`, in enumeration order. That
 order is the local features, then each defaults level's features that no level
 above it hides by name.
+
+One named entry can implement several contracts. For example, the feature
+registered under `Assimalign.Cohesion.Http.RequestLimits` occupies one slot
+for the body-size cap and both data rates. A caller that needs only the cap
+uses `Features.Get<IHttpMaxRequestBodySizeFeature>()` with either the combined
+feature or the standalone body-size feature.
 
 - **No allocation on `HttpFeatureCollection`.** Every transport context carries
   that exact type, and per-request readers call the lookup on every request: the
@@ -2062,12 +2058,11 @@ the phrase, so the table sends `510 Not Extended`.
   renders `200 OK`, or `299 ` with the separating space and no phrase, for the
   HTTP/1.1 status line (the transport's head writer and the Http.ProtocolUpgrade
   `101`/`200` writer). A default-constructed instance still renders an empty
-  string. Web.ProblemDetails and Web.OpenApi read the phrase too. Before #1204
-  Web.OpenApi kept a private RFC 9110 copy,
-  because the core still had pre-RFC 9110 wording ("Ok", "Redirect Keep Verb",
-  "Request Entity Too Large", "Request Uri Too Long", "Requested Range Not
-  Satisfiable", "Un-Processable Entity", "Http Version Not Supported"). That
-  wording reached HTTP/1.1 status lines and problem titles in 10.0.0-preview.1.
+  string. Web.ProblemDetails and Web.OpenApi read the same phrase.
+- **Named accessors follow RFC 9110 §15.** `HttpStatusCode` exposes
+  `TemporaryRedirect` (307), `ContentTooLarge` (413), `UriTooLong` (414),
+  `RangeNotSatisfiable` (416) and `UnprocessableContent` (422). Each returns
+  the same value as constructing the code from its number.
 - **Every code from 100 through 599 is valid (#1414).** `IsValid`, the constructor
   and implicit conversion from `int` accept the inclusive numeric range in
   [RFC 9110 §15](https://www.rfc-editor.org/rfc/rfc9110.html#section-15). Anything
@@ -2096,10 +2091,10 @@ the phrase, so the table sends `510 Not Extended`.
 
 **Breaking behavior from 10.0.0-preview.1** (decision 15): a caller that relied
 on `IsValid` returning false, or construction throwing, for an unregistered
-100–599 value now gets a valid status. The public members and registered
-phrases are unchanged. Core tests cover every integer in the range, invalid
-boundaries and phrase rendering; transport tests exercise buffered and streamed
-responses on all three protocols, and the unregistered interim encoders.
+100–599 value now gets a valid status. Core tests cover every integer in the
+range, invalid boundaries, named accessors and phrase rendering. Transport
+tests exercise buffered and streamed responses on all three protocols and
+the unregistered interim encoders.
 
 ## Methods are case-sensitive (RFC 9110 §9.1)
 

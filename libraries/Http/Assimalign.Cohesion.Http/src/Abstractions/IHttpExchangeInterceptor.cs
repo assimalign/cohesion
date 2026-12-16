@@ -27,12 +27,9 @@ namespace Assimalign.Cohesion.Http;
 /// path for every exchange that does not need it.
 /// </para>
 /// <para>
-/// <b>Implement by deriving from <see cref="HttpExchangeInterceptor"/></b> — the guided abstract
-/// base whose virtual no-op members let an implementation override only the hooks it needs. The
-/// base is this seam's compatibility surface: future lifecycle hooks are added there as virtual
-/// no-ops, so implementations built on it keep compiling. Implementing this interface directly is
-/// permitted (it is the contract the transport consumes) but opts out of that guarantee: every
-/// member must be implemented, including hooks added later.
+/// The transport consumes this interface. Derive from <see cref="HttpExchangeInterceptor"/> to
+/// override only the hooks you need, or implement this interface directly to supply
+/// <see cref="Scopes"/> and all six hooks.
 /// </para>
 /// <para>
 /// Execution-context constraints differ per hook and are part of the contract. The parse-path

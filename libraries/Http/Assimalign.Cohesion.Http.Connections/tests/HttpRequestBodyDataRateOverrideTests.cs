@@ -34,6 +34,7 @@ public class HttpRequestBodyDataRateOverrideTests
         // Arrange
         TestConnection connection = new(Encoding.ASCII.GetBytes("POST /stream HTTP/1.1\r\nHost: api.test\r\nContent-Length: 4\r\n\r\n"), completeInput: false);
         await using HttpConnectionListener listener = CreateHttp1Listener(connection, _rate);
+        await listener.BindAsync(CancellationToken.None);
         await using IAsyncEnumerator<IHttpContext> receive = (await (await listener.AcceptAsync()).OpenAsync()).ReceiveAsync().GetAsyncEnumerator();
         (await receive.MoveNextAsync()).ShouldBeTrue();
         IHttpContext context = receive.Current;
@@ -56,6 +57,7 @@ public class HttpRequestBodyDataRateOverrideTests
         // Arrange
         TestConnection connection = new(Encoding.ASCII.GetBytes("POST /upload HTTP/1.1\r\nHost: api.test\r\nContent-Length: 4\r\n\r\n"), completeInput: false);
         await using HttpConnectionListener listener = CreateHttp1Listener(connection, _rate);
+        await listener.BindAsync(CancellationToken.None);
         await using IAsyncEnumerator<IHttpContext> receive = (await (await listener.AcceptAsync()).OpenAsync()).ReceiveAsync().GetAsyncEnumerator();
         (await receive.MoveNextAsync()).ShouldBeTrue();
         IHttpContext context = receive.Current;
@@ -71,6 +73,7 @@ public class HttpRequestBodyDataRateOverrideTests
         // 50 ms: 20 B/s against 100 B/s. Each octet extends the allowance by 10 ms; each gap spends 50.
         TestConnection connection = new(Encoding.ASCII.GetBytes("POST /upload HTTP/1.1\r\nHost: api.test\r\nContent-Length: 100\r\n\r\na"), completeInput: false);
         await using HttpConnectionListener listener = CreateHttp1Listener(connection, _rate);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> receive = connectionContext.ReceiveAsync().GetAsyncEnumerator();
         (await receive.MoveNextAsync()).ShouldBeTrue();
@@ -96,6 +99,7 @@ public class HttpRequestBodyDataRateOverrideTests
         // Arrange — the listener holds bodies to no rate; this request sets one for itself.
         TestConnection connection = new(Encoding.ASCII.GetBytes("POST /upload HTTP/1.1\r\nHost: api.test\r\nContent-Length: 4\r\n\r\n"), completeInput: false);
         await using HttpConnectionListener listener = CreateHttp1Listener(connection, rate: null);
+        await listener.BindAsync(CancellationToken.None);
         await using IAsyncEnumerator<IHttpContext> receive = (await (await listener.AcceptAsync()).OpenAsync()).ReceiveAsync().GetAsyncEnumerator();
         (await receive.MoveNextAsync()).ShouldBeTrue();
         IHttpContext context = receive.Current;
@@ -114,6 +118,7 @@ public class HttpRequestBodyDataRateOverrideTests
         // Arrange
         TestConnection connection = new(HttpProtocolPayloadFactory.CreateHttp1Request("POST /upload HTTP/1.1\r\nHost: api.test\r\nContent-Length: 4\r\n\r\nping"));
         await using HttpConnectionListener listener = CreateHttp1Listener(connection, _rate);
+        await listener.BindAsync(CancellationToken.None);
         await using IAsyncEnumerator<IHttpContext> receive = (await (await listener.AcceptAsync()).OpenAsync()).ReceiveAsync().GetAsyncEnumerator();
         (await receive.MoveNextAsync()).ShouldBeTrue();
         IHttpContext context = receive.Current;

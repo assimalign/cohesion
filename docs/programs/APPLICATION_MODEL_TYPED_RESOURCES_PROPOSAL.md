@@ -2520,7 +2520,7 @@ validation, `AttachAsync` and `ReconcileAttachmentsAsync`, durable child rows, s
 Open question 11 must be settled first.
 
 **Later, by the same rule, as each area exposes a point:** Rezolvr records, ApiManager APIs, ConfigurationStore
-namespaces, IdentityHub audiences and clients without secrets. The BookStore zone examples' cases (Rezolvr DNS,
+namespaces, IdentityHub audiences and apps without secrets. The BookStore zone examples' cases (Rezolvr DNS,
 NatGateway egress, IdentityHub) need open question 3's relay as well, because each target is a sibling zone.
 
 **Budgets** [Guessing on the numbers]: 16 KiB per value and 64 entries per group (checked in `Create`); 128 KiB

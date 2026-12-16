@@ -94,7 +94,7 @@ public class IdentityHubRecordSetTests
         stored.ShouldNotBeNull();
         stored.Record.ExpiresAt.ShouldBe(grant.ExpiresAt);
         stored.Record.Indexes.ShouldContain(new IdentityHubRecordIndex(TestGrantCodec.UserCode, "ABCD-EFGH", isUnique: true));
-        stored.Record.Indexes.ShouldContain(new IdentityHubRecordIndex(TestGrantCodec.Client, "client-1"));
+        stored.Record.Indexes.ShouldContain(new IdentityHubRecordIndex(TestGrantCodec.App, "app-1"));
     }
 
     [Fact(DisplayName = "Cohesion Test [IdentityHub] - TryAddAsync: Should report a refused write as a result")]
@@ -262,12 +262,12 @@ public class IdentityHubRecordSetTests
 
         // Act
         InvalidOperationException exception = await Should.ThrowAsync<InvalidOperationException>(
-            async () => await grants.FindByIndexAsync(TestGrantCodec.Client, "client-1"));
+            async () => await grants.FindByIndexAsync(TestGrantCodec.App, "app-1"));
 
         // Assert
-        exception.Message.ShouldContain("client", Case.Sensitive);
+        exception.Message.ShouldContain("app", Case.Sensitive);
         exception.Message.ShouldContain("test.grants", Case.Sensitive);
-        exception.Message.ShouldNotContain("client-1");
+        exception.Message.ShouldNotContain("app-1");
     }
 
     [Fact(DisplayName = "Cohesion Test [IdentityHub] - FindByIndexAsync: Should read past short and empty pages")]
@@ -277,7 +277,7 @@ public class IdentityHubRecordSetTests
         var store = new ShortPageIdentityHubStore(InMemoryIdentityHubStore.Create(_clock));
         IdentityHubRecordSet<TestGrant> grants = CreateSet(store);
         await grants.TryAddAsync(Grant("code-1", "ABCD-EFGH"));
-        await grants.TryAddAsync(Grant("code-2", "WXYZ-1234", clientId: "client-2"));
+        await grants.TryAddAsync(Grant("code-2", "WXYZ-1234", appId: "app-2"));
 
         // Act
         IdentityHubEntry<TestGrant>? entry = await grants.FindByIndexAsync(TestGrantCodec.UserCode, "ABCD-EFGH");
@@ -301,7 +301,7 @@ public class IdentityHubRecordSetTests
 
         // Act & Assert
         await Should.ThrowAsync<InvalidOperationException>(
-            async () => await grants.FindByIndexAsync(TestGrantCodec.Client, "client-1"));
+            async () => await grants.FindByIndexAsync(TestGrantCodec.App, "app-1"));
     }
 
     [Fact(DisplayName = "Cohesion Test [IdentityHub] - QueryAsync: Should decode every entry and carry the continuation")]
@@ -311,13 +311,13 @@ public class IdentityHubRecordSetTests
         IdentityHubRecordSet<TestGrant> grants = CreateSet();
         for (int number = 0; number < 5; number++)
         {
-            await grants.TryAddAsync(Grant($"code-{number}", $"USER-{number}", clientId: number % 2 == 0 ? "even" : "odd"));
+            await grants.TryAddAsync(Grant($"code-{number}", $"USER-{number}", appId: number % 2 == 0 ? "even" : "odd"));
         }
 
         // Act
         IdentityHubEntryPage<TestGrant> first = await grants.QueryAsync(IdentityHubRecordQuery.All(limit: 3));
         IdentityHubEntryPage<TestGrant> second = await grants.QueryAsync(IdentityHubRecordQuery.All(limit: 3, first.Continuation));
-        IdentityHubEntryPage<TestGrant> even = await grants.QueryAsync(IdentityHubRecordQuery.ByIndex(TestGrantCodec.Client, "even"));
+        IdentityHubEntryPage<TestGrant> even = await grants.QueryAsync(IdentityHubRecordQuery.ByIndex(TestGrantCodec.App, "even"));
 
         // Assert
         first.Entries.Count.ShouldBe(3);
@@ -433,9 +433,9 @@ public class IdentityHubRecordSetTests
         store.Set.ShouldBe(grants.Name);
     }
 
-    private static TestGrant Grant(string code, string userCode, string clientId = "client-1")
+    private static TestGrant Grant(string code, string userCode, string appId = "app-1")
     {
-        return new TestGrant(code, userCode, clientId, Subject: null, ExpiresAt: _now.AddMinutes(10));
+        return new TestGrant(code, userCode, appId, Subject: null, ExpiresAt: _now.AddMinutes(10));
     }
 
     private IdentityHubRecordSet<TestGrant> CreateSet(IIdentityHubStore? store = null)
