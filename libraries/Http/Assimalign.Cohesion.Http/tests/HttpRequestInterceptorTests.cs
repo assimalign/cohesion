@@ -46,15 +46,20 @@ public class HttpRequestInterceptorTests
         Should.Throw<InvalidOperationException>(() => context.MaxRequestBodySize = 5);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http] - InterceptorContext: The minimum request-body data rate is optional and defaults to null")]
-    public void Context_MinRequestBodyDataRate_OnUnseededContext_ShouldDefaultToNull()
+    /// <summary>
+    /// Verifies that explicitly disabling either rate leaves it writable before the first I/O.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http] - InterceptorContext: Disabled request and response rates remain adjustable")]
+    public void Context_DisabledRates_ShouldBeNullAndWritable()
     {
-        // Arrange / Act — a construction site that predates the member still compiles (#1383).
+        // Arrange / Act
         HttpExchangeInterceptorRequestContext context = CreateContext(maxRequestBodySize: null);
 
         // Assert
         context.MinRequestBodyDataRate.ShouldBeNull();
         context.IsMinRequestBodyDataRateReadOnly.ShouldBeFalse();
+        context.MinResponseDataRate.ShouldBeNull();
+        context.IsMinResponseDataRateReadOnly.ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Http] - InterceptorContext: Should lower, raise and disable the minimum request-body data rate before the freeze")]
@@ -94,13 +99,15 @@ public class HttpRequestInterceptorTests
         context.MaxRequestBodySize = 2048;
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http] - InterceptorContext: The minimum response data rate is optional, adjustable, and frozen on its own")]
+    /// <summary>
+    /// Verifies that the response rate can still be disabled after the request rate freezes.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http] - InterceptorContext: The minimum response data rate freezes independently of the request rate")]
     public void Context_MinResponseDataRate_ShouldRoundTripUntilFrozen()
     {
-        // Arrange — a construction site that predates the member still compiles (#1384).
+        // Arrange
         HttpMinDataRate seeded = new(240, TimeSpan.FromSeconds(5));
         HttpExchangeInterceptorRequestContext context = CreateContext(maxRequestBodySize: null);
-        context.MinResponseDataRate.ShouldBeNull();
 
         // Act
         context.MinResponseDataRate = seeded;
@@ -123,28 +130,21 @@ public class HttpRequestInterceptorTests
         context.ResponseInterceptors.ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http] - InterceptorContext: The extended CONNECT protocol is optional and defaults to null")]
-    public void Context_Protocol_ShouldDefaultToNull()
+    /// <summary>
+    /// Checks the framing flag and protocol on an upload and an extended CONNECT request.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http] - InterceptorContext: Only extended CONNECT carries a protocol")]
+    public void Context_ExtendedConnect_ShouldCarryProtocolWithoutRequestBody()
     {
-        // Arrange / Act — a construction site that predates the member still compiles (#1368).
+        // Arrange / Act
         HttpExchangeInterceptorRequestContext context = CreateContext(maxRequestBodySize: null);
-        HttpExchangeInterceptorRequestContext extendedConnect = new()
-        {
-            Version = HttpVersion.Http20,
-            Method = HttpMethod.Connect,
-            Path = new HttpPath("/chat"),
-            Scheme = HttpScheme.Https,
-            Host = new HttpHost("api.test"),
-            Protocol = "websocket",
-            Headers = new HttpHeaderCollection().AsReadOnly(),
-            Features = new HttpFeatureCollection(),
-            ConnectionInfo = HttpConnectionInfo.Empty,
-            MaxRequestBodySize = null,
-        };
+        HttpExchangeInterceptorRequestContext extendedConnect = CreateConnectContext("websocket");
 
         // Assert
         context.Protocol.ShouldBeNull();
+        context.CanHaveBody.ShouldBeTrue();
         extendedConnect.Protocol.ShouldBe("websocket");
+        extendedConnect.CanHaveBody.ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Http] - InterceptorContext: Added response interceptors keep their order and are added once each")]
@@ -280,6 +280,10 @@ public class HttpRequestInterceptorTests
         Should.Throw<ArgumentOutOfRangeException>(() => new HttpRequestRejectedException(new HttpStatusCode(status)));
     }
 
+    /// <summary>
+    /// Checks that invalid protocol names fail during context initialization.
+    /// </summary>
+    /// <param name="protocol">The invalid protocol name.</param>
     [Theory(DisplayName = "Cohesion Test [Http] - InterceptorContext: A configured extended CONNECT protocol must be a token")]
     [InlineData("")]
     [InlineData("web socket")]
@@ -291,13 +295,17 @@ public class HttpRequestInterceptorTests
     public void Protocol_InvalidToken_ShouldThrowAtInitialization(string protocol)
     {
         // Arrange / Act
-        ArgumentException exception = Should.Throw<ArgumentException>(() => CreateContext(null, protocol));
+        ArgumentException exception = Should.Throw<ArgumentException>(() => CreateConnectContext(protocol));
 
         // Assert
         exception.ParamName.ShouldBe("value");
         exception.Message.ShouldContain(":protocol");
     }
 
+    /// <summary>
+    /// Checks that the context preserves the distinction between classic and extended CONNECT.
+    /// </summary>
+    /// <param name="protocol">The extended CONNECT token, or <see langword="null"/> for classic CONNECT.</param>
     [Theory(DisplayName = "Cohesion Test [Http] - InterceptorContext: A valid extended CONNECT protocol preserves its spelling")]
     [InlineData(null)]
     [InlineData("websocket")]
@@ -306,13 +314,13 @@ public class HttpRequestInterceptorTests
     public void Protocol_ValidTokenOrAbsent_ShouldRoundTrip(string? protocol)
     {
         // Arrange / Act
-        HttpExchangeInterceptorRequestContext context = CreateContext(null, protocol);
+        HttpExchangeInterceptorRequestContext context = CreateConnectContext(protocol);
 
         // Assert
         context.Protocol.ShouldBe(protocol);
     }
 
-    private static HttpExchangeInterceptorRequestContext CreateContext(long? maxRequestBodySize, string? protocol = null)
+    private static HttpExchangeInterceptorRequestContext CreateContext(long? maxRequestBodySize)
     {
         return new HttpExchangeInterceptorRequestContext
         {
@@ -321,11 +329,33 @@ public class HttpRequestInterceptorTests
             Path = new HttpPath("/upload"),
             Scheme = HttpScheme.Http,
             Host = new HttpHost("api.test"),
+            CanHaveBody = true,
             Headers = new HttpHeaderCollection().AsReadOnly(),
             Features = new HttpFeatureCollection(),
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = maxRequestBodySize,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
+        };
+    }
+
+    private static HttpExchangeInterceptorRequestContext CreateConnectContext(string? protocol)
+    {
+        return new HttpExchangeInterceptorRequestContext
+        {
+            Version = HttpVersion.Http20,
+            Method = HttpMethod.Connect,
+            Path = new HttpPath("/chat"),
+            Scheme = HttpScheme.Https,
+            Host = new HttpHost("api.test"),
             Protocol = protocol,
+            CanHaveBody = false,
+            Headers = new HttpHeaderCollection().AsReadOnly(),
+            Features = new HttpFeatureCollection(),
+            ConnectionInfo = HttpConnectionInfo.Empty,
+            MaxRequestBodySize = null,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         };
     }
 

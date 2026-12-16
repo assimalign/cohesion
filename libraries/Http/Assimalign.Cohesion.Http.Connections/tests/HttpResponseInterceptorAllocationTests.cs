@@ -130,10 +130,13 @@ public class HttpResponseInterceptorAllocationTests
             Path = HttpPath.Root,
             Scheme = HttpScheme.Http,
             Host = new HttpHost("api.test"),
+            CanHaveBody = true,
             Headers = new HttpHeaderCollection().AsReadOnly(),
             Features = new HttpFeatureCollection(),
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = null,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         };
 
         long beforeAdd = GC.GetAllocatedBytesForCurrentThread();

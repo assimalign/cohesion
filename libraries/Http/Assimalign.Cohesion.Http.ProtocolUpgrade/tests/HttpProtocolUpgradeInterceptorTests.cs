@@ -137,36 +137,31 @@ public class HttpProtocolUpgradeInterceptorTests
         connectShaped.Upgrade.ShouldBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.ProtocolUpgrade] - Interceptor: No transport takeover capability degrades to a null upgrade")]
-    public void Interceptors_OnMissingTakeoverCapability_ShouldNotInstallFeature()
+    /// <summary>
+    /// Verifies that a transition candidate becomes an upgrade feature only when takeover is available.
+    /// </summary>
+    /// <param name="method">GET for an Upgrade request or CONNECT for a tunnel.</param>
+    [Theory(DisplayName = "Cohesion Test [Http.ProtocolUpgrade] - Interceptor: A control that cannot take over prevents both transitions")]
+    [InlineData("GET")]
+    [InlineData("CONNECT")]
+    public void Interceptors_OnControlWithoutTakeover_ShouldNotInstallFeature(string method)
     {
-        // A hand-built context (or a transport without exchange control) offers no Control; the
-        // exchange degrades to "no upgrade available" instead of surfacing a feature whose
-        // accept could never work.
+        // Arrange
+        FakeExchangeControl control = new(Stream.Null, canTakeOver: false);
         HttpHeaderCollection headers = new();
-        headers[HttpHeaderKey.Connection] = "Upgrade";
-        headers[HttpHeaderKey.Upgrade] = "websocket";
+        if (method == "GET")
+        {
+            headers[HttpHeaderKey.Connection] = "Upgrade";
+            headers[HttpHeaderKey.Upgrade] = "websocket";
+        }
         FakeHttpContext context = new();
 
-        RunInterceptors(context, HttpVersion.Http11, HttpMethod.Get, headers, control: null);
+        // Act
+        RunInterceptors(context, HttpVersion.Http11, new HttpMethod(method), headers, control);
 
+        // Assert
         context.Upgrade.ShouldBeNull();
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Http.ProtocolUpgrade] - Interceptor: A control that cannot take over degrades to a null upgrade")]
-    public void Interceptors_OnControlWithoutTakeover_ShouldNotInstallFeature()
-    {
-        // A control whose CanTakeOver is false (an HTTP/2 / HTTP/3 multiplexed exchange) must
-        // degrade to "no upgrade available" — the production gate is
-        // `context.Control is { CanTakeOver: true }`, not mere control presence.
-        HttpHeaderCollection headers = new();
-        headers[HttpHeaderKey.Connection] = "Upgrade";
-        headers[HttpHeaderKey.Upgrade] = "websocket";
-        FakeHttpContext context = new();
-
-        RunInterceptors(context, HttpVersion.Http11, HttpMethod.Get, headers, new FakeExchangeControl(new MemoryStream(), canTakeOver: false));
-
-        context.Upgrade.ShouldBeNull();
+        control.TakenOver.ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.ProtocolUpgrade] - Upgrade: No installed feature surfaces a null upgrade and never throws")]
@@ -557,7 +552,7 @@ public class HttpProtocolUpgradeInterceptorTests
         HttpVersion version,
         HttpMethod method,
         HttpHeaderCollection requestHeaders,
-        IHttpExchangeControl? control)
+        IHttpExchangeControl control)
         => RunInterceptors(context, version, method, requestHeaders, control, out _);
 
     private static void RunInterceptors(
@@ -565,7 +560,7 @@ public class HttpProtocolUpgradeInterceptorTests
         HttpVersion version,
         HttpMethod method,
         HttpHeaderCollection requestHeaders,
-        IHttpExchangeControl? control,
+        IHttpExchangeControl control,
         out HttpHeaderCollection responseHeaders,
         string? initialDate = null)
     {
@@ -643,10 +638,13 @@ public class HttpProtocolUpgradeInterceptorTests
             Path = new HttpPath("/chat"),
             Scheme = HttpScheme.Http,
             Host = new HttpHost("api.test"),
+            CanHaveBody = false,
             Headers = requestHeaders.AsReadOnly(),
             Features = context.Features,
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = null,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         };
     }
 }

@@ -26,13 +26,6 @@ public sealed class HttpInterimResponseInterceptor : HttpExchangeInterceptor
     /// <inheritdoc />
     public override void BeforeResponse(HttpExchangeInterceptorResponseContext context)
     {
-        // A transport that does not offer exchange control (a foreign IHttpContext, a hand-built
-        // test context) leaves Control null — install nothing so
-        // context.Features.Get<IHttpInterimResponseFeature>() resolves to null and callers see the
-        // capability as absent rather than as a broken feature.
-        if (context.Control is { } control)
-        {
-            context.Features.Set(new HttpInterimResponseFeature(control));
-        }
+        context.Features.Set(new HttpInterimResponseFeature(context.Control));
     }
 }

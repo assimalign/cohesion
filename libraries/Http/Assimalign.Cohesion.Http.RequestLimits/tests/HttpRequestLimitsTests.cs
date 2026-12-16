@@ -190,6 +190,9 @@ public class HttpRequestLimitsTests
         feature.ShouldBeSameAs(parse.Features.Get<IHttpMinRequestBodyDataRateFeature>());
     }
 
+    /// <summary>
+    /// Checks that the inherited body hook passes the stream through to the next interceptor.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Http.RequestLimits] - Interceptor: Should chain body-stream wrapping in registration order")]
     public void BodyHooks_ShouldChainWrappersInRegistrationOrder()
     {
@@ -208,7 +211,6 @@ public class HttpRequestLimitsTests
             result = interceptor.AfterRequestBody(context, result);
         }
 
-        // The limits interceptor passes through (DIM default); the wrapper decorates.
         ReadOnlyStream wrapped = result.ShouldBeOfType<ReadOnlyStream>();
         wrapped.CanWrite.ShouldBeFalse();
         byte[] buffer = new byte[3];
@@ -225,10 +227,13 @@ public class HttpRequestLimitsTests
             Path = new HttpPath("/upload"),
             Scheme = HttpScheme.Http,
             Host = new HttpHost("api.test"),
+            CanHaveBody = true,
             Headers = new HttpHeaderCollection().AsReadOnly(),
             Features = new HttpFeatureCollection(),
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = maxRequestBodySize,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         };
     }
 
