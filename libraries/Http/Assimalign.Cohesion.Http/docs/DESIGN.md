@@ -1826,6 +1826,12 @@ first installed feature that implements `TFeature`, in enumeration order. That
 order is the local features, then each defaults level's features that no level
 above it hides by name.
 
+One named entry can implement several contracts. For example, the feature
+registered under `Assimalign.Cohesion.Http.RequestLimits` occupies one slot
+for the body-size cap and both data rates. A caller that needs only the cap
+uses `Features.Get<IHttpMaxRequestBodySizeFeature>()` with either the combined
+feature or the standalone body-size feature.
+
 - **No allocation on `HttpFeatureCollection`.** Every transport context carries
   that exact type, and per-request readers call the lookup on every request: the
   `Http.Forwarded` `Effective*` members, which host filtering, routing's

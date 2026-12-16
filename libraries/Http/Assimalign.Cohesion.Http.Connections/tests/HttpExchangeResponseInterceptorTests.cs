@@ -112,6 +112,11 @@ public class HttpExchangeResponseInterceptorTests
         exchange.Context.Upgrade.ShouldBeNull();
     }
 
+    /// <summary>
+    /// Verifies that the default interceptors expose all three limits without creating a response sink.
+    /// </summary>
+    /// <param name="protocol">The HTTP version used for the exchange.</param>
+    /// <returns>A task that completes after the exchange has been checked.</returns>
     [Theory(DisplayName = "Cohesion Test [Http.Connections] - Response interceptors: An ordinary request under all of the Web host's default interceptors keeps the fast path")]
     [InlineData(Protocol.Http1)]
     [InlineData(Protocol.Http2)]
@@ -123,7 +128,7 @@ public class HttpExchangeResponseInterceptorTests
         await using Exchange exchange = await Exchange.OpenAsync(
             protocol,
             claim: false,
-            new HttpMaxRequestBodySizeInterceptor(),
+            new HttpRequestLimitsInterceptor(),
             new HttpProtocolUpgradeInterceptor(),
             new HttpExtendedConnectInterceptor());
 
@@ -133,6 +138,9 @@ public class HttpExchangeResponseInterceptorTests
 
         // Assert
         exchange.Transport.ResponseBodySink.ShouldBeNull();
+        IHttpMaxRequestBodySizeFeature limits = exchange.Context.MaxRequestBodySize.ShouldNotBeNull();
+        exchange.Context.MinRequestBodyDataRate.ShouldBeSameAs(limits);
+        exchange.Context.MinResponseDataRate.ShouldBeSameAs(limits);
         exchange.Context.Upgrade.ShouldBeNull();
         exchange.Context.ExtendedConnect.ShouldBeNull();
     }
