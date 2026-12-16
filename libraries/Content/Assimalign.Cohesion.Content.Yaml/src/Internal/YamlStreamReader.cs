@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 namespace Assimalign.Cohesion.Content.Yaml.Internal;
 
 /// <summary>
-/// The content-family reader seam over <see cref="YamlText.Parse(Stream)"/>.
+/// The content-family reader seam over <see cref="YamlText.Parse(Stream, YamlParserOptions?)"/>.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("YamlStreamReader")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]

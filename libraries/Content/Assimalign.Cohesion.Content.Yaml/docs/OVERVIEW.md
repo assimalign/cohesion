@@ -70,8 +70,10 @@ before emission.
 
 ## Resource limits and diagnostics
 
-All parsing entry points use a default depth of **512 nested collections** and an alias budget of
-**1,000,000 expanded nodes per document**. Configure the same limits on direct parsing or a reader:
+`YamlText.Parse`, `ParseDocument`, `ParseEvents`, and `CreateReader` accept an optional
+`YamlParserOptions` argument. Omit `options` or pass `null` to use the defaults of **512 nested
+collections** and **1,000,000 expanded alias nodes per document**. You can share the same limits
+across calls and readers.
 
 ```csharp
 var limits = new YamlParserOptions { MaxDepth = 128, MaxAliasExpansion = 10_000 };
