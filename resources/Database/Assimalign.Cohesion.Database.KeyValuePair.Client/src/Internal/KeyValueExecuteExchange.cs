@@ -72,7 +72,7 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
                     var decoded = new List<KeyValueProtocolColumn>(header.Columns.Count);
                     foreach ((string name, byte type) in header.Columns)
                     {
-                        if ((DatabaseType)type == DatabaseType.Array) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
+                        if ((DatabaseType)type is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
                         decoded.Add(new KeyValueProtocolColumn(name, (DatabaseType)type));
                     }
                     columns = decoded;
@@ -112,7 +112,7 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
         var reader = new DatabaseKeyReader(payload);
         while (!reader.IsAtEnd)
         {
-            if (reader.PeekType() == DatabaseType.Array) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
+            if (reader.PeekType() is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
             values.Add(DatabaseValueCodec.Read(ref reader));
         }
         return [.. values];

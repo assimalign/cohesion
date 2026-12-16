@@ -250,6 +250,7 @@ internal static class SqlRowCodec
                 if (next < dropped.Count && dropped[next] == physical)
                 {
                     next++;
+                    ValidateStorageType(reader.PeekType());
                     reader.Skip();
                     continue;
                 }
@@ -388,6 +389,7 @@ internal static class SqlRowCodec
     /// </summary>
     internal static void AppendValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation? collation = null)
     {
+        ValidateStorageType(type);
         if (value is null)
         {
             writer.AppendNull();
@@ -431,10 +433,22 @@ internal static class SqlRowCodec
         _ => 0,
     };
 
+    // The shared reader understands spatial components. The SQL variable-width
+    // length walk only knows scalar terminators and must never scan an EWKB body.
+    private static void ValidateStorageType(DatabaseType type)
+    {
+        if (type is DatabaseType.Geometry or DatabaseType.Geography)
+        {
+            throw new SqlExecutionException(SqlExecutionException.UnsupportedCode,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, type));
+        }
+    }
+
     internal static int ComponentLength(ReadOnlySpan<byte> source)
     {
         var reader = new DatabaseKeyReader(source);
         var type = reader.PeekType();
+        ValidateStorageType(type);
         if (type == DatabaseType.Array)
         {
             // Joint rewrite sizing can encounter arrays in dropped positions.
@@ -498,6 +512,7 @@ internal static class SqlRowCodec
     /// <exception cref="DatabaseTypeException">The component is malformed, truncated, or of another type.</exception>
     internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type, DatabaseTypeInfo? element = null)
     {
+        ValidateStorageType(type);
         if (reader.PeekType() == DatabaseType.Null)
         {
             return reader.ReadNull();

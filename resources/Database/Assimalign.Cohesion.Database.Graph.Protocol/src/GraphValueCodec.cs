@@ -31,7 +31,7 @@ public static class GraphValueCodec
     public static object? Decode(ReadOnlySpan<byte> payload)
     {
         var decoded = GraphValueEncoding.Decode<GraphEncodingMessages>(payload);
-        if (decoded.ContainsVector || decoded.ContainsArray) { throw new ProtocolException(ErrorMessages.CompositeMalformed); }
+        if (decoded.ContainsVector || decoded.ContainsArray || decoded.ContainsSpatial) { throw new ProtocolException(ErrorMessages.CompositeMalformed); }
         return decoded.Value;
     }
 

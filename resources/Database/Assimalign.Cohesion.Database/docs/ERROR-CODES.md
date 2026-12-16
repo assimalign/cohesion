@@ -688,6 +688,13 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK02006 | An array descriptor or cell lacks a supported scalar element type | — |
 | CK02007 | An array exceeds 65,535 elements | — |
 | CK02008 | Malformed array header, bitmap, element payload or wire cell boundary | — |
+| CK02009 | Malformed or unsupported two-dimensional geometry structure or encoding | — |
+| CK02010 | Z or M dimension in spatial input | — |
+| CK02011 | Geometry exceeds 32 levels, 65,536 positions or 4,096 descendants | — |
+| CK02012 | Nonfinite spatial ordinate | — |
+| CK02013 | Invalid or inconsistent spatial reference identifier | — |
+| CK02014 | Unsupported geographic SRID or out-of-range longitude or latitude | — |
+| CK02015 | Length, precision or scale on a spatial type descriptor | — |
 | CK03001 | Logical database or storage already exists | — |
 | CK03002 | Logical database is absent | — |
 | CK04001 | Requested isolation level is unsupported | — |
@@ -761,8 +768,24 @@ failures use the binding category; return-type failures use the value category.
 | CV01020 | No key-value function overload accepts the exact argument types | — |
 | CV01021 | More than one key-value function overload accepts the NULL-compatible arguments | — |
 | CV02016 | Key-value function result violates its declared return type | — |
-| CV02017 | A key-value parameter, function argument or declaration uses a dense vector or SQL array | — |
+| CV02017 | A key-value parameter, function argument or declaration uses a dense vector, spatial value or SQL array | — |
 | CV05003 | Key-value application function callback failed | — |
+
+## Planar operations
+
+`Database.Spatial` owns `SpatialException.Code`. Models can translate its
+`SpatialErrorCode` independently. `IsValid` reports a `GeometryValidity`
+reason for invalid topology without throwing.
+
+Geometry and geography remain unsupported in model columns and parameters.
+The model refusal codes are `CS05057` for SQL, `CD02008` for Documents,
+`CG03003` for Graph and `CV02017` for KeyValuePair. SQL compiled schemas
+report `UnsupportedType`.
+
+| Condition | Meaning |
+|---|---|
+| `MixedSrid` | The operands have unequal SRIDs, including zero versus a specified identifier |
+| `InvalidDistance` | The comparison threshold is negative or nonfinite |
 
 ## Text analysis conditions
 

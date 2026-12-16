@@ -353,6 +353,38 @@ public sealed class DatabaseKeyWriter
         return this;
     }
 
+    /// <summary>
+    /// Appends a geometry component with its SRID.
+    /// </summary>
+    /// <param name="value">The planar value.</param>
+    /// <returns>This writer.</returns>
+    /// <exception cref="ArgumentNullException">The value is null.</exception>
+    /// <exception cref="DatabaseTypeException">A line or ring is structurally incomplete.</exception>
+    public DatabaseKeyWriter AppendGeometry(DatabaseGeometry value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var bytes = value.ToWkb(true);
+        WriteByte((byte)DatabaseType.Geometry);
+        WriteBytes(bytes);
+        return this;
+    }
+
+    /// <summary>
+    /// Appends a geography component with its SRID.
+    /// </summary>
+    /// <param name="value">The geographic value.</param>
+    /// <returns>This writer.</returns>
+    /// <exception cref="ArgumentNullException">The value is null.</exception>
+    /// <exception cref="DatabaseTypeException">A line or ring is structurally incomplete.</exception>
+    public DatabaseKeyWriter AppendGeography(DatabaseGeography value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var bytes = value.ToWkb(true);
+        WriteByte((byte)DatabaseType.Geography);
+        WriteBytes(bytes);
+        return this;
+    }
+
     internal void WriteByte(byte value)
     {
         EnsureCapacity(1);

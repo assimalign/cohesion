@@ -19,6 +19,12 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
 
     private static bool IsElement(byte? type) => type is >= 1 and <= 19;
 
+    // Spatial values have shared tuple tags but cannot be SQL result columns.
+    private static void ValidateType(byte type)
+    {
+        if (type is 22 or 23) { throw new ProtocolException(ErrorMessages.SpatialColumnUnsupported); }
+    }
+
     private const int formatMarker = -2;
 
     /// <summary>
@@ -33,6 +39,7 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
 
         foreach (var (name, type, maxLength, elementType) in Columns)
         {
+            ValidateType(type);
             ProtocolPayload.WriteString(buffer, name);
             buffer.Add(type);
             ProtocolPayload.WriteInt32(buffer, maxLength ?? -1);
@@ -79,6 +86,7 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
             }
 
             byte type = payload[position++];
+            ValidateType(type);
             int length = ProtocolPayload.ReadInt32(payload, ref position);
             if (length < -1 || length == 0)
             {
