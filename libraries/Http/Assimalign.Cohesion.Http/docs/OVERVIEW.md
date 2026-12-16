@@ -5,6 +5,16 @@ Cohesion clients, transports, and Web features. The package depends on Core;
 feature-specific contracts live in the corresponding Http feature packages.
 See [DESIGN](DESIGN.md) for protocol semantics and compatibility decisions.
 
+## Exchange contracts
+
+Every request and response exposes `Trailers`. Check `IsSupported` to distinguish
+an empty trailer section from an exchange that cannot carry one. Read request
+trailers after the body ends and queue response trailers before completion.
+
+Every `IHttpExchangeControl` reports two independent outcomes. `ClientFaultStatusCode`
+is the request fault status or `null`. `ResponseAbortedByClient` is `true` when the
+transport ended the response because the client abandoned it or read too slowly.
+
 ## Structured fields and forwarding nodes
 
 `StructuredFieldBareItem` factories validate values before retaining them.

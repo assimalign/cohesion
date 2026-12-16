@@ -119,6 +119,9 @@ internal sealed class WebSocketTestContext : IHttpContext
 
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
 
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
+
         public IHttpContext HttpContext { get; }
 
         public Stream Body => Stream.Null;
@@ -134,6 +137,9 @@ internal sealed class WebSocketTestContext : IHttpContext
         public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.Ok;
 
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
 
         public IHttpContext HttpContext { get; }
 

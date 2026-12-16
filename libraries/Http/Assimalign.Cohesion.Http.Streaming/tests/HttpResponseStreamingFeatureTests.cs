@@ -302,6 +302,10 @@ public class HttpResponseStreamingFeatureTests
     private sealed class FakeExchangeControl : IHttpExchangeControl
     {
         public bool HasResponseStarted { get; set; }
+        /// <inheritdoc />
+        public HttpStatusCode? ClientFaultStatusCode => null;
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
         public bool CanWriteInterimResponse => !HasResponseStarted;
         public bool CanTakeOver => false;
         public bool CanAcceptTunnel => false;
@@ -325,6 +329,8 @@ public class HttpResponseStreamingFeatureTests
         // IHttpResponse
         public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.Ok;
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext => this;
         public Stream Body { get; set; } = Stream.Null;
 

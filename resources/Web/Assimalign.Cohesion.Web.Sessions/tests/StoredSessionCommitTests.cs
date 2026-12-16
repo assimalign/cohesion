@@ -14,27 +14,31 @@ using Assimalign.Cohesion.Web.Sessions.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Web.Sessions.Tests;
 
-public class StoredSessionCompatibilityTests
+/// <summary>
+/// Verifies how stored sessions report and persist pending writes at the end of a request.
+/// </summary>
+public class StoredSessionCommitTests
 {
     private static readonly TimeSpan _idleTimeout = TimeSpan.FromMinutes(20);
 
-    [Fact(DisplayName = "Cohesion Test [Web.Sessions] - InvokeAsync: A custom stored session without IsModified still commits every request")]
-    public async Task InvokeAsync_CustomStoredSessionWithoutModificationOverride_CommitsEveryRequest()
+    /// <summary>
+    /// Checks that the middleware commits a replacement that always requires a payload write.
+    /// </summary>
+    /// <returns>A task that completes after both requests have committed.</returns>
+    [Fact(DisplayName = "Cohesion Test [Web.Sessions] - InvokeAsync: A replacement session can require a write on every request")]
+    public async Task InvokeAsync_AlwaysWriteSession_ShouldPersistEveryRequest()
     {
         // Arrange
         RecordingSessionStore store = new();
         SessionMiddleware middleware = new(store, new HttpSessionOptions());
-        int writesBefore = store.SetCount;
 
         // Act
         for (int request = 0; request < 2; request++)
         {
             await using SessionTestContext context = new();
-            IHttpStoredSession replacement = new LegacyStoredSession(store, "custom-session");
+            IHttpStoredSession replacement = new AlwaysWriteSession(store, "custom-session");
             await middleware.InvokeAsync(context, exchange =>
             {
-                // Replacements are the existing seam for a custom stored-session implementation.
-                // No mutation occurs, and the class deliberately does not implement IsModified.
                 exchange.Session = replacement;
                 replacement.IsModified.ShouldBeTrue();
                 return Task.CompletedTask;
@@ -42,9 +46,14 @@ public class StoredSessionCompatibilityTests
         }
 
         // Assert
-        (store.SetCount - writesBefore).ShouldBe(2);
+        store.SetCount.ShouldBe(2);
+        store.RefreshCount.ShouldBe(0);
     }
 
+    /// <summary>
+    /// Checks that an unchanged loaded session only refreshes its idle window.
+    /// </summary>
+    /// <returns>A task that completes after the session has been refreshed.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Sessions] - InvokeAsync: An unchanged built-in session skips the payload write and retains idle refresh")]
     public async Task InvokeAsync_UnchangedBuiltInSession_SkipsPayloadWriteAndRefreshesIdleWindow()
     {
@@ -63,25 +72,35 @@ public class StoredSessionCompatibilityTests
             observed = (IHttpStoredSession)await exchange.LoadSessionAsync(CancellationToken.None);
         });
 
-        // Assert — payload skipping and refresh are existing behavior; IsModified exposes it.
+        // Assert
         observed.ShouldNotBeNull();
         observed.IsModified.ShouldBeFalse();
         (store.SetCount - writesBefore).ShouldBe(0);
         (store.RefreshCount - refreshesBefore).ShouldBe(1);
     }
 
-    private sealed class LegacyStoredSession : IHttpStoredSession
+    private sealed class AlwaysWriteSession : IHttpStoredSession
     {
         private readonly IHttpSessionStore _store;
         private readonly Dictionary<string, byte[]> _values = new(StringComparer.Ordinal);
 
-        public LegacyStoredSession(IHttpSessionStore store, string id)
+        /// <summary>
+        /// Creates a replacement session that writes on every commit.
+        /// </summary>
+        /// <param name="store">The store that receives the writes.</param>
+        /// <param name="id">The initial session identifier.</param>
+        public AlwaysWriteSession(IHttpSessionStore store, string id)
         {
             _store = store;
             Id = id;
         }
 
         public bool IsAvailable => true;
+
+        /// <summary>
+        /// Gets <see langword="true"/> because every commit writes the full payload.
+        /// </summary>
+        public bool IsModified => true;
 
         public string Id { get; private set; }
 

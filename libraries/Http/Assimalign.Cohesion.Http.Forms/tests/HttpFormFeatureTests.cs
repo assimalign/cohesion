@@ -766,6 +766,8 @@ public class HttpFormFeatureTests
         public HttpScheme Scheme => HttpScheme.Http;
         public IHttpQueryCollection Query { get; } = new HttpQueryCollection();
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext => _context;
         public Stream Body { get; init; } = Stream.Null;
 
@@ -813,6 +815,8 @@ public class HttpFormFeatureTests
 
         public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.Ok;
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext { get; }
         public Stream Body { get; set; } = Stream.Null;
     }

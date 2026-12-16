@@ -100,9 +100,9 @@ The application owns a store it supplies; the middleware never disposes it.
 
 ## Stored-session modification tracking
 
-`IHttpStoredSession.IsModified` reports whether the built-in session needs a payload write.
-It returns `true` by default for custom implementations that do not track changes, so existing
-stores keep committing. Read-only built-in sessions still refresh their idle timeout.
+Every stored session must report whether it needs a payload write through
+`IHttpStoredSession.IsModified`. A loaded built-in session with no changes returns `false`
+and refreshes its idle timeout when committed.
 Store failures can be observed through the `Assimalign.Cohesion.Http.Sessions` EventSource;
 see the [design](DESIGN.md#store-failure-ownership-1436) for payload and ownership details.
 

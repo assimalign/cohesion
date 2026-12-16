@@ -75,6 +75,9 @@ internal sealed class TestHttpRequest : IHttpRequest
 
     public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
 
+    /// <inheritdoc />
+    public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
+
     public IHttpContext HttpContext { get; }
 
     public Stream Body { get; set; } = new MemoryStream();
@@ -92,6 +95,9 @@ internal sealed class TestHttpResponse : IHttpResponse
     public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.Ok;
 
     public IHttpHeaderCollection Headers { get; }
+
+    /// <inheritdoc />
+    public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
 
     public IHttpContext HttpContext { get; }
 

@@ -17,15 +17,13 @@ namespace Assimalign.Cohesion.Http;
 public interface IHttpStoredSession : IHttpSession
 {
     /// <summary>
-    /// Gets whether buffered state needs to be persisted. The default is
-    /// <see langword="true"/> so existing implementations keep committing.
+    /// Gets whether the next commit needs to write the buffered session payload.
     /// </summary>
     /// <remarks>
-    /// Implementations that track changes may return <see langword="false"/>
-    /// when no payload write is required. Idle-timeout refresh is independent
-    /// of modification tracking.
+    /// Reassigning the identifier requires a write even if the values are unchanged.
+    /// A session that only needs to refresh its idle window returns <see langword="false"/>.
     /// </remarks>
-    bool IsModified => true;
+    bool IsModified { get; }
 
     /// <summary>
     /// Changes the identifier while preserving buffered state and marks the

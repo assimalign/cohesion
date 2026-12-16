@@ -43,6 +43,8 @@ internal sealed class SecurityHeadersReadOnlyContext : IHttpContext
 
         public HttpStatusCode StatusCode { get => _inner.StatusCode; set => _inner.StatusCode = value; }
         public IHttpHeaderCollection Headers { get; }
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => _inner.Trailers;
         public IHttpContext HttpContext { get; }
         public Stream Body { get => _inner.Body; set => _inner.Body = value; }
     }
