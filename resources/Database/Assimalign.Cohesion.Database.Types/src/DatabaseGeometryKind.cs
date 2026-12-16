@@ -3,7 +3,7 @@ namespace Assimalign.Cohesion.Database.Types;
 /// <summary>
 /// Identifies a two-dimensional shape using its OGC well-known binary type number.
 /// </summary>
-public enum GeometryKind : byte
+public enum DatabaseGeometryKind : byte
 {
     /// <summary>
     /// A single position.

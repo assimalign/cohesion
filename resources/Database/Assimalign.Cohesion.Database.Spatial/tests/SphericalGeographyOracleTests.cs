@@ -7,7 +7,7 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Spatial.Tests;
 
-public sealed class SphereOracleTests
+public sealed class SphericalGeographyOracleTests
 {
     [Fact(DisplayName = "Cohesion Test [Database.Spatial] - Decimal sphere oracle checks 20000 seeded geography pairs")]
     public void Compare_SeededPairs_ShouldMatchDecimalOracle()
@@ -28,14 +28,14 @@ public sealed class SphereOracleTests
         double distance = left.Distance(right);
         string context = $"Pair {index}, {a} and {b}";
 
-        Sphere.IsValid(a, out _).ShouldBeTrue(context);
-        Sphere.IsValid(b, out _).ShouldBeTrue(context);
-        Sphere.Distance(a, b, 1)!.Value.ShouldBe(distance, 1e-13, context);
-        Sphere.Intersects(a, b).ShouldBe(distance == 0, context);
-        Sphere.Disjoint(a, b).ShouldBe(distance > 0, context);
-        Sphere.Within(a, b).ShouldBe(right.Covers(left, true), context);
-        Sphere.Contains(a, b).ShouldBe(left.Covers(right, true), context);
-        Sphere.Covers(a, b).ShouldBe(left.Covers(right, false), context);
-        Sphere.WithinDistance(a, b, limit, 1).ShouldBe(distance <= limit, context);
+        SphericalGeography.IsValid(a, out _).ShouldBeTrue(context);
+        SphericalGeography.IsValid(b, out _).ShouldBeTrue(context);
+        SphericalGeography.Distance(a, b, 1)!.Value.ShouldBe(distance, 1e-13, context);
+        SphericalGeography.Intersects(a, b).ShouldBe(distance == 0, context);
+        SphericalGeography.Disjoint(a, b).ShouldBe(distance > 0, context);
+        SphericalGeography.Within(a, b).ShouldBe(right.Covers(left, true), context);
+        SphericalGeography.Contains(a, b).ShouldBe(left.Covers(right, true), context);
+        SphericalGeography.Covers(a, b).ShouldBe(left.Covers(right, false), context);
+        SphericalGeography.WithinDistance(a, b, limit, 1).ShouldBe(distance <= limit, context);
     }
 }

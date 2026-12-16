@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Spatial;
 /// <summary>
 /// Geodesic measurements on the WGS84 spheroid. SRID zero also selects WGS84.
 /// </summary>
-public static class Wgs84
+public static class Wgs84Geography
 {
     /// <summary>
     /// Computes the shortest geodesic distance between two positions, including antipodes.

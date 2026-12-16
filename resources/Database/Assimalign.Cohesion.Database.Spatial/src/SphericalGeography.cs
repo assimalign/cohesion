@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Spatial;
 /// Spherical measurements and geography relations on minor great-circle arcs.
 /// Use IsValid before querying shapes of unknown validity.
 /// </summary>
-public static class Sphere
+public static class SphericalGeography
 {
     /// <summary>
     /// Earth radius in metres for MongoDB 2dsphere.
@@ -36,19 +36,19 @@ public static class Sphere
     /// <returns>True for a valid geography, including an empty geography.</returns>
     /// <exception cref="ArgumentNullException">The geography is null.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    public static bool IsValid(DatabaseGeography geography, out GeometryValidity reason, CancellationToken cancellationToken = default)
+    public static bool IsValid(DatabaseGeography geography, out SpatialValidity reason, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(geography);
         try { reason = SphericalValidity.Check(geography.Geometry, cancellationToken); }
         catch (SpatialException error) when (error.Code == SpatialErrorCode.AntipodalEdge)
         {
-            reason = GeometryValidity.AntipodalEdge;
+            reason = SpatialValidity.AntipodalEdge;
         }
         catch (SpatialException error) when (error.Code == SpatialErrorCode.AmbiguousHemisphere)
         {
-            reason = GeometryValidity.AmbiguousHemisphere;
+            reason = SpatialValidity.AmbiguousHemisphere;
         }
-        return reason == GeometryValidity.Valid;
+        return reason == SpatialValidity.Valid;
     }
 
     /// <summary>

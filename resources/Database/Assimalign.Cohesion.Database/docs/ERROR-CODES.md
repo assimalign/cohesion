@@ -774,7 +774,7 @@ failures use the binding category; return-type failures use the value category.
 ## Planar operations
 
 `Database.Spatial` owns `SpatialException.Code`. Models can translate its
-`SpatialErrorCode` independently. `IsValid` reports a `GeometryValidity`
+`SpatialErrorCode` independently. `IsValid` reports a `SpatialValidity`
 reason for invalid topology without throwing.
 
 Geometry and geography remain unsupported in model columns and parameters.

@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Spatial;
 /// Cartesian measurements and exact topological predicates on two-dimensional geometries.
 /// Binary operations require matching SRIDs. Use IsValid before querying untrusted shapes.
 /// </summary>
-public static class Planar
+public static class PlanarGeometry
 {
     /// <summary>
     /// Checks the simple features validity conditions, including polygon topology.
@@ -22,11 +22,11 @@ public static class Planar
     /// <exception cref="ArgumentNullException">The shape is null.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     /// <returns>True for valid shapes, including empty shapes.</returns>
-    public static bool IsValid(DatabaseGeometry geometry, out GeometryValidity reason, CancellationToken cancellationToken = default)
+    public static bool IsValid(DatabaseGeometry geometry, out SpatialValidity reason, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(geometry);
         reason = Validity.Check(geometry, ExactGrid.For(geometry, cancellationToken), cancellationToken);
-        return reason == GeometryValidity.Valid;
+        return reason == SpatialValidity.Valid;
     }
 
     /// <summary>
@@ -74,8 +74,8 @@ public static class Planar
         ArgumentNullException.ThrowIfNull(geometry);
         cancellationToken.ThrowIfCancellationRequested();
         if (geometry.IsEmpty) { return null; }
-        if (geometry.Kind == GeometryKind.Point) { return geometry.Coordinates[0]; }
-        if (geometry.Kind != GeometryKind.MultiPoint) { return null; }
+        if (geometry.Kind == DatabaseGeometryKind.Point) { return geometry.Coordinates[0]; }
+        if (geometry.Kind != DatabaseGeometryKind.MultiPoint) { return null; }
 
         var grid = ExactGrid.For(geometry, cancellationToken);
         Vertex sum = default;
@@ -111,7 +111,7 @@ public static class Planar
         void Visit(DatabaseGeometry shape)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (shape.Kind != GeometryKind.Polygon)
+            if (shape.Kind != DatabaseGeometryKind.Polygon)
             {
                 foreach (var child in shape.Parts) { Visit(child); }
                 return;
@@ -152,7 +152,7 @@ public static class Planar
         void Visit(DatabaseGeometry shape)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (shape.Kind == GeometryKind.Polygon) { return; }
+            if (shape.Kind == DatabaseGeometryKind.Polygon) { return; }
             var path = shape.Coordinates;
             for (int i = 1; i < path.Length; i++)
             {
