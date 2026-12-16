@@ -2,6 +2,9 @@ name: SDK Smoke
 
 on:
   push:
+    # Pull requests run through pull_request. Pushes run only on main, so a pull request's branch
+    # is not checked twice and every merge still gets the main-only Windows and macOS legs.
+    branches: [main]
     paths:
       - ".github/workflows/sdk-smoke.yml"
       - "scripts/sdks/Invoke-SdkConsumerSmoke.ps1"

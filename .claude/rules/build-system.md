@@ -457,10 +457,16 @@ waiting 66 to 108 minutes on average. The settings that follow from that:
   Other pushes and pull requests run Linux only. Every workflow takes `workflow_dispatch` with a
   boolean `all-os` input, so a branch with platform-specific changes (paths, sockets, TLS,
   processes) can run all three before it merges. `release.yml`'s `validate-consumer` job stays
-  three-OS unconditionally. **`resource-database.yml` runs all three on every push and pull
-  request** once `CI_RUNNERS` maps `macos-latest` (its condition adds
+  three-OS unconditionally. **`resource-database.yml` runs all three on every pull request and
+  every push to `main`** once `CI_RUNNERS` maps `macos-latest` (its condition adds
   `|| fromJSON(vars.CI_RUNNERS || '{}')['macos-latest']`): the Linux-only default exists for
   GitHub's 5-job macOS cap, which a runner provider without one removes.
+- **A workflow with a `pull_request` trigger runs `push` only on `main`** (owner, 2026-12-16).
+  Its `push` trigger lists `branches: [main]`, so a commit to a pull request's branch runs each
+  check once, through `pull_request`, and every merge still runs on `main` with the Windows and
+  macOS legs. A path-filtered workflow without a `pull_request` trigger keeps `push` on every
+  branch, which is how pull requests see it. `ci-packages.yml` publishes from `main` pushes and
+  same-repository pull requests.
 - **Superseded runs are cancelled.** Each per-area workflow's `concurrency` group is the workflow
   plus the ref, with `cancel-in-progress: true`, so a newer push to a branch or pull request
   cancels the older run. Every `main` commit gets its own group (the run id), so no `main` run is
@@ -602,7 +608,7 @@ Well over a third of the `src` csprojs under `libraries/` and `resources/` are s
 
 **Packing is batched.** `Pack-Release.ps1` and `Install-Local.ps1` pack through `Invoke-CohesionPackBatch` in `CohesionPackaging.psm1`: one `dotnet restore` of a transient `.slnx`, then one `dotnet pack` of a transient traversal project that packs its projects in parallel. One `dotnet pack` per package re-evaluated and re-checked the shared closure for each of them: the SDK smoke's strict pack ran 59 at a median 10.5 s, for 11 to 27 minutes. `dotnet pack` runs on the traversal itself, so every project gets the global properties `dotnet pack <project>` passes. Packing does not go through the solution, because a solution build would build references outside it as Debug. A batch holds each project under one set of global properties, so runtime packs get one batch per RID. `Pack-Release.ps1` keeps the plan's kind order: libraries and targeting packs, then each RID's runtime packs, then the SDKs, which are cleaned first because their packages glob `$(OutDir)`. `Install-Local.ps1 -ContinueOnLibraryError` keeps one pack per library so a failure names its project.
 
-`.github/workflows/release-inventory.yml` runs the same guard on every push and pull request that touches a workflow, a repository script, the repository `Directory.Build.props`, or anything under a scanned project root, so a new project or its first source file is checked by the change that creates the drift rather than by a later release. After the pack, `Assert-CohesionPackageMetadata` opens every produced archive and fails unless the central NuGet icon actually landed — the icon is wired through an MSBuild import chain, and a project that falls out of that chain packs cleanly and silently unbranded.
+`.github/workflows/release-inventory.yml` runs the same guard on every pull request and every push to `main` that touches a workflow, a repository script, the repository `Directory.Build.props`, or anything under a scanned project root, so a new project or its first source file is checked by the change that creates the drift rather than by a later release. After the pack, `Assert-CohesionPackageMetadata` opens every produced archive and fails unless the central NuGet icon actually landed — the icon is wired through an MSBuild import chain, and a project that falls out of that chain packs cleanly and silently unbranded.
 
 Only per-area release-library matrices participate in the inventory equality check. The exact non-matrix workflow set is `release.yml`, `release-inventory.yml`, `analyzers.yml`, `sdk-smoke.yml`, `credential-guard.yml`, `ci-packages.yml`, `ci-packages-prune.yml`, and `schemas.yml`. Static project matrices in any workflow, including non-matrix workflows such as `analyzers.yml` and `sdk-smoke.yml`, still count for the repository-wide blind-spot check.
 

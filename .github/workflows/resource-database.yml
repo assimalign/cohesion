@@ -1,6 +1,9 @@
 name: Database
 on:
   push:
+    # Pull requests run through pull_request. Pushes run only on main, so a pull request's branch
+    # is not checked twice and every merge still gets the main-only Windows and macOS legs.
+    branches: [main]
     paths:
       # Covers Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost, the area's
       # acceptance fixture, and the engine/wire streaming fixtures under Blob and Blob.Client.
