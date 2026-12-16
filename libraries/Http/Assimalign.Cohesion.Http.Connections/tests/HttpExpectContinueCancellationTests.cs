@@ -14,6 +14,9 @@ using Assimalign.Cohesion.Http.Connections.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Http.Connections.Tests;
 
+/// <summary>
+/// Verifies cancellation and failure precedence when the first body read sends 100 Continue.
+/// </summary>
 public class HttpExpectContinueCancellationTests
 {
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(10);
@@ -75,28 +78,55 @@ public class HttpExpectContinueCancellationTests
         exchange.Stream.ClientFaultStatusCode.ShouldBeNull();
     }
 
+    /// <summary>
+    /// Verifies that a body rejection latched during the interim flush survives peer loss and a failed flush.
+    /// </summary>
+    /// <returns>A task that completes after the read reports the original rejection.</returns>
     [Fact(DisplayName = "Cohesion Test [Http.Connections] - Http2 Continue: A body fault racing the interim flush should retain precedence")]
     public async Task Http2_ReadAsync_OnBodyFaultDuringInterimFlush_ShouldKeepLatchedFailure()
     {
         // Arrange
         InterimFlushConnection? output = null;
+        Http2OutputTapConnection? tap = null;
         await using Http2TestPeer peer = await Http2TestPeer.ConnectAsync(
-            decorate: transport => output = new InterimFlushConnection(transport));
+            decorate: transport =>
+            {
+                tap = new Http2OutputTapConnection(transport);
+                return output = new InterimFlushConnection(tap);
+            });
         await peer.SendHeadersAsync(1, endStream: false,
             Http2TestPeer.Request("POST", "/upload", ("content-length", "5"), ("expect", "100-continue")));
         Http2Context exchange = (Http2Context)await peer.ReceiveContextAsync();
-        await peer.SyncAsync();
         InterimFlushConnection writer = output.ShouldNotBeNull();
-        writer.HoldFlush(observeCancellation: false);
-        Task<int> pending = exchange.Request.Body.ReadAsync(new byte[1], CancellationToken.None).AsTask();
-        await writer.FlushEntered.WaitAsync(_timeout);
         IOException bodyFailure = new("The body exceeded its configured limit.");
+        Task<int> pending;
+        try
+        {
+            // Arm as soon as the PING ACK is readable, before the pump's explicit flush.
+            Http2OutputTapConnection.FrameHeader lastFrame = default;
+            tap.ShouldNotBeNull().OnFrameStarted = frame =>
+            {
+                lastFrame = frame;
+                if (frame.Type == Http2WireFrame.PingType)
+                {
+                    writer.HoldFlush(observeCancellation: false);
+                }
+            };
+            await peer.SyncAsync();
+            pending = exchange.Request.Body.ReadAsync(new byte[1], CancellationToken.None).AsTask();
+            await writer.FlushEntered.WaitAsync(_timeout);
+            lastFrame.Type.ShouldBe(Http2WireFrame.HeadersType);
+            lastFrame.StreamId.ShouldBe(1);
 
-        // Act — a transport body rejection wins before the output reports its own failure.
-        exchange.Stream.LatchClientFault(HttpStatusCode.ContentTooLarge, bodyFailure);
-        peer.Transport.CompleteInput();
-        await exchange.RequestCancelled.WhenCancelledAsync();
-        writer.FailFlush(new IOException("The interim flush failed."));
+            // Act — a transport body rejection wins before the output reports its own failure.
+            exchange.Stream.LatchClientFault(HttpStatusCode.ContentTooLarge, bodyFailure);
+            peer.Transport.CompleteInput();
+            await exchange.RequestCancelled.WhenCancelledAsync();
+        }
+        finally
+        {
+            writer.FailFlush(new IOException("The interim flush failed."));
+        }
 
         // Assert
         IOException failure = await Should.ThrowAsync<IOException>(() => pending.WaitAsync(_timeout));
@@ -145,10 +175,11 @@ public class HttpExpectContinueCancellationTests
         IHttpContext exchange, InterimFlushConnection output, Action disconnect)
     {
         using CancellationTokenSource caller = new();
+        Task pending = Task.CompletedTask;
         output.HoldFlush(observeCancellation: true);
-        Task<int> pending = exchange.Request.Body.ReadAsync(new byte[1], caller.Token).AsTask();
         try
         {
+            pending = exchange.Request.Body.ReadAsync(new byte[1], caller.Token).AsTask();
             await output.FlushEntered.WaitAsync(_timeout);
             pending.IsCompleted.ShouldBeFalse();
 
@@ -163,8 +194,8 @@ public class HttpExpectContinueCancellationTests
         finally
         {
             output.FailFlush(new IOException("Release the test's interim flush."));
-            await pending.ContinueWith(_ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             disconnect();
+            await ObserveReadAsync(pending);
         }
     }
 
@@ -174,26 +205,27 @@ public class HttpExpectContinueCancellationTests
     {
         using CancellationTokenSource caller = new();
         CancellationToken exchangeToken = exchange.RequestCancelled;
+        Task pending = Task.CompletedTask;
         output.HoldFlush(observeCancellation);
-        Task<int> pending = exchange.Request.Body.ReadAsync(new byte[1],
-            passCallerToken ? caller.Token : CancellationToken.None).AsTask();
-        await output.FlushEntered.WaitAsync(_timeout);
-        pending.IsCompleted.ShouldBeFalse();
-
-        // Act — model both the driver's closure-first and pipe-failure-first ordering.
-        if (closeBeforeFailure)
-        {
-            disconnect();
-            await exchangeToken.WhenCancelledAsync();
-        }
-
-        if (!observeCancellation)
-        {
-            output.FailFlush(new IOException("The peer disconnected during the interim flush."));
-        }
-
         try
         {
+            pending = exchange.Request.Body.ReadAsync(new byte[1],
+                passCallerToken ? caller.Token : CancellationToken.None).AsTask();
+            await output.FlushEntered.WaitAsync(_timeout);
+            pending.IsCompleted.ShouldBeFalse();
+
+            // Act — model both the driver's closure-first and pipe-failure-first ordering.
+            if (closeBeforeFailure)
+            {
+                disconnect();
+                await exchangeToken.WhenCancelledAsync();
+            }
+
+            if (!observeCancellation)
+            {
+                output.FailFlush(new IOException("The peer disconnected during the interim flush."));
+            }
+
             // Assert — a tokenless pending flush must wake too, and caller tokens cannot replace the exchange's.
             OperationCanceledException failure = await Should.ThrowAsync<OperationCanceledException>(() => pending.WaitAsync(_timeout));
             exchangeToken.IsCancellationRequested.ShouldBeTrue();
@@ -202,10 +234,14 @@ public class HttpExpectContinueCancellationTests
         }
         finally
         {
-            // Keep the intentionally broken baseline run from leaving a tokenless write pending.
             output.FailFlush(new IOException("Release the test's interim flush."));
-            await pending.ContinueWith(_ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             disconnect();
+            await ObserveReadAsync(pending);
         }
     }
+
+    // A failed assertion can leave the read waiting for input. Disconnect first and bound cleanup too.
+    private static Task ObserveReadAsync(Task pending, CancellationToken cancellationToken = default)
+        => pending.ContinueWith(static read => { _ = read.Exception; }, CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).WaitAsync(_timeout, cancellationToken);
 }
