@@ -34,7 +34,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
     private readonly bool _allowDevelopmentDeviceApproval;
     private readonly IdentityHubApplicationContext _applicationContext;
     private readonly IPAddress _bindAddress;
-    private readonly IReadOnlyDictionary<string, IdentityHubClientRegistration> _clients;
+    private readonly IReadOnlyDictionary<string, IdentityHubAppRegistration> _apps;
     private readonly string _dataPath;
     private readonly DeviceAuthorizationStore _devices = new();
     private readonly Uri _endpoint;
@@ -48,19 +48,19 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
     internal IdentityEndpointService(
         Uri endpoint,
         string dataPath,
-        IReadOnlyDictionary<string, IdentityHubClientRegistration> clients,
+        IReadOnlyDictionary<string, IdentityHubAppRegistration> apps,
         string environmentName,
         IdentityHubApplicationContext applicationContext)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         ArgumentException.ThrowIfNullOrWhiteSpace(dataPath);
-        ArgumentNullException.ThrowIfNull(clients);
+        ArgumentNullException.ThrowIfNull(apps);
         ArgumentException.ThrowIfNullOrWhiteSpace(environmentName);
         ArgumentNullException.ThrowIfNull(applicationContext);
 
         _endpoint = endpoint;
         _dataPath = dataPath;
-        _clients = clients;
+        _apps = apps;
         _applicationContext = applicationContext;
         _bindAddress = ResolveBindAddress(endpoint.IdnHost);
         _basePath = endpoint.AbsolutePath == "/" ? string.Empty : endpoint.AbsolutePath.TrimEnd('/');
@@ -294,7 +294,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
             context,
             form,
             allowPublicClient: false,
-            out IdentityHubClientRegistration? client);
+            out IdentityHubAppRegistration? app);
         if (authentication is ClientAuthenticationStatus.MultipleMethods)
         {
             await WriteOAuthErrorAsync(context, "invalid_request").ConfigureAwait(false);
@@ -309,7 +309,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
             return;
         }
 
-        string? audience = ResolveAudience(client!, form);
+        string? audience = ResolveAudience(app!, form);
         if (audience is null)
         {
             await WriteOAuthErrorAsync(context, "invalid_target").ConfigureAwait(false);
@@ -324,13 +324,13 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
 
         string token = SigningKey.Issue(
             _issuer,
-            client!.ClientId,
+            app!.AppId,
             audience,
-            client.ClientId,
+            app.AppId,
             scope,
-            client.AccessTokenLifetime,
+            app.AccessTokenLifetime,
             DateTimeOffset.UtcNow);
-        await WriteTokenResponseAsync(context, token, null, scope, client.AccessTokenLifetime)
+        await WriteTokenResponseAsync(context, token, null, scope, app.AccessTokenLifetime)
             .ConfigureAwait(false);
     }
 
@@ -363,7 +363,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
             context,
             form,
             allowPublicClient: true,
-            out IdentityHubClientRegistration? client);
+            out IdentityHubAppRegistration? app);
         if (authentication is ClientAuthenticationStatus.MultipleMethods)
         {
             await WriteOAuthErrorAsync(context, "invalid_request").ConfigureAwait(false);
@@ -378,13 +378,13 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
             return;
         }
 
-        if (!client!.AllowDeviceAuthorization)
+        if (!app!.AllowDeviceAuthorization)
         {
             await WriteOAuthErrorAsync(context, "unauthorized_client").ConfigureAwait(false);
             return;
         }
 
-        string? audience = ResolveAudience(client, form);
+        string? audience = ResolveAudience(app, form);
         if (audience is null)
         {
             await WriteOAuthErrorAsync(context, "invalid_target").ConfigureAwait(false);
@@ -398,7 +398,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
         }
 
         DeviceAuthorization authorization = _devices.Issue(
-            client,
+            app,
             audience,
             scope,
             DateTimeOffset.UtcNow);
@@ -493,7 +493,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
             context,
             form,
             allowPublicClient: true,
-            out IdentityHubClientRegistration? client);
+            out IdentityHubAppRegistration? app);
         if (authentication is ClientAuthenticationStatus.MultipleMethods)
         {
             await WriteOAuthErrorAsync(context, "invalid_request").ConfigureAwait(false);
@@ -510,7 +510,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
 
         DeviceAuthorizationResult result = _devices.Poll(
             deviceCode,
-            client!.ClientId,
+            app!.AppId,
             DateTimeOffset.UtcNow);
         if (result.Status is DeviceAuthorizationStatus.Pending)
         {
@@ -535,18 +535,18 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
             _issuer,
             authorization.Subject!,
             authorization.Audience,
-            authorization.Client.ClientId,
+            authorization.App.AppId,
             authorization.Scope,
-            authorization.Client.AccessTokenLifetime,
+            authorization.App.AccessTokenLifetime,
             now);
         string? identityToken = HasScope(authorization.Scope, OpenIdScope)
             ? SigningKey.Issue(
                 _issuer,
                 authorization.Subject!,
-                authorization.Client.ClientId,
-                authorization.Client.ClientId,
+                authorization.App.AppId,
+                authorization.App.AppId,
                 authorization.Scope,
-                authorization.Client.AccessTokenLifetime,
+                authorization.App.AccessTokenLifetime,
                 now,
                 identityToken: true)
             : null;
@@ -555,7 +555,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
             accessToken,
             identityToken,
             authorization.Scope,
-            authorization.Client.AccessTokenLifetime).ConfigureAwait(false);
+            authorization.App.AccessTokenLifetime).ConfigureAwait(false);
     }
 
     private async Task HandleHealthAsync(IHttpContext context, HealthReportKind kind)
@@ -580,9 +580,9 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
         IHttpContext context,
         IHttpFormCollection form,
         bool allowPublicClient,
-        out IdentityHubClientRegistration? client)
+        out IdentityHubAppRegistration? app)
     {
-        client = null;
+        app = null;
         bool hasBodyClientId = form.TryGetValue("client_id", out _);
         bool hasBodySecret = form.TryGetValue("client_secret", out _);
         bool hasAuthorization = context.Request.Headers.TryGetValue(
@@ -620,20 +620,20 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
             }
         }
 
-        if (clientId is null || !_clients.TryGetValue(clientId, out client))
+        if (clientId is null || !_apps.TryGetValue(clientId, out app))
         {
-            client = null;
+            app = null;
             return ClientAuthenticationStatus.Invalid;
         }
 
         if (secret is not null)
         {
-            return client.AllowsClientCredentials && client.VerifySecret(secret)
+            return app.AllowsClientCredentials && app.VerifySecret(secret)
                 ? ClientAuthenticationStatus.Authenticated
                 : ClientAuthenticationStatus.Invalid;
         }
 
-        return allowPublicClient && !client.AllowsClientCredentials
+        return allowPublicClient && !app.AllowsClientCredentials
             ? ClientAuthenticationStatus.Authenticated
             : ClientAuthenticationStatus.Invalid;
     }
@@ -673,16 +673,16 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
     }
 
     private static string? ResolveAudience(
-        IdentityHubClientRegistration client,
+        IdentityHubAppRegistration app,
         IHttpFormCollection form)
     {
         string? audience = FormValue(form, "audience") ?? FormValue(form, "resource");
-        if (audience is null && client.Audiences.Count is 1)
+        if (audience is null && app.Audiences.Count is 1)
         {
-            audience = client.Audiences[0];
+            audience = app.Audiences[0];
         }
 
-        return audience is not null && client.AllowsAudience(audience) ? audience : null;
+        return audience is not null && app.AllowsAudience(audience) ? audience : null;
     }
 
     private static string? FormValue(IHttpFormCollection form, string name)
