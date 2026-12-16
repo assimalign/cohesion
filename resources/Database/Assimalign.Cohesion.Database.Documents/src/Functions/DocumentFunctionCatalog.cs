@@ -46,7 +46,7 @@ public sealed class DocumentFunctionCatalog : IReadOnlyCollection<DocumentFuncti
     }
     internal bool HasName(string name) => _names.ContainsKey(name);
     internal bool IsAggregate(string name) => _names.TryGetValue(name, out var functions) && functions[0].Kind == DocumentFunctionKind.Aggregate;
-    internal static bool IsSpecial(string name) => name is "META" or "COALESCE" or "IFMISSING" or "IFNULL" or "IFMISSINGORNULL";
+    internal static bool IsSpecial(string name) => name is "SEARCH" or "SEARCH_SCORE" or "META" or "COALESCE" or "IFMISSING" or "IFNULL" or "IFMISSINGORNULL";
     internal static bool IsReserved(string name) => name.ToUpperInvariant() is
         "ELEMENT" or "FLATTEN" or "STRUCT" or "LIST" or "BAG" or "LISTTOSET" or "TYPEOF" or
         "REGEXP_LIKE" or "REGEXP_REPLACE" or "REGEXP_POSITION" or

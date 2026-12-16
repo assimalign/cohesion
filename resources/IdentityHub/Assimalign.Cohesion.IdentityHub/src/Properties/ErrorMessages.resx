@@ -75,14 +75,14 @@
   <data name="IndexNotUnique" xml:space="preserve">
     <value>Index '{1}' of record set '{0}' holds more than one record for the value.</value>
   </data>
-  <data name="ClientNameInvalid" xml:space="preserve">
-    <value>A client name is 1 to 128 characters: ASCII letters, digits, '-', '.', '_' and '~', starting and ending with a letter or digit.</value>
+  <data name="AppNameInvalid" xml:space="preserve">
+    <value>An app name is 1 to 128 characters: ASCII letters, digits, '-', '.', '_' and '~', starting and ending with a letter or digit.</value>
   </data>
-  <data name="ClientNameRequired" xml:space="preserve">
-    <value>A client name is required.</value>
+  <data name="AppNameRequired" xml:space="preserve">
+    <value>An app name is required.</value>
   </data>
-  <data name="ClientIdRequired" xml:space="preserve">
-    <value>A client identifier is required: the empty GUID identifies no client.</value>
+  <data name="AppIdRequired" xml:space="preserve">
+    <value>An app identifier is required: the empty GUID identifies no app.</value>
   </data>
   <data name="CredentialIdInvalid" xml:space="preserve">
     <value>A credential identifier is 1 to 64 characters: ASCII letters, digits, '-', '.', '_' and '~', starting and ending with a letter or digit.</value>
@@ -153,80 +153,80 @@
   <data name="CredentialAudiencesInvalid" xml:space="preserve">
     <value>A federated credential accepts 1 to 8 audiences, each once.</value>
   </data>
-  <data name="ClientDisplayNameInvalid" xml:space="preserve">
-    <value>Client '{0}': the display name is 1 to 128 characters with no control character and is not blank.</value>
+  <data name="AppDisplayNameInvalid" xml:space="preserve">
+    <value>App '{0}': the display name is 1 to 128 characters with no control character and is not blank.</value>
   </data>
-  <data name="ClientDescriptionInvalid" xml:space="preserve">
-    <value>Client '{0}': the description is at most 256 characters with no control character other than a line break or a tab.</value>
+  <data name="AppDescriptionInvalid" xml:space="preserve">
+    <value>App '{0}': the description is at most 256 characters with no control character other than a line break or a tab.</value>
   </data>
-  <data name="ClientGrantsInvalid" xml:space="preserve">
-    <value>Client '{0}' names a grant the hub does not define.</value>
+  <data name="AppGrantsInvalid" xml:space="preserve">
+    <value>App '{0}' names a grant the hub does not define.</value>
   </data>
-  <data name="ClientLifetimeInvalid" xml:space="preserve">
-    <value>Client '{0}': the access token lifetime is greater than zero and at most {1}.</value>
+  <data name="AppLifetimeInvalid" xml:space="preserve">
+    <value>App '{0}': the access token lifetime is greater than zero and at most {1}.</value>
   </data>
-  <data name="ClientListTooLong" xml:space="preserve">
-    <value>Client '{0}': '{1}' holds at most {2} entries.</value>
+  <data name="AppListTooLong" xml:space="preserve">
+    <value>App '{0}': '{1}' holds at most {2} entries.</value>
   </data>
-  <data name="ClientListEntryRequired" xml:space="preserve">
-    <value>Client '{0}': '{1}' holds an empty entry.</value>
+  <data name="AppListEntryRequired" xml:space="preserve">
+    <value>App '{0}': '{1}' holds an empty entry.</value>
   </data>
-  <data name="ClientRedirectDuplicate" xml:space="preserve">
-    <value>Client '{0}' lists redirect '{1}' twice.</value>
+  <data name="AppRedirectDuplicate" xml:space="preserve">
+    <value>App '{0}' lists redirect '{1}' twice.</value>
   </data>
-  <data name="ClientCredentialDuplicate" xml:space="preserve">
-    <value>Client '{0}' holds credential '{1}' twice.</value>
+  <data name="AppCredentialDuplicate" xml:space="preserve">
+    <value>App '{0}' holds credential '{1}' twice.</value>
   </data>
-  <data name="ClientAudienceDuplicate" xml:space="preserve">
-    <value>Client '{0}' exposes audience '{1}' twice.</value>
+  <data name="AppAudienceDuplicate" xml:space="preserve">
+    <value>App '{0}' exposes audience '{1}' twice.</value>
   </data>
-  <data name="ClientScopeDuplicate" xml:space="preserve">
-    <value>Client '{0}' exposes scope '{1}' twice.</value>
+  <data name="AppScopeDuplicate" xml:space="preserve">
+    <value>App '{0}' exposes scope '{1}' twice.</value>
   </data>
-  <data name="ClientRoleDuplicate" xml:space="preserve">
-    <value>Client '{0}' exposes role '{1}' twice.</value>
+  <data name="AppRoleDuplicate" xml:space="preserve">
+    <value>App '{0}' exposes role '{1}' twice.</value>
   </data>
-  <data name="ClientPermissionDuplicate" xml:space="preserve">
-    <value>Client '{0}' holds permission '{1}' twice.</value>
+  <data name="AppPermissionDuplicate" xml:space="preserve">
+    <value>App '{0}' holds permission '{1}' twice.</value>
   </data>
-  <data name="ClientRedirectRequired" xml:space="preserve">
-    <value>Client '{0}' uses the authorization code grant and lists no redirect.</value>
+  <data name="AppRedirectRequired" xml:space="preserve">
+    <value>App '{0}' uses the authorization code grant and lists no redirect.</value>
   </data>
-  <data name="ClientRedirectUnused" xml:space="preserve">
-    <value>Client '{0}' lists a redirect and does not use the authorization code grant.</value>
+  <data name="AppRedirectUnused" xml:space="preserve">
+    <value>App '{0}' lists a redirect and does not use the authorization code grant.</value>
   </data>
-  <data name="ClientCredentialRequired" xml:space="preserve">
-    <value>Client '{0}' uses the client credentials grant and holds no credential.</value>
+  <data name="AppCredentialRequired" xml:space="preserve">
+    <value>App '{0}' uses the client credentials grant and holds no credential.</value>
   </data>
-  <data name="ClientRefreshUnused" xml:space="preserve">
-    <value>Client '{0}' uses refresh tokens with neither the authorization code grant nor the device code grant.</value>
+  <data name="AppRefreshUnused" xml:space="preserve">
+    <value>App '{0}' uses refresh tokens with neither the authorization code grant nor the device code grant.</value>
   </data>
-  <data name="ClientAudienceRequired" xml:space="preserve">
-    <value>Client '{0}' exposes a scope or a role and no audience.</value>
+  <data name="AppAudienceRequired" xml:space="preserve">
+    <value>App '{0}' exposes a scope or a role and no audience.</value>
   </data>
-  <data name="ClientScopeUnknown" xml:space="preserve">
-    <value>Client '{0}' holds a delegated permission on scope '{1}', which client '{2}' does not expose.</value>
+  <data name="AppScopeUnknown" xml:space="preserve">
+    <value>App '{0}' holds a delegated permission on scope '{1}', which app '{2}' does not expose.</value>
   </data>
-  <data name="ClientRoleUnknown" xml:space="preserve">
-    <value>Client '{0}' holds an application permission on role '{1}', which client '{2}' does not expose to applications.</value>
+  <data name="AppRoleUnknown" xml:space="preserve">
+    <value>App '{0}' holds an application permission on role '{1}', which app '{2}' does not expose to applications.</value>
   </data>
-  <data name="ClientLayoutUnknown" xml:space="preserve">
-    <value>A stored client uses layout version {0}, which this hub does not read.</value>
+  <data name="AppLayoutUnknown" xml:space="preserve">
+    <value>A stored app uses layout version {0}, which this hub does not read.</value>
   </data>
-  <data name="ClientPayloadInvalid" xml:space="preserve">
-    <value>A stored client does not follow its layout.</value>
+  <data name="AppPayloadInvalid" xml:space="preserve">
+    <value>A stored app does not follow its layout.</value>
   </data>
-  <data name="RegistryClientRequired" xml:space="preserve">
-    <value>A registry is given no null client.</value>
+  <data name="RegistryAppRequired" xml:space="preserve">
+    <value>A registry is given no null app.</value>
   </data>
-  <data name="RegistryClientDuplicate" xml:space="preserve">
-    <value>Client '{0}' is defined twice.</value>
+  <data name="RegistryAppDuplicate" xml:space="preserve">
+    <value>App '{0}' is defined twice.</value>
   </data>
   <data name="RegistryAudienceDuplicate" xml:space="preserve">
-    <value>Audience '{0}' is exposed by clients '{1}' and '{2}'.</value>
+    <value>Audience '{0}' is exposed by apps '{1}' and '{2}'.</value>
   </data>
-  <data name="PageClientRequired" xml:space="preserve">
-    <value>A page holds no null client.</value>
+  <data name="PageAppRequired" xml:space="preserve">
+    <value>A page holds no null app.</value>
   </data>
   <data name="StoreStatusUnexpected" xml:space="preserve">
     <value>The store answered a write to set '{0}' with status '{1}', which that write cannot have.</value>

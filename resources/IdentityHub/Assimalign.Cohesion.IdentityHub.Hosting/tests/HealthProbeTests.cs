@@ -37,7 +37,7 @@ public sealed class HealthProbeTests
 
     private static IdentityEndpointService CreateEndpoint(string dataPath) =>
         new(new Uri("http://127.0.0.1:8443/issuer"), dataPath,
-            new Dictionary<string, IdentityHubClientRegistration>(), AppEnvironment.Keys.Local,
+            new Dictionary<string, IdentityHubAppRegistration>(), AppEnvironment.Keys.Local,
             new IdentityHubApplicationContext(AppEnvironment.Keys.Local, contentRootPath: null));
 
     private static TestHttpExchange CreateExchange(string path, HttpMethod method, string address)

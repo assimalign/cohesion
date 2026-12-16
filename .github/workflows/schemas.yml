@@ -8,8 +8,7 @@ name: Schemas
 #
 # and that URL is each schema's "$id", so an editor or a "$schema" line in appconfig.json can point
 # at it. fixtures/SchemaCheck holds every file to that before anything is published, and
-# assets/schemas/README.md says how to add a schema and why a published one is never renamed or
-# deleted.
+# assets/schemas/README.md says how to add a schema and how to rename or delete a published one.
 on:
   push:
     paths:
@@ -130,15 +129,15 @@ jobs:
           fi
           cp "${files[@]}" "$stage/"
 
-          # A published URL is a contract: editors and appconfig.json files point at it. Refuse to
-          # take a schema away; deleting one is a decision made by hand on the branch.
+          # Editors and appconfig.json files point at a published URL, so a schema never disappears
+          # by accident: renaming or deleting one also deletes it from the branch by hand.
           if [ -n "$parent" ]; then
             missing=0
             while IFS= read -r name; do
               case "$name" in
                 *.json)
                   if [ ! -f "$stage/$name" ]; then
-                    echo "::error file=$source/$name::$name is published but no longer in $source. A published schema is never renamed or deleted: restore it (see $source/README.md)."
+                    echo "::error file=$source/$name::$name is published but no longer in $source. Restore it, or delete it from the schemas branch by hand if the removal is intended (see $source/README.md)."
                     missing=1
                   fi
                   ;;

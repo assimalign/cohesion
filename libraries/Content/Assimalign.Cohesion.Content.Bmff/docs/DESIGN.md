@@ -181,9 +181,10 @@ version fields. On forward-only sources, preservation means leaving the bounded 
 to the caller; it does not create an in-memory substitute.
 
 Implemented structural models: moov, trak, mdia, minf, stbl, dinf, edts, udta, mvex, moof, traf, mfra,
-meta, ipro, sinf, schi, tref, meco and paen. ftyp reads/writes its brands; free, skip and mdat preserve
-their bytes lazily. SkipBox is now correctly a leaf; TrackReferenceBox and SchemeInformationBox
-are correctly composites. fiin has its own counted field grammar, so it remains deferred.
+meta, ipro, sinf, schi, tref, meco and paen. The `ftyp` model reads and writes the brands and
+minor version. The `free`, `skip` and `mdat` boxes preserve their bytes lazily. SkipBox is a leaf.
+TrackReferenceBox and SchemeInformationBox are composites. fiin has its own counted field
+grammar, so it remains deferred.
 
 ## Limits and error codes
 
@@ -249,8 +250,8 @@ Other unregistered boxes and codec sample entries remain opaque. Earlier structu
 and ipro support is retained. MP4/HEIF profile semantics, codecs, sample indexing and decryption
 are outside this package.
 
-FileTypeBox.CompatableBrands is renamed CompatibleBrands. TrackBox loses its misplaced Version,
-Flags, TimeScale, Duration, Rate, Volume, Reserved, Matrix, PreDefined and NextTrackID properties.
+TrackBox loses its misplaced Version, Flags, TimeScale, Duration, Rate, Volume, Reserved,
+Matrix, PreDefined and NextTrackID properties.
 Their applicable wire fields live on mvhd, tkhd or mdhd.
 
 ## Field encodings and validation
@@ -261,6 +262,7 @@ can widen a location encoding, because preserving a now-overflowing reference wo
 
 | Models | Version / field rules |
 | --- | --- |
+| ftyp | `FileTypeBox.MinorVersion` maps to `minor_version`, a big-endian unsigned 32-bit integer between the `MajorBrand` and `CompatibleBrands` FourCCs (ISO/IEC 14496-12 § 4.3). |
 | mvhd, tkhd, mdhd | v0 creation/modification/duration fields are 32 bits; v1 uses 64 bits. Timescales and track IDs remain 32 bits. Nonzero timescales/track IDs are required. |
 | mehd, tfdt | v0 duration/decode time is 32 bits; v1 is 64 bits. |
 | elst | v0 duration/media time is unsigned/signed 32 bits; v1 is unsigned/signed 64 bits. Only -1 is a legal negative media time. Rate halves retain their signed 16-bit representation. |

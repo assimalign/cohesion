@@ -41,8 +41,8 @@ public class WebClientFaultInterceptorTests
         // Assert — the feature reads the control, so a status latched later is reported too.
         IWebClientFaultFeature feature = features.Get<IWebClientFaultFeature>().ShouldNotBeNull();
         feature.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        control.ClientFaultStatusCode = HttpStatusCode.RequestEntityTooLarge;
-        feature.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        control.ClientFaultStatusCode = HttpStatusCode.ContentTooLarge;
+        feature.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
     }
 
     [Theory(DisplayName = "Cohesion Test [Web.Server] - Server defaults: The client-fault interceptor should leave a request that cannot have a body on the fast path")]

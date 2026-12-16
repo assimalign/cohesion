@@ -11,8 +11,8 @@ the hub reads:
   resource. The concrete issuer is supplied by `Assimalign.Cohesion.IdentityHub.Hosting`.
 - **The store seam**: `IIdentityHubStore`, the one contract between the hub and the data layer
   that keeps its state. The hub depends on no concrete store.
-- **App registrations**: `IdentityClient`, an application the hub knows as a client, as an API,
-  or as both, and `IIdentityClientRegistry`, which serves the registrations defined in code
+- **App registrations**: `IdentityApp`, an application the hub knows as a client, as an API,
+  or as both, and `IIdentityAppRegistry`, which serves the registrations defined in code
   (locked) over the ones kept in the store.
 - **The directory**: `IdentityUser` and `IdentityGroup`, and `IIdentityHubDirectory`, which
   serves the users and groups defined in code (locked) over the ones kept in the store.
@@ -37,13 +37,19 @@ never `Assimalign.Cohesion.IdentityHub.Hosting` (COHRES001).
 - `AddUser(IdentityUser)` and `AddGroup(IdentityGroup)` define a user and a group in code. The application serves them locked.
 - `AddUser(name, configure)`, `AddUser(id, configure)`, `AddGroup(name, configure)`, and `AddGroup(id, configure)` are extension members (`IdentityHubApplicationBuilderExtensions`) that fill a descriptor, create the object, and call the member above.
 - `AddAudience(string)` declares an exact access-token audience.
-- `AddClient(string, Action<IdentityHubClientOptions>)` registers client credentials, device authorization, token lifetime, and allowed audiences.
+- `AddApp(string appId, Action<IdentityHubAppOptions> configure)` configures an app's client credentials, device authorization, token lifetime, and allowed audiences.
 - `Build()` produces an `IIdentityHubApplication`, which exposes `Context`, `StartAsync`, and `StopAsync`. `Context.Directory` is the directory.
 
 ```csharp
 IdentityHubApplicationBuilder builder = IdentityHubApplication.CreateBuilder(args);
 
 builder
+    .AddAudience("api://orders")
+    .AddApp(IdentityAppId.FromName("orders-cli").ToString(), app =>
+    {
+        app.AllowDeviceAuthorization = true;
+        app.Audiences.Add("api://orders");
+    })
     .AddGroup("orders-admins", group => group.DisplayName = "Orders administrators")
     .AddUser("ada@contoso.example", user =>
     {
@@ -59,54 +65,55 @@ A builder verb exists for a kind of identity object once the hub serves that kin
 be declared that the hub would then ignore. Users and groups are served by the directory today;
 no endpoint signs a user in yet.
 
-At least one grant and one declared audience are required for every registered client. The code-first registration verbs ship here, and Hosting issues tokens for the clients they register.
-
-`AddAudience`, `AddClient`, and `IdentityHubClientOptions` predate app registrations and are
-transitional: they are what Hosting runs on until it adopts the registry.
+Each app needs at least one grant and one declared audience. The token endpoint matches
+`client_id` against the exact string passed to `AddApp`. To use a registration's GUID,
+pass `app.Id.ToString()`. The `orders-cli` app above can use device authorization on a
+Local loopback issuer.
 
 ### App registrations
 
 | Type | Role |
 | --- | --- |
-| `IdentityClient` | A registration: a concrete, immutable type with no interface, created by `IdentityClient.Create(descriptor)`, which checks every rule |
-| `IdentityClientDescriptor` | The mutable definition: set it with an object initializer, or copy one with `From` to edit a stored registration |
-| `IIdentityClientRegistry`, `IdentityClientRegistry` | Find by identifier or audience, list, and the conditional writes. Created over a store and the registrations defined in code |
-| `IdentityClientPage`, `IdentityClientWriteResult`, `IdentityClientWriteStatus` | A page of a listing, and the outcome of a write: `Written`, `Removed`, `Locked`, `IdConflict`, `VersionConflict`, `AudienceConflict` |
-| `IdentityClientGrants` | The grants an application may use |
-| `IdentityClientRedirect`, `IdentityClientPlatform` | A redirect URI, matched exactly, and the kind of application it returns to |
-| `IdentityClientCredential` and `IdentityClientSecretCredential`, `IdentityClientCertificateCredential`, `IdentityClientFederatedCredential` | What an application proves its identity with. A secret is kept only as a salted PBKDF2 verifier |
-| `IdentityClientScope`, `IdentityClientRole`, `IdentityClientRoleMembers` | What a registration's API exposes: delegated scopes, and roles for users or applications |
-| `IdentityClientPermission`, `IdentityClientPermissionKind` | A scope or role, of another registration or its own, that a registration may be issued |
-| `IdentityClientId` | A registration's identifier and OAuth `client_id`: a GUID. `FromName` derives it from a name, the same on every machine; `New` makes a random one |
-| `IdentityClientName`, `IdentityClientCredentialId`, `IdentityClientPermissionName`, `IdentityClientAudience` | Generated value objects; each carries its grammar in `IsValid`. A client name compares without regard to case |
+| `IdentityApp` | A registration: a concrete, immutable type with no interface, created by `IdentityApp.Create(descriptor)`, which checks every rule |
+| `IdentityAppDescriptor` | The mutable definition: set it with an object initializer, or copy one with `From` to edit a stored registration |
+| `IIdentityAppRegistry`, `IdentityAppRegistry` | Find by identifier or audience, list, and the conditional writes. Created over a store and the registrations defined in code |
+| `IdentityAppPage` | One page of registrations in `Apps`, with a `Continuation` token for the next page |
+| `IdentityAppWriteResult`, `IdentityAppWriteStatus` | A write can return `Written`, `Removed`, `Locked`, `IdConflict`, `VersionConflict`, or `AudienceConflict` |
+| `IdentityAppGrants` | The grants an application may use |
+| `IdentityAppRedirect`, `IdentityAppPlatform` | A redirect URI, matched exactly, and the kind of application it returns to |
+| `IdentityAppCredential` and `IdentityAppSecretCredential`, `IdentityAppCertificateCredential`, `IdentityAppFederatedCredential` | What an application proves its identity with. A secret is kept only as a salted PBKDF2 verifier |
+| `IdentityAppScope`, `IdentityAppRole`, `IdentityAppRoleMembers` | What a registration's API exposes: delegated scopes, and roles for users or applications |
+| `IdentityAppPermission`, `IdentityAppPermissionKind` | A scope or role, of another registration or its own, that a registration may be issued |
+| `IdentityAppId` | A registration's identifier and OAuth `client_id`: a GUID. `FromName` derives it from a name, the same on every machine; `New` makes a random one |
+| `IdentityAppName`, `IdentityAppCredentialId`, `IdentityAppPermissionName`, `IdentityAppAudience` | Generated value objects; each carries its grammar in `IsValid`. An app name compares without regard to case |
 
 ```csharp
-IdentityClientRegistry registry = IdentityClientRegistry.Create(store,
+IdentityAppRegistry registry = IdentityAppRegistry.Create(store,
 [
-    IdentityClient.Create(new()
+    IdentityApp.Create(new()
     {
-        Id = IdentityClientId.FromName("orders-api"),
+        Id = IdentityAppId.FromName("orders-api"),
         DisplayName = "Orders API",
         Audiences = { "api://orders" },
-        Scopes = { IdentityClientScope.Create("orders.read") },
+        Scopes = { IdentityAppScope.Create("orders.read") },
     }),
-    IdentityClient.Create(new()
+    IdentityApp.Create(new()
     {
-        Id = IdentityClientId.FromName("orders-web"),
+        Id = IdentityAppId.FromName("orders-web"),
         DisplayName = "Orders web",
-        Grants = IdentityClientGrants.AuthorizationCode | IdentityClientGrants.RefreshToken,
-        Redirects = { IdentityClientRedirect.Web("https://orders.example/signin") },
-        Permissions = { IdentityClientPermission.Delegated(IdentityClientId.FromName("orders-api"), "orders.read") },
+        Grants = IdentityAppGrants.AuthorizationCode | IdentityAppGrants.RefreshToken,
+        Redirects = { IdentityAppRedirect.Web("https://orders.example/signin") },
+        Permissions = { IdentityAppPermission.Delegated(IdentityAppId.FromName("orders-api"), "orders.read") },
     }),
 ]);
 
-IdentityClient? web = await registry.FindAsync(IdentityClientId.FromName("orders-web"), cancellationToken);   // web.IsLocked is true
-IdentityClientWriteResult result = await registry.TryAddAsync(runtimeClient, cancellationToken);
+IdentityApp? web = await registry.FindAsync(IdentityAppId.FromName("orders-web"), cancellationToken);   // web.IsLocked is true
+IdentityAppWriteResult result = await registry.TryAddAsync(runtimeApp, cancellationToken);
 ```
 
 A registration defined in code is locked: it is never written to the store, and every write that
-names it is answered `Locked`. A registration added through the registry is stored, and changes
-only at the version that was read.
+names it is answered `Locked`. The registry stores run-time registrations in the `apps` record
+set, keyed by the lowercase, hyphenated GUID. Each change requires the version that was read.
 
 `FromName` derives the same identifier from a name everywhere (`orders-api` is always
 `bec0a3ee-3f3c-599e-bd0b-3b7194e035ba`), so a registration created at run time under a name is
@@ -179,12 +186,10 @@ value is hashed before it becomes a key (DESIGN.md, "Security rules").
 
 ### What is not here yet
 
-The app registrations and the directory consume the store seam today. The directory is served by
-a built application; nothing consumes the registrations yet. `IdentityHub.Hosting` still keeps
-its device authorizations, signing key, and clients in its own internal types and issues tokens
-from `AddClient`: a registration defined with `IdentityClient.Create` is not yet a client the
-token endpoint knows, and the builder has no verb for a code-first registration
-(`AddClient(IdentityClientId, ...)` is designed and lands with the token endpoint's move).
+The app registry and directory both use the store. A built application exposes the directory.
+`IdentityHub.Hosting` keeps its own device authorizations, signing key, and apps. It issues
+tokens for apps configured with `AddApp`. Adding an `IdentityApp` to the registry alone does
+not enable token issuance.
 
 A user defined today can be read and cannot sign in: the hub issues tokens to applications only.
 Group membership and assignments, authentication methods and user sign-in, identity providers,

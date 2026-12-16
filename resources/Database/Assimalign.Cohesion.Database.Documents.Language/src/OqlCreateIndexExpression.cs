@@ -7,7 +7,8 @@ using Assimalign.Cohesion.Database.Language;
 namespace Assimalign.Cohesion.Database.Documents.Language;
 
 /// <summary>
-/// A <c>CREATE INDEX</c> statement over ordered scalar paths and an optional DISTINCT ARRAY key.
+/// A <c>CREATE INDEX</c> statement for a tree or full-text index.
+/// Tree indexes can include one <c>DISTINCT ARRAY</c> key.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("OqlCreateIndexExpression")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Language.OqlCreateIndexExpression.DebugView))]
@@ -75,6 +76,12 @@ public sealed class OqlCreateIndexExpression : OqlExpression
     /// <summary>Gets ordered paths and DISTINCT ARRAY comprehensions.</summary>
     public IReadOnlyList<OqlExpression> Keys { get; }
 
+    /// <summary>
+    /// Gets the analyzer name for <c>USING FTS</c>, which defaults to <c>simple</c>,
+    /// or <see langword="null"/> for a tree index.
+    /// </summary>
+    public string? FullTextAnalyzer { get; internal init; }
+
     /// <summary>Gets whether the leading scalar key includes MISSING documents.</summary>
     public bool IncludeMissing { get; }
 
@@ -97,6 +104,7 @@ public sealed class OqlCreateIndexExpression : OqlExpression
         public string Collection => _target.Collection;
         public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Documents.Language.OqlPathExpression> Paths => _target.Paths;
         public IReadOnlyList<OqlExpression> Keys => _target.Keys;
+        public string? FullTextAnalyzer => _target.FullTextAnalyzer;
         public bool IncludeMissing => _target.IncludeMissing;
         public bool IsUnique => _target.IsUnique;
         public bool IfNotExists => _target.IfNotExists;

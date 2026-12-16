@@ -102,7 +102,7 @@ function Get-CohesionStaleLibraryPackage {
 
             $escapedId = [System.Text.RegularExpressions.Regex]::Escape($id)
             [System.Text.RegularExpressions.Regex]::new(
-                "^$escapedId\.$versionFilePattern(?:(?:\.symbols)?\.nupkg|\.snupkg)$",
+                "^$escapedId\.$versionFilePattern(?:\.nupkg|\.snupkg)$",
                 [System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor
                     [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
         }

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 
 namespace Assimalign.Cohesion.FileSystem;
@@ -8,8 +7,8 @@ using Assimalign.Cohesion.FileSystem.Internal;
 
 /// <summary>
 /// Fluent builder for <see cref="AggregateFileSystem"/>. Use <see cref="Mount(FileSystemPath, IFileSystem, bool)"/>
-/// to register mounted providers and <see cref="Build"/> to materialize the aggregate. The
-/// builder is single-use; calling <see cref="Build"/> a second time throws
+/// to register mounted providers and <see cref="Build()"/> to materialize the aggregate.
+/// The builder is single-use. Calling <see cref="Build()"/> a second time throws
 /// <see cref="InvalidOperationException"/> to keep ownership semantics unambiguous.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("AggregateFileSystemBuilder")]
@@ -18,17 +17,6 @@ public sealed class AggregateFileSystemBuilder
 {
     private readonly AggregateFileSystemOptions _options = new();
     private bool _built;
-
-    /// <summary>
-    /// Sets the display name surfaced through <see cref="IFileSystem.Name"/>.
-    /// </summary>
-    public AggregateFileSystemBuilder WithName(string name)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(name);
-        EnsureNotBuilt();
-        _options.Name = name;
-        return this;
-    }
 
     /// <summary>
     /// Configures the aggregate to reject every mutating operation with
@@ -81,16 +69,17 @@ public sealed class AggregateFileSystemBuilder
     }
 
     /// <summary>
-    /// Materializes the configured <see cref="AggregateFileSystem"/>. The builder transitions
-    /// into a built state after this call; subsequent <see cref="Build"/> or
-    /// <see cref="Mount(FileSystemPath, IFileSystem, bool)"/> calls throw
-    /// <see cref="InvalidOperationException"/>.
+    /// Builds the configured <see cref="AggregateFileSystem"/> and completes this builder.
     /// </summary>
-    public AggregateFileSystem Build()
+    /// <returns>The aggregate with its configured mounts.</returns>
+    /// <exception cref="InvalidOperationException">This builder has already built an aggregate.</exception>
+    public AggregateFileSystem Build() => Build(nameof(AggregateFileSystem));
+
+    internal AggregateFileSystem Build(string name)
     {
         EnsureNotBuilt();
         _built = true;
-        return new AggregateFileSystem(_options);
+        return new AggregateFileSystem(name, _options);
     }
 
     private void EnsureNotBuilt()

@@ -325,7 +325,7 @@ public class RewriteRuleEvaluationTests
         TestPipelineBuilder builder = new();
         builder.Use(TestRewriteMiddleware.Build(rules => rules
             .AddRewrite("^/a$", "/b")
-            .AddRedirect(context => context.Path.Value == "/b", "/target", HttpStatusCode.RedirectKeepVerb)));
+            .AddRedirect(context => context.Path.Value == "/b", "/target", HttpStatusCode.TemporaryRedirect)));
         builder.Run(_ => Task.CompletedTask);
 
         // Act

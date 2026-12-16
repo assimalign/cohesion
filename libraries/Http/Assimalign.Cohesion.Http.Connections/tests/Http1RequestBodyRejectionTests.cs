@@ -97,7 +97,7 @@ public class Http1RequestBodyRejectionTests
             http1 => http1.Limits.MaxRequestBodySize = 16,
             onReadFailure: exchange =>
             {
-                exchange.Response.StatusCode = HttpStatusCode.RequestEntityTooLarge;
+                exchange.Response.StatusCode = HttpStatusCode.ContentTooLarge;
                 exchange.Response.Body = new MemoryStream(Encoding.ASCII.GetBytes("upload too large"));
                 return Task.CompletedTask;
             });
