@@ -998,9 +998,9 @@ expressions have no proof and retain CS05067 on refusal. No bound is inferred fr
 pseudo-type's Null storage marker. A derived Null-typed column can hold values: a
 CALLED ON NULL INPUT ANYELEMENT function can return a value when all polymorphic arguments
 are NULL. Even concrete derived metadata is insufficient: a typed NULL argument can
-give that call BIGINT metadata while it returns text. CASE/COALESCE now enforce their
-resolved numeric value family at each source node (#1788), except the known grouped typed-NULL polymorphic application-result defect in SqlPlanExecutor.Grouping.cs normalization, which can pass text under numeric metadata. Ungrouped evaluation enforces the numeric family. Spill eligibility remains
-unchanged. SUM/AVG bounds and MIN/MAX families accept a column only
+give that call BIGINT metadata while it returns text. CASE, COALESCE, GREATEST and LEAST
+enforce the resolved numeric type at each expression boundary, including calls over
+grouping slots. SUM/AVG bounds and MIN/MAX families accept a column only
 from checked table storage; an explicit outer cast can establish a checked type. The
 differential corpus exercises these cases and unchecked declared NUMERIC modifiers. Expression errors still occur at input; refusing spill preserves the original
 CS05067 boundary at the same budget, rather than promising that an unsupported small grant
@@ -5128,8 +5128,8 @@ flowchart LR
   `transformTypeCast` (`src/backend/parser/parse_expr.c`), the same over an empty table as over a
   populated one. CAST reuses the binder's existing result inference, including aggregate slots,
   while parameter-dependent result types keep evaluation-time checks. Parameters in CASE conditions
-  do not make a statically typed result dynamic. NULLIF still has no bound result type: its existing
-  CK00001 language refusal precedes planning. PostgreSQL checks the transformed operand's type in
+  do not make a statically typed result dynamic. NULLIF supplies the type of its first
+  argument. PostgreSQL checks the transformed operand's type in
   src/backend/parser/parse_expr.c:2764-2788. Before E3 the parser refused these targets outright; E3 made every built-in
   type a target, so the planner owns the refusal.
 - **Failures.** A `FormatException`, `OverflowException` or `InvalidCastException` a conversion
@@ -10718,23 +10718,23 @@ predicate machinery. WITH UNIQUE KEYS checks member names in each object of a te
 The engine binds dedicated JSON leaves, retaining JSON/JSONB identity without widening
 ordinary bound-node layouts. All scalar walkers traverse the new predicate operand,
 including grouping, windows, correlation, persisted equivalence and definition checks.
-All scalar positions share the existing CASE/COALESCE common-type resolver (#1788):
-unknown literals adopt declared alternatives, all-unknown sets become TEXT, and incompatible
-declared alternatives refuse with CS02080 before rows. Alternatives convert at each node,
-including analysis-time conversion of skipped unknown literals (CS02022 for invalid numeric
-or Boolean text, CS02002 for numeric overflow). Grouping keys and aggregate inputs use the
-scalar rule. A select-list, HAVING or ORDER BY node reading a key slot declares and returns
-the key's resolved source-scope type, including under ROLLUP, CUBE and GROUPING SETS.
-Aggregate result types follow their bound inputs and their existing transition contracts.
-CASE/COALESCE over grouped values (aggregate results, key slots, expressions over them or
-constants) retains Decimal-above-Double-above-Real normalization, CHAR/TEXT folding to TEXT
-with padding removed, grouped overload selection, Int64 integer literals and all-NULL
-metadata. Native grouped arguments retain base value families, including signed BIGINT
-literals. This is a recorded PostgreSQL departure. A SlotScope alone does not imply grouped
-output: only PlanPlainGroup and PlanGroupingSets set the flag; ForOrdering copies it.
-Plain window projections and ORDER BY use the scalar rule. Window arguments use a scalar
-scope even over completed grouping slots. Alternative types
-reuse the scope's existing type cache, avoiding cubic grouped nesting without enlarging it.
+CASE, COALESCE, GREATEST and LEAST use one common-type resolver. CASE considers ELSE
+first, then the THEN arms in order. The other forms take arguments from left to right.
+Unknown literals adopt the declared type and all-unknown sets become TEXT. Incompatible
+declared alternatives fail with CS02080 before rows. Binding converts even skipped unknown
+literals (CS02022 for invalid numeric or Boolean text, CS02002 for numeric overflow).
+Each node converts its selected value to the resolved type before an enclosing expression
+or function sees it. Numeric widening follows integer widths, Decimal, Real and Double.
+Array alternatives resolve the element type with the same rule. A NULL or unknown
+literal can clear a modifier while leaving the array element type intact.
+NULLIF compares its two operands for equality and returns its first operand or NULL.
+
+The planner uses the same type for overload selection and projection metadata in a plain
+SELECT, GROUP BY, ROLLUP, CUBE, GROUPING SETS, HAVING, ORDER BY and windows. Grouping keys
+and aggregate arguments bind over the source row. Completed slots supply their source
+types to expressions over the group. Each aggregate retains its own transition and return
+type. For example, COALESCE(MAX(numeric_column), 0::REAL) returns REAL, and the selected
+value rounds to REAL before an enclosing conversion to DOUBLE PRECISION.
 Built-in implicit conversions handle declared alternatives; application and explicit-only
 casts are excluded. Unconstrained NUMERIC preserves its original box and constant alternative
 casts fold during binding. Unresolved polymorphic results and unsupported parameter values
@@ -10747,9 +10747,8 @@ rule. ABS uses NumericElement; pseudo-returning scalar built-ins use Builtin. Fo
 result, the source check follows their ANYELEMENT parameters, rather than their names, and
 native MIN/MAX arguments while retaining the native extrema result-slot exemption.
 COLLATE, NULLIF's first operand, unary signs, nested alternatives and completed grouping
-slots preserve the check within an expression. A window call checks its function in its
-slot scope's window-argument scope, which types it as WindowType does; over grouped output
-this is the source scope.
+slots preserve the check within an expression. A window call checks its function in
+the scope that binds the window arguments.
 Scalar subqueries, derived-table/view/CTE columns and output aliases are query boundaries:
 their Null-typed values can adopt the common type and fail its conversion at a row.
 Integer arithmetic and ROUND, FLOOR, CEIL, CEILING, POWER and MOD type an unresolved
@@ -10760,11 +10759,12 @@ Alternative coercion uses the same tree in IndexPredicate and Table contexts, pr
 structural partial-index proofs for ON CONFLICT, SELECT and joins. It does not call the
 application-cast validation path. Signed literals fold only when binding produced a constant;
 a deferred failure stays deferred. Constant conversion retains parameter provenance.
-Statistical transitions and JSON's grouped conversions
-retain their contracts. CHECK and SQL function creation fully bind
-before publication, as defaults, views and partial predicates already do. Accepted definitions
-round-trip through file reopen. SQL format 40 includes applied-schema history and index owners. View columns are not migrated;
-common-type resolution changes neither format nor compatibility policy. This follows PostgreSQL parse_expr.c:1742-1763,2244-2255 and
+CHECK and SQL function creation fully bind before publication, as do defaults, views
+and partial predicates. A view stores both its query and its output contract. On rebind,
+a grouped expression must agree with the frozen column types. A mismatch leaves the
+catalog columns intact and accessing the view reports CS01009. Generated expressions,
+defaults, CHECK conditions and index expressions bind in scalar contexts.
+This follows PostgreSQL parse_expr.c:1742-1763,2244-2255 and
 parse_coerce.c:1357-1456. Bound selectors retain their SQL type and member/index overload;
 evaluation converts alternatives to that type before access.
 Adjacent arrows fold only in the bound tree into ordered selectors over one owned, validated

@@ -1001,9 +1001,8 @@ internal sealed partial class SqlPlanExecutor
     }
 
     /// <summary>
-    /// Alternative numeric CASE/COALESCE branches share the declared output type. A
-    /// value that does not fit that type (an approximate branch beyond Decimal's range,
-    /// for example) fails the statement as out of range rather than escaping raw.
+    /// Converts a numeric value to the declared output type and reports overflow
+    /// if the value falls outside that type's range.
     /// </summary>
     private static object? NormalizeGroupValue(object? value, DatabaseType type)
     {

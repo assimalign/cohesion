@@ -4,18 +4,16 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlCommonTypeBatch05Tests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - KNOWN DEFECT: grouped polymorphic alternatives pass text under Int64 metadata (#1788, #1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Grouped polymorphic alternatives enforce the declared numeric type")]
     [InlineData("COALESCE(unproved_result(id,CAST(NULL AS BIGINT)),0)")]
     [InlineData("CASE WHEN TRUE THEN unproved_result(id,CAST(NULL AS BIGINT)) ELSE 0 END")]
-    public async Task ExecuteAsync_GroupedTypedNullPolymorphicResult_KnownDefect_PassesTextUnderInt64Metadata(string expression)
+    public async Task Execute_GroupedTypedNullPolymorphicResult_ShouldRejectText(string expression)
     {
         // Arrange: typed NULL resolves ANYELEMENT's metadata but its call can return text.
         var builder = SqlDatabaseEngine.CreateBuilder("grouped-polymorphic-followup");
@@ -25,26 +23,12 @@ public sealed class SqlCommonTypeBatch05Tests
         await session.ExecuteAsync("CREATE TABLE t(id INT)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT INTO t VALUES(500)", cancellationToken: CancellationToken.None);
 
-        // Act: KNOWN DEFECT witness in NormalizeGroupValue:
-        // grouped CASE/COALESCE passes text under Int64 metadata. Invert these
-        // assertions when the normalization follow-up lands.
-        await using var result = (DatabaseResultSet)await session.ExecuteAsync(
-            $"SELECT {expression},COUNT(*) FROM t GROUP BY id", cancellationToken: CancellationToken.None);
-
-        // Assert: pin the grouped normalization defect.
-        result.Columns[0].Type.ShouldBe(DatabaseType.Int64);
-        int count = 0;
-        await foreach (var row in result.GetRowsAsync(CancellationToken.None))
+        // Act and assert
+        foreach (string sql in new[] { $"SELECT {expression} FROM t", $"SELECT {expression}, COUNT(*) FROM t GROUP BY id" })
         {
-            row.GetValue(0).ShouldBe(new string('x', 100));
-            row.GetValue(1).ShouldBe(1L);
-            count++;
+            var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+                await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None));
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02011");
         }
-        count.ShouldBe(1);
-
-        // Act / Assert: the ungrouped counterpart enforces the resolved numeric family.
-        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-            await session.ExecuteAsync($"SELECT {expression} FROM t", cancellationToken: CancellationToken.None));
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02011");
     }
 }

@@ -8,6 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -198,6 +199,50 @@ public sealed partial class SqlCommonTypeTests
             (await SqlPredicateExecutionTests.RowsAsync(reader, "SELECT n FROM t")).ShouldHaveSingleItem()[0].ShouldBe(1m);
             (await SqlPredicateExecutionTests.RowsAsync(reader, "SELECT n FROM called")).ShouldHaveSingleItem()[0].ShouldBe(1);
             (await SqlPredicateExecutionTests.RowsAsync(reader, "SELECT n FROM defaults")).ShouldHaveSingleItem()[0].ShouldBe(1);
+        }
+        finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Grouped view expressions keep their common types across reopen and enforce frozen columns")]
+    public async Task Open_GroupedView_ShouldCheckStoredColumnTypes()
+    {
+        // Arrange
+        string root = Path.Combine(Path.GetTempPath(), "cohesion-view-types", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using (var engine = SqlDatabaseEngine.Create("view-types", new() { RootPath = root }))
+            {
+                var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+                await using var session = await database.CreateSessionAsync(CancellationToken.None);
+                await Execute(session, "CREATE TABLE sample(k INT)");
+                await Execute(session, "INSERT INTO sample VALUES (1)");
+                await Execute(session, """
+                    CREATE VIEW choice AS
+                    SELECT CASE WHEN COUNT(*) > 0 THEN -1 ELSE 0 END AS n,
+                           COALESCE(MAX(k)::numeric, 2::real) AS r
+                    FROM sample GROUP BY k
+                    """);
+
+                // Store the same definition with a conflicting frozen column signature.
+                var view = database.Catalog.Views.Single();
+                await database.Catalog.CreateViewAsync(new SqlCatalogView(view.Schema, "conflict", view.Definition,
+                    [new SqlCatalogColumn("n", new(DatabaseType.Int64)), new SqlCatalogColumn("r", new(DatabaseType.Decimal))],
+                    view.TableDependencies, view.Dependencies, view.FunctionCalls), cancellationToken: CancellationToken.None);
+            }
+
+            // Act
+            await using var reopened = SqlDatabaseEngine.Create("view-types", new() { RootPath = root });
+            var restored = await reopened.OpenDatabaseAsync("db", CancellationToken.None);
+            await using var reader = await restored.CreateSessionAsync(CancellationToken.None);
+            var result = await Pass2Observe(reader, null, "SELECT * FROM choice");
+            var error = await Should.ThrowAsync<DatabaseException>(() => Execute(reader, "SELECT * FROM conflict"));
+
+            // Assert
+            result.Types.ShouldBe([DatabaseType.Int32, DatabaseType.Float32]);
+            result.Rows.ShouldHaveSingleItem().ShouldBe(new object?[] { -1, 1f });
+            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01009");
+            restored.Catalog.Views.Single(view => view.Name == "conflict").Columns.Select(column => column.Type.Type)
+                .ShouldBe([DatabaseType.Int64, DatabaseType.Decimal]);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
     }

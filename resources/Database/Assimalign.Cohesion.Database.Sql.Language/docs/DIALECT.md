@@ -4108,25 +4108,14 @@ with midpoint ties rounded to even and up to 28 fractional digits. Thus integer
 inputs 2 and 5 have Decimal average 3.5; integer truncation is never used.
 Neither operation promises an arbitrary-precision result or fixed output scale.
 The in-process and wire result metadata use the same base types as these values.
-Grouping keys and aggregate inputs use the scalar CASE/COALESCE common-type rule before
-grouping or accumulation. A select-list, HAVING or ORDER BY node that repeats a key reads
-the key's slot and declares the resolved type it had in the source scope; this applies to
-GROUP BY, ROLLUP, CUBE and GROUPING SETS. Aggregate result types come from their bound
-inputs' resolved types, subject to each transition's existing result contract (SUM/AVG
-return Decimal; statistical transitions keep the rules above). Thus GROUP BY and DISTINCT
-agree on a mixed key's rows and metadata. ARRAY_AGG retains the resolved element type.
-A CASE/COALESCE in grouped output over aggregate results, key slots, expressions over them,
-or constants retains the existing grouped normalization: Decimal above Double above Real.
-REAL and DOUBLE reach Decimal through the runtime conversion, retaining about 7 and 15
-significant digits respectively. Context corpus case 73 converts REAL 16777216 to Decimal
-16777220. The normalization also retains CHAR/TEXT folding to TEXT with padding removed,
-grouped overload selection, Int64 integer literal outputs, native grouped argument value
-families (including signed BIGINT literals),
-and all-NULL output metadata, including nested all-NULL CASE/COALESCE values. This output normalization is a recorded
-departure from PostgreSQL's scalar rule. It does not retype a key slot or an aggregate's
-inputs. Plain window SELECT projections and ORDER BY use the scalar rule. Window arguments
-also use it when they read completed grouping slots.
-JSON positions within grouped output retain their existing per-node conversions.
+CASE, COALESCE, GREATEST and LEAST resolve and convert each alternative the same way
+in grouping keys, aggregate arguments, grouped output, HAVING, ORDER BY and windows.
+A repeated key reads its slot with its resolved source type in GROUP BY, ROLLUP, CUBE
+and GROUPING SETS. Aggregate result types follow their own rules. SUM and AVG return
+Decimal, statistical transitions use the rules above, and ARRAY_AGG keeps the resolved
+element type. An expression over aggregate results applies the scalar rule to those
+types. For example, CASE WHEN COUNT(*) > 0 THEN -1 ELSE 0 END returns INTEGER, and
+COALESCE(MAX(numeric_column), 0::REAL) returns REAL.
 
 Aggregate expressions, output aliases (including inside scalar expressions),
 and select-list ordinals can be used as `ORDER BY` keys in grouped/aggregate
@@ -5419,13 +5408,23 @@ compiled-schema format changes.
 PostgreSQL references: src/backend/parser/gram.y:904-914 and
 src/backend/utils/adt/like.c:186-221 (determinism admission and LOWER before matching).
 
-## CASE and COALESCE common types (#1788, SQ-CT1)
+## CASE, COALESCE, GREATEST and LEAST common types
 
-Ordinary scalar CASE and COALESCE use the existing JSON-position resolver in every
-expression and persisted definition. CASE considers ELSE first; COALESCE considers its
-arguments left to right. Unknown string and NULL literals adopt the declared alternatives'
-type, and all-unknown sets resolve to TEXT. A parameter whose value is NULL also stays
-unknown. Parameters take their type from their value: a NULL-valued parameter is untyped,
+CASE considers ELSE first, then the THEN arms in order. COALESCE, GREATEST and LEAST
+consider their arguments from left to right. The same rule applies in every query
+position and persisted definition. Unknown strings and NULLs adopt the declared
+alternatives' type. All-unknown sets resolve to TEXT. Array alternatives use the same
+rule for their element type. For example, COALESCE(ARRAY[1], ARRAY[2::BIGINT])
+returns a BIGINT array containing 1.
+
+NULLIF uses equality and returns its first operand or NULL. PostgreSQL can promote
+the first operand to match an equality operator. For example, NULLIF(1::INT, 2.5)
+returns INTEGER here and NUMERIC in PostgreSQL. A bare integer in a standalone
+NULLIF keeps the engine's BIGINT literal representation. An untyped first NULL
+can retain Null metadata. A string literal paired with a number or Boolean can
+fail the comparability check with CS01006.
+
+Parameters take their type from their value. A NULL-valued parameter is untyped,
 like PostgreSQL's unknown. An application polymorphic call whose result depends only on
 untyped parameters stays unresolved and refuses with CS02080. PostgreSQL refuses an untyped
 parameter in that position with 42804, regardless of its eventual value. CAST(@p AS BIGINT)
@@ -5446,11 +5445,12 @@ Integer arithmetic and ROUND, FLOOR, CEIL, CEILING, POWER and MOD type an unreso
 application polymorphic operand by their own rules, so its value can fail the common-type
 conversion at a row with CS02011; PostgreSQL refuses the inner call with 42804.
 COALESCE(NULL * TRUE,2) returns INTEGER 2 here versus PostgreSQL 42883.
-The NULL forms of these wrappers and query boundaries keep their existing behavior, including
-native MIN/MAX NULL result slots and nested all-NULL grouped alternatives. This preserves
-grouped all-NULL metadata. Their existing PostgreSQL departures remain: COALESCE((SELECT
-NULL),2), COALESCE(v,2) FROM (SELECT NULL AS v) q, and COALESCE(MAX(NULL),2) return 2
-here but PostgreSQL refuses with 42804; the grouped extrema form keeps Int64 metadata.
+Scalar subqueries, derived columns and native MIN/MAX can supply an untyped NULL.
+COALESCE((SELECT NULL),2), COALESCE(v,2) FROM (SELECT NULL AS v) q,
+COALESCE(MIN(NULL),2) and COALESCE(MAX(NULL),2) return INTEGER 2 here. PostgreSQL
+resolves the inner NULL to TEXT and refuses the combination with 42804. A nested
+all-unknown CASE or COALESCE resolves to TEXT in both engines, including in a grouped
+projection.
 COALESCE(-NULL,2) returns INTEGER 2 here versus PostgreSQL 42725; COALESCE(+NULL,2) and
 COALESCE(ABS(NULL),2) have INTEGER metadata here versus PostgreSQL DOUBLE.
 Declared alternatives use built-in implicit conversions only; explicit-only and
@@ -5470,8 +5470,9 @@ conversion). Unknown input conversion happens while binding,
 including skipped alternatives: invalid numeric/Boolean text is CS02022 (22P02), and a
 numeric value outside the selected type is CS02002 (22003). Each alternative converts at
 its own node before an enclosing cast, function, comparison, grouping key or ordering key.
-Result metadata and cells agree in-process and over InMemory/TCP, except a known defect: a grouped CASE/COALESCE over a typed-NULL polymorphic application result can return text under Int64 metadata; ungrouped evaluation refuses CS02011. Statistical transitions
-and grouped output normalization retain their existing contracts above.
+Overload selection, native function arguments and result metadata use the resolved type.
+An application function returning text under a numeric declaration fails the implicit
+conversion with CS02011 in both plain and grouped queries.
 
 Creation binds column DEFAULTs, table/domain CHECKs, view bodies, SQL function bodies and
 partial-index predicates before publication. Thus CREATE TABLE defaulted
@@ -5481,9 +5482,9 @@ Both generation kinds admit immutable CASE arms. ALTER DOMAIN, function
 replacement and expression indexes retain their existing restrictions. ALTER COLUMN TYPE rebinds affected CHECKs/defaults, dependency
 checks refuse dropping a called function, and view replacement preserves existing column
 signatures. Valid mixed alternatives retain values, metadata and constraint refusals across
-file reopen. Persisted view columns are not migrated: this change shipped in format 39,
-with SQ-A7 history and IX-S1 owners. Format 38 never shipped on its own; common-type resolution adds no
-format bump or compatibility reader.
+file reopen. Views retain their declared output contracts.
+If a stored query rebinds to a different type, reading the view fails with CS01009.
+The catalog continues to expose the frozen column type.
 
 Reference: PostgreSQL src/backend/parser/parse_coerce.c:1346-1456 and
 parse_expr.c:1735-1768,2244-2257. The executed PostgreSQL 17.11 corpus covers 1,936 ordered

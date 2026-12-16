@@ -82,7 +82,7 @@ public sealed partial class SqlCommonTypeTests
         (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT COALESCE(CASE WHEN c THEN 16777217 ELSE 16777216::REAL END, 0::DOUBLE PRECISION) FROM t ORDER BY id"))
             .ShouldBe(new object?[][] { [16777216d], [16777216d] });
         (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT COALESCE(CASE WHEN c THEN 16777217 ELSE 16777216::REAL END, 0::DOUBLE PRECISION), COUNT(*) FROM t GROUP BY id,c ORDER BY id"))
-            .ShouldBe(new object?[][] { [16777217d, 1L], [16777216d, 1L] });
+            .ShouldBe(new object?[][] { [16777216d, 1L], [16777216d, 1L] });
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: InMemory and TCP headers and cells carry resolved types (#1788)")]
