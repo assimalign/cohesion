@@ -181,19 +181,19 @@ internal sealed class SecretsEndpointService : IHostService, IDisposable
             return;
         }
 
-        if (path == Route("/healthz") || path == Route("/cohesion/v1/healthz"))
+        if (path == Route("/healthz"))
         {
             await HandleHealthAsync(context, HealthReportKind.Health).ConfigureAwait(false);
             return;
         }
 
-        if (path == Route("/readyz") || path == Route("/cohesion/v1/readyz"))
+        if (path == Route("/readyz"))
         {
             await HandleHealthAsync(context, HealthReportKind.Readiness).ConfigureAwait(false);
             return;
         }
 
-        if (path == Route("/livez") || path == Route("/cohesion/v1/livez"))
+        if (path == Route("/livez"))
         {
             await HandleHealthAsync(context, HealthReportKind.Liveness).ConfigureAwait(false);
             return;
