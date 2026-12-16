@@ -29,11 +29,12 @@ contract suite shared into every concrete provider via `<Compile Include …>`.
 
 - **Contract definition** — every concrete provider in
   `Assimalign.Cohesion.FileSystem.*` implements these abstractions.
-- **Factory registration** — `FileSystemFactoryBuilder` exposes three
-  `AddFileSystem` overloads (pre-built instance, named factory delegate,
-  typed factory delegate using `typeof(T).Name`). Provider packages add
-  fluent extensions (`AddInMemoryFileSystem`, `AddPhysicalFileSystem`,
-  `AddIsolatedStorageFileSystem`, `AddAggregateFileSystem`).
+- **Factory registration** — `AddFileSystem(name, fileSystem)` accepts an
+  instance and `AddFileSystem(name, factory)` accepts a deferred delegate.
+  `AddInMemoryFileSystem`, `AddPhysicalFileSystem`, `AddIsolatedStorageFileSystem`,
+  and `AddAggregateFileSystem` also require the name first. Use distinct
+  names to register several instances of one provider and select each
+  with `Create(name)`. The factory compares names case-insensitively.
 - **Exception mapping** — every provider raises `FileSystemException` with
   the same `FileSystemErrorCode` regardless of OS or backing technology, so
   callers can branch on the code instead of catching ad-hoc inner types.

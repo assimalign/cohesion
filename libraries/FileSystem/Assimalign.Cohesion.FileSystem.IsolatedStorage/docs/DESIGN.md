@@ -69,6 +69,11 @@ rationale).
 
 ## Scope resolution
 
+`AddIsolatedStorageFileSystem` requires a registration name and accepts an
+optional configuration callback. The provider reports the name through
+`IFileSystem.Name`. Two registrations with different names can open the
+same underlying store if their scope and evidence match.
+
 `OpenStore` picks the right `IsolatedStorageFile.GetStore` overload based
 on the configured `IsolatedStorageScope`:
 
