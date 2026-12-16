@@ -100,7 +100,7 @@ public sealed class GraphMergeThirdPassLifetimeTests
         var db = await engine.CreateDatabaseAsync("patterns", token);
         await using var first = await db.CreateSessionAsync(token);
         await using var owner = await first.BeginTransactionAsync(IsolationLevel.Snapshot, token);
-        await first.ExecuteAsync("CREATE (:Owner)", cancellationToken: token);
+        await first.ExecuteAsync("INSERT (:Owner)", cancellationToken: token);
         await using var second = await db.CreateSessionAsync(token);
         await using var waiting = explicitTransaction ? await second.BeginTransactionAsync(IsolationLevel.Snapshot, token) : null;
         var pending = second.ExecuteAsync("UNWIND [1,2] AS i MERGE (:Person {id:i})", cancellationToken: token).AsTask();

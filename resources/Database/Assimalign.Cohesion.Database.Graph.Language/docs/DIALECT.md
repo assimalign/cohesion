@@ -75,7 +75,7 @@ Empty ADD, ALTER and DROP preserve the declarations. SET {} sets an empty type. 
 text graph-type command reports affected count 1. An absent type differs from an empty set type.
 
 Nodes with an identifying label require each implied label and declared scalar property rules.
-Declared edges require source and target identifying labels and declared property rules on CREATE,
+Declared edges require source and target identifying labels and declared property rules on
 INSERT and the MERGE create branch. Relationship property SET/REMOVE checks properties; matching
 MERGE rows validate only their writes. Label additions do no edge work. A label removal that breaks an incident declared edge
 refuses with CG03013. Missing node implied labels use CG03012; property violations retain CG03003.
@@ -234,8 +234,10 @@ Label colons retain their existing meaning. The corpus pins :A|B, :A&B, ! and
 <- / -> / <-- / --> / <-[ token boundaries, preserving label and arrow parsing.
 
 The target is ISO/IEC 39075:2024 with the subset and extensions recorded in [DESIGN.md](DESIGN.md).
-The supported-clause matrix there is authoritative; RETURN projects value expressions,
-named bindings or all bindings with `*`.
+The supported-clause matrix there is authoritative. Use `INSERT` to add nodes and relationships
+at the start of a statement, after another stage or inside a writing CALL. The `CREATE` keyword
+introduces schema definitions and selects the `ON CREATE SET` branch of MERGE.
+RETURN projects value expressions, named bindings or all bindings with `*`.
 
 GQL retains `<-` as its incoming relationship arrow (#1647), enabled explicitly by its
 language profile. `<-[r]-` and `<-` are incoming; `<-[r]->` and `<->` are left-or-right;
@@ -335,7 +337,7 @@ ones, before execution. No disk or wire format changes are needed.
 ## Inline CALL subqueries (#1807, GQ-N1 and GQ-N2)
 
 [OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs its body once for each incoming row, in input order.
-A body may use MATCH, INSERT/CREATE, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
+A body may use MATCH, INSERT, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
 all current bindings; a name list imports exactly those names. Imports retain their binding kinds
 and remain visible across inner WITH, NEXT and composite boundaries. Inner declarations stay
 inside the call. Returned bare variables or aliased expressions add bindings to the outer row;
@@ -464,7 +466,7 @@ for possible nonempty lists of nodes or relationships. Group provenance survives
 expressions and container access. Project scalar values
 after FOR/UNWIND, or project a full named path through ExecutePaths. No wire format is added.
 
-Node and INSERT/CREATE quantifiers are CG00002. Questioned paths after an edge or subpath,
+Node and INSERT quantifiers are CG00002. Questioned paths after an edge or subpath,
 subpath assignments and nested quantifiers remain named CK00001. Inline WHERE follows the selector execution contract below. Outer path modes execute (#1733 below). A touching `--` after `}`, `+`, `*` or a subpath's `)` is CG00008.
 Subpath parsing uses CG00009 on stack exhaustion, with no separate text nesting cap; direct AST
 nesting beyond 128, cycles and repeated path instances in one walk are CG05001.
@@ -501,7 +503,7 @@ parenthesized groups, independently of the chosen index anchor. Each comma-separ
 choose its own mode and reuse identities from another path. Mode words stay legal identifiers.
 An explicit mode or selector inside a parenthesized/quantified subpath is CK00001. Unbounded
 WALK without a selector (including `+`, `*`, `{m,}`, `{,}` and Cypher open upper bounds) is CK00001 even with LIMIT.
-Selectors execute under the search budgets below. INSERT/CREATE modes are CG00002; malformed direct AST mode
+Selectors execute under the search budgets below. INSERT modes are CG00002; malformed direct AST mode
 values and insertion modes are CG05001. The existing 64-hop, memory, work and cancellation
 contracts still apply; WALK never silently becomes TRAIL. EXPLAIN shows the resolved mode.
 
@@ -846,7 +848,7 @@ Parameters accept IList (object arrays and List<long>, excluding binary byte[]) 
 IReadOnlyDictionary<string, object?> maps, and preserve scalar element types. Results use
 object arrays and read-only ordinal maps. Negative indexes count from the end; out-of-range
 indexes and missing fields yield NULL. {k:{j:1}}.k.j and $m.k access fields; $l[0] indexes
-a list. Invalid index/key/container types use CG02013. Stored a.b.c remains CK00001. INSERT/CREATE composite properties stay unsupported: syntax is
+a list. Invalid index/key/container types use CG02013. Stored a.b.c remains CK00001. INSERT composite properties stay unsupported: syntax is
 CK00001 naming graph storage, parameters are CG03003. (n $props) remains CK00001.
 
 Equality is structural and three-valued: differing lengths/key sets or a FALSE field yields
@@ -1014,7 +1016,7 @@ builds retire committed chunks in the live process after their creator releases 
 Retirement yields to size/interval checkpoints and pending checkpoint requests. These GQL
 build grants remain statement-owned; direct GraphStore callers retain caller-owned accounting.
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
-adds exact-key workspace charges to ordinary CREATE, SET or DELETE, including one on the same label and property.
+adds exact-key workspace charges to ordinary INSERT, SET or DELETE, including one on the same label and property.
 Catalog v6 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
 entities use format 5.
 
@@ -1026,7 +1028,7 @@ predicate and raise CG02013. Qualifying rows always equal the label scan's rows.
 
 ## Named scalar parameters
 
-Node/relationship property maps in MATCH, INSERT and CREATE, WHERE operands and RETURN expressions accept
+Node/relationship property maps in MATCH and INSERT, WHERE operands and RETURN expressions accept
 `$name` and `@name`. `$name` is the ISO/Cypher spelling; `@name` is a Cohesion extension.
 Names bind by their exact, case-sensitive bare name; one leading sigil on a map key is ignored.
 `$1` binds key `"1"`, never a positional slot. Supplied NULL is bound; unused values are ignored.

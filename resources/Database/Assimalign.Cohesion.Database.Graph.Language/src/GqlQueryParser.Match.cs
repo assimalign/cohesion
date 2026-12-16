@@ -58,13 +58,11 @@ public sealed partial class GqlQueryParser
                 if (!Failed) { stages.Add(new GqlMergeStage(paths[0], onCreate.AsReadOnly(), onMatch.AsReadOnly(), Span(clauseStart, Previous))); }
                 segmentWrites = true;
             }
-            else if (Is("CREATE") || Is("INSERT"))
+            else if (Take("INSERT"))
             {
-                bool create = Take("CREATE");
-                if (!create) { Advance(); }
                 var paths = ParsePatterns();
                 hasNamedBinding |= HasNamedBinding(paths);
-                stages.Add(new GqlInsertStage(paths, create, Span(clauseStart, Previous)));
+                stages.Add(new GqlInsertStage(paths, Span(clauseStart, Previous)));
                 segmentWrites = true;
             }
             else if (Is("DETACH") || Is("DELETE"))

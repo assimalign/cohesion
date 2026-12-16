@@ -50,7 +50,7 @@ public sealed class GqlCypherArrowTests
     [InlineData("MATCH (a:Person {name: 'x'})-->(b) RETURN a")]
     [InlineData("MATCH p = ()-->() RETURN p")]
     [InlineData("INSERT (:P)-->(:P)")]
-    [InlineData("CREATE (a:P)-->(b:P)")]
+    [InlineData("INSERT (a:P)-->(b:P)")]
     [InlineData("MATCH (a), (b) INSERT (a)-->(b)")]
     [InlineData("MATCH (a)-->(b)")]
     public void Parse_CypherArrowAfterElement_ShouldReportGql0008(string gql)

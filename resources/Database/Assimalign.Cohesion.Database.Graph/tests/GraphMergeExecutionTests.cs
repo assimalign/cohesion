@@ -234,7 +234,7 @@ public sealed class GraphMergeExecutionTests
         await using var engine = await builder.BuildAsync();
         var db = await engine.CreateDatabaseAsync("patterns");
         await using var session = await db.CreateSessionAsync();
-        await session.ExecuteAsync("CREATE (:P {id:0})");
+        await session.ExecuteAsync("INSERT (:P {id:0})");
         await GraphSchema.Open(db, session).CreateIndexAsync("P", "by_id", "id");
         await using var transaction = await session.BeginTransactionAsync(IsolationLevel.Snapshot);
 

@@ -236,7 +236,7 @@ public sealed class GqlProfileExecutionTests
                 new("CALL { RETURN 1 AS y UNION RETURN 2 AS y } RETURN y ORDER BY y", [[1L], [2L]]),
                 new("FOR x IN [1,2] CALL (x) { INSERT (:Visit {v:x}) }", [], AffectedCount: 2,
                     Verification: [new("MATCH (n:Visit) RETURN n.v ORDER BY n.v", [[1L], [2L]])]),
-                new("CALL () { CREATE (n:Visit {v:3}) RETURN n.v AS v } RETURN v", [[3L]]),
+                new("CALL () { INSERT (n:Visit {v:3}) RETURN n.v AS v } RETURN v", [[3L]]),
             ],
             [GqlClauses.With] =
             [
@@ -287,18 +287,15 @@ public sealed class GqlProfileExecutionTests
                 new("MATCH (a:Person) RETURN a.name ORDER BY a.name LIMIT 1", [["Alice"]]),
                 new("MATCH (a)-[:KNOWS|SERVES]->() RETURN a.name LIMIT 1", [["Alice"]], Physical: 2, Postings: 2),
             ],
-            [GqlClauses.Create] =
-            [
-                new("CREATE (:Person {name: $name})", [], 1,
-                    [new("MATCH (a:Person {name: 'Cara'}) RETURN a.name", [["Cara"]])],
-                    new Dictionary<string, object?> { ["name"] = "Cara" }),
-                Mutation("CREATE (:Person {name: 'Cara'})", 1,
-                    new ExecutionCase("MATCH (a:Person {name: 'Cara'}) RETURN a.name", [["Cara"]])),
-                Mutation("MATCH (a:Person {name: 'Bob'}), (b:Person {name: 'Isolated'}) CREATE (a)-[:KNOWS {weight: 3}]->(b)", 1,
-                    new ExecutionCase("MATCH (a:Person {name: 'Bob'})-[r:KNOWS]->(b) RETURN b.name, r.weight", [["Isolated", 3L]])),
-            ],
             [GqlClauses.Insert] =
             [
+                new("INSERT (:Person {name: @name})", [], 1,
+                    [new("MATCH (a:Person {name: 'Cara'}) RETURN a.name", [["Cara"]])],
+                    new Dictionary<string, object?> { ["name"] = "Cara" }),
+                Mutation("INSERT (n IS Person {name: 'Cara'})", 1,
+                    new ExecutionCase("MATCH (a:Person {name: 'Cara'}) RETURN a.name", [["Cara"]])),
+                Mutation("MATCH (a:Person {name: 'Bob'}), (b:Person {name: 'Isolated'}) INSERT (a)-[:KNOWS {weight: 3}]->(b)", 1,
+                    new ExecutionCase("MATCH (a:Person {name: 'Bob'})-[r:KNOWS]->(b) RETURN b.name, r.weight", [["Isolated", 3L]])),
                 new("INSERT (n:ComprehensionProperty {k:[x IN [1] | x+10][0]}) RETURN n.k", [[11L]], 1),
                 Mutation("INSERT (: \"L\"\"X\" {\"p\"\"q\": 7})-[:\"T\"\"Y\"]->()", 3,
                     new ExecutionCase("MATCH (\"a\"\"b\":\"L\"\"X\")-[:\"T\"\"Y\"]->() RETURN \"a\"\"b\".\"p\"\"q\" AS \"c\"\"d\"", [[7L]])),
@@ -678,7 +675,6 @@ public sealed class GqlProfileExecutionTests
         GqlClauses.Offset => query.Offset is not null && HasKeyword(query.Text ?? string.Empty, "OFFSET"),
         GqlClauses.Skip => query.Offset is not null && HasKeyword(query.Text ?? string.Empty, "SKIP"),
         GqlClauses.Limit => query.Limit is not null,
-        GqlClauses.Create => query.Creates.Count != 0 && HasKeyword(query.Text ?? string.Empty, "CREATE"),
         GqlClauses.Insert => query.Creates.Count != 0 && HasKeyword(query.Text ?? string.Empty, "INSERT"),
         GqlClauses.Delete => query.DeleteVariables.Count != 0 && !query.DetachDelete,
         GqlClauses.DetachDelete => query.DeleteVariables.Count != 0 && query.DetachDelete,

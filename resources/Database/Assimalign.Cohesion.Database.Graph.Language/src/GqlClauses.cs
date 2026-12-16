@@ -89,7 +89,9 @@ public static class GqlClauses
     /// <summary>Passes projected values to a following query stage.</summary>
     public const string With = "WITH";
 
-    /// <summary>Creates graph elements from a pattern.</summary>
+    /// <summary>
+    /// The keyword for schema creation and the ON CREATE branch of MERGE.
+    /// </summary>
     public const string Create = "CREATE";
 
     /// <summary>Inserts graph elements.</summary>
