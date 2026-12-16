@@ -37,12 +37,12 @@ public sealed class SqlArrayOperatorParserTests
         var select = Parse("SELECT ARRAY[1] || a[:2] @> b && c <@ d = TRUE");
         var equals = select.Columns[0].Expression.ShouldBeOfType<SqlBinaryExpression>();
         equals.Operator.ShouldBe(SqlBinaryOperator.Equal);
-        var contained = equals.Left.ShouldBeOfType<SqlBinaryExpression>();
-        contained.Operator.ShouldBe(SqlBinaryOperator.JsonContainedBy);
-        var overlap = contained.Left.ShouldBeOfType<SqlBinaryExpression>();
-        overlap.Operator.ShouldBe(SqlBinaryOperator.ArrayOverlap);
-        var contains = overlap.Left.ShouldBeOfType<SqlBinaryExpression>();
-        contains.Operator.ShouldBe(SqlBinaryOperator.JsonContains);
+        var containedBy = equals.Left.ShouldBeOfType<SqlBinaryExpression>();
+        containedBy.Operator.ShouldBe(SqlBinaryOperator.ContainedBy);
+        var doubleAmpersand = containedBy.Left.ShouldBeOfType<SqlBinaryExpression>();
+        doubleAmpersand.Operator.ShouldBe(SqlBinaryOperator.DoubleAmpersand);
+        var contains = doubleAmpersand.Left.ShouldBeOfType<SqlBinaryExpression>();
+        contains.Operator.ShouldBe(SqlBinaryOperator.Contains);
         var concat = contains.Left.ShouldBeOfType<SqlBinaryExpression>();
         concat.Operator.ShouldBe(SqlBinaryOperator.Concat);
         concat.Left.ShouldBeOfType<SqlArrayExpression>();

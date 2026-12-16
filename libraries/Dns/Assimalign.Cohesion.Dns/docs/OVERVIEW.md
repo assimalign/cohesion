@@ -60,7 +60,7 @@ resolver &#8211; lands in PR 3.
 
 ### Errors
 - `DnsException` (`Code` and `ResponseCode` virtual)
-- `DnsErrorCode` (stable ordinal values; additive-only)
+- `DnsErrorCode` identifies the failure category in `DnsException.Code`.
 - `[DoesNotReturn]` helpers on `DnsException` so providers don't
   construct exceptions inline.
 
@@ -126,7 +126,7 @@ By design, this package owns contracts only. It does NOT:
 ## Test coverage
 
 - `Assimalign.Cohesion.Dns.Tests`:
-  - `DnsExceptionTests` — every `Throw*` helper + ordinal-stability theory.
+  - `DnsExceptionTests` — how each `Throw*` helper maps a failure to a `DnsErrorCode`.
   - `DnsNameTests` — validation, label extraction, case-insensitive
     equality, implicit conversions.
   - `DnsTxtRecordTests` — source-list mutation isolation, read-only exposure and

@@ -31,7 +31,7 @@ internal sealed class IdentitySigningKey : IDisposable
         _x = Base64Url.EncodeToString(parameters.Q.X!);
         _y = Base64Url.EncodeToString(parameters.Q.Y!);
         KeyId = ComputeKeyId(_x, _y);
-        _writer = JsonWebTokenWriter.CreateEs256(key, KeyId);
+        _writer = JsonWebTokenWriter.Create(key, KeyId);
     }
 
     internal string KeyId { get; }

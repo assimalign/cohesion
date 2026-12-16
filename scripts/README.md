@@ -16,7 +16,7 @@ from CI or an agent skill.
 | `Get-CohesionVersion.ps1` | Read the canonical version from the shared MSBuild props. |
 | `Get-ReleaseMatrix.ps1` | Emit the release validation matrix from the release inventory. |
 | `Test-CohesionVsix.ps1` | Validate an editor preview archive against its expected identity, Marketplace version, host payload and target. |
-| `Update-CohesionSolutions.ps1` | Update solution project entries and dependency closures; replaces root `setup.ps1` and the compiled DevScripts module. Preserves existing folder groupings. Supports `-Check`, `-WhatIf`, and `-SolutionPath`. |
+| `Update-CohesionSolutions.ps1` | Update solution project entries and dependency closures. Preserves existing folder groupings. Supports `-Check`, `-WhatIf`, and `-SolutionPath`. |
 | `Update-CohesionDependencyGraph.ps1` | Regenerate `docs/DEPENDENCIES.md`; `-Check` detects drift. |
 | `New-CohesionDomainScaffold.ps1` | Scaffold an SDK and framework producers for a resource area. |
 | `New-CohesionWorkItem.ps1` | Search, audit, or create work items using the cohesion-work-items skill's contract. |

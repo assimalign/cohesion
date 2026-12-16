@@ -95,6 +95,8 @@ corruption, above).
 throws it or a derived type; EBML's `EbmlDataFormatException` migrates onto it (#459). Tests assert
 the code, not message text.
 
+**2026-12-16 — the owner reversed D3 on constructors.** They removed `Unspecified` and the constructors that omitted a code so callers can classify every format failure without parsing messages.
+
 ### D4 — Declared sizes are never trusted
 
 A reader never allocates from a size it read off the wire. Each format reader takes options with a
@@ -170,6 +172,10 @@ stage run in parallel, each in its own worktree; the orchestrator integrates, ve
 | O-C4 | Gap packages (§5) | File as Backlog features; build none without a decision. | Open |
 | O-C5 | How should BMFF trees be traversed and inspected? | Keep the composite model; make a generic walker and typed queries the primary traversal (the visitor is closed to profile packages), add a tree formatter and a header-driven debugger display, and derive repeated per-box state in the base. | **Decided 2026-10-16 (owner):** "a generic walker and typed queries as the primary traversal (keep Accept/visitors for compatibility), a tree formatter for inspection, a header-driven debugger display on the base, and derive Offset/Limit/IsLeaf/IsComposite in the base class." |
 
+**2026-12-16.** The owner reversed the visitor freeze in O-C5 so each public concrete BMFF
+model gets a typed overload on both interfaces and `BmffBoxVisitor<T>`. The walker and queries
+remain the primary traversal API.
+
 ## 5. Gaps found during the survey
 
 Filed 2026-10-16 as Backlog features under #14 (G7 as a task under #16):
@@ -215,3 +221,4 @@ Filed 2026-10-16 as Backlog features under #14 (G7 as a task under #16):
 | 2026-10-16 | #1561/#1562 integrated (`797057c89`): `BmffBoxLazyLeaf` (MP4's 11 and HEIF's 4 configuration boxes migrated, childless-composite workarounds deleted), `RegisterSampleEntry` (stsd resolves through the registry; MP4's manual re-entry deleted), `sidx`/`saio` relocation and `RegisterRelocation` for profile rules; HEIF removal physically compacts unshared `mdat`/`idat` bytes (marker-absence test). 4,146 Content tests; MPEG stable across repeated arm64 and x64 runs. Close-out (s7) started. |
 | 2026-10-16 | s7-closeout integrated (`6cf8f88ea`): final gate snapshot for all 13 packages (baseline kept), 370 public XML-doc gaps fixed. O-C5 decided (BMFF walker, queries, formatter, debugger display, derived base state) and filed as #1565. #1564 (gate 6) integrated (`48e05447f`): 4 GiB and 40 GiB metadata-edit saves stay within fixed 256 KiB budgets (512 KiB Matroska) on arm64 and x64 for BMFF, MP4, HEIF, EBML, Matroska and PDF; no source changes needed; PDF's random-access exception written into gate 6 and D1. Remaining: YAML gate 7 (generated code from the shared value-type generator — proposed as its own change), gate 9 pending #1549. |
 | 2026-10-16 | #1565 (O-C5) integrated (`6be168473`): `Offset`/`Limit`/`IsLeaf`/`IsComposite` derived in `BmffBox` (every per-class override in BMFF, MP4, HEIF removed), iterative `BmffBoxWalker` with skip/stop/depth/cycle limits and `BmffQueryExtensions` as primary traversal (visitors kept), `BmffTreeFormatter` with per-box description hooks (reads no payload bytes), one header-driven debugger display; session API inventories trimmed from three overviews. Final state: 13 packages, 4,184 Content tests, bounded saves pass on x64. Open: YAML gate 7 (shared generator, proposed separately), gate 9 (#1549), backlog gaps #1548/#1549/#1551–#1554. |
+| 2026-12-16 | The owner lifted the BMFF visitor freeze so new public models dispatch to typed overloads. Internal relocation boxes and boxes from profile assemblies use `Visit(BmffBox)` because BMFF cannot expose their types in its interfaces. |

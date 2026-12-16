@@ -522,19 +522,21 @@ internal sealed partial class SqlPlanner
 
         foreach (var index in indexes.OrderBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase))
         {
+            if (index.Analyzer is not null) { continue; }
             string? proof = null;
-            bool containsJsonbOperator = false;
+            bool requiresSeparateSeekKey = false;
             if (index.Predicate is not null)
             {
-                if (restrictions is null || ProvePartialIndex(table, index, restrictions, out containsJsonbOperator, offset) is not { } proven) { continue; }
+                if (restrictions is null ||
+                    ProvePartialIndex(table, index, restrictions, out requiresSeparateSeekKey, offset) is not { } proven) { continue; }
                 proof = proven;
             }
             var seek = TryBuildSeek(table, index, predicates, out int prefixLength, out bool hasRange);
 
             if (seek is null)
             {
-                // JSONB operators prove membership only. A separate index key must supply the access.
-                if (proof is null || containsJsonbOperator) { continue; }
+                // Array and JSONB operators can prove membership but need a separate seek key.
+                if (proof is null || requiresSeparateSeekKey) { continue; }
                 seek = new SqlIndexSeekPath(index, [], null, null);
             }
 
@@ -1245,16 +1247,18 @@ internal sealed partial class SqlPlanner
         return ResolveDefaultLiteral(definition.DefaultValue, type, definition.ColumnName, table);
     }
 
-    internal static bool UsesArraySyntax(SqlExpression expression) =>
+    internal static bool MayUseArraySyntax(SqlExpression expression) =>
         expression is SqlArrayExpression or SqlSubqueryExpression { IsArray: true } or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression
             or SqlCastExpression { TargetTypeInfo.Type: DatabaseType.Array }
-            or SqlBinaryExpression { Operator: SqlBinaryOperator.ArrayOverlap } ||
+            or SqlBinaryExpression { Operator: SqlBinaryOperator.DoubleAmpersand } ||
         expression is SqlFunctionCallExpression call && SqlArrayFunction.IsName(call.FunctionName);
 
     internal static void RefuseStoredArray(SqlExpression expression, IReadOnlyList<SqlCatalogColumn>? columns = null)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (UsesArraySyntax(expression))
+        // The shared && spelling alone proves nothing about the operand
+        // types. The recursive walk checks array operands and columns below.
+        if (expression is not SqlBinaryExpression { Operator: SqlBinaryOperator.DoubleAmpersand } && MayUseArraySyntax(expression))
         {
             throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported, expression.Location);
         }
@@ -1407,9 +1411,19 @@ internal sealed partial class SqlPlanner
         SqlNamespaces.Require(_catalog, create.Table.SchemaName ?? DefaultSchema);
         var table = ResolveTable(create.Table);
 
+        var analyzer = create.FullTextConfig is null ? null : SqlTextSearch.Describe(create.FullTextConfig);
+        if (analyzer is not null && (create.Columns.Count > 32 || create.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != create.Columns.Count))
+        { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns, create.Location); }
         foreach (string column in create.Columns)
         {
             int ordinal = FindColumnOrdinal(table, column);
+            if (analyzer is not null)
+            {
+                RequireStoredKey(table.Columns[ordinal]);
+                if (table.Columns[ordinal].Enum is not null || table.Columns[ordinal].Type.Type is not (DatabaseType.String or DatabaseType.Character))
+                { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns, create.Location); }
+                continue;
+            }
             RequireStoredKey(table.Columns[ordinal]);
             if ((table.Columns[ordinal].Type.ElementType ?? table.Columns[ordinal].Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json
                 && !(table.Columns[ordinal].Collation ?? _catalog.DefaultCollation).IsIndexBacked)
@@ -1432,7 +1446,7 @@ internal sealed partial class SqlPlanner
         }
 
         var partial = create.Predicate is null ? null : SqlPartialIndexPredicate.Declare(table, create, _catalog.DefaultCollation, _functions);
-        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial);
+        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial, analyzer);
     }
 
     private SqlDropIndexPlan PlanDropIndex(SqlDropIndexExpression drop)
@@ -1645,6 +1659,8 @@ internal sealed partial class SqlPlanner
     /// <exception cref="SqlEvaluationException">The name is neither a built-in type nor a registered domain (<c>CS02010</c>).</exception>
     internal static SqlType ResolveCastTarget(SqlCastExpression cast, SqlTypeCatalog types)
     {
+        if (cast.TargetType.Equals("TSVECTOR", StringComparison.OrdinalIgnoreCase)) { return SqlType.TsVector; }
+        if (cast.TargetType.Equals("TSQUERY", StringComparison.OrdinalIgnoreCase)) { return SqlType.TsQuery; }
         if (cast.TargetType.Equals("REGCLASS", StringComparison.OrdinalIgnoreCase)) { return SqlType.BigInt; }
         if (cast.TargetTypeInfo is { } builtIn)
         {
@@ -1736,6 +1752,10 @@ internal sealed partial class SqlPlanner
             : StaticOperandType(expression, evaluator, boundSubqueries, boundValues) ?? evaluator.StaticTypeOf(expression);
         if (type is not (DatabaseType.Boolean or DatabaseType.Null))
         {
+            // Resolve an invalid && signature before reporting that a valid
+            // query conjunction cannot serve as a Boolean predicate.
+            if (expression is SqlBinaryExpression { Operator: SqlBinaryOperator.DoubleAmpersand })
+            { _ = evaluator.Bind(expression); }
             throw SqlEvaluationException.BooleanRequired(clause, SqlType.NameOf(type)).At((diagnosticExpression ?? expression).Location);
         }
     }
@@ -2044,10 +2064,11 @@ internal sealed partial class SqlPlanner
             SqlLogicalExpression => DatabaseType.Boolean,
             SqlJsonFunctionExpression jsonFunction => evaluator.JsonReturning(jsonFunction).Storage.Type,
             SqlBinaryExpression json when SqlJsonAccess.IsOperator(json.Operator) => evaluator.StaticTypeOf(json),
-            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } concat => evaluator.StaticTypeOf(concat),
+            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat or SqlBinaryOperator.DoubleAmpersand
+                or SqlBinaryOperator.QueryPhrase } binary => evaluator.StaticTypeOf(binary),
             SqlArraySubscriptExpression subscript => evaluator.StaticTypeOf(subscript),
             SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator) => evaluator.StaticTypeOf(bitwise),
-            SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } bitwise => evaluator.StaticTypeOf(bitwise),
+            SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot or SqlUnaryOperator.QueryNot } unary => evaluator.StaticTypeOf(unary),
             SqlBinaryExpression { Operator: not (SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                 or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo) } => DatabaseType.Boolean,
             SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression or SqlExistsExpression => DatabaseType.Boolean,
@@ -2140,9 +2161,9 @@ internal sealed partial class SqlPlanner
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (expression is SqlNextValueExpression || expression is SqlCastExpression { TargetType: "REGCLASS" }) { return true; }
         if (indexBound && (expression is SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression ||
-            expression is SqlBinaryExpression binary && (SqlJsonbOperators.IsOperator(binary.Operator) ||
-                binary.Operator == SqlBinaryOperator.ArrayOverlap || binary.Operator == SqlBinaryOperator.Concat &&
-                (ArrayInput(binary.Left) || ArrayInput(binary.Right)))))
+            expression is SqlBinaryExpression binary && (SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ||
+                binary.Operator == SqlBinaryOperator.DoubleAmpersand || binary.Operator == SqlBinaryOperator.Concat &&
+                (MayBeArrayInput(binary.Left) || MayBeArrayInput(binary.Right)))))
         { return true; }
         if (expression is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
         {
@@ -2150,7 +2171,7 @@ internal sealed partial class SqlPlanner
             {
                 var function = ScopelessEvaluator.ResolveFunction(call);
                 if (function is not { Volatility: not SqlFunctionVolatility.Volatile } ||
-                    indexBound && function is SqlArrayFunction or SqlExpressionFunction { UsesJsonbOperators: true })
+                    indexBound && function is SqlArrayFunction or SqlExpressionFunction { MayUseArrayOrJsonbOperators: true })
                 {
                     return true;
                 }
@@ -2171,7 +2192,7 @@ internal sealed partial class SqlPlanner
 
         return false;
 
-        bool ArrayInput(SqlExpression operand) => UsesArraySyntax(operand) || operand is SqlParameterExpression &&
+        bool MayBeArrayInput(SqlExpression operand) => MayUseArraySyntax(operand) || operand is SqlParameterExpression &&
             ScopelessEvaluator.StaticTypeOf(operand) == DatabaseType.Array;
     }
 

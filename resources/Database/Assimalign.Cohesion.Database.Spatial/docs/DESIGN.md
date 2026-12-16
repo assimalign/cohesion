@@ -15,10 +15,10 @@ flowchart LR
 | Assembly | Responsibility |
 |---|---|
 | `Assimalign.Cohesion.Database.Types` | Values, structural validation, SRIDs, interchange formats and tuple components |
-| `Assimalign.Cohesion.Database.Spatial` | Planar and geographic validity, measurements, relations and its own coded exception |
+| `Assimalign.Cohesion.Database.Spatial` | Planar and geographic validity, measurements, relations, cell keys and its own coded exception |
 | `Assimalign.Cohesion.Database` | Aggregates both children and supplies the model-independent engine contracts |
 
-The public operations are stateless. The input tree is immutable, has at most
+The measurement and predicate operations are stateless. The input tree is immutable, has at most
 32 levels including rings and carries one SRID throughout. An operation owns
 its integer coordinate buffers and releases all references on return.
 `DatabaseGeography` has no planar overload. Passing a geometry explicitly
@@ -70,7 +70,7 @@ connected. The validator joins rings at distinct contact points and detects
 cycles with a disjoint-set forest. Several rings touching at one place form one
 junction. Multipolygon members may meet at isolated points. Shared edge
 intervals and overlapping interiors fail. A geometry collection validates each
-member independently. `GeometryValidity` describes the first failed condition,
+member independently. `SpatialValidity` describes the first failed condition,
 including short or open paths built for diagnosis with `DatabaseGeometry.Create`.
 
 ## Planar decisions and numerical results
@@ -163,16 +163,16 @@ reference refusal without runtime code generation.
 in degrees. [Types](../../Assimalign.Cohesion.Database.Types/docs/DESIGN.md#spatial-values-and-interchange)
 already enforces finite coordinates, longitude in [−180,180], latitude in
 [−90,90], and SRID 4326 or 0. Documents can rely on that refusal. Graph
-can clamp raw ordinates before constructing the value. Spatial adds only
-the same extent checks on the two bare-coordinate distance overloads. It
+can clamp raw ordinates before constructing the value. Spatial applies
+the same extent checks to bare geographic positions. It
 performs no reprojection. Models remain independent of these operations.
 
 | Consumer semantics | Measurement | Source |
 |---|---|---|
-| Documents | `Sphere.MongoDbRadius` = 6,378,100 m | MongoDB [geospatial constants](https://github.com/mongodb/mongo/blob/master/src/mongo/db/geo/geoconstants.h) and [spherical conversions](https://www.mongodb.com/docs/manual/core/indexes/index-types/geospatial/2d/calculate-distances/) |
-| Graph | `Sphere.Neo4jRadius` = 6,378,140 m | Neo4j [geographic CRS calculator](https://github.com/neo4j/neo4j/blob/5.26.0/community/values/src/main/java/org/neo4j/values/storable/CRSCalculator.java#L122) and [point.distance](https://neo4j.com/docs/cypher-manual/current/functions/spatial/) |
-| SQL geography | `Wgs84` uses equatorial radius a = 6,378,137 m, flattening f = 1/298.257223563, polar radius b = a(1−f) | PostGIS [distance](https://postgis.net/docs/ST_Distance.html), [length](https://postgis.net/docs/ST_Length.html) and [area](https://postgis.net/docs/ST_Area.html) |
-| SQL spherical option and intersection tolerance | `Sphere.PostGisRadius` = (2a + b)/3 ≈ 6,371,008.771415 m | PostGIS [spheroid initialization](https://github.com/postgis/postgis/blob/master/liblwgeom/lwspheroid.c#L42) |
+| Documents | `SphericalGeography.MongoDbRadius` = 6,378,100 m | MongoDB [geospatial constants](https://github.com/mongodb/mongo/blob/master/src/mongo/db/geo/geoconstants.h) and [spherical conversions](https://www.mongodb.com/docs/manual/core/indexes/index-types/geospatial/2d/calculate-distances/) |
+| Graph | `SphericalGeography.Neo4jRadius` = 6,378,140 m | Neo4j [geographic CRS calculator](https://github.com/neo4j/neo4j/blob/5.26.0/community/values/src/main/java/org/neo4j/values/storable/CRSCalculator.java#L122) and [point.distance](https://neo4j.com/docs/cypher-manual/current/functions/spatial/) |
+| SQL geography | `Wgs84Geography` uses equatorial radius a = 6,378,137 m, flattening f = 1/298.257223563, polar radius b = a(1−f) | PostGIS [distance](https://postgis.net/docs/ST_Distance.html), [length](https://postgis.net/docs/ST_Length.html) and [area](https://postgis.net/docs/ST_Area.html) |
+| SQL spherical option and intersection tolerance | `SphericalGeography.PostGisRadius` = (2a + b)/3 ≈ 6,371,008.771415 m | PostGIS [spheroid initialization](https://github.com/postgis/postgis/blob/master/liblwgeom/lwspheroid.c#L42) |
 
 The caller supplies the radius on every spherical measurement. Radius one
 gives central angles in radians and areas in steradians. The constants
@@ -216,7 +216,7 @@ points have a distance, but cannot define a unique edge.
   complement. A ring dividing the sphere exactly in half has no preferred
   side and is refused. Spherical signed area chooses the side. Like the
   measured area, this choice is subject to binary64 rounding at 2π.
-* `Sphere.IsValid` applies the planar simplicity, connected interior,
+* `SphericalGeography.IsValid` applies the planar simplicity, connected interior,
   hole placement and multipolygon contact rules above to spherical arcs.
   It counts positions after identifying geographic aliases and removing
   consecutive duplicates. A nonempty line needs two distinct positions and
@@ -348,7 +348,7 @@ cancelling strips, tiny polar caps or nearly equal shells and holes.
 Let n and m count input positions and parts, and s = n + m. The bounds
 count arithmetic operations. Coordinate exponents, integration order and
 inverse iteration limits are fixed. Exact integer intermediates have
-larger constant costs. No operation builds an index.
+larger constant costs. These operations work directly on the shapes.
 
 | Operation | Worst-case time | Working space |
 |---|---|---|
@@ -378,7 +378,7 @@ interval loops and classification. Cancellation throws
 | `AntipodalEdge` | Opposite endpoints on one edge |
 | `AmbiguousHemisphere` | A ring divides the sphere in half |
 
-`IsValid` reports the last two conditions through matching `GeometryValidity`
+`IsValid` reports the last two conditions through matching `SpatialValidity`
 members. Other failures of topology use the existing validity reasons.
 
 ### Independent geography checks
@@ -399,3 +399,246 @@ and both poles. Examples also reproduce PostGIS distances and lengths,
 the MongoDB [proximity example](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
 and the Neo4j [station-to-office example](https://neo4j.com/docs/cypher-manual/current/functions/spatial/).
 The NativeAOT sample checks both measurement models.
+
+## Cell index
+
+`SpatialCellIndex` is a reusable, immutable definition. A model inserts one
+entry for each cell returned by `Cover`, with the row version's unsigned
+reference as the B-tree tiebreaker. Delete the same keys for that version.
+Empty shapes have no keys. The tree must allow duplicate keys. Keep a single
+read snapshot pinned through all seeks, row fetches and exact comparisons.
+Spatial owns no pages and its only Database dependency is Types.
+
+Persist key format **1**, planar or geographic domain, SRID, the four planar
+extent ordinates as binary64 when planar, the geographic metric (WGS84 or
+a positive finite sphere radius in the caller's units) when geographic, and
+the cell budget. Keep these values fixed. Changing them requires rebuilding
+the keys. The version fixes the projection, curve orientation, depth, boundary
+convention, conservative rounding and subdivision policy. The search budget
+and k belong to the query.
+
+### Grid, projection and ownership
+
+A planar extent is a closed, finite rectangle with positive width and height.
+Map each axis independently to [0,1]. At level L the grid has 2^L cells per
+axis, from one root to 2^30 per axis. Take the floor of the scaled position,
+except that the maximum belongs to the last cell. An internal boundary
+belongs to the higher coordinate. Use exact dyadic differences and integer
+division, even for a subnormal gap or a width that would overflow binary64.
+A coarser cell takes the high bits of the leaf indices. `Bounds` rounds
+planar corners outwards when the exact dyadic limits are unrepresentable.
+
+Geography uses six square faces of a cube. Divide the direction vector
+by its largest absolute component. The following face frames list world
+directions in local (u,v) coordinates on [−1,1]². At a tie use the first
+face in table order, then the same floor and maximum rules as on the plane.
+
+| Face | Outward axis | World direction |
+|---|---|---|
+| 0 | +X | (1, u, v) |
+| 1 | +Y | (−v, 1, u) |
+| 2 | +Z | (−u, −v, 1) |
+| 3 | −X | (−1, −u, −v) |
+| 4 | −Y | (v, −1, −u) |
+| 5 | −Z | (u, v, −1) |
+
+Use the same integer `Ray` as the geographic predicates. Scale cube
+coordinates by S = 2^44. Preserve exact even integers and represent the
+open interval between successive even integers by its odd midpoint. This
+uses integer quotient and remainder. All subdivision boundaries are even
+in these units, so the replacement preserves each side decision and each
+tie. No platform trigonometric function participates in key assignment.
+The rounded longitude and latitude corners from `Bounds` are for display.
+The exact boundary is the minor great-circle arc between corner rays.
+
+The cube keeps distortion bounded. On a face let r² = 1 + u² + v².
+Differentiating (1,u,v)/r gives a metric matrix I/r² − (u,v)(u,v)ᵀ/r⁴.
+The two length scales are 1/r and 1/r², between 1/3 and 1, with ratio
+at most √3. In the reverse direction each cube coordinate is a quotient
+by the dominant component w of a unit vector. For instance the gradient
+of u has norm √(1+u²)/|w| ≤ √6. The projection is continuous across edges,
+so integrating along a unit-speed great circle bounds the change in each
+world cube coordinate by √6 times the angular distance, including paths
+through corners. The implementation rounds this factor up to 2.5.
+
+Both longitude aliases at the antimeridian give one ray. The poles are
+face centres. To find neighbours, rotate a cell's two opposite corners
+into each face frame using integer sign changes and permutations. Where
+the cell touches that face, enumerate exactly the closed grid intervals
+meeting the contact rectangle, edge or vertex. Exclude the cell itself.
+This construction is symmetric, including the three faces incident on a
+cube vertex, and gives at most eight neighbours.
+
+### Hilbert order and keys
+
+On each face the first Hilbert digit visits quadrants 00, 01, 11, 10.
+Exchange axes on entry to the first and last quadrants, also reflecting
+both axes for the last. Repeating this rule gives an edge-continuous
+traversal. The frames above align the exit corner of each face with the
+entry of the next. A planar tree uses only face zero.
+
+For a level L curve prefix h of 2L bits, form the following 64-bit word
+from most to least significant bits.
+
+| Field | Bits |
+|---|---:|
+| Face | 3 |
+| Hilbert prefix h | 2L |
+| One marker bit | 1 |
+| Zero suffix | 2(30−L) |
+
+The least significant one gives the level. For key c with marker value b
+the first and last leaf keys are c−(b−1) and c+(b−1). All descendants,
+including intermediate levels, sort in this closed interval. Disjoint
+subtrees have disjoint intervals. Serialize c as eight unsigned big-endian
+bytes, exactly `IndexKey.FromUInt64(c)`. Unsigned lexicographic comparison
+examines the most significant differing byte first. It agrees with
+`SpatialCell.CompareTo` even for faces with the high bit set. Use the raw
+encoding consistently for keys and both inclusive range endpoints. A
+`DatabaseKeyWriter.AppendInt64` component carries a type tag and flips the
+sign bit. It uses a different encoding.
+
+### Conservative covers and scans
+
+Validate topology separately, as for the exact operations. Build a
+rectangle per point, line or polygon on the plane. Use the whole envelope,
+including holes, expand each axis by the query distance and clip the
+buffer to the extent. Check the original ordinates before clipping. The
+enlarged rectangle contains the Euclidean buffer. Process members of a
+collection independently so that distant components can refine separately.
+
+For geography use cube bounds for each point, line or polygon shell.
+
+1. Enclose the projected vertices in a three-axis box, expanding each end
+   by one fixed-point unit for the midpoint representation. Let f be the
+   largest of the three lower bounds and the negatives of the three upper
+   bounds. If f ≤ 0, keep the whole sphere for that component.
+2. Otherwise all vertices lie strictly in one open coordinate hemisphere.
+   A minor arc is a positive combination of its endpoints. Central
+   projection to the hemisphere's tangent plane gives straight edges, so
+   the bounded polygon interior lies in their convex hull. It is the
+   smaller spherical side because it lies in an open hemisphere. Ignoring
+   holes can only add candidates. Thus each required direction is the
+   radial projection of some convex combination of the cube vertices.
+3. Such a combination stays in the box and its maximum absolute component
+   is between f and S. Rescaling to the cube expands each positive upper
+   bound by at most S/f and likewise the magnitude of each negative lower
+   bound. Round outwards and cap at the face planes. Expand for the buffer
+   and intersect the box with every face it reaches. Convert the resulting
+   rectangles to inclusive leaf coordinate intervals.
+
+For a sphere divide the distance by the chosen radius. For WGS84 divide
+by 6,300,000 m, below the minimum curvature radius a(1−f)². The metric
+bound above applies to the spherical closest pair measured on WGS84 as
+well. Increment the distance by one binary64 step before division to
+cover rounding, even for subnormal radii. Add 10⁻¹¹ radians for metric
+rounding and the `SphericalGeography.Intersects` tolerance (about
+1.57 × 10⁻¹² radians). This guard also applies on insertion. Multiply by
+2.5 and round up to cube units. A displacement of two cube units before
+scaling spans a whole axis. These conservative choices can produce multiple
+cells even for points very near a boundary.
+
+Start with the intersecting face roots. In breadth-first order replace
+a partially covered cell by all its overlapping children only if the
+terminal and queued cells still fit the budget N. A single-child descent
+is free. Keep a fully covered cell, a leaf or a cell that cannot split.
+Every replacement preserves coverage. No step enumerates the leaf grid.
+N defaults to 16, with a maximum of 64 and minima of 1 planar or 6
+geographic. For m input positions and parts and L = 30 the worst case is
+O(mNL + N log N) time and O(m + N) working storage. At most N cells occur
+per level, and each overlap test visits at most six rectangles per part.
+Wide envelopes, holes and the whole-sphere fallback trade selectivity for
+bounded work.
+
+`Ranges` adds each descendant interval and the singleton keys of all its
+ancestors. Sort by start and merge overlapping or consecutive intervals.
+There are at most (L+1)N ≤ 1,984 initial ranges, with O(NL log(NL)) time
+and O(NL) storage. For a shared position its unique owner leaf has both
+the stored cell and a query cell on its ancestor chain. One cell therefore
+contains the other. The same argument applies to a witness in the buffered
+query. The scan finds either orientation. Deduplicate visible references
+and confirm with the actual `Intersects` or `WithinDistance` predicate.
+This step removes envelope, buffer and coarse-cell false positives.
+
+### Nearest neighbours
+
+The two delegates keep ownership of cursors and visible rows in the model.
+The first streams references from one inclusive range. The second returns
+the exact `PlanarGeometry.Distance`, `SphericalGeography.Distance` or
+`Wgs84Geography.Distance` to the same query position. Use the configured
+radius when applicable. A stream allows early disposal, asynchronous
+storage and cancellation without buffering a range. Open each cursor with
+the caller's token, dispose it when enumeration ends and keep the snapshot
+pinned until the search ends.
+
+Start at level 16 with the position's cell and every edge and corner
+neighbour. This groups the fourteen finer levels into descendant scans.
+Repeatedly move to the parent and take its neighbourhood. The new ring
+is the difference between the new and previous merged ranges. Neighbouring
+cells have equal or touching parents. Therefore the neighbourhoods are
+nested, including the ancestor keys, and a linear difference of the sorted
+intervals suffices. Each key is read at most once. On a globe the final
+face neighbourhood omits only the opposite root, which gets its own scan
+if necessary.
+
+An unseen shape must be outside the scanned neighbourhood. Otherwise
+some cell containing a witness would have yielded its reference, by the
+same ancestor argument as for region queries. On the plane take the
+minimum remaining gap to the outer edges of the neighbourhood. Round
+these edges towards the query and omit directions covered to the extent.
+On the cube every unseen cell differs along some world axis by at least
+one grid width 2/2^L from the central cell. This holds across faces
+because grid intervals line up after signed permutations. Divide that
+width by 2.5 to get a lower bound on the angular gap. Subtract the angular
+guard and multiply by the radius or the WGS84 lower scale. Reduce the
+resulting bound for either domain by a relative 10⁻¹² and another binary64
+step, clamping at zero. This also handles underflow. Stop only when k
+references are present and the lower bound **strictly exceeds** the k-th
+exact distance, or all cells are exhausted. Equality must continue since
+a smaller reference can still win a tie.
+
+Keep a max-heap of the best k ordered by (binary64 distance, unsigned
+reference), including positive infinity for overflow. Replace the worst
+entry in place and track membership only for those k references. Once
+evicted, an entry cannot beat the improving cut-off on a later occurrence.
+The same version must have the same distance throughout. A candidate limit
+counts every visible cursor entry, including repetitions. Reaching it
+stops enumeration immediately and returns `LimitReached` with the current
+partial result, even if that entry happened to be last. Zero k skips the
+scan, as does a zero limit, which flags incompleteness for positive k.
+
+For C consumed entries, ranking costs O(C log(k+1)) time and O(k) space.
+Distance and cursor costs belong to the callbacks. At most nine cells and
+9(L+1) unmerged intervals are needed per neighbourhood. Across at most
+L+1 levels the sorting and subtraction take O(L² log(L+1)) time and O(L)
+additional live storage. Neither an empty index nor a sparse globe forces
+an enumeration of empty leaves. A query can still read the whole index.
+
+### Limits, failures and verification
+
+| Code | Refusal |
+|---|---|
+| `InvalidExtent` | Planar axis with nonpositive extent, shape of the wrong domain or a nonplanar face in a planar operation |
+| `OutsideExtent` | Original planar position outside the closed box, even with a buffer |
+| `InvalidLevel` | Requested subdivision outside 0 through 30 |
+| `InvalidCoveringLimit` | Budget outside its domain's bounds or a query covering larger than the configured limit |
+| `MixedSrid` | Unequal identifiers, including zero versus a specified SRID and empty inputs |
+| `UnsupportedSrid` | Negative planar identifier or geography identifier other than 0 or 4326 |
+| `InvalidPosition` | Bare geographic coordinate outside longitude or latitude limits |
+| `InvalidDistance`, `InvalidRadius` | Invalid threshold or radius, or a negative or NaN callback result |
+
+A model that clamps must do so before lookup or insertion. A bare
+`CellAt` position uses the definition's SRID. Null shapes or delegates
+raise `ArgumentNullException`. Negative k or candidate limits raise
+`ArgumentOutOfRangeException`. Cancellation raises `OperationCanceledException`.
+Covering polls while walking parts, positions and pending cells. Nearest
+search passes the token to both callbacks and checks it between candidates,
+ranges and results. Cursor and distance failures propagate.
+
+The Spatial tests alone reference Indexing. They check the real tree against
+seeded full scans, including distance order and reference ties, and report
+covering time, intervals, cursor entries, distinct references and exact
+answers. Separate tests exercise coarse cells exhaustively, fine cells
+across every seam, sampled covers at varying budgets, cancellation and
+adversarial nearest layouts. The NativeAOT sample covers an antimeridian
+line and searches its keys using a spherical distance callback.

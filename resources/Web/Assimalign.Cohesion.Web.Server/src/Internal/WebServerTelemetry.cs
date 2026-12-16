@@ -8,7 +8,7 @@ using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>
 /// The default server's process-wide instrumentation: the <see cref="ActivitySource"/> its request spans

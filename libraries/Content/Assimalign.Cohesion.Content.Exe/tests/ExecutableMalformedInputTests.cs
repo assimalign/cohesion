@@ -123,6 +123,9 @@ public sealed class ExecutableMalformedInputTests
         source.BytesRead.ShouldBeLessThan(1024);
     }
 
+    /// <summary>
+    /// Checks that rejected header mutations identify the failure and its location in the executable.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content.Exe] - Read: deterministic mutations never leak primitive parsing exceptions")]
     public void Read_MutatedHeaders_UsesFormatExceptionVocabulary()
     {
@@ -144,7 +147,7 @@ public sealed class ExecutableMalformedInputTests
                 try { reader.Read(stream); }
                 catch (ContentFormatException error)
                 {
-                    error.ErrorCode.ShouldNotBe(ContentFormatErrorCode.Unspecified);
+                    Enum.IsDefined(error.ErrorCode).ShouldBeTrue();
                     error.Position.ShouldNotBeNull();
                     error.Position.Value.ShouldBeInRange(0L, bytes.Length);
                 }

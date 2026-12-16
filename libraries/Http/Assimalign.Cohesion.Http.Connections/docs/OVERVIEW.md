@@ -31,8 +31,9 @@ through `UseHttp1`, `UseHttp2`, `UseHttp1AndHttp2` or `UseHttp3`. Stream protoco
 `IDuplexConnectionListener`; HTTP/3 accepts an `IMultiplexedConnectionListener`. The dual HTTP/1.1 and
 HTTP/2 registration requires TLS and chooses the protocol through ALPN.
 
-A custom host binds the listener, accepts HTTP connections, opens their contexts, receives
-exchanges, and finalizes each exchange exactly once with `SendAsync`. HTTP/1.1 exchanges run
+A custom host must await `BindAsync` on the HTTP listener before calling `AcceptAsync`.
+An early accept throws `InvalidOperationException`. The host opens each accepted connection's
+context, receives exchanges, and finalizes each exchange exactly once with `SendAsync`. HTTP/1.1 exchanges run
 sequentially; HTTP/2 and HTTP/3 permit concurrent exchanges. Web applications normally let
 `Web.Hosting` own this lifecycle. Per-version callbacks configure limits; shared policies and
 interceptors live on `HttpConnectionListenerOptions`.

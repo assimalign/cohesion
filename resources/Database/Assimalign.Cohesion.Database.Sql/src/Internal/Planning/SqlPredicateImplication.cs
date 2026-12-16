@@ -96,8 +96,9 @@ internal static class SqlPredicateImplication
         }
         return expression switch
         {
-            SqlBoundBinary binary when IsStrictComparison(binary.Operator) || SqlJsonbOperators.IsOperator(binary.Operator) ||
-                binary.Operator == SqlBinaryOperator.ArrayOverlap => IsNull(binary.Left) || IsNull(binary.Right),
+            SqlBoundBinary binary when IsStrictComparison(binary.Operator) ||
+                SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) || binary.Operator == SqlBinaryOperator.DoubleAmpersand
+                => IsNull(binary.Left) || IsNull(binary.Right),
             SqlBoundQuantifiedArrayComparison quantified => IsNull(quantified.Array) ||
                 quantified.Quantifier != SqlComparisonQuantifier.All && IsNull(quantified.Operand),
             SqlBoundIsNull { IsNegated: true } test => IsNull(test.Operand),
@@ -116,7 +117,8 @@ internal static class SqlPredicateImplication
             {
                 SqlBoundArraySubscript slice => IsNull(slice.Operand) || IsNull(slice.LowerBound) || IsNull(slice.UpperBound),
                 SqlBoundArrayCall { IsConcat: true, Name: "ARRAY_CAT" } cat => IsNull(cat.Arguments[0]) && IsNull(cat.Arguments[1]),
-                SqlBoundBinary binary when SqlJsonbOperators.IsOperator(binary.Operator) || binary.Operator == SqlBinaryOperator.ArrayOverlap
+                SqlBoundBinary binary when SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ||
+                    binary.Operator == SqlBinaryOperator.DoubleAmpersand
                     => IsNull(binary.Left) || IsNull(binary.Right),
                 SqlBoundQuantifiedArrayComparison quantified => IsNull(quantified.Array),
                 _ => operand is not null && IsColumn(operand),
@@ -386,6 +388,9 @@ internal static class SqlPredicateImplication
                 (regex.Escape is null ? "" : " ESCAPE " + Render(regex.Escape)),
             SqlBoundLike like => Render(like.Operand) + (like.IsNegated ? " NOT" : "") + (like.IsCaseInsensitive ? " ILIKE " : " LIKE ") + Render(like.Pattern) + " ESCAPE " + Render(like.Escape),
             SqlBoundIn member => Render(member.Operand) + (member.IsNegated ? " NOT IN (" : " IN (") + string.Join(", ", member.Candidates.Select(Render)) + ")",
+            SqlBoundSpecialForm { Name: "@@" or "&&" or "||" or "<->" } search =>
+                "(" + Render(search.Arguments[0]) + " " + search.Name + " " + Render(search.Arguments[1]) + ")",
+            SqlBoundSpecialForm { Name: "!!" } negation => "!!(" + Render(negation.Arguments[0]) + ")",
             SqlBoundSpecialForm special => special.Name + "(" + string.Join(", ", special.Arguments.Select(Render)) + ")",
             SqlBoundCase conditional => "CASE " + (conditional.Input is null ? "" : Render(conditional.Input)) +
                 string.Join(" ", conditional.Whens.Select(when => "WHEN " + Render(when.Condition) + " THEN " + Render(when.Result))) +
@@ -399,8 +404,8 @@ internal static class SqlPredicateImplication
         SqlBinaryOperator.Equal => "=", SqlBinaryOperator.NotEqual => "<>",
         SqlBinaryOperator.GreaterThan => ">", SqlBinaryOperator.GreaterOrEqual => ">=",
         SqlBinaryOperator.LessThan => "<", SqlBinaryOperator.LessOrEqual => "<=",
-        SqlBinaryOperator.ArrayOverlap => "&&",
-        _ when SqlJsonbOperators.IsOperator(op) => SqlJsonbOperators.Text(op),
+        SqlBinaryOperator.DoubleAmpersand => "&&",
+        _ when SqlJsonbOperators.IsContainmentOrExistence(op) => SqlJsonbOperators.Text(op),
         _ => op.ToString(),
     };
 }

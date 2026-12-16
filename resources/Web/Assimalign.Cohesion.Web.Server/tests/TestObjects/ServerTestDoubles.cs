@@ -373,6 +373,9 @@ internal sealed class FakeHttpResponse : IHttpResponse
 
     public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
 
+    /// <inheritdoc />
+    public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
+
     public IHttpContext HttpContext => throw new NotSupportedException();
 
     public Stream Body { get; set; } = new MemoryStream();
@@ -417,6 +420,9 @@ internal sealed class FakeHttpRequest : IHttpRequest
     }
 
     public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+
+    /// <inheritdoc />
+    public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
 
     public IHttpContext HttpContext => throw new NotSupportedException();
 

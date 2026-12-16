@@ -11,8 +11,9 @@ seam (`IContentReader<TDocument>`/`IContentWriter<TDocument>`), and the area exc
 - Contracts and small immutable descriptors only — no parsing, no serialization, no storage coupling.
 - In-memory, stream-backed, and composite content implementations: MemoryContent, StreamContent, and CompositeContent.
 
-Malformed input uses ContentFormatException.ErrorCode and Position. Legacy constructors retain
-Unspecified; new readers distinguish truncation, invalid structure/value, limits and unsupported input.
+Catch `ContentFormatException` and inspect `ErrorCode` to distinguish truncation, invalid
+structure, invalid values, resource limits and unsupported features. Every format exception
+requires a code. `Position` gives the absolute byte or character offset when available.
 
 ## Dependencies
 

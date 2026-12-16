@@ -37,18 +37,18 @@ public class IdentityUserIdTests
         id.ShouldBe(IdentityUserId.FromName("ada@contoso.example"));
     }
 
-    [Fact(DisplayName = "Cohesion Test [IdentityHub] - FromName: Should not derive a group's or a client's identifier from the same name")]
+    [Fact(DisplayName = "Cohesion Test [IdentityHub] - FromName: Should not derive a group's or an app's identifier from the same name")]
     public void FromName_WithANameAnotherKindUses_ShouldDeriveADifferentIdentifier()
     {
         // Act
         Guid user = IdentityUserId.FromName("orders").Value;
         Guid group = IdentityGroupId.FromName("orders").Value;
-        Guid client = IdentityClientId.FromName("orders").Value;
+        Guid app = IdentityAppId.FromName("orders").Value;
 
         // Assert
         user.ShouldNotBe(group);
-        user.ShouldNotBe(client);
-        group.ShouldNotBe(client);
+        user.ShouldNotBe(app);
+        group.ShouldNotBe(app);
     }
 
     [Fact(DisplayName = "Cohesion Test [IdentityHub] - FromName: Should refuse a default user name")]

@@ -8,6 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.OpenApi;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.OpenApi.Tests.TestObjects;
 using Assimalign.Cohesion.Web.Routing;
 using Assimalign.Cohesion.Web.Testing;

@@ -12,6 +12,7 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Spatial" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Indexing" />
 	</ItemGroup>
 	<ItemGroup>
 		<None Update="TestObjects/*.tsv" CopyToOutputDirectory="PreserveNewest" />

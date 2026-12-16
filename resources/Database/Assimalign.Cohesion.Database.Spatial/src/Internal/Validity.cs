@@ -7,22 +7,22 @@ namespace Assimalign.Cohesion.Database.Spatial.Internal;
 
 internal static class Validity
 {
-    internal static GeometryValidity Check(DatabaseGeometry geometry, ExactGrid grid, CancellationToken token)
+    internal static SpatialValidity Check(DatabaseGeometry geometry, ExactGrid grid, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         switch (geometry.Kind)
         {
-            case GeometryKind.Point:
-                return GeometryValidity.Valid;
-            case GeometryKind.LineString:
-                if (geometry.IsEmpty) { return GeometryValidity.Valid; }
+            case DatabaseGeometryKind.Point:
+                return SpatialValidity.Valid;
+            case DatabaseGeometryKind.LineString:
+                if (geometry.IsEmpty) { return SpatialValidity.Valid; }
                 foreach (var p in geometry.Coordinates)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (p != geometry.Coordinates[0]) { return GeometryValidity.Valid; }
+                    if (p != geometry.Coordinates[0]) { return SpatialValidity.Valid; }
                 }
-                return GeometryValidity.TooFewPoints;
-            case GeometryKind.Polygon:
+                return SpatialValidity.TooFewPoints;
+            case DatabaseGeometryKind.Polygon:
                 return Polygon(geometry, grid, token);
         }
 
@@ -30,45 +30,45 @@ internal static class Validity
         foreach (var part in geometry.Parts)
         {
             var result = Check(part, grid, token);
-            if (result != GeometryValidity.Valid) { return result; }
-            if (geometry.Kind != GeometryKind.MultiPolygon || part.IsEmpty) { continue; }
+            if (result != SpatialValidity.Valid) { return result; }
+            if (geometry.Kind != DatabaseGeometryKind.MultiPolygon || part.IsEmpty) { continue; }
 
             var current = PlanarSet.Rings(part, grid, token);
             foreach (var previous in polygons)
             {
-                if (Overlap(current, previous, token)) { return GeometryValidity.OverlappingPolygons; }
+                if (Overlap(current, previous, token)) { return SpatialValidity.OverlappingPolygons; }
             }
             polygons.Add(current);
         }
-        return GeometryValidity.Valid;
+        return SpatialValidity.Valid;
     }
 
-    private static GeometryValidity Polygon(DatabaseGeometry geometry, ExactGrid grid, CancellationToken token)
+    private static SpatialValidity Polygon(DatabaseGeometry geometry, ExactGrid grid, CancellationToken token)
     {
         var rings = PlanarSet.Rings(geometry, grid, token);
         var parents = new int[rings.Length];
         for (int i = 0; i < rings.Length; i++)
         {
             var points = geometry.Parts[i].Coordinates;
-            if (points.Length < 4) { return GeometryValidity.TooFewPoints; }
-            if (points[0] != points[^1]) { return GeometryValidity.RingNotClosed; }
-            if (rings[i].Length < 3) { return GeometryValidity.TooFewPoints; }
-            if (!Simple(rings[i], token)) { return GeometryValidity.SelfIntersection; }
+            if (points.Length < 4) { return SpatialValidity.TooFewPoints; }
+            if (points[0] != points[^1]) { return SpatialValidity.RingNotClosed; }
+            if (rings[i].Length < 3) { return SpatialValidity.TooFewPoints; }
+            if (!Simple(rings[i], token)) { return SpatialValidity.SelfIntersection; }
             parents[i] = i;
             var contacts = new Dictionary<Vertex, int>();
             var touches = new HashSet<Vertex>();
             for (int j = 0; j < i; j++)
             {
-                if (CrossOrOverlap(rings[i], rings[j], touches, token)) { return GeometryValidity.SelfIntersection; }
+                if (CrossOrOverlap(rings[i], rings[j], touches, token)) { return SpatialValidity.SelfIntersection; }
                 var relation = RelativeToRing(rings[i], rings[j], token);
-                if (relation == Location.Boundary) { return GeometryValidity.SelfIntersection; }
+                if (relation == Location.Boundary) { return SpatialValidity.SelfIntersection; }
                 if (j == 0)
                 {
-                    if (relation == Location.Exterior) { return GeometryValidity.HoleOutsideShell; }
+                    if (relation == Location.Exterior) { return SpatialValidity.HoleOutsideShell; }
                 }
                 else if (relation == Location.Interior || RelativeToRing(rings[j], rings[i], token) == Location.Interior)
                 {
-                    return GeometryValidity.NestedHoles;
+                    return SpatialValidity.NestedHoles;
                 }
                 foreach (var point in touches) { contacts.TryAdd(point, j); }
                 touches.Clear();
@@ -79,11 +79,11 @@ internal static class Validity
             {
                 token.ThrowIfCancellationRequested();
                 int x = Root(i), y = Root(index);
-                if (x == y) { return GeometryValidity.DisconnectedInterior; }
+                if (x == y) { return SpatialValidity.DisconnectedInterior; }
                 parents[x] = y;
             }
         }
-        return GeometryValidity.Valid;
+        return SpatialValidity.Valid;
 
         int Root(int index)
         {

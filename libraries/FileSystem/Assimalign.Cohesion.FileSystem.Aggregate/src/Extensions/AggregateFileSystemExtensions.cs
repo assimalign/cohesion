@@ -3,28 +3,33 @@ using System;
 namespace Assimalign.Cohesion.FileSystem;
 
 /// <summary>
-/// Registration extensions that let callers add an <see cref="AggregateFileSystem"/> to a
-/// <see cref="FileSystemFactoryBuilder"/> in the same fluent style as the other providers.
+/// Extends <see cref="FileSystemFactoryBuilder"/> with named <see cref="AggregateFileSystem"/> registrations.
 /// </summary>
-public static class AggregateFileSystemExtensions
+public static partial class AggregateFileSystemExtensions
 {
     extension(FileSystemFactoryBuilder builder)
     {
         /// <summary>
-        /// Registers an <see cref="AggregateFileSystem"/> configured via
-        /// <paramref name="configure"/>. The aggregate is materialized lazily on the first
-        /// <see cref="IFileSystemFactory.Create(string)"/> call.
+        /// Registers an <see cref="AggregateFileSystem"/> that the factory creates on first use.
         /// </summary>
-        /// <param name="configure">Callback that populates the aggregate's builder.</param>
-        public FileSystemFactoryBuilder AddAggregateFileSystem(Action<AggregateFileSystemBuilder> configure)
+        /// <param name="name">The case-insensitive registration key, also reported by <see cref="IFileSystem.Name"/>.</param>
+        /// <param name="configure">The callback that configures the aggregate and its mounts.</param>
+        /// <returns>The same builder for chaining.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="builder"/>, <paramref name="name"/>, or <paramref name="configure"/> is <see langword="null"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
+        /// <exception cref="InvalidOperationException">The name is already registered or the factory has been built.</exception>
+        public FileSystemFactoryBuilder AddAggregateFileSystem(
+            string name,
+            Action<AggregateFileSystemBuilder> configure)
         {
+            ArgumentNullException.ThrowIfNull(builder);
             ArgumentNullException.ThrowIfNull(configure);
 
-            return builder.AddFileSystem<AggregateFileSystem>(() =>
+            return builder.AddFileSystem<AggregateFileSystem>(name, () =>
             {
                 var aggregateBuilder = new AggregateFileSystemBuilder();
                 configure(aggregateBuilder);
-                return aggregateBuilder.Build();
+                return aggregateBuilder.Build(name);
             });
         }
     }

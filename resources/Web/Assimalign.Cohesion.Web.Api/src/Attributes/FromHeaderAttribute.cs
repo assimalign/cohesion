@@ -1,6 +1,6 @@
 using System;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 /// <summary>
 /// Declares that a typed endpoint-handler parameter is bound from a request header.

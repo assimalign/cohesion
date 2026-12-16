@@ -8,16 +8,10 @@ namespace Assimalign.Cohesion.FileSystem;
 /// <summary>
 /// Configuration for an <see cref="IsolatedStorageFileSystem"/>. Controls which
 /// <see cref="IsolatedStorageFile"/> store backs the file system, whether write operations are
-/// rejected, and how the provider reports its display name and ignored attributes.
+/// rejected, and which attributes are ignored during enumeration.
 /// </summary>
 public class IsolatedStorageFileSystemOptions
 {
-    /// <summary>
-    /// Display name reported through <see cref="IFileSystem.Name"/>. Defaults to
-    /// <c>"IsolatedStorageFileSystem"</c> when unset.
-    /// </summary>
-    public string? Name { get; set; }
-
     /// <summary>
     /// When <see langword="true"/> every mutating operation
     /// (<see cref="IFileSystem.CreateFile"/>, <see cref="IFileSystem.DeleteFile"/>, etc.) throws

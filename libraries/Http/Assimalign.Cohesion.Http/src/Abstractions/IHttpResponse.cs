@@ -25,12 +25,8 @@ public interface IHttpResponse
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Defined as a default interface member returning the shared unsupported
-    /// (empty, read-only) collection so the trailer section could be added to
-    /// the core message model without breaking every existing
-    /// <see cref="IHttpResponse"/> implementation. The abstract
-    /// <see cref="HttpResponse"/> base returns the same unsupported collection,
-    /// and an implementation that can send trailers overrides it.
+    /// A response that cannot send trailers returns <see cref="HttpTrailerCollection.Unsupported"/>.
+    /// A response wrapper forwards the collection so the transport sees the queued fields.
     /// </para>
     /// <para>
     /// The <c>Assimalign.Cohesion.Http.Connections</c> transports support response
@@ -44,7 +40,7 @@ public interface IHttpResponse
     /// exchange, the collection is unsupported.
     /// </para>
     /// </remarks>
-    IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
+    IHttpTrailerCollection Trailers { get; }
 
     /// <summary>
     /// Gets the context of the exchange this response belongs to.

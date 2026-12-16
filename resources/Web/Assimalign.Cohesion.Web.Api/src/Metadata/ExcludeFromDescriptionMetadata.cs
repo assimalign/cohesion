@@ -1,4 +1,4 @@
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 /// <summary>
 /// Endpoint metadata that leaves an endpoint out of the application's API description. The convention

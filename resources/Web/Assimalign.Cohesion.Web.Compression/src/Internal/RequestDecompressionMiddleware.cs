@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.Compression.Internal;
 
@@ -98,7 +99,7 @@ internal sealed class RequestDecompressionMiddleware : IWebApplicationMiddleware
         catch (RequestDecompressionLimitException)
         {
             CompressionEventSource.Log.DecompressionLimitExceeded(context, _maxDecompressedSizeBytes, codings);
-            await RejectAsync(context, HttpStatusCode.RequestEntityTooLarge).ConfigureAwait(false);
+            await RejectAsync(context, HttpStatusCode.ContentTooLarge).ConfigureAwait(false);
         }
         catch (RequestDecompressionFormatException exception)
         {

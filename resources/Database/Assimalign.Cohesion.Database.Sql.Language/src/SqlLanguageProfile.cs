@@ -61,6 +61,8 @@ public static class SqlLanguageProfile
         "COALESCE", "NULLIF", "GREATEST", "LEAST",
         // Type
         "CAST", "ENUM_FIRST", "ENUM_LAST",
+        // Full-text search
+        "TO_TSVECTOR", "TO_TSQUERY", "PLAINTO_TSQUERY", "PHRASETO_TSQUERY", "WEBSEARCH_TO_TSQUERY", "TS_RANK", "TS_RANK_CD",
         // String
         "UPPER", "LOWER", "LENGTH", "CHAR_LENGTH", "CHARACTER_LENGTH",
         "TRIM", "LTRIM", "RTRIM", "SUBSTRING", "REPLACE", "CONCAT", "CONCAT_WS",

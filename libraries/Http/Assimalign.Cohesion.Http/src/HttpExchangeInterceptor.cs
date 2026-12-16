@@ -5,17 +5,14 @@ using System.Threading.Tasks;
 namespace Assimalign.Cohesion.Http;
 
 /// <summary>
-/// The guided implementation base for <see cref="IHttpExchangeInterceptor"/>. Every lifecycle hook
-/// is a <see langword="virtual"/> no-op, so an implementation derives from this base and overrides
-/// <b>only</b> the hooks it participates in — opting into exactly the API it needs.
+/// A base class for <see cref="IHttpExchangeInterceptor"/> implementations that override only
+/// the lifecycle hooks they need.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The interface remains the contract the transport consumes; this base is the seam's
-/// compatibility surface. Future lifecycle hooks are added here as virtual no-ops (with matching
-/// interface members), so implementations built on the base keep compiling as the seam grows.
-/// Implementing <see cref="IHttpExchangeInterceptor"/> directly is permitted but opts out of that
-/// guarantee.
+/// The transport calls the hooks through <see cref="IHttpExchangeInterceptor"/>. By default,
+/// <see cref="AfterRequestBody"/> returns the incoming stream unchanged, the asynchronous hooks
+/// complete immediately, and the other hooks do nothing.
 /// </para>
 /// <para>
 /// <see cref="Scopes"/> defaults to <see cref="HttpInterceptorScopes.All"/> — always correct,
@@ -28,10 +25,9 @@ namespace Assimalign.Cohesion.Http;
 /// request-parse hook (<see cref="HttpExchangeInterceptorRequestContext.AddResponseInterceptor"/>).
 /// </para>
 /// <para>
-/// The per-hook execution constraints are part of the inherited contract (see
-/// <see cref="IHttpExchangeInterceptor"/>): the <see langword="void"/> parse-path hooks must stay
-/// CPU-only, the <see cref="ValueTask"/> send-path hooks may await, instances are shared across
-/// all connections and requests and must be stateless.
+/// The synchronous parse-path hooks must stay CPU-only. The <see cref="ValueTask"/> send-path
+/// hooks may await. Instances are shared across all connections and requests and must be
+/// stateless (see <see cref="IHttpExchangeInterceptor"/>).
 /// </para>
 /// </remarks>
 public abstract class HttpExchangeInterceptor : IHttpExchangeInterceptor

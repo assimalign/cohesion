@@ -120,8 +120,8 @@ pipeline with a single value, which the hosted `IWebApplicationPipeline` registe
 
 ## Server engine and host wrapper (decision 57 (b), #1458)
 
-The public `WebApplicationServer` and `WebApplicationServerOptions` now live in Web.Server,
-namespace `Assimalign.Cohesion.Web`. The engine constructs its HTTP listener, installs its
+The public `WebApplicationServer` and `WebApplicationServerOptions` belong to the
+`Assimalign.Cohesion.Web.Server` namespace. The engine constructs its HTTP listener, installs its
 client-fault and response-starting interceptors, sizes exchange features, dispatches connections
 and multiplexed exchanges, isolates application faults, and drains on stop. Its complete
 [dispatch, drain and telemetry design](../../Assimalign.Cohesion.Web.Server/docs/DESIGN.md#server-dispatch-model)
@@ -1100,10 +1100,9 @@ other server-published features in `Web.Server`, whose readers are feature libra
 that may not reference this module (COHRES001). The transport reports the fault on
 its exchange control rather than through a core feature contract (core Http DESIGN,
 "The client-fault report"), and the control exists only in the response phase, so an
-interceptor is the one place the server can reach it. A zero-cost alternative, an
-`Http.Connections` extension read by the server like `HasResponseStarted`, was not
-taken: decision 28 routes the fault through the control, so a package outside this
-module can wrap it the same way.
+interceptor is the one place the server can reach it. Every control implements
+`ClientFaultStatusCode`, so other packages can read the same report through
+their response interceptors without depending on `Http.Connections`.
 
 ### Non-goals
 

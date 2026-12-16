@@ -354,6 +354,8 @@ internal sealed partial class SqlExpressionEvaluator
                 return DatabaseType.Boolean;
             case SqlUnaryExpression { Operator: SqlUnaryOperator.Plus or SqlUnaryOperator.BitwiseNot } plus:
                 return StaticTypeOf(plus.Operand);
+            case SqlUnaryExpression { Operator: SqlUnaryOperator.QueryNot }:
+                return DatabaseType.String;
             case SqlUnaryExpression negation:
                 return StaticTypeOf(negation.Operand) switch
                 {
@@ -361,6 +363,12 @@ internal sealed partial class SqlExpressionEvaluator
                     DatabaseType.Float32 => DatabaseType.Float64,
                     var type => type,
                 };
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.QueryPhrase }:
+                return DatabaseType.String;
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.DoubleAmpersand } doubleAmpersand:
+                return StaticTypeOf(doubleAmpersand.Left) == DatabaseType.Array ||
+                    StaticTypeOf(doubleAmpersand.Right) == DatabaseType.Array
+                    ? DatabaseType.Boolean : DatabaseType.String;
             case SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } concat:
                 return StaticTypeOf(concat.Left) == DatabaseType.Array || StaticTypeOf(concat.Right) == DatabaseType.Array
                     ? DatabaseType.Array : DatabaseType.String;
@@ -621,16 +629,31 @@ internal sealed partial class SqlExpressionEvaluator
 
         internal bool GroupedOutput { get; init; }
 
+        // The output scope points to its input. Only the input scope owns
+        // bound keys. Share one reference so ordinary calls and groupings
+        // keep their allocation size.
+        private object? _slots;
+
+        internal SqlBoundKey[]? SearchKeys
+        {
+            get => _slots as SqlBoundKey[];
+            set
+            {
+                System.Diagnostics.Debug.Assert(SlotScope is null);
+                _slots = value;
+            }
+        }
+
         internal Dictionary<SqlFunctionCallExpression, (string Identity, SqlFunction[] Functions)>? RecordedCalls { get; set; }
 
-        internal SqlTypingMemory(SqlExpressionEvaluator? slotScope) => SlotScope = slotScope;
+        internal SqlTypingMemory(SqlExpressionEvaluator? slotScope) => _slots = slotScope;
 
         internal SqlCorrelationScope? OuterScope { get; set; }
         internal HashSet<int>? OuterDependencies { get; set; }
         internal List<SqlOuterReference>? OuterReferences { get; set; }
 
         /// <summary>Gets the source scope of grouping or window slots; null when this scope has none.</summary>
-        internal SqlExpressionEvaluator? SlotScope { get; }
+        internal SqlExpressionEvaluator? SlotScope => _slots as SqlExpressionEvaluator;
 
         /// <summary>Gets cached call and alternative types; null until one is remembered.</summary>
         internal Dictionary<SqlExpression, (SqlFunction? Function, DatabaseType Type)>? Calls { get; private set; }

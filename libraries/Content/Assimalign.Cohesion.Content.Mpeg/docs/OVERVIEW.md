@@ -107,10 +107,10 @@ Sample entries describe dimensions, audio channels/rates and data-reference indi
 records remain opaque; esds/vpcC say full-box-prefix=lazy because their version/flags have not been
 materialized. The description hook never reads codec configuration to make a richer display.
 
-The walker and typed queries are the primary traversal. They work for BMFF, profile and unknown
-boxes without extending a visitor. Accept and both visitor interfaces remain for compatibility;
-the interfaces' overload set is closed to profiles because BMFF cannot depend on those packages.
-A profile box therefore uses Visit(BmffBox), while generic callbacks see its actual type.
+Use the walker and typed queries to traverse the whole tree. In the example above,
+`SampleDescriptionBox` belongs to BMFF and selects `Visit(SampleDescriptionBox)` through `Accept`.
+`Avc1SampleEntryBox` belongs to MP4 and selects `Visit(BmffBox)` because BMFF cannot reference
+the MP4 profile.
 
 Traversal is iterative, detects cycles, and defaults to depth 64. Enter and optional leave
 callbacks receive the node, depth and borrowed FourCC path. SkipSubtree skips children but still

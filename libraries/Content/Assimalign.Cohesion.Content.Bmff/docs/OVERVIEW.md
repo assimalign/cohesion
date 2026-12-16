@@ -57,12 +57,16 @@ moov @0x201A size=982 children=3
     tkhd @0x2096 size=92 version=0 flags=0x000003 track-id=1 duration=4000 dimensions=0x0
 ```
 
-The walker and typed queries are the primary traversal. They work for BMFF, profile and unknown
-boxes without extending a visitor. Accept and both visitor interfaces remain for compatibility;
-the interfaces' overload set is closed to profiles because BMFF cannot depend on those packages.
-A profile box therefore uses Visit(BmffBox), while generic callbacks see its actual type.
+Use the walker and typed queries to traverse BMFF, profile and unknown boxes. For an operation
+that depends on the concrete model, call `box.Accept(visitor)`. Use `IBmffBoxVisitor` for an
+action or `IBmffBoxVisitor<T>` for a result. Every public concrete BMFF model, including
+`UnknownBox`, selects its own overload.
 
-Traversal is iterative, detects cycles, and defaults to depth 64. Enter and optional leave
+Derive from `BmffBoxVisitor<T>` to handle selected models. By default each overload calls
+`VisitDefault`, which visits children in order and returns `default(T)`. Override `Visit(BmffBox)`
+to handle internal and profile boxes. See [visitor dispatch](DESIGN.md#visitor-dispatch).
+
+The walker is iterative, detects cycles, and defaults to depth 64. Enter and optional leave
 callbacks receive the node, depth and borrowed FourCC path. SkipSubtree skips children but still
 calls leave; Stop ends immediately. Copy the path if retaining it, and do not mutate during a walk.
 `Children<T>` visits only direct children. `Descendants<T>`, First/FirstOrDefault and FindAll use
@@ -145,7 +149,10 @@ CompositionTimeOffset/SampleOffset uses long to represent unsigned v0 and signed
 For tfhd and trun, set both Flags and the corresponding nullable optional fields. Fields outside
 the selected version/width or inconsistent with flags fail with ContentFormatException.
 
-FileTypeBox.CompatibleBrands replaces the old CompatableBrands spelling without an alias.
+In an `ftyp` box, read or set `FileTypeBox.MinorVersion` as a `uint`. The tree formatter displays
+it in decimal, so `0x200` appears as `minor-version=512`. Use `GetMajorBrand()` and
+`GetCompatibleBrands()` for the brand codes as text.
+
 TrackBox's misplaced header/rate properties were removed; use the owning mvhd/tkhd/mdhd box.
 MovieHeaderBox now uses the inherited byte Version and mutable raw/fixed-point properties.
 
@@ -169,9 +176,9 @@ using var reader = BmffReader.Create(input, new BmffReaderOptions(), registry);
 ```
 
 A profile supplies Read, Write and GetPayloadSize on a box model. Factories receive validated
-headers; registry snapshots are immutable. Composite extension bytes precede ordered children,
-and their size is included in relocation. New standard models use the existing Visit(BmffBox)
-fallback so visitor interfaces remain unchanged.
+headers. Registry snapshots are immutable. Composite extension bytes precede ordered children,
+and their size is included in relocation. Profiles depend on BMFF, so BMFF visitors cannot name
+profile types. Use a typed query such as `document.Descendants<ProfileBox>()` to find them.
 
 ## The three profile seams
 
@@ -189,8 +196,8 @@ format needs it. A registered rule replaces the built-in rule for its FourCC.
 sidx relocates the end-relative first offset and referenced spans, including references to other
 indexes. saio relocates absolute sample-table addresses and supported tfhd-relative fragment
 addresses, including auxiliary bytes in opaque senc boxes. Version-zero fields promote when
-necessary. These two field implementations are internal; inspect their generic box identity
-or emitted bytes. Existing public visitor interfaces are unchanged.
+necessary. BMFF keeps both relocation models internal. Use `FindAll(FourCC.Parse("sidx"))` or
+`FindAll(FourCC.Parse("saio"))` to locate them.
 
 Profiles compacting a payload call RelocateMediaOffsets(mapPayloadOffset, outputOffset) after
 replacing it. The pure mapper translates payload-relative byte addresses and exclusive ends;

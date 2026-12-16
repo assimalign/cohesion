@@ -7,6 +7,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.OpenApi;
 using Assimalign.Cohesion.OpenApi.Attributes;
 using Assimalign.Cohesion.OpenApi.Integration;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Authorization;
 using Assimalign.Cohesion.Web.Routing;
 using Assimalign.Cohesion.Web.Routing.Metadata;
@@ -407,7 +408,7 @@ internal sealed class WebOpenApiEndpointSource : IOpenApiEndpointSource
         if (readsForm)
         {
             // A form over an Http.Forms limit (#1061).
-            responses.TryAdd(HttpStatusCode.RequestEntityTooLarge.Value, CreateProblemResponse(HttpStatusCode.RequestEntityTooLarge));
+            responses.TryAdd(HttpStatusCode.ContentTooLarge.Value, CreateProblemResponse(HttpStatusCode.ContentTooLarge));
         }
 
         if (readsBody)

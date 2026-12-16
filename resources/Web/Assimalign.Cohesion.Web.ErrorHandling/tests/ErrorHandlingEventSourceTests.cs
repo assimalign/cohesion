@@ -14,6 +14,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.ErrorHandling.Internal;
 using Assimalign.Cohesion.Web.ErrorHandling.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.ErrorHandling.Tests;
 
@@ -213,7 +214,7 @@ public sealed class ErrorHandlingEventSourceTests
             }
             else if (outcome == "RequestClientFault")
             {
-                context.Features.Set<IWebClientFaultFeature>(new FakeClientFaultFeature(HttpStatusCode.RequestEntityTooLarge));
+                context.Features.Set<IWebClientFaultFeature>(new FakeClientFaultFeature(HttpStatusCode.ContentTooLarge));
             }
             else
             {
@@ -606,7 +607,7 @@ public sealed class ErrorHandlingEventSourceTests
         // Arrange
         using EventSourceRecorder recorder = new(ErrorHandlingEventSource.Log, EventLevel.Verbose);
         TestHttpContext context = CreateContext();
-        context.Features.Set<IWebClientFaultFeature>(new FakeClientFaultFeature(HttpStatusCode.RequestEntityTooLarge));
+        context.Features.Set<IWebClientFaultFeature>(new FakeClientFaultFeature(HttpStatusCode.ContentTooLarge));
         context.Features.Set<IHttpResponseStreamingFeature>(new FakeResponseStreamingFeature(responseStarted));
         long total = ErrorHandlingEventSource.Log.TotalFaults;
         long aborted = ErrorHandlingEventSource.Log.AbortedResponses;

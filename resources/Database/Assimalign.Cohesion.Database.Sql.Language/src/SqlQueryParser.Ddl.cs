@@ -103,6 +103,16 @@ public sealed partial class SqlQueryParser
 
         var table = ParseUnaliasedTableReference(ref lexer);
 
+        string? config = null;
+        if (IsKeyword(ref lexer, "USING"))
+        {
+            Advance(ref lexer);
+            if (!IsWord(ref lexer, "FULLTEXT")) { AddExpectedDiagnostic(ref lexer, "FULLTEXT"); }
+            else { Advance(ref lexer); }
+            config = "english";
+            if (isUnique) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.FullTextIndexOptions); }
+        }
+
         // Key column list: ( col [, col]* ). Every element must name a column.
         var columns = new List<string>();
         var keyOrders = new List<SqlIndexKeyOrder>();
@@ -119,7 +129,10 @@ public sealed partial class SqlQueryParser
                 columns.Add(CurrentIdentifierText(ref lexer));
                 Advance(ref lexer);
                 if (IsKeyword(ref lexer, "DESC") || IsKeyword(ref lexer, "ASC") || IsWord(ref lexer, "NULLS"))
-                { RequireSchemaClause(ref lexer, SqlClauses.IndexKeyOrder); }
+                {
+                    if (config is not null) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.FullTextIndexOptions); }
+                    RequireSchemaClause(ref lexer, SqlClauses.IndexKeyOrder);
+                }
                 bool descending = IsKeyword(ref lexer, "DESC");
                 if (descending || IsKeyword(ref lexer, "ASC")) { Advance(ref lexer); }
                 bool nullsFirst = !descending;
@@ -139,6 +152,27 @@ public sealed partial class SqlQueryParser
             }
 
             SkipToClosingParenthesis(ref lexer);
+        }
+
+        if (config is not null)
+        {
+            if (IsKeyword(ref lexer, "WITH"))
+            {
+                Advance(ref lexer);
+                Expect(ref lexer, TokenType.LeftParen, "'('");
+                if (IsWord(ref lexer, "CONFIG")) { Advance(ref lexer); }
+                else { AddExpectedDiagnostic(ref lexer, "config"); }
+                Expect(ref lexer, TokenType.Equals, "'='");
+                if (lexer.Current.Type == TokenType.String)
+                {
+                    config = UnquoteStringLiteral(CurrentText(ref lexer));
+                    Advance(ref lexer);
+                }
+                else { AddExpectedDiagnostic(ref lexer, "a configuration name in single quotes"); }
+                Expect(ref lexer, TokenType.RightParen, "')'");
+            }
+            if (IsWord(ref lexer, "INCLUDE") || IsKeyword(ref lexer, "WHERE"))
+            { AddSyntaxDiagnostic(ref lexer, ErrorMessages.FullTextIndexOptions); }
         }
 
         IReadOnlyList<string> includedColumns = Array.Empty<string>();
@@ -165,7 +199,7 @@ public sealed partial class SqlQueryParser
         }
 
         return new SqlCreateIndexExpression(indexName, table, columns, keyOrders, includedColumns, isUnique, ifNotExists, predicate, null,
-            Location.Create(1, 1, pos, _lastTokenEnd));
+            Location.Create(1, 1, pos, _lastTokenEnd)) { FullTextConfig = config };
     }
 
     /// <summary>

@@ -17,8 +17,8 @@ namespace Assimalign.Cohesion.SourceGeneration.Web;
 
 /// <summary>
 /// Emits AOT-safe binding thunks for the typed <c>Map*</c> endpoint overloads on
-/// <c>Assimalign.Cohesion.Web.WebApplicationPipelineBuilderExtensions</c> (the application) and
-/// <c>Assimalign.Cohesion.Web.RouterGroupBuilderEndpointExtensions</c> (route groups). Each typed call site — for
+/// <c>Assimalign.Cohesion.Web.Api.WebApplicationPipelineBuilderExtensions</c> (the application) and
+/// <c>Assimalign.Cohesion.Web.Api.RouterGroupBuilderEndpointExtensions</c> (route groups). Each typed call site — for
 /// example <c>app.MapGet("/users/{id}", (int id, IHttpContext context) =&gt; ...)</c> — is intercepted
 /// with a C# interceptor that casts the handler back to its concrete delegate type, binds each
 /// parameter from the request (route / query / header / body / form, plus direct injections), invokes
@@ -29,8 +29,8 @@ namespace Assimalign.Cohesion.SourceGeneration.Web;
 [Generator(LanguageNames.CSharp)]
 public sealed class EndpointBindingGenerator : IIncrementalGenerator
 {
-    private const string WebNamespace = "Assimalign.Cohesion.Web";
-    private const string GeneratedNamespace = "Assimalign.Cohesion.Web.Api.Generated";
+    private const string apiNamespace = "Assimalign.Cohesion.Web.Api";
+    private const string generatedNamespace = apiNamespace + ".Generated";
 
     // The antiforgery requirement a form-bound endpoint carries. It lives in Web.Antiforgery, which the
     // generator does not reference: the requirement is emitted only when the consuming compilation can
@@ -49,10 +49,6 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
     // application without the package is unaffected (#1060).
     private const string validationTypeName = "Assimalign.Cohesion.Web.Validation.HttpContextValidationExtensions";
     private const string validationMethodName = "ValidateAsync";
-
-    // The cause an Http.Forms parse records (as the InvalidDataException's inner exception) when the body
-    // exceeds a configured limit (#1061).
-    private const string formLimitTypeName = "Assimalign.Cohesion.Http.HttpFormLimitExceededException";
 
     // Generated code invokes a handler through its Func<...>/Action<...> type, which takes at most 16 parameters.
     private const int maxHandlerParameters = 16;
@@ -146,8 +142,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         }
 
         // The extension symbol should be the Web.Api mapping helper.
-        if (method.ContainingNamespace?.ToDisplayString() is { } containingNamespace
-            && !containingNamespace.StartsWith(WebNamespace, StringComparison.Ordinal))
+        if (method.ContainingNamespace?.ToDisplayString() != apiNamespace)
         {
             return null;
         }
@@ -480,10 +475,6 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         bool usesForm = formParameterIndex >= 0;
         bool requiresAntiforgery = usesForm && CanRequireAntiforgery(compilation);
 
-        // A form over a configured Http.Forms limit is answered 413 when the application can name the
-        // cause the parse records; any other unreadable form is a 400.
-        bool reportsFormLimit = usesForm && CanName(compilation, formLimitTypeName);
-
         // A bound request-body model is validated before the handler runs whenever the application
         // references Web.Validation; whether it is validated for a given request is decided at run time.
         string validatedBodyType = bodyParameterIndex >= 0 && CanValidate(compilation)
@@ -517,8 +508,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
             bodyParameterIndex,
             usesForm,
             requiresAntiforgery,
-            validatedBodyType,
-            reportsFormLimit);
+            validatedBodyType);
 
         return new EndpointAnalysis(endpointBinding, EquatableArray<DiagnosticInfo>.Empty);
     }
@@ -1171,7 +1161,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
                 continue;
             }
 
-            if (attribute.AttributeClass?.ContainingNamespace?.ToDisplayString() != WebNamespace)
+            if (attribute.AttributeClass?.ContainingNamespace?.ToDisplayString() != apiNamespace)
             {
                 continue;
             }
@@ -1254,6 +1244,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         builder.AppendLine();
         builder.AppendLine("using Assimalign.Cohesion.Http;");
         builder.AppendLine("using Assimalign.Cohesion.Web;");
+        builder.AppendLine("using Assimalign.Cohesion.Web.Api;");
         builder.AppendLine("using Assimalign.Cohesion.Web.Routing;");
         if (usesSerialization)
         {
@@ -1270,7 +1261,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         builder.AppendLine("    }");
         builder.AppendLine("}");
         builder.AppendLine();
-        builder.Append("namespace ").AppendLine(GeneratedNamespace);
+        builder.Append("namespace ").AppendLine(generatedNamespace);
         builder.AppendLine("{");
         builder.AppendLine("    file static class EndpointBindingInterceptors");
         builder.AppendLine("    {");
@@ -1370,9 +1361,9 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
             // A request body is always required: an empty one fails deserialization with 400.
             bool required = parameter.Source == BindingSource.Body || parameter.Required;
 
-            items.Add("new global::Assimalign.Cohesion.Web.EndpointParameterMetadata("
+            items.Add("new global::Assimalign.Cohesion.Web.Api.EndpointParameterMetadata("
                 + Literal(parameter.Key)
-                + ", global::Assimalign.Cohesion.Web.EndpointParameterSource." + source
+                + ", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource." + source
                 + ", typeof(" + parameter.DescribedType + "), "
                 + (required ? "true" : "false") + ")");
         }
@@ -1380,12 +1371,12 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         string responseType = model.Response == ResponseKind.None ? "null" : "typeof(" + model.DescribedResultType + ")";
         string responseContentType = model.Response == ResponseKind.Text ? "global::Assimalign.Cohesion.Http.HttpMediaType.TextPlain" : "null";
 
-        items.Add("new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, "
+        items.Add("new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, "
             + responseType + ", " + responseContentType + ")");
 
         if (model.DescribesNoContent)
         {
-            items.Add("new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null)");
+            items.Add("new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null)");
         }
 
         builder.AppendLine("            .WithMetadata(");
@@ -1419,7 +1410,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
     {
         if (model.UsesForm)
         {
-            EmitFormRead(builder, model, indent);
+            EmitFormRead(builder, indent);
         }
 
         var parameters = model.Parameters;
@@ -1457,13 +1448,10 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         EmitResponse(builder, model, indent);
     }
 
-    // Reads the form once for every form field and file the handler binds. A form the parser rejects is
-    // the client's error, answered before any parameter is bound: 413 Content Too Large (RFC 9110
-    // §15.5.14) when the body exceeds a configured Http.Forms limit — the parse records an
-    // HttpFormLimitExceededException as the InvalidDataException's cause — and 400 for a malformed body.
-    // Other exceptions (a transport's own body cap, request decompression's limit) are not caught: their
-    // owners answer them.
-    private static void EmitFormRead(StringBuilder builder, EndpointBinding model, string indent)
+    // Read the form once before binding any field or file. A configured form limit maps to 413
+    // (RFC 9110 §15.5.14) and a malformed form maps to 400. Transport and decompression limits
+    // propagate to their respective owners.
+    private static void EmitFormRead(StringBuilder builder, string indent)
     {
         builder.Append(indent).AppendLine("global::Assimalign.Cohesion.Http.IHttpFormCollection __form;");
         builder.Append(indent).AppendLine("try");
@@ -1471,17 +1459,12 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         builder.Append(indent).AppendLine("    __form = await context.ReadFormAsync(context.RequestCancelled);");
         builder.Append(indent).AppendLine("}");
 
-        if (model.ReportsFormLimit)
-        {
-            builder.Append(indent).Append("catch (global::System.IO.InvalidDataException __formError) when (__formError.InnerException is global::")
-                .Append(formLimitTypeName).AppendLine(")");
-            builder.Append(indent).AppendLine("{");
-            builder.Append(indent).AppendLine("    global::Assimalign.Cohesion.Web.ProblemDetails __problem = global::Assimalign.Cohesion.Web.ProblemDetails.FromStatus(global::Assimalign.Cohesion.Http.HttpStatusCode.RequestEntityTooLarge, \"The request form exceeds a configured size limit.\");");
-            builder.Append(indent).AppendLine("    await context.Response.WriteProblemDetailsAsync(__problem, context.RequestCancelled);");
-            builder.Append(indent).AppendLine("    return;");
-            builder.Append(indent).AppendLine("}");
-        }
-
+        builder.Append(indent).AppendLine("catch (global::Assimalign.Cohesion.Http.HttpFormLimitExceededException)");
+        builder.Append(indent).AppendLine("{");
+        builder.Append(indent).AppendLine("    global::Assimalign.Cohesion.Web.ProblemDetails __problem = global::Assimalign.Cohesion.Web.ProblemDetails.FromStatus(global::Assimalign.Cohesion.Http.HttpStatusCode.ContentTooLarge, \"The request form exceeds a configured size limit.\");");
+        builder.Append(indent).AppendLine("    await context.Response.WriteProblemDetailsAsync(__problem, context.RequestCancelled);");
+        builder.Append(indent).AppendLine("    return;");
+        builder.Append(indent).AppendLine("}");
         builder.Append(indent).AppendLine("catch (global::System.IO.InvalidDataException)");
         EmitBadRequest(builder, indent, "$form", "The request form could not be read.");
     }

@@ -6,6 +6,7 @@ namespace Assimalign.Cohesion.Web.Diagnostics;
 
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Logging;
+using Assimalign.Cohesion.Web.Server;
 
 /// <summary>
 /// Builder-time configuration for the HTTP logging middleware: the <see cref="HttpLoggingBuilder.Options"/>

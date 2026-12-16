@@ -17,7 +17,10 @@ public static class AuthenticationBuilderJwtBearerExtensions
         /// Registers a JWT bearer authentication scheme under the default scheme name
         /// (<see cref="JwtBearerDefaults.AuthenticationScheme"/>).
         /// </summary>
-        /// <param name="configure">An optional callback to configure the bearer options.</param>
+        /// <param name="configure">
+        /// An optional callback to configure the scheme and add IdentityModel signature
+        /// verifiers to <see cref="JwtBearerOptions.SigningKeys"/>.
+        /// </param>
         /// <returns>The builder, for chaining.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <see langword="null"/>.</exception>
         /// <exception cref="InvalidOperationException">
@@ -33,7 +36,10 @@ public static class AuthenticationBuilderJwtBearerExtensions
         /// Registers a JWT bearer authentication scheme.
         /// </summary>
         /// <param name="scheme">The scheme name.</param>
-        /// <param name="configure">An optional callback to configure the bearer options.</param>
+        /// <param name="configure">
+        /// An optional callback to configure the scheme and add IdentityModel signature
+        /// verifiers to <see cref="JwtBearerOptions.SigningKeys"/>.
+        /// </param>
         /// <returns>The builder, for chaining.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <see langword="null"/>.</exception>
         /// <exception cref="ArgumentException"><paramref name="scheme"/> is <see langword="null"/> or whitespace.</exception>

@@ -42,6 +42,7 @@ It never references `Assimalign.Cohesion.Web.Hosting` or any `Assimalign.Cohesio
 
 ```csharp
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Rewrite;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);

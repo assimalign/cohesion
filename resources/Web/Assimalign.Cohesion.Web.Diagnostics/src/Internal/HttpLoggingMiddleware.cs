@@ -13,6 +13,7 @@ namespace Assimalign.Cohesion.Web.Diagnostics.Internal;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Logging;
 using Assimalign.Cohesion.Web.Routing;
+using Assimalign.Cohesion.Web.Server;
 
 /// <summary>
 /// The HTTP logging middleware: captures request/response metadata for one exchange and emits a

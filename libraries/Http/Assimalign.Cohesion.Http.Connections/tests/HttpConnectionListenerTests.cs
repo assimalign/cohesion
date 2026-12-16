@@ -61,8 +61,8 @@ public class HttpConnectionListenerTests
         failingListener.DisposeCount.ShouldBe(1);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.Connections] - HttpConnectionListener: Accept should bind before starting transport accepts")]
-    public async Task AcceptAsync_BeforeExplicitBind_ShouldBindBeforeAccepting()
+    [Fact(DisplayName = "Cohesion Test [Http.Connections] - AcceptAsync: An unbound listener should reject the accept without starting transports")]
+    public async Task AcceptAsync_BeforeBind_ShouldThrowInvalidOperationException()
     {
         // Arrange
         TestConnection connection = new(HttpProtocolPayloadFactory.CreateHttp1Request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
@@ -72,12 +72,17 @@ public class HttpConnectionListenerTests
 
         await using HttpConnectionListener listener = new(options);
 
-        // Act
-        await listener.AcceptAsync();
+        // Act / Assert
+        await Should.ThrowAsync<InvalidOperationException>(() => listener.AcceptAsync(CancellationToken.None).AsTask());
+        await Should.ThrowAsync<InvalidOperationException>(() => ((IConnectionListener)listener).AcceptAsync(CancellationToken.None).AsTask());
+        transportListener.BindCount.ShouldBe(0);
+        transportListener.AcceptCount.ShouldBe(0);
 
-        // Assert
+        // The queued connection is still available after a successful bind.
+        await listener.BindAsync(CancellationToken.None);
+        await using IHttpConnection accepted = await listener.AcceptAsync(CancellationToken.None);
+        accepted.Id.ShouldBe(connection.Id);
         transportListener.BindCount.ShouldBe(1);
-        transportListener.AcceptCount.ShouldBeGreaterThan(0);
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.Connections] - HttpConnectionListener: Should accept and adapt an HTTP/1.1 transport connection")]
@@ -90,6 +95,7 @@ public class HttpConnectionListenerTests
         options.UseHttp1(transportListener);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
 
         // Act
         IHttpConnection httpConnection = await listener.AcceptAsync();
@@ -113,6 +119,7 @@ public class HttpConnectionListenerTests
         transportListener.Enqueue(firstConnection);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
 
         // Act
         IHttpConnection acceptedFirstConnection = await listener.AcceptAsync();
@@ -135,6 +142,7 @@ public class HttpConnectionListenerTests
         options.UseHttp1(new TestConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
 
         // Act
         IHttpConnectionContext httpConnectionContext = await (await listener.AcceptAsync()).OpenAsync();
@@ -153,6 +161,7 @@ public class HttpConnectionListenerTests
         options.UseHttp2(new TestConnectionListener(connection));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
 
         // Act
         IHttpConnectionContext httpConnectionContext = await (await listener.AcceptAsync()).OpenAsync();
@@ -179,14 +188,14 @@ public class HttpConnectionListenerTests
         listener.Protocols.ShouldBe(HttpProtocol.Http11 | HttpProtocol.Http20 | HttpProtocol.Http30);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.Connections] - HttpConnectionListener: Should reject accepting when no listener is configured")]
-    public async Task AcceptAsync_OnNoConfiguredListeners_ShouldThrowInvalidOperationException()
+    [Fact(DisplayName = "Cohesion Test [Http.Connections] - BindAsync: Should reject binding when no listener is configured")]
+    public async Task BindAsync_OnNoConfiguredListeners_ShouldThrowInvalidOperationException()
     {
         // Arrange
         await using HttpConnectionListener listener = new(new HttpConnectionListenerOptions());
 
         // Act + Assert
-        await Should.ThrowAsync<InvalidOperationException>(() => listener.AcceptAsync().AsTask());
+        await Should.ThrowAsync<InvalidOperationException>(() => listener.BindAsync(CancellationToken.None).AsTask());
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.Connections] - HttpConnectionListener: Should throw ObjectDisposedException for accepts after disposal")]
@@ -211,6 +220,7 @@ public class HttpConnectionListenerTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp1(new TestConnectionListener());
         HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
 
         Task<IHttpConnection> pendingAccept = listener.AcceptAsync().AsTask();
 
@@ -228,6 +238,7 @@ public class HttpConnectionListenerTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp1(new TestConnectionListener());
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         using CancellationTokenSource cancellationTokenSource = new();
 
         Task<IHttpConnection> pendingAccept = listener.AcceptAsync(cancellationTokenSource.Token).AsTask();
@@ -272,6 +283,7 @@ public class HttpConnectionListenerTests
         };
         options.UseHttp3(transportListener);
         HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
 
         IHttpConnection acceptedConnection = await listener.AcceptAsync();
         await WaitForAsync(() => transportListener.AcceptCount >= 3, TimeSpan.FromSeconds(1));
@@ -298,6 +310,7 @@ public class HttpConnectionListenerTests
         options.UseHttp1(new FailingConnectionListener(failure));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
 
         // Act + Assert
         InvalidOperationException observed = await Should.ThrowAsync<InvalidOperationException>(

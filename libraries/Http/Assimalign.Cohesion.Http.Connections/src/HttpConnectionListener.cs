@@ -18,7 +18,9 @@ namespace Assimalign.Cohesion.Http.Connections;
 /// HTTP protocol connections.
 /// </summary>
 /// <remarks>
-/// One accept loop runs per registered listener: HTTP/1.1 and HTTP/2 loops accept
+/// Await <see cref="BindAsync(CancellationToken)"/> to bind all registered transports before calling
+/// <see cref="AcceptAsync(CancellationToken)"/>. The first accept starts one loop per listener.
+/// HTTP/1.1 and HTTP/2 loops accept
 /// <see cref="IDuplexConnection"/> instances from an <see cref="IDuplexConnectionListener"/>, the HTTP/3
 /// loop accepts <see cref="IMultiplexedConnection"/> instances from an
 /// <see cref="IMultiplexedConnectionListener"/>. Accepted connections are buffered on a bounded
@@ -39,8 +41,9 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
     private readonly TimeSpan _altServiceMaxAge;
     private readonly string? _altServiceAuthority;
     private bool _acceptLoopsStarted;
-    private bool _isBound;
-    private bool _isDisposed;
+    // Accept reads these flags without acquiring the semaphore that serializes bind and disposal.
+    private volatile bool _isBound;
+    private volatile bool _isDisposed;
     private volatile Exception? _acceptLoopException;
 
     /// <inheritdoc />
@@ -158,13 +161,16 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
     public HttpProtocol Protocols { get; }
 
     /// <inheritdoc />
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when no transport listener is configured or the HTTP/3 advertisement cannot be built.
+    /// </exception>
     public override async ValueTask BindAsync(CancellationToken cancellationToken = default)
     {
         await _bindSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         try
         {
-            ObjectDisposedException.ThrowIf(_isDisposed, nameof(HttpConnectionListener));
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
 
             if (_isBound)
             {
@@ -328,12 +334,12 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
     /// </remarks>
     /// <param name="cancellationToken">The cancellation token for the accept operation.</param>
     /// <returns>The next accepted HTTP connection.</returns>
+    /// <exception cref="OperationCanceledException">Thrown when the accept operation is canceled.</exception>
     /// <exception cref="ObjectDisposedException">Thrown when the listener has been disposed.</exception>
-    /// <exception cref="InvalidOperationException">Thrown when no connection listener has been configured.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when the listener has not been bound.</exception>
     protected override async ValueTask<IHttpConnection> AcceptCoreAsync(CancellationToken cancellationToken)
     {
-        await BindAsync(cancellationToken).ConfigureAwait(false);
-
+        cancellationToken.ThrowIfCancellationRequested();
         EnsureAcceptLoopsStarted();
 
         using CancellationTokenSource linkedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(
@@ -516,6 +522,13 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
     {
         lock (_acceptLoopLock)
         {
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
+
+            if (!_isBound)
+            {
+                throw new InvalidOperationException(ErrorMessages.ListenerNotBound);
+            }
+
             if (_acceptLoopsStarted)
             {
                 return;

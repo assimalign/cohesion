@@ -1,6 +1,8 @@
 using System;
 using System.Threading;
 
+using Assimalign.Cohesion.Web.Server;
+
 namespace Assimalign.Cohesion.Web.WebSockets.Tests.TestObjects;
 
 /// <summary>

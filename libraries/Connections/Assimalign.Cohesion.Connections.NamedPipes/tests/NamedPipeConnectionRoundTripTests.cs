@@ -22,6 +22,7 @@ public class NamedPipeConnectionRoundTripTests
 
         await using NamedPipeConnectionListener listener = NamedPipeConnectionListener.Create(
             options => options.EndPoint = endPoint);
+        await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
@@ -58,6 +59,7 @@ public class NamedPipeConnectionRoundTripTests
 
         await using NamedPipeConnectionListener listener = NamedPipeConnectionListener.Create(
             options => options.EndPoint = endPoint);
+        await listener.BindAsync(cancellation.Token);
 
         NamedPipeConnectionFactory factory = new();
 
@@ -91,6 +93,7 @@ public class NamedPipeConnectionRoundTripTests
 
         await using NamedPipeConnectionListener listener = NamedPipeConnectionListener.Create(
             options => options.EndPoint = endPoint);
+        await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 

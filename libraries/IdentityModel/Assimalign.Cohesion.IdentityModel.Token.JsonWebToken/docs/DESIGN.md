@@ -2,11 +2,9 @@
 
 ## Design intent
 
-The concrete JOSE/JWT layer: it takes the neutral token base to the fidelity OpenID Connect
-identity-token and Cohesion bootstrap-credential work needs — typed JOSE headers, compact JWS
-parsing and ES256 writing, registered/OIDC claims, document validation, and reusable asymmetric
-signature verification — without becoming an OpenID Connect flow engine or a key-management
-system. It derives from `IdentityToken` and pins its document format.
+The JOSE/JWT layer extends `IdentityToken` with typed JOSE headers, registered and OpenID
+Connect claims, compact JWS parsing, ES256 writing, document validation, and HMAC, RSA, and
+ECDSA signature verification. OpenID Connect flows and key management belong to callers.
 
 The load-bearing rationale — the JWT/OIDC validation split, claim-name mirror,
 `Claims`-as-authoritative materialized model, and fail-closed parsing rules — is recorded in the
@@ -14,31 +12,33 @@ family keystone,
 [`Assimalign.Cohesion.IdentityModel/docs/DESIGN.md`](../../Assimalign.Cohesion.IdentityModel/docs/DESIGN.md).
 This document records the project-boundary specifics.
 
+The writer and validator support only ES256. Each public sealed implementation has a
+private constructor and a single `Create` method that returns the concrete type (owner
+decision 59, #1465). Callers can depend on `IJsonWebTokenWriter` and `IJsonWebTokenValidator`.
+
 ## The cryptographic boundary is format execution versus key management
 
-Design item 25b (`#970`) places the compact-JWS primitives here so headless resources can mint
-or verify tokens without depending on the Web area. This supersedes the
-older plan in `#830` that assigned all keyed token cryptography to a future Security package.
-The boundary is now:
+Design item 25b (#970) placed ES256 writing and RSA/ECDSA verification here so headless
+resources could use them without depending on Web. On 2026-12-16 the owner reversed
+the part of 25b that kept a separate Bearer verifier contract. HMAC verification now sits
+alongside RSA and ECDSA, which gives `Web.Authentication.Bearer` and headless callers the
+same contract for key selection and signature verification.
 
-- **This package executes format-specific BCL primitives.** `JsonWebTokenWriter.CreateEs256`
-  returns a public sealed `JsonWebTokenWriter` implementing `IJsonWebTokenWriter` that writes compact JWS
-  and calls `ECDsa.SignData` with SHA-256 and the IEEE P1363 fixed-field `r||s` format.
-  `EcdsaJsonWebTokenSignatureVerifier.Create` and `RsaJsonWebTokenSignatureVerifier.Create`
-  return their public sealed implementations of `IJsonWebTokenSignatureVerifier`.
-- **Callers own keys and trust policy.** Writers and verifiers borrow key instances; they never
-  generate, persist, rotate, dispose, or publish keys. Public JWK parsing, RFC 7638 thumbprints,
-  and the ES256 validator (below) are format execution and live here; JWKS retrieval,
+- **This package executes format-specific BCL primitives.** `JsonWebTokenWriter` signs compact
+  JWS values using `ECDsa.SignData` with SHA-256 and the IEEE P1363 fixed-field `r||s` format.
+  `HmacJsonWebTokenSignatureVerifier.Create`, `RsaJsonWebTokenSignatureVerifier.Create`, and
+  `EcdsaJsonWebTokenSignatureVerifier.Create` each return a public sealed implementation of
+  `IJsonWebTokenSignatureVerifier`.
+- **Callers own keys and trust policy.** The writer and asymmetric verifiers borrow key
+  instances for their lifetime; they never generate, persist, rotate, dispose, or publish keys.
+  The HMAC verifier copies the supplied secret at creation. Public JWK parsing, RFC 7638
+  thumbprints, and the ES256 validator (below) live here. JWKS retrieval,
   trusted-issuer storage, and revocation remain outside this package. The validator resolves an
   issuer's keys through a caller-supplied delegate, so the trust store stays with the caller.
 - **`JsonWebToken.Validate` remains document-only.** It composes issuer, audience, temporal,
   algorithm, critical-header, and hash rules, but never invokes a signature verifier. A caller
   verifies the exact received `header.payload` and decoded signature before trusting claims.
   A successful `Validate` still means “data and hash rules passed,” not “signature verified.”
-
-HMAC verification remains in `Web.Authentication.Bearer`; item 25b moved only the reusable
-asymmetric implementations. The broader Security work in `#830` can still own JWE, SAML
-XML-DSig/XML encryption, and key-resolution suites, but not these moved RSA/ECDSA primitives.
 
 ## Compact writing
 
@@ -49,10 +49,9 @@ whitespace-only header or payload instead of throwing through the three-argument
 (#1699). Direct constructors retain their existing validation and exception behavior. This is
 a malformed-input failure-behavior correction with no public signature change.
 
-The public sealed `JsonWebTokenWriter` implements `IJsonWebTokenWriter`; its private constructor
-is reached through `CreateEs256`, which returns the concrete writer. Creation requires a
-NIST P-256 ECDSA key and a non-empty `kid`; the writer owns both `alg=ES256` and `kid`, rejects those
-parameters if the descriptor also supplies them, and never mutates the descriptor.
+`JsonWebTokenWriter.Create(privateKey, keyId)` requires a NIST P-256 ECDSA private key and a
+nonblank key identifier. The writer sets both `alg=ES256` and `kid`, rejects those parameters if
+the descriptor also supplies them, and never mutates the descriptor.
 
 Payloads use the existing `JsonWebTokenDescriptor` model rather than an object-valued or
 serializer-specific claim bag:
@@ -76,9 +75,16 @@ unrelated to JWS signing.
 
 ## Signature verification
 
-`IJsonWebTokenSignatureVerifier` preserves the existing raw-byte seam:
-`CanVerify(alg, kid)` plus `Verify(alg, signingInput, decodedSignature)`. Built-ins use:
+`IJsonWebTokenSignatureVerifier.CanVerify(alg, kid)` selects a candidate by algorithm and
+key identifier. A configured `kid` must match ordinally. A null configured value accepts
+any identifier, including an absent one. For eligible keys the caller invokes
+`Verify(alg, signingInput, decodedSignature)` over the exact received ASCII `header.payload`
+and the base64url-decoded signature. Each implementation also checks the algorithm in
+`Verify` so an incompatible key type cannot validate a signature.
 
+- **HMAC** — `HMACSHA256.HashData`, `HMACSHA384.HashData`, or `HMACSHA512.HashData` for
+  `HS256/384/512`. Creation rejects null and empty secrets. Verification computes the MAC
+  in a stack buffer and compares it with `CryptographicOperations.FixedTimeEquals`.
 - **RSA** — `RSA.VerifyData`, supporting `RS256/384/512` with PKCS#1 v1.5 and
   `PS256/384/512` with PSS.
 - **ECDSA** — `ECDsa.VerifyData` with
@@ -87,10 +93,8 @@ unrelated to JWS signing.
   `ES512`↔P-521), and P1363 lengths are enforced (64/96/132 octets), so a token cannot relabel a
   P-256 signature as `ES384` or substitute a same-size non-JOSE curve.
 
-An optional configured `kid` compares ordinally; a null configured value is a wildcard. Unknown
-algorithms, wrong key families, mismatched key sizes, invalid signatures, and BCL cryptographic
-verification failures return `false`. `Web.Authentication.Bearer` retains its public
-`IJwtSignatureVerifier` API and adapts its RSA/ECDSA factories to this lower seam.
+Unsupported algorithms and invalid signatures return `false`. RSA and ECDSA verifiers
+also return `false` when the underlying `VerifyData` throws a `CryptographicException`.
 
 ## Public keys and the ES256 validator
 
@@ -111,8 +115,9 @@ consumer carries its own copy:
   and a strict trusted-issuer store share one type without either changing which keys it accepts.
 - **`JsonWebKeySet`** — an issuer's keys; `Find(kid)` selects by exact `kid` and never matches a
   missing `kid`, so every accepted token names its key.
-- **`IJsonWebTokenValidator`** from `JsonWebTokenValidator.CreateEs256(profile)` — verifies and
-  validates in one call. `JsonWebTokenValidationProfile` supplies the issuer-to-key-set resolver,
+- **`JsonWebTokenValidator.Create(profile)`** returns an ES256 validator whose `TryValidate`
+  method verifies the signature and validates claims in one call.
+  `JsonWebTokenValidationProfile` supplies the issuer-to-key-set resolver,
   the lifetime ceiling, the clock skew (default five minutes), and the subject rule (an exact
   expected `sub`, a non-empty `sub`, or none when the caller applies a scope-dependent rule).
 
@@ -132,9 +137,10 @@ profile requires `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, and `jti`, a non-blan
 later than now plus the skew, `exp` after both `iat` and `nbf`, and `exp - iat` within the ceiling.
 Audience is deliberately **not** part of the profile: a caller distinguishes an unauthenticated token
 (401) from an authentic token for another audience (403), so it calls
-`token.HasAudience(...)` from IdentityModel.Token after validation. The ECDSA key is created per validation and disposed before the call
-returns, so `JsonWebKey` and the validator hold no disposable state; an unusable trusted key
-rejects the token instead of throwing.
+`token.HasAudience(audience)` from IdentityModel.Token after validation. This extension requires
+a nonblank audience. The validator creates the ECDSA key per call and disposes it before
+returning, so neither `JsonWebKey` nor the validator holds disposable state. An unusable trusted
+key causes validation to return `false`.
 
 The stateless `Es256JsonWebTokenValidation` helper in this project's `shared/` folder holds these
 rules in one source location (#1412). The public validator compiles that helper with its existing
@@ -143,8 +149,7 @@ per-call key ownership. Web.Hosting also compiles it and supplies an
 owner is present. The helper still resolves the issuer, selects the trusted `kid`, enforces ES256,
 and applies the same document and profile rules before accepting a token. Its caller must bind a
 borrowed verifier to the selected trusted key and coordinate verification with disposal. The helper
-has no mutable static state, no handle ownership, and no public API. Public validators retain their
-existing contract and token acceptance relative to 10.0.0-preview.1.
+has no mutable static state, no handle ownership, and no public API.
 
 No Cohesion-specific claim names or lifetime ceilings are defined here: a caller that needs them
 owns them and passes them into its profile.
@@ -160,7 +165,7 @@ enforced by architecture tests), and the two are complementary:
 | `at_hash`/`c_hash` presence-plus-value (keyless hash) | JWT package |
 | Required-claim presence (a caller-supplied set) | JWT package |
 | Issuer / audience / temporal (neutral) | Token base (composed by both) |
-| RSA/ECDSA compact-JWS signing and verification primitives | JWT package |
+| Compact ES256 writing and HMAC, RSA, and ECDSA signature verification | JWT package |
 | Public JWK parsing, RFC 7638 thumbprints, ES256 verify-and-validate profiles | JWT package |
 | Key generation, persistence, trust stores, revocation, JWKS retrieval | Calling service / future key-management packages |
 | `nonce` match, `azp`-equals-client, `max_age`, additional-audience trust | OpenID Connect branch |
@@ -185,14 +190,14 @@ checks run in both validators by design — document substrate versus protocol p
 |---|---|
 | Compact JWS parsing (header/payload/signature) | Implemented |
 | Compact ES256 writing (`alg`/`kid`, descriptor claims) | Implemented |
-| RSA (`RS*`/`PS*`) and ECDSA (`ES*`) signature verification | Implemented |
+| HMAC (`HS*`), RSA (`RS*`/`PS*`), and ECDSA (`ES*`) signature verification | Implemented |
 | Public JWK parsing and RFC 7638 thumbprints (EC, RSA) | Implemented |
 | ES256 verify-and-validate with issuer-resolved key sets | Implemented |
 | JWKS documents and retrieval | Out of scope |
 | JOSE header params and registered/OIDC claims | Implemented |
 | Algorithm / required-claim / `at_hash` / `c_hash` validation | Implemented |
 | Duplicate-member / malformed / over-deep rejection | Implemented |
-| HMAC writing or lower-layer HMAC verification | Out of scope for item 25b |
+| HMAC writing | Out of scope |
 | Unencoded payload (`b64:false`, RFC 7797) | Rejected (unsupported) |
 | JWE (encrypted tokens, RFC 7516) | Deferred |
 | OIDC protocol rules (nonce/azp/`max_age`) | OpenID Connect branch |
@@ -210,26 +215,4 @@ Key generation/storage/rotation, JWKS documents and retrieval, trust-grant polic
 JWE, SAML cryptography, and OpenID Connect protocol-flow validation are out of scope. The ES256
 validator is deliberately single-algorithm: it exists to verify Cohesion application-key
 credentials, and a general multi-algorithm validator would reopen algorithm-confusion questions
-this package does not need to answer. This package owns the
-compact JWT/JWS document and its reusable asymmetric format primitives, not the surrounding trust
-system.
-
-## Preview.1 compatibility — public implementations (#1465)
-
-On owner decisions 59 and 15's preview terms, the factory facades shipped in
-10.0.0-preview.1 become public sealed implementations with private constructors:
-
-- `JsonWebTokenWriter.CreateEs256(key, kid)` returns `JsonWebTokenWriter` and
-  `JsonWebTokenValidator.CreateEs256(profile)` returns `JsonWebTokenValidator`. These calls keep
-  their spelling and are source-compatible, including Database's unchanged writer calls.
-- `JsonWebTokenSignatureVerifier` is removed. Replace `CreateRsa` and `CreateEcdsa` calls with
-  `RsaJsonWebTokenSignatureVerifier.Create` and `EcdsaJsonWebTokenSignatureVerifier.Create`.
-- `JsonWebTokenValidator.HasAudience` is removed. Import IdentityModel.Token and use
-  `token.HasAudience(audience)`. That extension rejects null and whitespace audiences; a caller
-  that accepts them matches those inputs itself and uses the extension only for nonblank
-  values.
-
-All these conversions are binary-breaking: creation return types change and the old signature
-verifier facade and audience method disappear. Recompile consumers, applying the renamed calls
-above. Existing interface contracts, key ownership, argument validation and token acceptance are
-unchanged. No compatibility facade remains. Advisory: not applicable: API shape.
+this package does not need to answer.

@@ -4,12 +4,12 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Execution;
-using Assimalign.Cohesion.Database.Transactions;
 using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Tests;
 
@@ -34,10 +34,12 @@ public sealed class DocumentIntrospectionTests
         var whole = (JsonElement)(await RowsAsync(session, "SELECT * FROM cohesion_schema.indexes WHERE INDEX_NAME = 'by_city'"))
             .Single().GetValue(0)!;
         whole.EnumerateObject().Select(property => property.Name).ShouldBe(
-            ["COLLECTION_CATALOG", "COLLECTION_NAME", "INDEX_NAME", "PATH", "PATHS", "IS_UNIQUE", "INCLUDE_MISSING"]);
+            ["COLLECTION_CATALOG", "COLLECTION_NAME", "INDEX_NAME", "PATH", "PATHS", "IS_UNIQUE", "INCLUDE_MISSING", "INDEX_KIND", "ANALYZER"]);
         whole.GetProperty("COLLECTION_CATALOG").GetString().ShouldBe("inventory");
         whole.GetProperty("COLLECTION_NAME").GetString().ShouldBe("items");
         whole.GetProperty("INCLUDE_MISSING").GetBoolean().ShouldBeFalse();
+        whole.GetProperty("INDEX_KIND").GetString().ShouldBe("BTREE");
+        whole.GetProperty("ANALYZER").ValueKind.ShouldBe(JsonValueKind.Null);
         var groups = await RowsAsync(session, "SELECT COLLECTION_NAME, COUNT(*) AS total FROM COHESION_SCHEMA.INDEXES GROUP BY COLLECTION_NAME HAVING COUNT(*) > 1 ORDER BY total");
         groups.Single().GetInt32(1).ShouldBe(2);
 

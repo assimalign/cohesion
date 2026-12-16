@@ -32,15 +32,14 @@ internal static class Program
 
         using CancellationTokenSource cancellationTokenSource = new(TimeSpan.FromSeconds(20));
         CancellationToken cancellationToken = cancellationTokenSource.Token;
-        int port = LoopbackPortAllocator.AllocateUdpPort();
-        Uri serverUri = new($"https://127.0.0.1:{port}/hello?name=http3");
         using X509Certificate2 certificate = SelfSignedCertificateFactory.Create("localhost");
 
-        await using HttpConnectionListener listener = await CreateListenerAsync(port, certificate, cancellationToken).ConfigureAwait(false);
+        await using HttpConnectionListener listener = CreateListener(certificate);
 
+        await listener.BindAsync(cancellationToken).ConfigureAwait(false);
+        int port = ((IPEndPoint)listener.EndPoints[0].EndPoint).Port;
+        Uri serverUri = new($"https://127.0.0.1:{port}/hello?name=http3");
         Task serverTask = RunServerAsync(listener, cancellationToken);
-
-        await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
 
         try
         {
@@ -118,21 +117,21 @@ internal static class Program
     [SupportedOSPlatform("windows")]
     [SupportedOSPlatform("linux")]
     [SupportedOSPlatform("macos")]
-    private static async Task<HttpConnectionListener> CreateListenerAsync(int port, X509Certificate2 certificate, CancellationToken cancellationToken)
+    private static HttpConnectionListener CreateListener(X509Certificate2 certificate)
     {
         // HTTP/3 over QUIC: the QUIC listener is inherently TLS-secured (its
         // capabilities report Security = Tls) and multiplexed, so it plugs
         // into the HTTP listener through the dedicated UseHttp3 registration.
-        QuicConnectionListener quicListener = await QuicConnectionListener.CreateAsync(transport =>
+        QuicConnectionListenerOptions transport = new()
         {
-            transport.EndPoint = new IPEndPoint(IPAddress.Loopback, port);
-            transport.ServerAuthenticationOptions.ServerCertificate = certificate;
-            transport.ServerAuthenticationOptions.ApplicationProtocols = [SslApplicationProtocol.Http3];
-        }, cancellationToken).ConfigureAwait(false);
+            EndPoint = new IPEndPoint(IPAddress.Loopback, 0)
+        };
+        transport.ServerAuthenticationOptions.ServerCertificate = certificate;
+        transport.ServerAuthenticationOptions.ApplicationProtocols = [SslApplicationProtocol.Http3];
 
         return HttpConnectionListener.Create(options =>
         {
-            options.UseHttp3(quicListener);
+            options.UseHttp3(new QuicConnectionListener(transport));
         });
     }
 

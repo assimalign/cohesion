@@ -2,9 +2,9 @@
 
 ## Spatial values and interchange
 
-`DatabaseGeometry` is one sealed value with a `GeometryKind`. It owns an ordered
-tree of immutable parts. Points and line strings expose a read-only span of
-`DatabaseCoordinate` pairs. A polygon's parts are its exterior line string
+`DatabaseGeometry` is one sealed value with a `DatabaseGeometryKind`. It owns
+an ordered tree of immutable parts. Points and line strings expose a read-only
+span of `DatabaseCoordinate` pairs. A polygon's parts are its exterior line string
 followed by the interior rings. A multi-geometry restricts the kind of every
 member. A geometry collection permits any of the seven kinds. This gives
 model code one representation to traverse and one equality and encoding

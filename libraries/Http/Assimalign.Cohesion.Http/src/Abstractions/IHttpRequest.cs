@@ -54,14 +54,11 @@ public interface IHttpRequest
     /// exchange surfaces a trailer section at all.
     /// </summary>
     /// <remarks>
-    /// Defined as a default interface member returning the shared unsupported
-    /// (empty, read-only) collection so the trailer section could be added to
-    /// the core message model without breaking every existing
-    /// <see cref="IHttpRequest"/> implementation. The abstract
-    /// <see cref="HttpRequest"/> base and the protocol transports override it
-    /// with a real collection where trailers are surfaced.
+    /// Read the body to its end before inspecting the received fields. A request
+    /// that cannot carry trailers returns <see cref="HttpTrailerCollection.Unsupported"/>.
+    /// A wrapper that replaces the body stream forwards the request's collection.
     /// </remarks>
-    IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
+    IHttpTrailerCollection Trailers { get; }
 
     /// <summary>
     /// Gets the context of the exchange this request belongs to.

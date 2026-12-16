@@ -14,6 +14,7 @@ using Shouldly;
 
 using Xunit;
 
+using Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
 using Assimalign.Cohesion.Security.DataProtection;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.Authentication;
@@ -243,6 +244,11 @@ public sealed class AuthorizationEventSourceTests
         evaluations.ShouldBe(diagnosticEvaluations * 2);
     }
 
+    /// <summary>
+    /// Checks that re-authentication records each handler's rejection and the denial once.
+    /// </summary>
+    /// <param name="defaultScheme">The scheme used for the initial authentication attempt.</param>
+    /// <returns>The task that verifies the reported events.</returns>
     [Theory(DisplayName = "Cohesion Test [Web.Authorization] - EventSource: Re-authenticating shipped handlers should report one rejection per request and scheme")]
     [InlineData(JwtBearerDefaults.AuthenticationScheme)]
     [InlineData(CookieAuthenticationDefaults.AuthenticationScheme)]
@@ -261,7 +267,7 @@ public sealed class AuthorizationEventSourceTests
                 authentication.UseDataProtection(DataProtectionProvider.Create(FileSystemKeyRepository.Create(keysDirectory)));
                 authentication.AddJwtBearer(options =>
                 {
-                    options.SigningKeys.Add(HmacJwtSignatureVerifier.Create(new byte[32]));
+                    options.SigningKeys.Add(HmacJsonWebTokenSignatureVerifier.Create(new byte[32]));
                     options.ValidIssuers.Add(TestJwt.Issuer);
                     options.ValidAudiences.Add(TestJwt.Audience);
                 });

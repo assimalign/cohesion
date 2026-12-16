@@ -4,6 +4,7 @@ using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Connections;
@@ -181,6 +182,7 @@ public class HttpTlsConnectionInfoTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp1(new TestConnectionListener(TestTlsConnection.TlsCapabilities, connection));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         // Act — serve and dispose each exchange, as a host does.
@@ -278,6 +280,7 @@ public class HttpTlsConnectionInfoTests
 
     private static async Task<IHttpContext> ReceiveFirstExchangeAsync(HttpConnectionListener listener)
     {
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();
         (await enumerator.MoveNextAsync()).ShouldBeTrue();

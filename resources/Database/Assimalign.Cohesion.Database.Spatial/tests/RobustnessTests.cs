@@ -21,40 +21,40 @@ public sealed class RobustnessTests
         var p = new DatabaseCoordinate(0.5 + i * unit, 0.5 + j * unit);
         var naive = (q - p.X) * (r - p.Y) - (q - p.Y) * (r - p.X);
         naive.ShouldBeLessThanOrEqualTo(0);
-        var line = DatabaseGeometry.Create(GeometryKind.LineString, [p, new(r, r)]);
-        var point = DatabaseGeometry.Create(GeometryKind.Point, [new(q, q)]);
-        var above = DatabaseGeometry.Create(GeometryKind.LineString, [new(q, q), new(q, q + 1)]);
-        var below = DatabaseGeometry.Create(GeometryKind.LineString, [new(q, q), new(q, q - 1)]);
+        var line = DatabaseGeometry.Create(DatabaseGeometryKind.LineString, [p, new(r, r)]);
+        var point = DatabaseGeometry.Create(DatabaseGeometryKind.Point, [new(q, q)]);
+        var above = DatabaseGeometry.Create(DatabaseGeometryKind.LineString, [new(q, q), new(q, q + 1)]);
+        var below = DatabaseGeometry.Create(DatabaseGeometryKind.LineString, [new(q, q), new(q, q - 1)]);
 
-        Planar.Intersects(line, point).ShouldBeFalse();
-        Planar.Intersects(line, above).ShouldBeTrue();
-        Planar.Disjoint(line, below).ShouldBeTrue();
-        Planar.Distance(line, point)!.Value.ShouldBeGreaterThan(0);
-        Planar.WithinDistance(line, point, 0).ShouldBeFalse();
+        PlanarGeometry.Intersects(line, point).ShouldBeFalse();
+        PlanarGeometry.Intersects(line, above).ShouldBeTrue();
+        PlanarGeometry.Disjoint(line, below).ShouldBeTrue();
+        PlanarGeometry.Distance(line, point)!.Value.ShouldBeGreaterThan(0);
+        PlanarGeometry.WithinDistance(line, point, 0).ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Spatial] - Extreme scales preserve contact, signed areas and subnormal gaps")]
     public void Distance_ExponentExtremes_ShouldAvoidIntermediateOverflowAndUnderflow()
     {
-        var diagonal = DatabaseGeometry.Create(GeometryKind.LineString,
+        var diagonal = DatabaseGeometry.Create(DatabaseGeometryKind.LineString,
             [new(-double.MaxValue, -double.MaxValue), new(double.MaxValue, double.MaxValue)]);
         var crossing = DatabaseGeometry.Parse("LINESTRING(0 1,1 0)");
-        Planar.Intersects(diagonal, crossing).ShouldBeTrue();
+        PlanarGeometry.Intersects(diagonal, crossing).ShouldBeTrue();
         var tiny = DatabaseGeometry.Parse("POINT(0 5E-324)");
-        Planar.WithinDistance(diagonal, tiny, 0).ShouldBeFalse();
-        Planar.WithinDistance(diagonal, tiny, double.Epsilon).ShouldBeTrue();
+        PlanarGeometry.WithinDistance(diagonal, tiny, 0).ShouldBeFalse();
+        PlanarGeometry.WithinDistance(diagonal, tiny, double.Epsilon).ShouldBeTrue();
         var horizontal = DatabaseGeometry.Parse("LINESTRING(-1 0,1 0)");
-        Planar.Distance(tiny, horizontal).ShouldBe(double.Epsilon);
+        PlanarGeometry.Distance(tiny, horizontal).ShouldBe(double.Epsilon);
         var almost = DatabaseGeometry.Parse("LINESTRING(0 5E-324,5E-324 5E-324)");
         var baseLine = DatabaseGeometry.Parse("LINESTRING(0 0,5E-324 0)");
-        Planar.Disjoint(almost, baseLine).ShouldBeTrue();
-        Planar.Distance(almost, baseLine).ShouldBe(double.Epsilon);
+        PlanarGeometry.Disjoint(almost, baseLine).ShouldBeTrue();
+        PlanarGeometry.Distance(almost, baseLine).ShouldBe(double.Epsilon);
 
         var box = DatabaseGeometry.Parse("POLYGON((1E16 1E16,10000000000000002 1E16,10000000000000002 10000000000000002,1E16 10000000000000002,1E16 1E16))");
-        Planar.Area(box).ShouldBe(4);
+        PlanarGeometry.Area(box).ShouldBe(4);
         var origin = DatabaseGeometry.Parse("POINT(0 0)");
         var distant = DatabaseGeometry.Parse("POINT(1E300 1E300)");
-        Planar.Distance(origin, distant)!.Value.ShouldBe(Math.Sqrt(2) * 1e300, 1e285);
-        Planar.WithinDistance(origin, distant, 1e300).ShouldBeFalse();
+        PlanarGeometry.Distance(origin, distant)!.Value.ShouldBe(Math.Sqrt(2) * 1e300, 1e285);
+        PlanarGeometry.WithinDistance(origin, distant, 1e300).ShouldBeFalse();
     }
 }

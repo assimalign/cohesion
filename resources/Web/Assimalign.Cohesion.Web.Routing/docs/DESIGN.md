@@ -652,15 +652,15 @@ references Web.Routing for the terminal and for the `RouteTemplate` its telemetr
 
 The default server names each request's span `GET /orders/{id}` and tags it, and its
 `http.server.request.duration` measurement, with `http.route`. It reads the template from
-`IRouterEndpointFeature.RouteTemplate` once the exchange is finalized, the same seam the terminal
-runs, so routing needs no telemetry code and no reference to the hosting module:
+`IRouterEndpointFeature.RouteTemplate` once the exchange is finalized. Every endpoint feature
+must implement this getter. This keeps telemetry code and hosting dependencies out of routing.
 
 - A matched route (and a preflight's candidate) publishes its pattern's raw text with a leading `/`.
   `/users/{id}`, `users/{id}` and `~/users/{id}` report alike, and a group's composed template,
   which group composition stores without one (`api/orders/{id:int}`), reads as a path. The template
   is computed once per `RoutePattern` (`TelemetryTemplate`), not per request.
-- The 405 endpoint publishes none: no single route was selected.
-- A route without a `RoutePattern` (a custom `IRouterRoute`) publishes none.
+- `MethodNotAllowedRouterEndpointFeature` returns `null` for a 405 because no single route was selected.
+- A route without a `RoutePattern` (a custom `IRouterRoute`) also reports `null`.
 
 Rejected: routing tagging `Activity.Current` itself. It needs no root member, but the duration
 metric must carry `http.route` when no span exists (a metrics-only listener), the current activity

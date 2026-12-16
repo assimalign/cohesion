@@ -22,8 +22,8 @@ location (`%USERPROFILE%\AppData\IsolatedStorage` on Windows,
 | Type | Role |
 |------|------|
 | `IsolatedStorageFileSystem` | The provider. |
-| `IsolatedStorageFileSystemOptions` | `Name`, `IsReadOnly`, `Scope`, evidence types, `IgnoreAttributes`, `RemoveStoreOnDispose`, `WatchPollInterval`. |
-| `FileSystemFactoryBuilder.AddIsolatedStorageFileSystem` | Factory-builder extension. |
+| `IsolatedStorageFileSystemOptions` | `IsReadOnly`, `Scope`, evidence types, `IgnoreAttributes`, `RemoveStoreOnDispose`, `WatchPollInterval`. |
+| `FileSystemFactoryBuilder.AddIsolatedStorageFileSystem(name, configure)` | Registers a provider under the required name. Omit `configure` for the default user and assembly scope. |
 
 ## Scope selection
 

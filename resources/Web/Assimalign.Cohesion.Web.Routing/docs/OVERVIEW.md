@@ -10,7 +10,9 @@ route groups and endpoint metadata, selects host-constrained routes, and generat
 routes or explicit route values. Matching distinguishes 404 from 405 with `Allow`, and supports
 HEAD through GET routes.
 
-`UseRouting` selects an endpoint; the pipeline's terminal runs it after subsequent middleware.
+`UseRouting` selects an endpoint and the pipeline's terminal runs it after subsequent middleware.
+Every `IRouterEndpointFeature` supplies a `RouteTemplate` for telemetry or returns `null`
+when there is no template, as on a 405 response.
 Routing owns that endpoint contract and terminal, plus non-rejoining `Map(path)` and `MapWhen`
 branches and their path-base feature. Typed handler binding and content negotiation live in
 `Web.Api`; authorization and other endpoint policies are supplied by their feature packages.

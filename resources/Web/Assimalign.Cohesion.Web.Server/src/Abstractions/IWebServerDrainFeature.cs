@@ -2,7 +2,7 @@ using System.Threading;
 
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Server;
 
 /// <summary>
 /// The server's drain signal, published to the current exchange: a token cancelled when the

@@ -165,7 +165,7 @@ public sealed class SqlTemporalAssignmentConformanceTests
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06041");
         error.Message.ShouldContain("uses data-storage format 25");
-        error.Message.ShouldContain("supports only format 46");
+        error.Message.ShouldContain("supports only format 47");
     }
 
     public static IEnumerable<object[]> RenderedDefaults() =>

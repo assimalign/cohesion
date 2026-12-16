@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Http.Connections;
-using Assimalign.Cohesion.Web.Internal;
 using Assimalign.Cohesion.Web.Server.Tests.TestObjects;
 
 using Shouldly;

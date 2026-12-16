@@ -3,16 +3,15 @@ using Microsoft.CodeAnalysis;
 namespace Assimalign.Cohesion.SourceGeneration.OpenApi.Internal;
 
 /// <summary>
-/// The compiler diagnostics the OpenApi metadata generator reports. The identifiers mirror the runtime
-/// mapper's <c>OpenApiMetadataDiagnosticCodes</c> so compile-time generation and runtime mapping agree
-/// on rule identity.
+/// Compiler diagnostics for OpenApi attributes and metadata providers. Attribute rules use the same
+/// identifiers as the runtime mapper's <c>OpenApiMetadataDiagnosticCodes</c>.
 /// </summary>
 internal static class OpenApiGeneratorDiagnostics
 {
     private const string Category = "OpenApi";
 
     internal static readonly DiagnosticDescriptor MissingPath = new(
-        "OPENAPIATTR0001",
+        "COHOAPI0001",
         "OpenApi operation is missing a path",
         "The [OpenApiOperation] on '{0}' declares an empty path",
         Category,
@@ -20,7 +19,7 @@ internal static class OpenApiGeneratorDiagnostics
         isEnabledByDefault: true);
 
     internal static readonly DiagnosticDescriptor AmbiguousSchema = new(
-        "OPENAPIATTR0002",
+        "COHOAPI0002",
         "OpenApi body declares an ambiguous schema",
         "The body on '{0}' declares both a model type and an explicit schema reference; use one",
         Category,
@@ -28,7 +27,7 @@ internal static class OpenApiGeneratorDiagnostics
         isEnabledByDefault: true);
 
     internal static readonly DiagnosticDescriptor PathParameterRequired = new(
-        "OPENAPIATTR0003",
+        "COHOAPI0003",
         "OpenApi path parameter should be required",
         "Path parameter '{0}' is not marked required; it has been generated as required",
         Category,
@@ -36,7 +35,7 @@ internal static class OpenApiGeneratorDiagnostics
         isEnabledByDefault: true);
 
     internal static readonly DiagnosticDescriptor AmbiguousExample = new(
-        "OPENAPIATTR0004",
+        "COHOAPI0004",
         "OpenApi example declares conflicting values",
         "Example '{0}' declares both an embedded value and an external value",
         Category,
@@ -44,7 +43,7 @@ internal static class OpenApiGeneratorDiagnostics
         isEnabledByDefault: true);
 
     internal static readonly DiagnosticDescriptor IncompleteApiKey = new(
-        "OPENAPIATTR0006",
+        "COHOAPI0005",
         "OpenApi API key scheme is incomplete",
         "API key security scheme '{0}' requires both a parameter name and a location",
         Category,
@@ -53,26 +52,27 @@ internal static class OpenApiGeneratorDiagnostics
 
     /// <summary>
     /// An <c>[assembly: OpenApiMetadataProvider]</c> names a type the generated registry cannot construct.
-    /// The id is outside the <c>OPENAPIATTR</c> range because the runtime mapper has no counterpart rule.
     /// </summary>
     internal static readonly DiagnosticDescriptor UnusableProvider = new(
-        "OPENAPIGEN0001",
+        "COHOAPI0006",
         "OpenApi metadata provider cannot be composed",
         "{0}",
         Category,
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
-    /// <summary>Resolves a descriptor by its id for reporting a captured <see cref="DiagnosticInfo"/>.</summary>
+    /// <summary>
+    /// Resolves a descriptor by its id for reporting a captured <see cref="DiagnosticInfo"/>.
+    /// </summary>
     /// <param name="id">The diagnostic id.</param>
     /// <returns>The matching descriptor, or the missing-path descriptor as a fallback.</returns>
     internal static DiagnosticDescriptor GetDescriptor(string id) => id switch
     {
-        "OPENAPIATTR0002" => AmbiguousSchema,
-        "OPENAPIATTR0003" => PathParameterRequired,
-        "OPENAPIATTR0004" => AmbiguousExample,
-        "OPENAPIATTR0006" => IncompleteApiKey,
-        "OPENAPIGEN0001" => UnusableProvider,
+        "COHOAPI0002" => AmbiguousSchema,
+        "COHOAPI0003" => PathParameterRequired,
+        "COHOAPI0004" => AmbiguousExample,
+        "COHOAPI0005" => IncompleteApiKey,
+        "COHOAPI0006" => UnusableProvider,
         _ => MissingPath
     };
 }

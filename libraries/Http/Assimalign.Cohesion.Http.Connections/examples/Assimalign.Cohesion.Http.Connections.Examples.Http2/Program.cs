@@ -26,8 +26,6 @@ internal static class Program
     {
         using CancellationTokenSource cancellationTokenSource = new(TimeSpan.FromSeconds(20));
         CancellationToken cancellationToken = cancellationTokenSource.Token;
-        int port = LoopbackPortAllocator.AllocateTcpPort();
-        Uri serverUri = new($"https://127.0.0.1:{port}/hello?name=http2");
         using X509Certificate2 certificate = SelfSignedCertificateFactory.Create("localhost");
 
         // HTTP/2 over TLS: the TCP listener is composed with a TLS layer at
@@ -37,7 +35,7 @@ internal static class Program
         IDuplexConnectionListener securedListener = TcpConnectionListener
             .Create(transport =>
             {
-                transport.EndPoint = new IPEndPoint(IPAddress.Loopback, port);
+                transport.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
             })
             .UseTls(new TlsServerOptions
             {
@@ -53,9 +51,10 @@ internal static class Program
             options.UseHttp2(securedListener);
         });
 
+        await listener.BindAsync(cancellationToken).ConfigureAwait(false);
+        int port = ((IPEndPoint)listener.EndPoints[0].EndPoint).Port;
+        Uri serverUri = new($"https://127.0.0.1:{port}/hello?name=http2");
         Task serverTask = RunServerAsync(listener, cancellationToken);
-
-        await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
 
         try
         {

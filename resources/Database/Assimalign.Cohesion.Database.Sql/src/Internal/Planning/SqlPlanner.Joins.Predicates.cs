@@ -19,7 +19,7 @@ internal sealed partial class SqlPlanner
             // Restrictions retain their written level across grouped and swapped boundaries.
             return PlanPartialJoinAccess(plan with { Inputs = plan.Bindings.Select(_ => new SqlJoinInput(SqlScanPath.Instance, null)).ToArray() });
         }
-        plan = SimplifyArrayOuterJoin(plan);
+        plan = SimplifyNullRejectingOuterJoin(plan);
         var filters = plan.Bindings.Select(_ => new List<SqlBoundExpression>()).ToArray();
         var predicates = plan.Bindings.Select(_ => new Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>()).ToArray();
         var nullable = new bool[plan.Bindings.Count];
@@ -205,7 +205,7 @@ internal sealed partial class SqlPlanner
     // The two-input LEFT plan can omit its synthesized row when the entire WHERE
     // term rejects it without executing work that could fail on that row. Keep
     // complex operand evaluation and all later predicates at their written level.
-    private static SqlJoinPlan SimplifyArrayOuterJoin(SqlJoinPlan plan)
+    private static SqlJoinPlan SimplifyNullRejectingOuterJoin(SqlJoinPlan plan)
     {
         if (plan.Steps.Count != 1 || plan.Steps[0] is not { Kind: SqlJoinType.LeftOuter } step)
         { return plan; }
@@ -214,15 +214,15 @@ internal sealed partial class SqlPlanner
         int end = binding.Offset + binding.Source.Columns.Count;
         for (int ordinal = binding.Offset; ordinal < end; ordinal++)
         {
-            if (IsArrayProof(term, ordinal) && SqlPredicateImplication.RejectsNull(term, ordinal))
+            if (IsNullRejectionCandidate(term, ordinal) && SqlPredicateImplication.RejectsNull(term, ordinal))
             { return plan with { Steps = [step with { Kind = SqlJoinType.Inner }] }; }
         }
         return plan;
 
-        static bool IsArrayProof(SqlBoundExpression? term, int ordinal) => term switch
+        static bool IsNullRejectionCandidate(SqlBoundExpression? term, int ordinal) => term switch
         {
-            SqlBoundBinary binary when binary.Operator is SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy
-                or SqlBinaryOperator.ArrayOverlap or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll
+            SqlBoundBinary binary when binary.Operator is SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy
+                or SqlBinaryOperator.DoubleAmpersand or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll
                 => Plain(binary.Left) && Plain(binary.Right),
             SqlBoundQuantifiedArrayComparison quantified => Plain(quantified.Operand) && Plain(quantified.Array),
             SqlBoundIsNull test => NullArray(test.Operand, ordinal),

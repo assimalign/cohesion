@@ -70,11 +70,11 @@ internal static class Rfc8794Corpus
         return output.ToArray();
     }
 
-    internal static IEnumerable<object[]> Headers()
+    internal static IEnumerable<object?[]> Headers()
     {
         var docType = Element(0x4282, "test"u8.ToArray());
-        yield return new object[] { "RFC 8794 §11.2 defaults omitted", HeaderDocument(docType), ContentFormatErrorCode.Unspecified };
-        yield return new object[] { "RFC 8794 §11.2.2 explicit empty default", HeaderDocument(Join(docType, Element(0x4286, []))), ContentFormatErrorCode.Unspecified };
+        yield return new object?[] { "RFC 8794 §11.2 defaults omitted", HeaderDocument(docType), null };
+        yield return new object?[] { "RFC 8794 §11.2.2 explicit empty default", HeaderDocument(Join(docType, Element(0x4286, []))), null };
         yield return new object[] { "RFC 8794 §11.2.6 missing DocType", HeaderDocument([]), ContentFormatErrorCode.InvalidStructure };
         yield return new object[] { "RFC 8794 §11.2.6 empty DocType", HeaderDocument(Element(0x4282, [])), ContentFormatErrorCode.InvalidValue };
         yield return new object[] { "RFC 8794 §11.2.6 NUL-only DocType", HeaderDocument(Element(0x4282, [0])), ContentFormatErrorCode.InvalidValue };
@@ -85,9 +85,9 @@ internal static class Rfc8794Corpus
         yield return new object[] { "RFC 8794 §11.2.3 unsupported EBML read version", HeaderDocument(Join(docType, Element(0x4286, [2]), Element(0x42F7, [2]))), ContentFormatErrorCode.Unsupported };
         yield return new object[] { "RFC 8794 §11.2.6 duplicate DocType", HeaderDocument(Join(docType, docType)), ContentFormatErrorCode.InvalidStructure };
         var extension = Element(0x4281, Join(Element(0x4283, "x"u8.ToArray()), Element(0x4284, [1])));
-        yield return new object[] { "RFC 8794 §§11.2.9–11.2.11 extension", HeaderDocument(Join(docType, extension)), ContentFormatErrorCode.Unspecified };
+        yield return new object?[] { "RFC 8794 §§11.2.9–11.2.11 extension", HeaderDocument(Join(docType, extension)), null };
         yield return new object[] { "RFC 8794 §11.2.10 duplicate extension name", HeaderDocument(Join(docType, extension, extension)), ContentFormatErrorCode.InvalidValue };
-        yield return new object[] { "RFC 8794 §6.2 unknown body root", HeaderDocument(docType, [0xA0, 0xFF]), ContentFormatErrorCode.Unspecified };
+        yield return new object?[] { "RFC 8794 §6.2 unknown body root", HeaderDocument(docType, [0xA0, 0xFF]), null };
     }
 
     internal static byte[] Join(params byte[][] values)

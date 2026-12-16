@@ -22,9 +22,14 @@ internal static partial class DocumentPlanExecutor
         DocumentUpdatePlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken, DocumentNestedExecutionContext? nested = null)
     {
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null ? null : operation, nested: nested);
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken).ConfigureAwait(false);
+        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
+        if (plan.Access is DocumentSearchPath)
+        {
+            pendingMemory.Charge(128L + candidates.Count * 128L);
+            foreach (var entry in candidates) { pendingMemory.Retain(entry.Id); }
+        }
         var pending = new List<(DocumentId Id, byte[] Content)>();
         // Freeze membership and every RHS against the statement snapshot before writing.
         // An indexed field may move across the seek range without revisiting its document.
@@ -73,9 +78,14 @@ internal static partial class DocumentPlanExecutor
         DocumentDeletePlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken, DocumentNestedExecutionContext? nested = null)
     {
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null ? null : operation, nested: nested);
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken).ConfigureAwait(false);
+        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
+        if (plan.Access is DocumentSearchPath)
+        {
+            pendingMemory.Charge(128L + candidates.Count * 128L);
+            foreach (var entry in candidates) { pendingMemory.Retain(entry.Id); }
+        }
         var pending = new List<DocumentId>();
         // Finish reading and evaluating the statement snapshot before changing any content
         // or index entry. A seek supplies candidates; the complete predicate decides membership.

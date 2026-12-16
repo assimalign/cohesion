@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Server;
 
 /// <summary>
 /// The current request's id: the W3C trace id of the trace the exchange belongs to.

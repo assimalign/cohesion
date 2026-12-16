@@ -98,56 +98,20 @@ public class WebHostingExtensionsTests
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
-        IPEndPoint endPoint = new(IPAddress.Loopback, GetAvailableLoopbackPort());
-
         HttpConnectionListenerOptions options = new();
-        options.UseHttp1(tcp => tcp.EndPoint = endPoint);
+        options.UseHttp1(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(cancellation.Token);
 
         // Act
-        // The compatibility AcceptAsync path binds before it starts its transport accept
-        // loop; hosted servers call the same bind explicitly from StartAsync.
         Task<IHttpConnection> acceptTask = listener.AcceptAsync(cancellation.Token).AsTask();
-
-        using Socket client = await ConnectWithRetryAsync(endPoint, cancellation.Token);
+        using Socket client = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        await client.ConnectAsync(listener.EndPoints[0].EndPoint, cancellation.Token);
         await using IHttpConnection accepted = await acceptTask;
 
         // Assert
         accepted.ShouldNotBeNull();
         listener.Protocols.ShouldBe(HttpProtocol.Http11);
-    }
-
-    private static int GetAvailableLoopbackPort()
-    {
-        using Socket probe = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-
-        return ((IPEndPoint)probe.LocalEndPoint!).Port;
-    }
-
-    private static async Task<Socket> ConnectWithRetryAsync(IPEndPoint endPoint, CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            Socket client = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-
-            try
-            {
-                await client.ConnectAsync(endPoint, cancellationToken).ConfigureAwait(false);
-
-                return client;
-            }
-            catch (SocketException)
-            {
-                // The listener has not bound yet; dispose this attempt and retry until the
-                // shared test timeout cancels the token.
-                client.Dispose();
-
-                await Task.Delay(25, cancellationToken).ConfigureAwait(false);
-            }
-        }
     }
 }

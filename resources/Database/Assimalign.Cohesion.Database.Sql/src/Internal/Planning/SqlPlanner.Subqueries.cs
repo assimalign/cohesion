@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 
@@ -130,6 +131,7 @@ internal sealed partial class SqlPlanner
         SqlPlan child;
         DatabaseTypeInfo? typeInfo = null;
         string? domainName = null;
+        var searchValue = SqlSearchValue.None;
         (_queryScopes ??= new()).Scopes.Push((owner, dml, null));
         _subqueryDepth++;
         try
@@ -140,6 +142,7 @@ internal sealed partial class SqlPlanner
                 var column = BindDerivedOutput(child, "scalar", [], query).Columns[0];
                 typeInfo = column.Type;
                 domainName = column.DomainName;
+                searchValue = column.SearchValue;
             }
         }
         catch (SqlPlanningException failure) when (countClause is not null && !failure.HasLocalQualifier &&
@@ -176,13 +179,15 @@ internal sealed partial class SqlPlanner
         var type = kind == SqlSubqueryKind.Exists ? DatabaseType.Boolean : projections[0].Type;
         if (kind == SqlSubqueryKind.Array)
         {
+            if (searchValue != SqlSearchValue.None)
+            { throw new SqlPlanningException("CS05100", ErrorMessages.TextExpressionOnly, source.Location); }
             if (type == DatabaseType.Array || domainName is not null) { throw SqlArray.Invalid(); }
             var element = type == DatabaseType.Null ? SqlArrayFunction.TextElement : typeInfo!;
             typeInfo = new DatabaseTypeInfo(DatabaseType.Array, elementType: element);
             type = DatabaseType.Array;
         }
         var collation = kind == SqlSubqueryKind.Exists ? _catalog.DefaultCollation : SubqueryCollation(child);
-        var slot = new SqlSubquerySlot(_subquerySlotCount++, kind, collation, type, typeInfo, domainName);
+        var slot = new SqlSubquerySlot(_subquerySlotCount++, kind, collation, type, typeInfo, domainName) { SearchValue = searchValue };
         // The slot keeps the membership element type; the predicate itself produces BOOLEAN.
         _subqueryTypes[source] = kind is SqlSubqueryKind.Scalar or SqlSubqueryKind.Array ? type : DatabaseType.Boolean;
         _subquerySlots[source] = slot;

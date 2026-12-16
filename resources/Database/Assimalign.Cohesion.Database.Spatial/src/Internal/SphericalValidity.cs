@@ -7,17 +7,17 @@ namespace Assimalign.Cohesion.Database.Spatial.Internal;
 
 internal static class SphericalValidity
 {
-    internal static GeometryValidity Check(DatabaseGeometry geometry, CancellationToken token)
+    internal static SpatialValidity Check(DatabaseGeometry geometry, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         switch (geometry.Kind)
         {
-            case GeometryKind.Point:
-                return GeometryValidity.Valid;
-            case GeometryKind.LineString:
+            case DatabaseGeometryKind.Point:
+                return SpatialValidity.Valid;
+            case DatabaseGeometryKind.LineString:
                 return geometry.IsEmpty || SphericalSet.Path(geometry, token).Length > 0
-                    ? GeometryValidity.Valid : GeometryValidity.TooFewPoints;
-            case GeometryKind.Polygon:
+                    ? SpatialValidity.Valid : SpatialValidity.TooFewPoints;
+            case DatabaseGeometryKind.Polygon:
                 return Polygon(geometry, SphericalSet.Rings(geometry, token), token);
         }
 
@@ -25,35 +25,35 @@ internal static class SphericalValidity
         foreach (var part in geometry.Parts)
         {
             token.ThrowIfCancellationRequested();
-            if (geometry.Kind != GeometryKind.MultiPolygon || part.IsEmpty)
+            if (geometry.Kind != DatabaseGeometryKind.MultiPolygon || part.IsEmpty)
             {
                 var reason = Check(part, token);
-                if (reason != GeometryValidity.Valid) { return reason; }
+                if (reason != SpatialValidity.Valid) { return reason; }
                 continue;
             }
             var rings = SphericalSet.Rings(part, token);
             var result = Polygon(part, rings, token);
-            if (result != GeometryValidity.Valid) { return result; }
+            if (result != SpatialValidity.Valid) { return result; }
             foreach (var previous in polygons)
             {
-                if (Overlap(rings, previous, token)) { return GeometryValidity.OverlappingPolygons; }
+                if (Overlap(rings, previous, token)) { return SpatialValidity.OverlappingPolygons; }
             }
             polygons.Add(rings);
         }
-        return GeometryValidity.Valid;
+        return SpatialValidity.Valid;
     }
 
-    private static GeometryValidity Polygon(DatabaseGeometry polygon, SphericalRing[] rings, CancellationToken token)
+    private static SpatialValidity Polygon(DatabaseGeometry polygon, SphericalRing[] rings, CancellationToken token)
     {
         var parents = new int[rings.Length];
         for (int i = 0; i < rings.Length; i++)
         {
             var points = polygon.Parts[i].Coordinates;
-            if (points.Length < 4) { return GeometryValidity.TooFewPoints; }
-            if (Ray.From(points[0]) != Ray.From(points[^1])) { return GeometryValidity.RingNotClosed; }
+            if (points.Length < 4) { return SpatialValidity.TooFewPoints; }
+            if (Ray.From(points[0]) != Ray.From(points[^1])) { return SpatialValidity.RingNotClosed; }
             var edges = rings[i].Edges;
-            if (edges.Length < 3) { return GeometryValidity.TooFewPoints; }
-            if (!Simple(edges, token) || rings[i].SignedArea == 0) { return GeometryValidity.SelfIntersection; }
+            if (edges.Length < 3) { return SpatialValidity.TooFewPoints; }
+            if (!Simple(edges, token) || rings[i].SignedArea == 0) { return SpatialValidity.SelfIntersection; }
 
             // A cycle in the graph of distinct contact junctions separates
             // the interior. A multi-way contact at one vertex is one junction.
@@ -61,27 +61,27 @@ internal static class SphericalValidity
             var junctions = new Dictionary<Ray, int>();
             for (int j = 0; j < i; j++)
             {
-                if (CrossOrOverlap(edges, rings[j].Edges, token, junctions, j)) { return GeometryValidity.SelfIntersection; }
+                if (CrossOrOverlap(edges, rings[j].Edges, token, junctions, j)) { return SpatialValidity.SelfIntersection; }
                 var relation = Relative(edges, rings[j], token);
-                if (relation == Location.Boundary) { return GeometryValidity.SelfIntersection; }
+                if (relation == Location.Boundary) { return SpatialValidity.SelfIntersection; }
                 if (j == 0)
                 {
-                    if (relation == Location.Exterior) { return GeometryValidity.HoleOutsideShell; }
+                    if (relation == Location.Exterior) { return SpatialValidity.HoleOutsideShell; }
                 }
                 else if (relation == Location.Interior || Relative(rings[j].Edges, rings[i], token) == Location.Interior)
                 {
-                    return GeometryValidity.NestedHoles;
+                    return SpatialValidity.NestedHoles;
                 }
             }
             foreach (int index in junctions.Values)
             {
                 token.ThrowIfCancellationRequested();
                 int x = Root(i), y = Root(index);
-                if (x == y) { return GeometryValidity.DisconnectedInterior; }
+                if (x == y) { return SpatialValidity.DisconnectedInterior; }
                 parents[x] = y;
             }
         }
-        return GeometryValidity.Valid;
+        return SpatialValidity.Valid;
 
         int Root(int index)
         {

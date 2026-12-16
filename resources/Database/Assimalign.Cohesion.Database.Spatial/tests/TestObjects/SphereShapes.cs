@@ -53,12 +53,12 @@ internal static class SphereShapes
     }
 
     private static DatabaseGeography Point(DatabaseCoordinate a) =>
-        DatabaseGeography.Create(DatabaseGeometry.Create(GeometryKind.Point, [a]));
+        DatabaseGeography.Create(DatabaseGeometry.Create(DatabaseGeometryKind.Point, [a]));
 
     private static DatabaseGeography Line(DatabaseCoordinate a, DatabaseCoordinate b) =>
-        DatabaseGeography.Create(DatabaseGeometry.Create(GeometryKind.LineString, [a, b]));
+        DatabaseGeography.Create(DatabaseGeometry.Create(DatabaseGeometryKind.LineString, [a, b]));
 
     private static DatabaseGeography Polygon(params DatabaseCoordinate[] path) =>
-        DatabaseGeography.Create(DatabaseGeometry.Create(GeometryKind.Polygon,
-            parts: [DatabaseGeometry.Create(GeometryKind.LineString, path)]));
+        DatabaseGeography.Create(DatabaseGeometry.Create(DatabaseGeometryKind.Polygon,
+            parts: [DatabaseGeometry.Create(DatabaseGeometryKind.LineString, path)]));
 }

@@ -25,11 +25,12 @@ public class HttpStatusCodeTests
         actual.ShouldBe(expected);
     }
 
-    // The IANA HTTP Status Code Registry's assigned codes and phrases: RFC 9110 §15 for the codes it
-    // defines, the defining specification for the rest (#1204). The reserved 418 and the registry's
-    // temporary registrations are left out; the reserved 306 stays only because the obsolete
-    // HttpStatusCode.Unused shipped in 10.0.0-preview.1.
-    [Theory(DisplayName = "Cohesion Test [Http] - HttpStatusCode.ReasonPhrase: every registered code carries the registry's phrase")]
+    /// <summary>
+    /// Verifies the IANA reason phrases for assigned codes, excluding reserved codes and temporary registrations.
+    /// </summary>
+    /// <param name="value">The assigned status code.</param>
+    /// <param name="expected">The phrase from RFC 9110 §15 or the code's defining specification.</param>
+    [Theory(DisplayName = "Cohesion Test [Http] - HttpStatusCode.ReasonPhrase: every assigned code carries the registry's phrase")]
     [InlineData(100, "Continue")]
     [InlineData(101, "Switching Protocols")]
     [InlineData(102, "Processing")]
@@ -50,7 +51,6 @@ public class HttpStatusCodeTests
     [InlineData(303, "See Other")]
     [InlineData(304, "Not Modified")]
     [InlineData(305, "Use Proxy")]
-    [InlineData(306, "(Unused)")]
     [InlineData(307, "Temporary Redirect")]
     [InlineData(308, "Permanent Redirect")]
     [InlineData(400, "Bad Request")]
@@ -132,6 +132,19 @@ public class HttpStatusCodeTests
         statusCode.ToString().ShouldBe("226 IM Used");
     }
 
+    /// <summary>
+    /// Verifies that the named accessors return their RFC 9110 status codes.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http] - HttpStatusCode accessors return their RFC 9110 status codes")]
+    public void HttpStatusCode_Rfc9110Accessors_ShouldReturnAssignedCodes()
+    {
+        HttpStatusCode.TemporaryRedirect.Value.ShouldBe(307);
+        HttpStatusCode.ContentTooLarge.Value.ShouldBe(413);
+        HttpStatusCode.UriTooLong.Value.ShouldBe(414);
+        HttpStatusCode.RangeNotSatisfiable.Value.ShouldBe(416);
+        HttpStatusCode.UnprocessableContent.Value.ShouldBe(422);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Http] - HttpStatusCode.IsValid: accepts exactly the HTTP status range")]
     [InlineData(200, true)]
     [InlineData(226, true)]
@@ -193,10 +206,15 @@ public class HttpStatusCodeTests
         convert.ShouldThrow<ArgumentException>();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Http] - HttpStatusCode: Codes without a registered phrase retain their digits and status-line space")]
+    /// <summary>
+    /// Verifies that codes absent from the phrase table retain the HTTP/1.1 status-line separator.
+    /// </summary>
+    /// <param name="value">A valid status code without a reason phrase.</param>
+    [Theory(DisplayName = "Cohesion Test [Http] - HttpStatusCode: Codes without a reason phrase retain their digits and status-line space")]
     [InlineData(104)]
     [InlineData(199)]
     [InlineData(299)]
+    [InlineData(306)]
     [InlineData(399)]
     [InlineData(418)]
     [InlineData(499)]

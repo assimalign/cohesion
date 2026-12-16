@@ -10,6 +10,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Hosting;
 using Assimalign.Cohesion.Web.Routing;
 using Assimalign.Cohesion.Web.Testing;

@@ -55,6 +55,9 @@ public class EbmlVIntReadTests
         error.Position.ShouldBe(0);
     }
 
+    /// <summary>
+    /// Verifies that a partial VINT retains the underlying truncation and reports the first missing byte.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content.Ebml] - RFC 8794 §§4–6: Read: truncated trailing octets report classified truncation")]
     public void Read_WhenTrailingOctetsAreTruncated_ShouldReportTruncation()
     {
@@ -66,6 +69,7 @@ public class EbmlVIntReadTests
         var error = Should.Throw<EbmlDataFormatException>(() => VInt.Read(source, 8, new byte[8]));
         error.ErrorCode.ShouldBe(ContentFormatErrorCode.Truncated);
         error.Position.ShouldBe(2);
+        error.InnerException.ShouldBeOfType<ContentFormatException>().ErrorCode.ShouldBe(error.ErrorCode);
     }
 
     [Fact(DisplayName = "Cohesion Test [Content.Ebml] - RFC 8794 §§4–6: Read: rejects a VInt wider than the caller's maximum")]

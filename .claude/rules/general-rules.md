@@ -42,8 +42,7 @@ become customer projects.
 ```
 
 - The pin is normally the assembly name. A family that shares one namespace pins the family name
-  (`Assimalign.Cohesion.Http.Cookies` → `Assimalign.Cohesion.Http`); a project whose code already
-  declares a different namespace pins what the code declares rather than renaming public API.
+  (`Assimalign.Cohesion.Http.Cookies` → `Assimalign.Cohesion.Http`).
 - `Abstractions/`, `Exceptions/`, `Extensions/`, and `ValueObjects/` types declare exactly the
   `RootNamespace` — never `.Abstractions`, `.Exceptions`, `.Extensions`, or `.ValueObjects`.
 - Internal types declare `{RootNamespace}.Internal`, whichever `Internal/` subfolder holds them.
@@ -510,8 +509,6 @@ Component-integration factories whose required value arguments cannot be express
 remain governed by [component-integration.md](component-integration.md).
 
 Database adoption is tracked by [#1470](https://github.com/assimalign/cohesion/issues/1470).
-The Web.Health `HealthChecks.CreateBuilder()` conversion is deferred because Database.Hosting calls it;
-`JsonWebTokenWriter.CreateEs256` keeps its existing spelling.
 
 ### `InternalsVisibleTo` is for tests
 

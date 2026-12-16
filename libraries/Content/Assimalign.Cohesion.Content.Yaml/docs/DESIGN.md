@@ -102,11 +102,14 @@ anchor-name value grammar permits a colon.
 
 ## Error model
 
-`YamlParserOptions` applies to every parse facade, `ParseEvents`, and `CreateReader`. The existing
-overloads retain their signatures and use the defaults: `MaxDepth = 512` nested collections
-(root collection counts as one), and `MaxAliasExpansion = 1_000_000` expanded alias nodes per
-document. Both excesses throw `YamlException` with `LimitExceeded`. Options are init-only;
-depth must be positive and the alias budget nonnegative (zero disables aliases).
+`YamlText.Parse` has one method per input type (`string`, `Stream`, or `ITextContent`). Each takes
+the same optional `YamlParserOptions? options = null` parameter as `ParseDocument`, `ParseEvents`,
+and `CreateReader`. A reader applies its options to every read.
+
+Omitting `options` or passing `null` selects `MaxDepth = 512` nested collections (the root counts
+as one) and `MaxAliasExpansion = 1_000_000` expanded alias nodes per document. Exceeding either
+limit throws `YamlException` with `LimitExceeded`. Options are init-only. Depth must be positive
+and the alias budget nonnegative (zero disables aliases).
 
 Depth is checked before recursive collection descent and again against the completed events,
 because implicit mapping keys can introduce a parent retroactively. A runtime stack-availability
@@ -114,7 +117,8 @@ guard also rejects with `LimitExceeded`, including property-only recursion and c
 the depth option beyond the available stack. Thus raising an option cannot disable stack safety,
 but unusually small thread stacks may reject below the configured depth.
 
-Aliases still share node instances. An iterative event pass charges each alias the expanded size
+Document and event parsing both validate alias references and expansion costs. Aliases share node
+instances. An iterative event pass charges each alias the expanded size
 of its completed target, counting scalars, collections and mapping keys. It adds cached counts
 with saturating arithmetic, never materializing the expansion. Anchors and the budget reset for
 each document; duplicate anchor names bind to the most recent declaration. References to an open
@@ -122,21 +126,17 @@ ancestor cost one and preserve the existing cyclic graph semantics; consumers mu
 cycles when traversing nodes. This budget bounds acyclic amplification, not the length of the
 input or the number of non-aliased nodes. Parsing continues to buffer the complete source.
 
-Syntax failures use `InvalidStructure`; invalid metadata and escape values use `InvalidValue`;
-unterminated flow collections, quotes, tags and escapes use `Truncated`; retained-scope
-exclusions (YAML versions, multiline implicit keys, supplementary escapes) use `Unsupported`.
-Invalid Unicode escape scalars, including surrogate values and values above U+10FFFF, are
-`InvalidValue`. The legacy three-argument `YamlException` constructor now selects
-`InvalidStructure`; its offset remains unknown.
+`YamlException` derives from `ContentFormatException`. Its constructor requires a specific
+`ContentFormatErrorCode`, a one-based line and UTF-16 column, and a zero-based UTF-16
+`Position` in the original decoded source. The offset includes a leading U+FEFF and counts
+CR and CRLF as they appeared in the source.
 
-Parser-created YAML errors carry one-based line/UTF-16 column and `Position`, the absolute
-UTF-16 offset in the original decoded source, including a leading U+FEFF and original CR/CRLF.
-This character position follows the root exception's text contract; it is not a byte offset.
-Decoder failures below this layer retain their distinct byte positions.
+The parser selects `InvalidStructure` for syntax errors and `InvalidValue` for invalid metadata
+and escape values, including surrogate values and values above U+10FFFF. Unterminated flow
+collections, quotes, tags and escapes use `Truncated`. Unsupported YAML versions, multiline
+implicit keys and supplementary escapes use `Unsupported`.
 
-Malformed parsed YAML throws `YamlException : ContentFormatException` with one-based line/column —
-the Content-family error contract, so callers catch content failures at area granularity.
-Parse(ITextContent) also propagates Content.Text decoding failures unchanged as ContentFormatException
+When reading `ITextContent`, `YamlText.Parse` propagates `Content.Text` decoding failures as `ContentFormatException`
 with InvalidValue, the first invalid byte position when known (including BOM bytes), and the
 DecoderFallbackException as InnerException. This byte error is not a YAML syntax error and has
 no fabricated line/column. Detected encodings and lenient ITextContent preserve replacement
@@ -150,13 +150,8 @@ callers use the value objects' `TryCreate`. Invalid writer indentation throws
 
 ## Compatibility with 10.0.0-preview.1
 
-- Parse facades keep their original signatures and add overloads accepting `YamlParserOptions`.
-  Existing calls now enforce the default budgets. Both document and event parsing validate alias
-  references and expansion cost; event consumers can no longer bypass those checks.
-- `YamlException.ErrorCode` is populated for parser failures and the compatibility constructor.
-  Parser failures gain original decoded-character offsets; strict decoding still uses byte offsets.
-  Signed overflow in eight-digit Unicode escapes is eliminated; invalid Unicode scalars fail as
-  `InvalidValue`, and trailing text after a block-context flow node fails as `InvalidStructure`.
+- Eight-digit Unicode escapes are checked for overflow. Invalid Unicode scalars fail as
+  `InvalidValue` and trailing text after a block-context flow node fails as `InvalidStructure`.
 
 - `YamlNode.Anchor`/`Tag` and `YamlEvent.Anchor`/`Tag` change from `string?` to
   `YamlAnchorName?`/`YamlTag?`. These are source and binary breaks. Nullable string conversions

@@ -28,8 +28,8 @@ public sealed class GeodesicTests
             var a = new DatabaseCoordinate(Degrees(1), Degrees(0));
             var b = new DatabaseCoordinate(Degrees(3), Degrees(2));
             decimal expected = decimal.Parse(fields[4], CultureInfo.InvariantCulture);
-            decimal forward = Metres(Wgs84.Distance(a, b));
-            decimal reverse = Metres(Wgs84.Distance(b, a));
+            decimal forward = Metres(Wgs84Geography.Distance(a, b));
+            decimal reverse = Metres(Wgs84Geography.Distance(b, a));
             Math.Abs(reverse - expected).ShouldBeLessThanOrEqualTo(15e-9m, line);
             return Math.Abs(forward - expected);
         }).ToArray();
@@ -65,6 +65,6 @@ public sealed class GeodesicTests
         // Split the equator because a near-antipodal shortest path can leave it.
         var shape = DatabaseGeography.Parse(FormattableString.Invariant(
             $"POLYGON((0 0,0 {lat1},{longitude} {lat2},{longitude} 0,{longitude / 2} 0,0 0))"));
-        Wgs84.Area(shape).ShouldBe(squareMetres, 0.5);
+        Wgs84Geography.Area(shape).ShouldBe(squareMetres, 0.5);
     }
 }

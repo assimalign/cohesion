@@ -1,9 +1,9 @@
 using System;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 using Assimalign.Cohesion.Http;
-using Assimalign.Cohesion.Web.Internal;
+using Assimalign.Cohesion.Web.Api.Internal;
 using Assimalign.Cohesion.Web.Routing;
 
 /// <summary>
@@ -54,7 +54,7 @@ public static class WebApplicationPipelineBuilderExtensions
         /// <returns>The route group builder.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="prefix"/> is <see langword="null"/>.</exception>
         /// <exception cref="InvalidOperationException">Routing has not been registered (call <c>builder.Services.AddRouting</c>).</exception>
-        /// <exception cref="Routing.Exceptions.RoutePatternException"><paramref name="prefix"/> is not a valid route template.</exception>
+        /// <exception cref="RoutePatternException"><paramref name="prefix"/> is not a valid route template.</exception>
         public IRouterGroupBuilder MapGroup(string prefix)
         {
             ArgumentNullException.ThrowIfNull(builder);

@@ -46,6 +46,12 @@ enumeration value throws where the headers are registered, never per request.
 ## Usage
 
 ```csharp
+using Assimalign.Cohesion.Web.Api;
+using Assimalign.Cohesion.Web.ErrorHandling;
+using Assimalign.Cohesion.Web.Hosting;
+using Assimalign.Cohesion.Web.Routing;
+using Assimalign.Cohesion.Web.SecurityHeaders;
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRouting();
 builder.Services.AddSecurityHeaders(headers =>
@@ -69,17 +75,17 @@ WebApplication app = builder.Build();
 app.UseSecurityHeaders();
 
 app.UseErrorHandling();
-IRouterBuilder routes = app.UseRouting();
+app.UseRouting();
 
 // MapGet is the Web.Api endpoint verb; any mapped route or route group takes the override verbs.
-routes.MapGet("/", async context =>
+app.MapGet("/", async context =>
 {
     string nonce = context.Features.Get<ISecurityHeadersFeature>()!.Nonce;
     // ... write <script nonce="{nonce}">...</script> into the page ...
 });
 
 // Partners may frame this one page; everything else stays unframeable.
-routes.MapGet("/embed", EmbedAsync)
+app.MapGet("/embed", EmbedAsync)
     .WithSecurityHeaders(policy => policy.Framing = FramingPolicy.AllowFrom("https://partner.example.com"));
 ```
 

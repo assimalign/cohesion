@@ -222,6 +222,9 @@ public class EbmlMalformedElementTests
         reader.ReadNext().ShouldBeFalse();
     }
 
+    /// <summary>
+    /// Checks that failures on forward-only input have a defined code and an offset within the input.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content.Ebml] - RFC 8794 §§4–7: synthesized hostile bytes never leak parsing exceptions")]
     public void ReadNext_DeterministicHostileInputs_ReportsOnlyFormatFailures()
     {
@@ -244,7 +247,7 @@ public class EbmlMalformedElementTests
             }
             catch (ContentFormatException error)
             {
-                error.ErrorCode.ShouldNotBe(ContentFormatErrorCode.Unspecified);
+                Enum.IsDefined(error.ErrorCode).ShouldBeTrue();
                 error.Position.ShouldNotBeNull();
                 error.Position!.Value.ShouldBeInRange(0, bytes.Length);
             }

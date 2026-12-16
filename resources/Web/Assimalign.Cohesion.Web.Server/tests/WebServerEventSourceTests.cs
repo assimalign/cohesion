@@ -15,7 +15,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
 using HttpVersion = Assimalign.Cohesion.Http.HttpVersion;
 using Assimalign.Cohesion.Testing;
-using Assimalign.Cohesion.Web.Internal;
+using Assimalign.Cohesion.Web.Server.Internal;
 using Assimalign.Cohesion.Web.Server.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Web.Server.Tests;

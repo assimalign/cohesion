@@ -14,6 +14,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.Compression.Internal;
 using Assimalign.Cohesion.Web.Compression.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.Compression.Tests;
 
@@ -139,7 +140,7 @@ public sealed class CompressionEventSourceTests
 
         // Assert
         observedThrows.ShouldBe(2);
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         (source.DecompressionLimitRejections - before).ShouldBe(1);
     }
 

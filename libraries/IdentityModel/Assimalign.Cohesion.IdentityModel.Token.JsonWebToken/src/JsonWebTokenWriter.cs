@@ -47,7 +47,7 @@ public sealed class JsonWebTokenWriter : IJsonWebTokenWriter
     /// <paramref name="keyId" /> is empty, or <paramref name="privateKey" /> does not use the
     /// NIST P-256 curve.
     /// </exception>
-    public static JsonWebTokenWriter CreateEs256(ECDsa privateKey, string keyId)
+    public static JsonWebTokenWriter Create(ECDsa privateKey, string keyId)
         => new JsonWebTokenWriter(privateKey, keyId);
 
     /// <inheritdoc />

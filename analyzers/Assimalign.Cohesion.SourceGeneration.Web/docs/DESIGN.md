@@ -21,8 +21,9 @@ and the static form, which is a member access on the extension class
 (`WebApplicationPipelineBuilderExtensions.MapGet(app, ...)`, `RouterGroupBuilderEndpointExtensions.MapGet(group, ...)`).
 Before #1175 the predicate matched only a member access and the transform read the receiver from it,
 so a conditional-access call was never seen and a static-form call produced an interceptor typed over
-the static class; both reached the throwing placeholder or broke the build. The semantic transform then
-keeps only the calls that resolve to a typed overload — one whose handler parameter is `System.Delegate`
+the static class; both reached the throwing placeholder or broke the build. The semantic transform
+matches the mapping methods and binding attributes in the exact `Assimalign.Cohesion.Web.Api`
+namespace. It keeps only the calls that resolve to a typed overload whose handler parameter is `System.Delegate`
 (the `WebApplicationMiddleware` overloads are registered verbatim and ignored). A static-form call binds
 the extension block's implementation method directly, so its receiver is that method's first parameter
 rather than the block's extension parameter; both resolve to the same interceptor signature.
@@ -109,10 +110,9 @@ Each interceptor:
   mean no registry at all or a reader with no contract for the type, a composition fault that reaches
   the exception boundary exactly as it does when a returned value is written.
 - Reads the form once (`context.ReadFormAsync`) when the handler binds form fields or files
-  (`EndpointBinding.UsesForm`), before any parameter is bound. An `InvalidDataException` whose
-  `InnerException` is Http.Forms' `HttpFormLimitExceededException` is a body over a configured limit,
-  answered `413` problem+json (emitted when the compilation can name the type,
-  `EndpointBinding.ReportsFormLimit`); any other `InvalidDataException` is a `400` with `errors` keyed
+  (`EndpointBinding.UsesForm`), before any parameter is bound. The generated code catches
+  `HttpFormLimitExceededException` for a configured limit and returns `413` problem+json.
+  It catches `InvalidDataException` for a malformed form and returns `400` with `errors` keyed
   `$form` (#1061). Files bind from that form: `__form.Files.TryGetValue(key, ...)` for an
   `IHttpFormFile` (a missing required one is a `400`), every file whose `Name` matches the key
   (case-insensitively, as the collection compares names) collected into an array for a sequence, and
@@ -192,9 +192,9 @@ requirement and before the caller's own chain:
 ```csharp
 })
 .WithMetadata(
-    new global::Assimalign.Cohesion.Web.EndpointParameterMetadata("id", global::Assimalign.Cohesion.Web.EndpointParameterSource.Route, typeof(global::System.Int64), true),
-    new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, typeof(global::Order), null),
-    new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null))
+    new global::Assimalign.Cohesion.Web.Api.EndpointParameterMetadata("id", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.Route, typeof(global::System.Int64), true),
+    new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, typeof(global::Order), null),
+    new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null))
 ```
 
 - **Parameters.** One item per parameter whose `BindingSource` is a request source; injections are

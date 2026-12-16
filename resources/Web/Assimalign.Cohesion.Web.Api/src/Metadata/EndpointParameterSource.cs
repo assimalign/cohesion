@@ -1,12 +1,12 @@
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 /// <summary>
 /// Where a typed endpoint reads a request-bound parameter from, as described by
 /// <see cref="EndpointParameterMetadata"/>.
 /// </summary>
 /// <remarks>
-/// New sources are appended as binding grows, so existing values never change. A consumer that meets a
-/// value it does not recognize should treat that parameter as undescribed rather than fail.
+/// A consumer that does not recognize a source should treat the parameter as undescribed
+/// and continue processing the endpoint.
 /// </remarks>
 public enum EndpointParameterSource
 {

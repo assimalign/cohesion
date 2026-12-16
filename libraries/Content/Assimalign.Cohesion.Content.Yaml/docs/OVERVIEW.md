@@ -70,8 +70,10 @@ before emission.
 
 ## Resource limits and diagnostics
 
-All parsing entry points use a default depth of **512 nested collections** and an alias budget of
-**1,000,000 expanded nodes per document**. Configure the same limits on direct parsing or a reader:
+`YamlText.Parse`, `ParseDocument`, `ParseEvents`, and `CreateReader` accept an optional
+`YamlParserOptions` argument. Omit `options` or pass `null` to use the defaults of **512 nested
+collections** and **1,000,000 expanded alias nodes per document**. You can share the same limits
+across calls and readers.
 
 ```csharp
 var limits = new YamlParserOptions { MaxDepth = 128, MaxAliasExpansion = 10_000 };
@@ -95,10 +97,9 @@ Catch `YamlException` (or `ContentFormatException`) and inspect `ErrorCode`:
 | `Truncated` | Unterminated collection, quoted scalar, tag or escape |
 | `Unsupported` | Retained-scope exclusions, including supplementary Unicode escapes |
 
-YAML syntax diagnostics provide one-based `Line`/`Column` and an absolute UTF-16
-`Position` in the decoded source, preserving BOM and CRLF offsets. Strict decoding failures
-propagate separately with `InvalidValue`, a byte position when known, and the original decoder
-exception. The existing three-argument `YamlException` constructor uses `InvalidStructure`
-with an unknown offset.
+Every `YamlException` requires an error code, one-based `Line` and `Column`, and an absolute
+UTF-16 `Position` in the decoded source, preserving BOM and CRLF offsets. Strict decoding failures
+propagate separately as `ContentFormatException` with `InvalidValue`, a byte position when known,
+and the original decoder exception.
 
 See [DESIGN.md](./DESIGN.md) for the architecture and the conformance/known-gaps statement.

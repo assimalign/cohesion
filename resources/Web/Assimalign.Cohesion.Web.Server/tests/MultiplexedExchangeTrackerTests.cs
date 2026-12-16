@@ -6,7 +6,7 @@ using Shouldly;
 
 using Xunit;
 
-using Assimalign.Cohesion.Web.Internal;
+using Assimalign.Cohesion.Web.Server.Internal;
 
 namespace Assimalign.Cohesion.Web.Server.Tests;
 

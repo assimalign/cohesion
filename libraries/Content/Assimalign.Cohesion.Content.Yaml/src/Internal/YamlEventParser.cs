@@ -91,7 +91,7 @@ internal sealed class YamlEventParser
         }
         else if (hasDirectives)
         {
-            throw Error(ErrorMessages.DocumentStartMissing);
+            throw Error(ErrorMessages.DocumentStartMissing, ContentFormatErrorCode.InvalidStructure);
         }
 
         Emit(new YamlEvent(YamlEventKind.DocumentStart, _line, Column, isExplicit: explicitStart));
@@ -132,7 +132,7 @@ internal sealed class YamlEventParser
         {
             if (sawYamlDirective)
             {
-                throw Error(ErrorMessages.YamlDirectiveDuplicate);
+                throw Error(ErrorMessages.YamlDirectiveDuplicate, ContentFormatErrorCode.InvalidStructure);
             }
 
             sawYamlDirective = true;
@@ -149,7 +149,7 @@ internal sealed class YamlEventParser
             var prefix = ReadWhile(static c => c is not ' ' and not '\t' and not '\n' and not '#');
             if (handle.Length == 0 || prefix.Length == 0)
             {
-                throw Error(ErrorMessages.TagDirectiveIncomplete);
+                throw Error(ErrorMessages.TagDirectiveIncomplete, ContentFormatErrorCode.InvalidStructure);
             }
 
             _tagHandles ??= [];
@@ -275,7 +275,7 @@ internal sealed class YamlEventParser
             var (firstLine, endedAtColon) = ScanPlainFirstLine(inFlow: false);
             if (firstLine.Length == 0 && !endedAtColon)
             {
-                throw Error(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CharacterUnexpected, Peek()));
+                throw Error(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CharacterUnexpected, Peek()), ContentFormatErrorCode.InvalidStructure);
             }
 
             if (endedAtColon)
@@ -381,7 +381,7 @@ internal sealed class YamlEventParser
             SkipSpacesAndTabs();
             if (Peek() != ':' || !IsSpaceLikeOrEnd(Peek(1)))
             {
-                throw Error(ErrorMessages.FlowCollectionKeySeparatorMissing);
+                throw Error(ErrorMessages.FlowCollectionKeySeparatorMissing, ContentFormatErrorCode.InvalidStructure);
             }
 
             Advance();
@@ -402,7 +402,7 @@ internal sealed class YamlEventParser
             SkipSpacesAndTabs();
             if (Peek() != ':' || !IsSpaceLikeOrEnd(Peek(1)))
             {
-                throw Error(ErrorMessages.QuotedKeySeparatorMissing);
+                throw Error(ErrorMessages.QuotedKeySeparatorMissing, ContentFormatErrorCode.InvalidStructure);
             }
 
             Emit(new YamlEvent(
@@ -462,7 +462,7 @@ internal sealed class YamlEventParser
 
         if (Peek() == '-' && IsSpaceLikeOrEnd(Peek(1)))
         {
-            throw Error(ErrorMessages.SequenceEntryUnexpected);
+            throw Error(ErrorMessages.SequenceEntryUnexpected, ContentFormatErrorCode.InvalidStructure);
         }
 
         ParseInlineValue(keyColumn);
@@ -1251,7 +1251,7 @@ internal sealed class YamlEventParser
         }
         else if (!AtEnd)
         {
-            throw Error(ErrorMessages.BlockScalarHeaderInvalid);
+            throw Error(ErrorMessages.BlockScalarHeaderInvalid, ContentFormatErrorCode.InvalidStructure);
         }
 
         var contentIndent = explicitIndent > 0 ? minIndent + 1 + (explicitIndent - 1) : -1;
@@ -1654,7 +1654,7 @@ internal sealed class YamlEventParser
         SkipSpacesAndTabs();
         if (!AtEnd && Peek() != '\n' && Peek() != '#')
         {
-            throw Error(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NodeTrailingContent, Peek()));
+            throw Error(string.Format(CultureInfo.CurrentCulture, ErrorMessages.NodeTrailingContent, Peek()), ContentFormatErrorCode.InvalidStructure);
         }
     }
 
@@ -1736,7 +1736,7 @@ internal sealed class YamlEventParser
     private void EmitNullScalar(YamlAnchorName? anchor, YamlTag? tag) =>
         Emit(new YamlEvent(YamlEventKind.Scalar, _line, Column + 1, value: null, anchor: anchor, tag: tag));
 
-    private YamlException Error(string message, ContentFormatErrorCode code = ContentFormatErrorCode.InvalidStructure)
+    private YamlException Error(string message, ContentFormatErrorCode code)
         => YamlException.At(message, code, _line, Column + 1, _source);
 
     private sealed class DebugView

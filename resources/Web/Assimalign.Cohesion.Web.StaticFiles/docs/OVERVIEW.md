@@ -111,6 +111,10 @@ A single-page application serves its assets first and answers every client-side 
 `index.html`. The fallback never answers a file-name path, so a missing asset stays a 404:
 
 ```csharp
+using Assimalign.Cohesion.Web.Api;
+using Assimalign.Cohesion.Web.Routing;
+using Assimalign.Cohesion.Web.StaticFiles;
+
 app.UseStaticFiles();                  // existing assets
 app.UseRouting();                      // API routes
 app.MapGet("/api/orders", ...);
@@ -127,6 +131,7 @@ the middleware answers it — validators, conditional requests, single byte rang
 they run the same engine:
 
 ```csharp
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.StaticFiles;
 
 var reports = new PhysicalFileSystem(new PhysicalFileSystemOptions { Root = reportsRoot, IsReadOnly = true });

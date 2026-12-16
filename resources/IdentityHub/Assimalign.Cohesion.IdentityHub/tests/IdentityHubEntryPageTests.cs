@@ -59,7 +59,7 @@ public class IdentityHubEntryPageTests
 
     private static IdentityHubEntry<TestGrant> Entry(string code)
     {
-        var grant = new TestGrant(code, "ABCD-EFGH", "client-1", Subject: null, ExpiresAt: DateTimeOffset.UnixEpoch);
+        var grant = new TestGrant(code, "ABCD-EFGH", "app-1", Subject: null, ExpiresAt: DateTimeOffset.UnixEpoch);
         return new IdentityHubEntry<TestGrant>(code, grant, "1");
     }
 }

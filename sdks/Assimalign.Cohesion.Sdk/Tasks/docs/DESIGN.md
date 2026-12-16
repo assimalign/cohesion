@@ -40,15 +40,13 @@ runtime identifier, because the App frameworks ship only as runtime packs.
 
 ## Strongly typed settings contract
 
-`CohesionAppSettingsClass` is the sole opt-in and supplies the generated root
-class name. `CohesionAppSettingsNamespace` overrides the default
+`CohesionAppConfigClass` is the sole opt-in and supplies the generated root
+class name. `CohesionAppConfigNamespace` overrides the default
 `RootNamespace`. Without the class property, the target collects no inputs and
 adds no generated source.
 
-The inputs are the project directory's `appconfig*.json`, the files the Web and Database hosts
-read (owner decision, 2026-12-11: not `appsettings*.json`, which ASP.NET Core tooling treats as its
-own). The MSBuild properties keep their `AppSettings` names, because they name the generated
-settings class, not a file.
+The target collects `appconfig*.json` files from the project directory, matching
+the files the Web and Database hosts read.
 
 The generator merges `appconfig*.json` in ordinal-ignore-case path order. A root `$schema`
 property is skipped: it points an editor at the file's JSON schema (`assets/schemas/README.md`), it

@@ -68,12 +68,13 @@ ones in the SchemaStore catalog when the schemas are submitted there.
 4. **The schema conforms to its meta-schema, every `$ref` resolves among the schemas in this
    folder, and every entry of its root `examples` is valid against it.** A reference to another
    file in this folder is relative (`"$ref": "./appconfig.web.schema.json#/definitions/limits"`).
-5. **A published schema is never renamed or deleted.** Files and editors point at the URL. The
-   publish job fails when a published file is missing from this folder. Removing one is a decision
-   made by hand on the `schemas` branch.
+5. **Removing a published schema is deliberate.** Files and editors point at the URL, so the
+   publish job fails when a published file is missing from this folder. Until the first public
+   release a schema may be renamed or deleted on its merits: delete the old file from the
+   `schemas` branch by hand in the same change, and the next publish passes.
 
-Treat a change to a schema like a change to a public API. Describing a new key is safe. Narrowing
-what a key accepts flags files that worked before.
+Treat a change to a schema like a change to a public API: until the first public release it is free
+to change, and after it narrowing what a key accepts flags files that worked before.
 
 ## Adding a schema for another area
 

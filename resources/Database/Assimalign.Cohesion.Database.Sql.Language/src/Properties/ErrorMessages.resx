@@ -233,4 +233,6 @@
   <data name="JsonConstructorFormatUnsupported" xml:space="preserve">
     <value>FORMAT JSON is not supported for JSON constructors.</value>
   </data>
+  <data name="FullTextIndexOptions" xml:space="preserve"><value>FULLTEXT accepts only unordered columns and an optional configuration.</value></data>
+  <data name="TextExpressionOnly" xml:space="preserve"><value>TSVECTOR and TSQUERY are expression values only.</value></data>
 </root>

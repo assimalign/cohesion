@@ -56,15 +56,37 @@ public class YamlErrorCodeTests
         exception.Column.ShouldBe(column);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Content.Yaml] - YamlException: compatibility constructor classifies structural failures")]
-    public void Constructor_LegacyShape_UsesInvalidStructure()
+    /// <summary>
+    /// Checks the original offset across a BOM and CRLF when a directive lacks a document marker.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Content.Yaml] - Parse reports the missing document marker after a directive")]
+    public void Parse_MissingDocumentMarker_ReportsInvalidStructureAtFirstToken()
     {
-        // Arrange / Act
-        var exception = new YamlException("authored test diagnostic", 2, 3);
+        // Arrange
+        const string source = "\uFEFF%YAML 1.2\r\nvalue";
+
+        // Act
+        var exception = Should.Throw<YamlException>(() => YamlText.Parse(source));
 
         // Assert
         exception.ErrorCode.ShouldBe(ContentFormatErrorCode.InvalidStructure);
-        exception.Position.ShouldBeNull();
+        exception.Position.ShouldBe(12);
+        exception.Line.ShouldBe(2);
+        exception.Column.ShouldBe(1);
+    }
+
+    /// <summary>
+    /// Verifies that a YAML failure retains its code, original offset and line coordinates.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Content.Yaml] - Constructor preserves the supplied code and source location")]
+    public void Constructor_ClassifiedError_PreservesDiagnostics()
+    {
+        // Act
+        var exception = new YamlException(string.Empty, ContentFormatErrorCode.InvalidValue, 2, 3, 15);
+
+        // Assert
+        exception.ErrorCode.ShouldBe(ContentFormatErrorCode.InvalidValue);
+        exception.Position.ShouldBe(15);
         exception.Line.ShouldBe(2);
         exception.Column.ShouldBe(3);
     }
