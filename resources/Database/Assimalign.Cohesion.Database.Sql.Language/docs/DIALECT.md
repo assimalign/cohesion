@@ -386,9 +386,9 @@ are syntax errors (CS00003). Both index and function configurations accept
 server. There is no session setting. An unknown name reports CS05101 and a
 nonconstant function configuration reports CS05102.
 
-The index views in INFORMATION_SCHEMA and COHESION_SCHEMA report one row
-per key with DIRECTION `FULLTEXT (english)` or `FULLTEXT (simple)` and NULL
-NULL_PLACEMENT. DROP INDEX and DROP TABLE retire the owner. TRUNCATE leaves
+`COHESION_SCHEMA.INDEXES` reports one row per key with DIRECTION
+`FULLTEXT (english)` or `FULLTEXT (simple)` and NULL in NULL_PLACEMENT.
+DROP INDEX and DROP TABLE retire the owner. TRUNCATE leaves
 an empty index. RENAME COLUMN updates names. DROP COLUMN requires dropping
 a dependent index first (CS03056). A type rewrite rebuilds postings and
 rejects a change to a non-character key (CS05103) after ordinary conversion checks. Script ownership applies
@@ -522,9 +522,9 @@ Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums 
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
 artifacts are refused before any write, including unclean journals, without conversion.
-INFORMATION_SCHEMA.INDEXES and COHESION_SCHEMA.INDEXES add nullable DIRECTION and
-NULL_PLACEMENT: DESC is reported when descending, LAST only for ascending NULLS LAST,
-and FIRST only for descending NULLS FIRST. Other key rows use NULL to denote the defaults.
+`COHESION_SCHEMA.INDEXES` reports DESC in DIRECTION for descending keys.
+NULL_PLACEMENT is LAST only for ascending NULLS LAST and FIRST only for descending
+NULLS FIRST. Both columns use NULL for their defaults.
 
 Equality-prefix and range access uses each component's declared order, including descending
 bounds. The planner derives bounds from `=`, `<`, `<=`, `>`, `>=` and BETWEEN. LIKE remains a
@@ -579,7 +579,7 @@ SQL record-space format 41 introduced persisted names for included columns. Comp
 | A PRIMARY KEY or UNIQUE constraint uses INCLUDE | CS00003. Use CREATE UNIQUE INDEX to declare included columns. |
 | The encoded values of a qualifying row exceed the 1,024-byte payload limit | The write or index build fails with CS05042. |
 
-Both `INFORMATION_SCHEMA.INDEXES` and `COHESION_SCHEMA.INDEXES` list the keys first.
+`COHESION_SCHEMA.INDEXES` lists the keys first.
 Included rows follow with consecutive `ORDINAL_POSITION`, `DIRECTION = 'INCLUDE'` and
 NULL `NULL_PLACEMENT`. Constraint key listings expose only enforcement keys.
 
@@ -704,9 +704,9 @@ Preparation retains failure markers; reaching one re-evaluates its immutable pre
 the error without retaining an exception for each failed proposal.
 NULL-containing partial keys neither conflict nor take uniqueness locks, including on deletion.
 
-COHESION_SCHEMA.INDEXES and its nonstandard INFORMATION_SCHEMA.INDEXES alias expose nullable
-canonical PREDICATE text per key column. Views over these relations retain that text. Partial
-unique indexes are excluded from TABLE_CONSTRAINTS because their uniqueness is conditional.
+`COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
+Views over this relation retain that text. Partial unique indexes are excluded from
+TABLE_CONSTRAINTS because their uniqueness is conditional.
 Current SQL record-space format is 48 and compiled-schema format is v13; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
@@ -4804,7 +4804,7 @@ longer consumes stack per wildcard. Long matches observe statement cancellation.
 
 ## System-view matrix (C1)
 
-All 11 registered system relations participate in the supported N-way joins,
+All registered system relations participate in the supported N-way joins,
 with each other or with stored tables, on either side. Aliases, three-part column
 references, ambiguity checks and all supported SELECT operators use the same relation
 binding. New registered system relations inherit joining without join-specific code.
@@ -4819,9 +4819,9 @@ this binding rule when their syntax becomes executable. Their current admission 
 remain as stated above.
 
 The every-relation conformance theory seeds a domain and an enum. Its self-join
-key is the first (catalog-name) column for SCHEMATA, TABLES, COLUMNS, TABLE_CONSTRAINTS,
-KEY_COLUMN_USAGE, REFERENTIAL_CONSTRAINTS, CHECK_CONSTRAINTS, INDEXES and OBJECT_OWNERSHIP;
-FUNCTIONS, TYPES and DOMAINS use IS_SQL_DEFINED. ENUM_LABELS uses TYPE_NAME.
+key is the first column of each relation except FUNCTIONS, TYPES and DOMAINS,
+which use IS_SQL_DEFINED. For ENUM_LABELS the first column is TYPE_NAME.
+For the other relations the first column names the catalog.
 Equality preserves each key's multiplicity:
 for key groups of size k the self join yields the sum of k squared rows. Catalog-name keys
 are constant within the database and therefore yield n squared rows. Function/type/domain
@@ -4829,9 +4829,9 @@ names are not constant and are deliberately not used as that cross-product key.
 
 The SQL engine exposes the following virtual relations through ordinary `SELECT`,
 including the wire protocol. View names require their schema and are
-case-insensitive. This is the MVP subset of ISO 9075-11 column names and type
-conventions, not the complete ISO view layouts. Columns below are listed in
-`SELECT *` order. No Cohesion-only columns are appended to the ISO relations.
+case-insensitive. `INFORMATION_SCHEMA` implements a subset of the views and columns
+defined by ISO 9075-11. Engine-specific views live in `COHESION_SCHEMA`.
+Columns below are listed in `SELECT *` order.
 
 | Relation | Columns, in order | Rows |
 |---|---|---|
@@ -4844,7 +4844,7 @@ conventions, not the complete ISO view layouts. Columns below are listed in
 | `INFORMATION_SCHEMA.KEY_COLUMN_USAGE` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION` | One row per primary, unique, or foreign-key column, in constraint order |
 | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `UNIQUE_CONSTRAINT_CATALOG`, `UNIQUE_CONSTRAINT_SCHEMA`, `UNIQUE_CONSTRAINT_NAME`, `MATCH_OPTION`, `UPDATE_RULE`, `DELETE_RULE` | Foreign keys with the referenced key identity; `MATCH_OPTION = 'NONE'`; update and delete rules report the stored `RESTRICT`, `CASCADE`, `NO ACTION`, `SET NULL` or `SET DEFAULT` action. Omitted SQL actions default to `NO ACTION` |
 | `INFORMATION_SCHEMA.CHECK_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `CHECK_CLAUSE` | Explicit checks; `CHECK_CLAUSE` is the persisted canonical predicate (see [Persisted definitions are canonical](#persisted-definitions-are-canonical)) |
-| `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column and DESC or NULL for a key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
+| `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column, DESC or NULL for a B-tree key, and FULLTEXT with the configuration name for a full-text key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One row per table, view, index, SQL namespace, SQL-defined function overload, SQL-defined domain, enum type, and sequence. |
 | `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
 | `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Built-in types and domains plus SQL domains and enums in the catalog image |

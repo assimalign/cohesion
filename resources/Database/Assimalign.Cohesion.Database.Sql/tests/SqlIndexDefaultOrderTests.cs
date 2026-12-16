@@ -110,7 +110,7 @@ public sealed class SqlIndexDefaultOrderTests
             .Access.ShouldNotBeOfType<SqlOrderedIndexPath>();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Index defaults: primary and UNIQUE keys use zero; both system views expose only overrides (#1787)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Primary and UNIQUE keys use zero and COHESION_SCHEMA.INDEXES exposes only overrides")]
     public async Task ExecuteAsync_DefaultAndExplicitKeys_ShouldReportOnlyNonDefaultPlacements()
     {
         // Arrange
@@ -125,11 +125,8 @@ public sealed class SqlIndexDefaultOrderTests
         var indexes = database.Catalog.GetIndexes(table.ObjectId);
         foreach (var index in indexes.Where(index => index.Name != "ix"))
         { index.KeyOrders.ShouldBe([SqlCatalogIndexKeyOrder.AscendingNullsFirst]); }
-        foreach (string view in new[] { "INFORMATION_SCHEMA.INDEXES", "COHESION_SCHEMA.INDEXES" })
-        {
-            (await Rows(session, "SELECT DIRECTION,NULL_PLACEMENT FROM " + view + " WHERE INDEX_NAME='ix' ORDER BY ORDINAL_POSITION"))
-                .ShouldBe(new object?[][] { [null, null], ["DESC", null], [null, "LAST"], ["DESC", "FIRST"] });
-        }
+        (await Rows(session, "SELECT DIRECTION,NULL_PLACEMENT FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME='ix' ORDER BY ORDINAL_POSITION"))
+            .ShouldBe(new object?[][] { [null, null], ["DESC", null], [null, "LAST"], ["DESC", "FIRST"] });
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Schema v13: live catalog reconstruction plans zero operations for every key default (#1787)")]

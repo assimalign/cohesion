@@ -141,7 +141,7 @@ public sealed class SqlPartialIndexTests
         await Execute(session, "CREATE TABLE t(k INT,active BOOLEAN)");
         await Execute(session, "CREATE INDEX ix ON t(k) WHERE active AND k>0");
         await Execute(session, "INSERT INTO t VALUES(1,TRUE),(1,FALSE),(2,TRUE)");
-        await Execute(session, "CREATE VIEW predicates AS SELECT INDEX_NAME,PREDICATE FROM INFORMATION_SCHEMA.INDEXES");
+        await Execute(session, "CREATE VIEW predicates AS SELECT INDEX_NAME,PREDICATE FROM COHESION_SCHEMA.INDEXES");
         string canonical = database.Catalog.GetIndexes(database.Catalog.Tables.Single().ObjectId).Single().Predicate!;
 
         // Act / Assert
