@@ -539,7 +539,10 @@ public sealed class DatabaseCompositionTests
         firstApplication.Context.Configuration.ShouldNotBeSameAs(secondApplication.Context.Configuration);
     }
 
-    /// <summary>Verifies strict hosting emits no compilation diagnostics on a JIT runtime.</summary>
+    /// <summary>
+    /// Verifies that the hosting provider emits no resolver compilation events on a JIT runtime.
+    /// </summary>
+    /// <returns>A task that completes when the compilation check finishes.</returns>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Services: repeated JIT resolution emits no dynamic code")]
     public async Task Resolve_OnJit_ShouldKeepHostingProviderInterpreted()
     {
@@ -548,7 +551,7 @@ public sealed class DatabaseCompositionTests
             return;
         }
         using var listener = new CompilationListener();
-        using var controlBuilder = new ServiceProviderBuilder();
+        using var controlBuilder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
         controlBuilder.AddTransient(_ => new Marker());
         using var control = (ServiceProvider)((IServiceProviderBuilder)controlBuilder).Build();
         var builder = DatabaseApplication.CreateBuilder();

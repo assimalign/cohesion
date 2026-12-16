@@ -548,6 +548,9 @@ switch: ServiceProviderOptions has only ValidateScopes and ValidateOnBuild.
 public bool EnableDynamicCode { get; set; } = true;
 ```
 
+> **Owner decision, 2026-12-16.** The default changed to `false` so resolver compilation
+> requires explicit opt-in.
+
 This is shared infrastructure policy used by every hosting area requiring that guarantee, not
 a Database-specific resolver. Hosting also rejects implementation-type/open-generic activation
 descriptors for this composition path, allowing explicit closed factories and instances only.
@@ -1142,6 +1145,10 @@ before any compiled engine is constructed and cannot queue expression/IL compila
 always passes false with scope and build validation, and rejects implementation-type/open-generic
 activation descriptors. This is shared DI policy, with no Database-specific resolver. Explicit closed
 factories and instances are the supported hosting path; model registration remains container-free.
+
+> **Owner decision, 2026-12-16.** `ServiceProviderOptions.EnableDynamicCode` now defaults to
+> `false` so JIT providers interpret call sites unless callers opt in to compilation. Database
+> hosting still sets `false` explicitly.
 
 JIT tests exercise a real enabled-provider compilation-event positive control, zero compilation events
 under false, repeated runtime-resolver execution, scope validation, and ownership. The win-arm64
