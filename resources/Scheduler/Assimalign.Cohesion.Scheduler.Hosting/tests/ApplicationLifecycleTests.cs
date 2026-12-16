@@ -350,8 +350,6 @@ public class ApplicationLifecycleTests
 
         public ScheduleStatus Status => ScheduleStatus.Idle;
 
-        public SchedulePriority Priority => SchedulePriority.Normal;
-
         public IEnumerable<IScheduleJob> Jobs => [];
 
         public Task RunAsync(CancellationToken cancellationToken = default) =>

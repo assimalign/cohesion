@@ -1,8 +1,8 @@
 # Scheduler
 
-Scheduler is the L3 Cohesion resource for declaring jobs and binding them to trigger providers. The executable host runs every declared schedule and drains an active occurrence during graceful shutdown.
+Scheduler is the L3 Cohesion resource for declaring jobs and binding them to trigger providers. The host runs schedules concurrently and drains active occurrences during graceful shutdown.
 
-Jobs are declarations, not one-shot work: AddJob creates a dormant job. AddCronSchedule and AddTimerSchedule bind that job to a provider. An unbound job never executes.
+`AddJob` declares a job that stays dormant until `AddCronSchedule` or `AddTimerSchedule` binds it to a trigger. Each occurrence runs its enabled jobs sequentially in binding order.
 
 ## Project map
 
