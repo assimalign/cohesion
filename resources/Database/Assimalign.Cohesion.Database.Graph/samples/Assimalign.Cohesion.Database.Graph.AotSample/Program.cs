@@ -358,7 +358,7 @@ async Task CheckVectorSubstrate()
 
     (ulong EntryReference, DatabaseVector Vector)[] entries = [(9, candidate), (50, decoded), (2, candidate)];
     var nearest = await ExactVectorSearch.FindNearestAsync(VectorMetric.L1, query, 2, entries.ToAsyncEnumerable(), CancellationToken.None);
-    if (nearest.Length != 2 || nearest.Span[0] != (50UL, 0d) || nearest.Span[1] != (2UL, 3758096395d))
+    if (nearest.Length != 2 || nearest.Span[0] != new VectorMatch(50, 0d) || nearest.Span[1] != new VectorMatch(2, 3758096395d))
     {
         throw new InvalidOperationException("Exact vector neighbor mismatch.");
     }

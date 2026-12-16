@@ -98,7 +98,7 @@ public sealed partial class HnswRecallTests
             candidates = candidates.Where(item => item.EntryReference % 2 != 0).ToArray();
         }
 
-        var exact = new (ulong EntryReference, double Distance)[queries][];
+        var exact = new VectorMatch[queries][];
         for (int i = 0; i < queries; i++)
         {
             var nearest = await ExactVectorSearch.FindNearestAsync(metric, samples[count + i].Vector, 10, candidates.ToAsyncEnumerable());

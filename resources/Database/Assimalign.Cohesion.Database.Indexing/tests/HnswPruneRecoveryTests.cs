@@ -64,7 +64,7 @@ public sealed class HnswPruneRecoveryTests
         });
         graph.Search(snapshot, query, 2, 2).ToArray().Select(row => row.EntryReference).ShouldBe(new ulong[] { 0, 4 });
         await using var scan = graph.OpenScan(snapshot, query, efSearch: 1);
-        (await scan.ReadBatchAsync(1)).ToArray().ShouldBe(new[] { (0UL, 0d) });
+        (await scan.ReadBatchAsync(1)).ToArray().ShouldBe(new VectorMatch[] { new(0, 0) });
         scan.Steps.ShouldBe(1);
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -369,7 +369,7 @@ public sealed class HnswPruneRecoveryTests
 
         long live = graph.Pages.ReadLatest(survivor);
         graph.Pages.ReadHead().ShouldBe((live, 1));
-        graph.Search(PostingTestModel.View(), vector, 10).ToArray().ShouldBe(new[] { (survivor, 0d) });
+        graph.Search(PostingTestModel.View(), vector, 10).ToArray().ShouldBe(new VectorMatch[] { new(survivor, 0d) });
         var edges = new long[2 * graph.Pages.M];
         foreach (long id in new[] { live, receipt.Element })
         {

@@ -105,7 +105,7 @@ internal sealed partial class DocumentNestedExecutionContext
             if (scan.StoppedAtBound) { throw Exhausted(); }
         }
         if (!ranked) { return; }
-        (ulong EntryReference, float Rank, bool RequiresRecheck)[] matches;
+        PostingMatch[] matches;
         using (var workspace = memory.Reserve())
         {
             workspace.Charge(available);
