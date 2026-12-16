@@ -466,8 +466,8 @@ public sealed partial class SqlAggregateExecutionTests
             .ShouldBeAssignableTo<DatabaseResultSet>();
 
         // Assert
-        result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.String, DatabaseType.Decimal, DatabaseType.Int64]);
-        CheckRows(await ReadRowsAsync(result), [[null, 11m, 11L], ["blue", 4m, -3L], ["empty", 0m, 0L], ["red", 14m, 4L]]);
+        result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.String, DatabaseType.Decimal, DatabaseType.Int32]);
+        CheckRows(await ReadRowsAsync(result), [[null, 11m, 11], ["blue", 4m, -3], ["empty", 0m, 0], ["red", 14m, 4]]);
     }
 
     /// <summary>Current binary text grouping keeps distinct case variants and MIN/MAX preserve string values.</summary>

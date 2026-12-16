@@ -898,7 +898,8 @@ internal sealed partial class SqlExpressionEvaluator
         }
 
         // CASE conditions select a result; their collation does not describe that result.
-        var resultType = GroupedAlternativeBindingType(conditional, AlternativeResultType(conditional, types: alternativeTypes, jsonPosition: jsonPosition), jsonPosition);
+        var resultType = AlternativeResultType(conditional, types: alternativeTypes, jsonPosition: jsonPosition);
+        var element = resultType == DatabaseType.Array ? RequireArray(conditional) : null;
         var enumType = _functions.Types.HasEnums ? EnumType(conditional) : null;
         var clauses = conditional.WhenClauses;
         var whens = new SqlBoundWhen[clauses.Count];
@@ -915,7 +916,7 @@ internal sealed partial class SqlExpressionEvaluator
                 condition = BindCharacterComparand(clauses[index].Condition, condition, conditional.Input);
             }
             var result = BindAlternativeOperand(clauses[index].Result, out results[index], statisticsInput, alternativeTypes, jsonPosition);
-            result = enumType is null ? CoerceAlternative(clauses[index].Result, result, resultType, alternativeTypes, jsonPosition)
+            result = enumType is null ? CoerceAlternative(clauses[index].Result, result, resultType, alternativeTypes, jsonPosition, element)
                 : BindEnum(clauses[index].Result, result, enumType);
             whens[index] = new SqlBoundWhen(condition, result,
                 input is null ? default : SqlBoundCollation.Of(inputCollation, conditionCollation, _defaultCollation), clauses[index].Condition.Location);
@@ -925,7 +926,7 @@ internal sealed partial class SqlExpressionEvaluator
         if (conditional.ElseResult is not null)
         {
             elseResult = BindAlternativeOperand(conditional.ElseResult, out results[^1], statisticsInput, alternativeTypes, jsonPosition);
-            elseResult = enumType is null ? CoerceAlternative(conditional.ElseResult, elseResult, resultType, alternativeTypes, jsonPosition)
+            elseResult = enumType is null ? CoerceAlternative(conditional.ElseResult, elseResult, resultType, alternativeTypes, jsonPosition, element)
                 : BindEnum(conditional.ElseResult, elseResult, enumType);
         }
 
@@ -1038,11 +1039,12 @@ internal sealed partial class SqlExpressionEvaluator
         collation = CollationOf(call, collations);
         if (commonType)
         {
-            var resultType = GroupedAlternativeBindingType(call, AlternativeResultType(call, types: alternativeTypes, jsonPosition: jsonPosition), jsonPosition);
+            var resultType = AlternativeResultType(call, types: alternativeTypes, jsonPosition: jsonPosition);
+            var element = resultType == DatabaseType.Array ? RequireArray(call) : null;
             var target = _functions.Types.HasEnums ? EnumType(call) : null;
             for (int index = 0; index < arguments.Length; index++)
             {
-                arguments[index] = target is null ? CoerceAlternative(call.Arguments[index], arguments[index], resultType, alternativeTypes!, jsonPosition)
+                arguments[index] = target is null ? CoerceAlternative(call.Arguments[index], arguments[index], resultType, alternativeTypes!, jsonPosition, element)
                     : BindEnum(call.Arguments[index], arguments[index], target);
             }
             if (resultType is not (DatabaseType.String or DatabaseType.Character)) { collation = default; }

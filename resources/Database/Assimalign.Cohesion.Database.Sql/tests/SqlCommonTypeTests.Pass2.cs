@@ -222,10 +222,12 @@ public sealed partial class SqlCommonTypeTests
     [InlineData("+NULL")]
     [InlineData("NULL * TRUE")]
     [InlineData("v FROM (SELECT NULL AS v) q", true)]
-    [InlineData("MAX(NULL)", false, DatabaseType.Int64)]
-    [InlineData("MIN(NULL)", false, DatabaseType.Int64)]
+    [InlineData("MAX(NULL)")]
+    [InlineData("MIN(NULL)")]
+    [InlineData("MAX(NULL::INT)")]
+    [InlineData("MIN(NULL::INT)")]
     [InlineData("MAX(NULL) OVER ()")]
-    public async Task Execute_OtherNullTypedShape_ShouldKeepItsValue(string expression, bool derived = false, DatabaseType type = DatabaseType.Int32)
+    public async Task Execute_OtherNullTypedShape_ShouldKeepItsValue(string expression, bool derived = false)
     {
         // Arrange
         await using var engine = SqlPredicateExecutionTests.CreateEngine();
@@ -236,9 +238,8 @@ public sealed partial class SqlCommonTypeTests
         var actual = await Pass2Observe(session, null, sql);
 
         // Assert
-        actual.Types.ShouldBe(new[] { type });
-        object expected = type == DatabaseType.Int64 ? 2L : (object)2;
-        actual.Rows.ShouldBe(new object?[][] { [expected] });
+        actual.Types.ShouldBe(new[] { DatabaseType.Int32 });
+        actual.Rows.ShouldBe(new object?[][] { [2] });
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: SUM over a REAL CASE keeps the existing REAL transition (#1788)")]

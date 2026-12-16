@@ -97,17 +97,20 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (_projectionSources is not null && _projectionSources.TryGetValue(syntax, out var output) && output.ElementType is { } element)
         { return new DatabaseTypeInfo(element); }
-        if (OutputTypeInfo(syntax)?.ElementType is { } declared) { return declared; }
+        return OutputTypeInfo(syntax)?.ElementType ?? AlternativeArrayElement(syntax);
+    }
 
-        // CASE and COALESCE drop typmods when an arm is untyped. A NULL arm
-        // still supplies no element to the resulting array's type resolution.
+    // Dropping a type modifier must preserve the common array element type.
+    // Unknown literals adopt the resolved array type.
+    private DatabaseTypeInfo? AlternativeArrayElement(SqlExpression syntax)
+    {
         DatabaseTypeInfo? common = null;
         if (syntax is SqlCaseExpression conditional)
         {
             if (conditional.ElseResult is not null && !Include(conditional.ElseResult)) { return null; }
             foreach (var arm in conditional.WhenClauses) { if (!Include(arm.Result)) { return null; } }
         }
-        else if (syntax is SqlFunctionCallExpression call && SqlStandardLibrary.IsCoalesce(call.FunctionName))
+        else if (syntax is SqlFunctionCallExpression call && SqlStandardLibrary.IsCommonTypeForm(call.FunctionName))
         {
             foreach (var argument in call.Arguments) { if (!Include(argument)) { return null; } }
         }
@@ -115,10 +118,11 @@ internal sealed partial class SqlExpressionEvaluator
 
         bool Include(SqlExpression arm)
         {
-            if (StaticTypeOf(arm) == DatabaseType.Null) { return true; }
-            var next = ElementOf(arm);
-            if (next is null || common is not null && next.Type != common.Type) { return false; }
-            common = new DatabaseTypeInfo(next.Type);
+            if (UntypedArrayArgument(arm)) { return true; }
+            var type = StaticTypeOf(arm);
+            if (type == DatabaseType.Null) { return true; }
+            if (type != DatabaseType.Array || ElementOf(arm) is not { } next) { return false; }
+            common = new DatabaseTypeInfo(Common(common?.Type ?? DatabaseType.Null, next.Type, arm));
             return true;
         }
     }

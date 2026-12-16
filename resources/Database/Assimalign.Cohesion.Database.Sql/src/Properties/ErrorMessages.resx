@@ -877,7 +877,6 @@
   <data name="SqlPlannerPlanGroupSqlPlanning2" xml:space="preserve"><value>Nested aggregate functions are not allowed.</value></data>
   <data name="SqlPlannerPlanGroupSqlPlanning3" xml:space="preserve"><value>Column '{0}' must appear in GROUP BY or be used in an aggregate function.</value></data>
   <data name="SqlPlannerPlanGroupSqlPlanning4" xml:space="preserve"><value>SELECT * is not allowed in a grouped query; project GROUP BY expressions or aggregate functions.</value></data>
-  <data name="SqlPlannerCommonGroupTypeSqlPlanning" xml:space="preserve"><value>Grouped CASE/COALESCE results require compatible types; found {0} and {1}.</value></data>
   <data name="SqlPlannerPlanInsertSelectSqlPlanning" xml:space="preserve"><value>INSERT SELECT source column {0} of type {1} is incompatible with target column '{2}' of type {3}.</value></data>
   <data name="SqlPlannerBindJoinSqlPlanning" xml:space="preserve"><value>Aggregate functions are not allowed in JOIN ON.</value></data>
   <data name="SqlPlannerBindJoinSqlPlanning2" xml:space="preserve"><value>Column '{0}' appears more than once in USING.</value></data>

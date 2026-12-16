@@ -1,0 +1,727 @@
+$1 type	pg_typeof or SQLSTATE	PostgreSQL value	Engine type or code	Engine value	Expression
+-	smallint	7	Int16	7	CASE WHEN k = 1 THEN 7::smallint ELSE 9::smallint END
+-	smallint	9	Int16	9	CASE k WHEN 0 THEN 7::smallint ELSE 9::smallint END
+-	smallint	7	Int16	7	COALESCE(7::smallint, 9::smallint)
+-	smallint	9	Int16	9	GREATEST(7::smallint, 9::smallint)
+-	smallint	7	Int16	7	LEAST(7::smallint, 9::smallint)
+-	smallint	7	Int16	7	NULLIF(7::smallint, 9::smallint)
+-	smallint	9	Int16	9	COALESCE(NULL::smallint, 9::smallint)
+-	smallint	32767	Int16	32767	CASE k WHEN 1 THEN 32767::smallint ELSE NULL::smallint END
+-	integer	7	Int32	7	CASE WHEN k = 1 THEN 7::smallint ELSE 9::int END
+-	integer	9	Int32	9	CASE k WHEN 0 THEN 7::smallint ELSE 9::int END
+-	integer	7	Int32	7	COALESCE(7::smallint, 9::int)
+-	integer	9	Int32	9	GREATEST(7::smallint, 9::int)
+-	integer	7	Int32	7	LEAST(7::smallint, 9::int)
+-	smallint	7	Int16	7	NULLIF(7::smallint, 9::int)
+-	integer	9	Int32	9	COALESCE(NULL::smallint, 9::int)
+-	integer	32767	Int32	32767	CASE k WHEN 1 THEN 32767::smallint ELSE NULL::int END
+-	bigint	7	Int64	7	CASE WHEN k = 1 THEN 7::smallint ELSE 9::bigint END
+-	bigint	9	Int64	9	CASE k WHEN 0 THEN 7::smallint ELSE 9::bigint END
+-	bigint	7	Int64	7	COALESCE(7::smallint, 9::bigint)
+-	bigint	9	Int64	9	GREATEST(7::smallint, 9::bigint)
+-	bigint	7	Int64	7	LEAST(7::smallint, 9::bigint)
+-	smallint	7	Int16	7	NULLIF(7::smallint, 9::bigint)
+-	bigint	9	Int64	9	COALESCE(NULL::smallint, 9::bigint)
+-	bigint	32767	Int64	32767	CASE k WHEN 1 THEN 32767::smallint ELSE NULL::bigint END
+-	numeric	7	Decimal	7	CASE WHEN k = 1 THEN 7::smallint ELSE 9::numeric END
+-	numeric	9	Decimal	9	CASE k WHEN 0 THEN 7::smallint ELSE 9::numeric END
+-	numeric	7	Decimal	7	COALESCE(7::smallint, 9::numeric)
+-	numeric	9	Decimal	9	GREATEST(7::smallint, 9::numeric)
+-	numeric	7	Decimal	7	LEAST(7::smallint, 9::numeric)
+-	numeric	7	Int16	7	NULLIF(7::smallint, 9::numeric)
+-	numeric	9	Decimal	9	COALESCE(NULL::smallint, 9::numeric)
+-	numeric	32767	Decimal	32767	CASE k WHEN 1 THEN 32767::smallint ELSE NULL::numeric END
+-	real	7	Float32	7	CASE WHEN k = 1 THEN 7::smallint ELSE 9::real END
+-	real	9	Float32	9	CASE k WHEN 0 THEN 7::smallint ELSE 9::real END
+-	real	7	Float32	7	COALESCE(7::smallint, 9::real)
+-	real	9	Float32	9	GREATEST(7::smallint, 9::real)
+-	real	7	Float32	7	LEAST(7::smallint, 9::real)
+-	double precision	7	Int16	7	NULLIF(7::smallint, 9::real)
+-	real	9	Float32	9	COALESCE(NULL::smallint, 9::real)
+-	real	32767	Float32	32767	CASE k WHEN 1 THEN 32767::smallint ELSE NULL::real END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::smallint ELSE 9::double precision END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::smallint ELSE 9::double precision END
+-	double precision	7	Float64	7	COALESCE(7::smallint, 9::double precision)
+-	double precision	9	Float64	9	GREATEST(7::smallint, 9::double precision)
+-	double precision	7	Float64	7	LEAST(7::smallint, 9::double precision)
+-	double precision	7	Int16	7	NULLIF(7::smallint, 9::double precision)
+-	double precision	9	Float64	9	COALESCE(NULL::smallint, 9::double precision)
+-	double precision	32767	Float64	32767	CASE k WHEN 1 THEN 32767::smallint ELSE NULL::double precision END
+-	integer	7	Int32	7	CASE WHEN k = 1 THEN 7::int ELSE 9::smallint END
+-	integer	9	Int32	9	CASE k WHEN 0 THEN 7::int ELSE 9::smallint END
+-	integer	7	Int32	7	COALESCE(7::int, 9::smallint)
+-	integer	9	Int32	9	GREATEST(7::int, 9::smallint)
+-	integer	7	Int32	7	LEAST(7::int, 9::smallint)
+-	integer	7	Int32	7	NULLIF(7::int, 9::smallint)
+-	integer	9	Int32	9	COALESCE(NULL::int, 9::smallint)
+-	integer	16777217	Int32	16777217	CASE WHEN k = 1 THEN 16777217::int ELSE NULL::smallint END
+-	integer	7	Int32	7	CASE WHEN k = 1 THEN 7::int ELSE 9::int END
+-	integer	9	Int32	9	CASE k WHEN 0 THEN 7::int ELSE 9::int END
+-	integer	7	Int32	7	COALESCE(7::int, 9::int)
+-	integer	9	Int32	9	GREATEST(7::int, 9::int)
+-	integer	7	Int32	7	LEAST(7::int, 9::int)
+-	integer	7	Int32	7	NULLIF(7::int, 9::int)
+-	integer	9	Int32	9	COALESCE(NULL::int, 9::int)
+-	integer	16777217	Int32	16777217	CASE WHEN k = 1 THEN 16777217::int ELSE NULL::int END
+-	bigint	7	Int64	7	CASE WHEN k = 1 THEN 7::int ELSE 9::bigint END
+-	bigint	9	Int64	9	CASE k WHEN 0 THEN 7::int ELSE 9::bigint END
+-	bigint	7	Int64	7	COALESCE(7::int, 9::bigint)
+-	bigint	9	Int64	9	GREATEST(7::int, 9::bigint)
+-	bigint	7	Int64	7	LEAST(7::int, 9::bigint)
+-	integer	7	Int32	7	NULLIF(7::int, 9::bigint)
+-	bigint	9	Int64	9	COALESCE(NULL::int, 9::bigint)
+-	bigint	16777217	Int64	16777217	CASE WHEN k = 1 THEN 16777217::int ELSE NULL::bigint END
+-	numeric	7	Decimal	7	CASE WHEN k = 1 THEN 7::int ELSE 9::numeric END
+-	numeric	9	Decimal	9	CASE k WHEN 0 THEN 7::int ELSE 9::numeric END
+-	numeric	7	Decimal	7	COALESCE(7::int, 9::numeric)
+-	numeric	9	Decimal	9	GREATEST(7::int, 9::numeric)
+-	numeric	7	Decimal	7	LEAST(7::int, 9::numeric)
+-	numeric	7	Int32	7	NULLIF(7::int, 9::numeric)
+-	numeric	9	Decimal	9	COALESCE(NULL::int, 9::numeric)
+-	numeric	16777217	Decimal	16777217	CASE WHEN k = 1 THEN 16777217::int ELSE NULL::numeric END
+-	real	7	Float32	7	CASE WHEN k = 1 THEN 7::int ELSE 9::real END
+-	real	9	Float32	9	CASE k WHEN 0 THEN 7::int ELSE 9::real END
+-	real	7	Float32	7	COALESCE(7::int, 9::real)
+-	real	9	Float32	9	GREATEST(7::int, 9::real)
+-	real	7	Float32	7	LEAST(7::int, 9::real)
+-	double precision	7	Int32	7	NULLIF(7::int, 9::real)
+-	real	9	Float32	9	COALESCE(NULL::int, 9::real)
+-	real	1.6777216e+07	Float32	1.6777216e+07	CASE WHEN k = 1 THEN 16777217::int ELSE NULL::real END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::int ELSE 9::double precision END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::int ELSE 9::double precision END
+-	double precision	7	Float64	7	COALESCE(7::int, 9::double precision)
+-	double precision	9	Float64	9	GREATEST(7::int, 9::double precision)
+-	double precision	7	Float64	7	LEAST(7::int, 9::double precision)
+-	double precision	7	Int32	7	NULLIF(7::int, 9::double precision)
+-	double precision	9	Float64	9	COALESCE(NULL::int, 9::double precision)
+-	double precision	16777217	Float64	16777217	CASE WHEN k = 1 THEN 16777217::int ELSE NULL::double precision END
+-	bigint	7	Int64	7	CASE WHEN k = 1 THEN 7::bigint ELSE 9::smallint END
+-	bigint	9	Int64	9	CASE k WHEN 0 THEN 7::bigint ELSE 9::smallint END
+-	bigint	7	Int64	7	COALESCE(7::bigint, 9::smallint)
+-	bigint	9	Int64	9	GREATEST(7::bigint, 9::smallint)
+-	bigint	7	Int64	7	LEAST(7::bigint, 9::smallint)
+-	bigint	7	Int64	7	NULLIF(7::bigint, 9::smallint)
+-	bigint	9	Int64	9	COALESCE(NULL::bigint, 9::smallint)
+-	bigint	16777217	Int64	16777217	CASE WHEN k = 1 THEN 16777217::bigint ELSE NULL::smallint END
+-	bigint	7	Int64	7	CASE WHEN k = 1 THEN 7::bigint ELSE 9::int END
+-	bigint	9	Int64	9	CASE k WHEN 0 THEN 7::bigint ELSE 9::int END
+-	bigint	7	Int64	7	COALESCE(7::bigint, 9::int)
+-	bigint	9	Int64	9	GREATEST(7::bigint, 9::int)
+-	bigint	7	Int64	7	LEAST(7::bigint, 9::int)
+-	bigint	7	Int64	7	NULLIF(7::bigint, 9::int)
+-	bigint	9	Int64	9	COALESCE(NULL::bigint, 9::int)
+-	bigint	16777217	Int64	16777217	CASE WHEN k = 1 THEN 16777217::bigint ELSE NULL::int END
+-	bigint	7	Int64	7	CASE WHEN k = 1 THEN 7::bigint ELSE 9::bigint END
+-	bigint	9	Int64	9	CASE k WHEN 0 THEN 7::bigint ELSE 9::bigint END
+-	bigint	7	Int64	7	COALESCE(7::bigint, 9::bigint)
+-	bigint	9	Int64	9	GREATEST(7::bigint, 9::bigint)
+-	bigint	7	Int64	7	LEAST(7::bigint, 9::bigint)
+-	bigint	7	Int64	7	NULLIF(7::bigint, 9::bigint)
+-	bigint	9	Int64	9	COALESCE(NULL::bigint, 9::bigint)
+-	bigint	16777217	Int64	16777217	CASE WHEN k = 1 THEN 16777217::bigint ELSE NULL::bigint END
+-	numeric	7	Decimal	7	CASE WHEN k = 1 THEN 7::bigint ELSE 9::numeric END
+-	numeric	9	Decimal	9	CASE k WHEN 0 THEN 7::bigint ELSE 9::numeric END
+-	numeric	7	Decimal	7	COALESCE(7::bigint, 9::numeric)
+-	numeric	9	Decimal	9	GREATEST(7::bigint, 9::numeric)
+-	numeric	7	Decimal	7	LEAST(7::bigint, 9::numeric)
+-	numeric	7	Int64	7	NULLIF(7::bigint, 9::numeric)
+-	numeric	9	Decimal	9	COALESCE(NULL::bigint, 9::numeric)
+-	numeric	16777217	Decimal	16777217	CASE WHEN k = 1 THEN 16777217::bigint ELSE NULL::numeric END
+-	real	7	Float32	7	CASE WHEN k = 1 THEN 7::bigint ELSE 9::real END
+-	real	9	Float32	9	CASE k WHEN 0 THEN 7::bigint ELSE 9::real END
+-	real	7	Float32	7	COALESCE(7::bigint, 9::real)
+-	real	9	Float32	9	GREATEST(7::bigint, 9::real)
+-	real	7	Float32	7	LEAST(7::bigint, 9::real)
+-	double precision	7	Int64	7	NULLIF(7::bigint, 9::real)
+-	real	9	Float32	9	COALESCE(NULL::bigint, 9::real)
+-	real	1.6777216e+07	Float32	1.6777216e+07	CASE WHEN k = 1 THEN 16777217::bigint ELSE NULL::real END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::bigint ELSE 9::double precision END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::bigint ELSE 9::double precision END
+-	double precision	7	Float64	7	COALESCE(7::bigint, 9::double precision)
+-	double precision	9	Float64	9	GREATEST(7::bigint, 9::double precision)
+-	double precision	7	Float64	7	LEAST(7::bigint, 9::double precision)
+-	double precision	7	Int64	7	NULLIF(7::bigint, 9::double precision)
+-	double precision	9	Float64	9	COALESCE(NULL::bigint, 9::double precision)
+-	double precision	16777217	Float64	16777217	CASE WHEN k = 1 THEN 16777217::bigint ELSE NULL::double precision END
+-	numeric	7	Decimal	7	CASE WHEN k = 1 THEN 7::numeric ELSE 9::smallint END
+-	numeric	9	Decimal	9	CASE k WHEN 0 THEN 7::numeric ELSE 9::smallint END
+-	numeric	7	Decimal	7	COALESCE(7::numeric, 9::smallint)
+-	numeric	9	Decimal	9	GREATEST(7::numeric, 9::smallint)
+-	numeric	7	Decimal	7	LEAST(7::numeric, 9::smallint)
+-	numeric	7	Decimal	7	NULLIF(7::numeric, 9::smallint)
+-	numeric	9	Decimal	9	COALESCE(NULL::numeric, 9::smallint)
+-	numeric	16777217	Decimal	16777217	CASE WHEN k = 1 THEN 16777217::numeric ELSE NULL::smallint END
+-	numeric	7	Decimal	7	CASE WHEN k = 1 THEN 7::numeric ELSE 9::int END
+-	numeric	9	Decimal	9	CASE k WHEN 0 THEN 7::numeric ELSE 9::int END
+-	numeric	7	Decimal	7	COALESCE(7::numeric, 9::int)
+-	numeric	9	Decimal	9	GREATEST(7::numeric, 9::int)
+-	numeric	7	Decimal	7	LEAST(7::numeric, 9::int)
+-	numeric	7	Decimal	7	NULLIF(7::numeric, 9::int)
+-	numeric	9	Decimal	9	COALESCE(NULL::numeric, 9::int)
+-	numeric	16777217	Decimal	16777217	CASE WHEN k = 1 THEN 16777217::numeric ELSE NULL::int END
+-	numeric	7	Decimal	7	CASE WHEN k = 1 THEN 7::numeric ELSE 9::bigint END
+-	numeric	9	Decimal	9	CASE k WHEN 0 THEN 7::numeric ELSE 9::bigint END
+-	numeric	7	Decimal	7	COALESCE(7::numeric, 9::bigint)
+-	numeric	9	Decimal	9	GREATEST(7::numeric, 9::bigint)
+-	numeric	7	Decimal	7	LEAST(7::numeric, 9::bigint)
+-	numeric	7	Decimal	7	NULLIF(7::numeric, 9::bigint)
+-	numeric	9	Decimal	9	COALESCE(NULL::numeric, 9::bigint)
+-	numeric	16777217	Decimal	16777217	CASE WHEN k = 1 THEN 16777217::numeric ELSE NULL::bigint END
+-	numeric	7	Decimal	7	CASE WHEN k = 1 THEN 7::numeric ELSE 9::numeric END
+-	numeric	9	Decimal	9	CASE k WHEN 0 THEN 7::numeric ELSE 9::numeric END
+-	numeric	7	Decimal	7	COALESCE(7::numeric, 9::numeric)
+-	numeric	9	Decimal	9	GREATEST(7::numeric, 9::numeric)
+-	numeric	7	Decimal	7	LEAST(7::numeric, 9::numeric)
+-	numeric	7	Decimal	7	NULLIF(7::numeric, 9::numeric)
+-	numeric	9	Decimal	9	COALESCE(NULL::numeric, 9::numeric)
+-	numeric	16777217	Decimal	16777217	CASE WHEN k = 1 THEN 16777217::numeric ELSE NULL::numeric END
+-	real	7	Float32	7	CASE WHEN k = 1 THEN 7::numeric ELSE 9::real END
+-	real	9	Float32	9	CASE k WHEN 0 THEN 7::numeric ELSE 9::real END
+-	real	7	Float32	7	COALESCE(7::numeric, 9::real)
+-	real	9	Float32	9	GREATEST(7::numeric, 9::real)
+-	real	7	Float32	7	LEAST(7::numeric, 9::real)
+-	double precision	7	Decimal	7	NULLIF(7::numeric, 9::real)
+-	real	9	Float32	9	COALESCE(NULL::numeric, 9::real)
+-	real	1.6777216e+07	Float32	1.6777216e+07	CASE WHEN k = 1 THEN 16777217::numeric ELSE NULL::real END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::numeric ELSE 9::double precision END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::numeric ELSE 9::double precision END
+-	double precision	7	Float64	7	COALESCE(7::numeric, 9::double precision)
+-	double precision	9	Float64	9	GREATEST(7::numeric, 9::double precision)
+-	double precision	7	Float64	7	LEAST(7::numeric, 9::double precision)
+-	double precision	7	Decimal	7	NULLIF(7::numeric, 9::double precision)
+-	double precision	9	Float64	9	COALESCE(NULL::numeric, 9::double precision)
+-	double precision	16777217	Float64	16777217	CASE WHEN k = 1 THEN 16777217::numeric ELSE NULL::double precision END
+-	real	7	Float32	7	CASE WHEN k = 1 THEN 7::real ELSE 9::smallint END
+-	real	9	Float32	9	CASE k WHEN 0 THEN 7::real ELSE 9::smallint END
+-	real	7	Float32	7	COALESCE(7::real, 9::smallint)
+-	real	9	Float32	9	GREATEST(7::real, 9::smallint)
+-	real	7	Float32	7	LEAST(7::real, 9::smallint)
+-	real	7	Float32	7	NULLIF(7::real, 9::smallint)
+-	real	9	Float32	9	COALESCE(NULL::real, 9::smallint)
+-	real	1.6777216e+07	Float32	1.6777216e+07	CASE WHEN k = 1 THEN 16777217::real ELSE NULL::smallint END
+-	real	7	Float32	7	CASE WHEN k = 1 THEN 7::real ELSE 9::int END
+-	real	9	Float32	9	CASE k WHEN 0 THEN 7::real ELSE 9::int END
+-	real	7	Float32	7	COALESCE(7::real, 9::int)
+-	real	9	Float32	9	GREATEST(7::real, 9::int)
+-	real	7	Float32	7	LEAST(7::real, 9::int)
+-	real	7	Float32	7	NULLIF(7::real, 9::int)
+-	real	9	Float32	9	COALESCE(NULL::real, 9::int)
+-	real	1.6777216e+07	Float32	1.6777216e+07	CASE WHEN k = 1 THEN 16777217::real ELSE NULL::int END
+-	real	7	Float32	7	CASE WHEN k = 1 THEN 7::real ELSE 9::bigint END
+-	real	9	Float32	9	CASE k WHEN 0 THEN 7::real ELSE 9::bigint END
+-	real	7	Float32	7	COALESCE(7::real, 9::bigint)
+-	real	9	Float32	9	GREATEST(7::real, 9::bigint)
+-	real	7	Float32	7	LEAST(7::real, 9::bigint)
+-	real	7	Float32	7	NULLIF(7::real, 9::bigint)
+-	real	9	Float32	9	COALESCE(NULL::real, 9::bigint)
+-	real	1.6777216e+07	Float32	1.6777216e+07	CASE WHEN k = 1 THEN 16777217::real ELSE NULL::bigint END
+-	real	7	Float32	7	CASE WHEN k = 1 THEN 7::real ELSE 9::numeric END
+-	real	9	Float32	9	CASE k WHEN 0 THEN 7::real ELSE 9::numeric END
+-	real	7	Float32	7	COALESCE(7::real, 9::numeric)
+-	real	9	Float32	9	GREATEST(7::real, 9::numeric)
+-	real	7	Float32	7	LEAST(7::real, 9::numeric)
+-	real	7	Float32	7	NULLIF(7::real, 9::numeric)
+-	real	9	Float32	9	COALESCE(NULL::real, 9::numeric)
+-	real	1.6777216e+07	Float32	1.6777216e+07	CASE WHEN k = 1 THEN 16777217::real ELSE NULL::numeric END
+-	real	7	Float32	7	CASE WHEN k = 1 THEN 7::real ELSE 9::real END
+-	real	9	Float32	9	CASE k WHEN 0 THEN 7::real ELSE 9::real END
+-	real	7	Float32	7	COALESCE(7::real, 9::real)
+-	real	9	Float32	9	GREATEST(7::real, 9::real)
+-	real	7	Float32	7	LEAST(7::real, 9::real)
+-	real	7	Float32	7	NULLIF(7::real, 9::real)
+-	real	9	Float32	9	COALESCE(NULL::real, 9::real)
+-	real	1.6777216e+07	Float32	1.6777216e+07	CASE WHEN k = 1 THEN 16777217::real ELSE NULL::real END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::real ELSE 9::double precision END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::real ELSE 9::double precision END
+-	double precision	7	Float64	7	COALESCE(7::real, 9::double precision)
+-	double precision	9	Float64	9	GREATEST(7::real, 9::double precision)
+-	double precision	7	Float64	7	LEAST(7::real, 9::double precision)
+-	real	7	Float32	7	NULLIF(7::real, 9::double precision)
+-	double precision	9	Float64	9	COALESCE(NULL::real, 9::double precision)
+-	double precision	16777216	Float64	16777216	CASE WHEN k = 1 THEN 16777217::real ELSE NULL::double precision END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::double precision ELSE 9::smallint END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::double precision ELSE 9::smallint END
+-	double precision	7	Float64	7	COALESCE(7::double precision, 9::smallint)
+-	double precision	9	Float64	9	GREATEST(7::double precision, 9::smallint)
+-	double precision	7	Float64	7	LEAST(7::double precision, 9::smallint)
+-	double precision	7	Float64	7	NULLIF(7::double precision, 9::smallint)
+-	double precision	9	Float64	9	COALESCE(NULL::double precision, 9::smallint)
+-	double precision	16777217	Float64	16777217	CASE WHEN k = 1 THEN 16777217::double precision ELSE NULL::smallint END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::double precision ELSE 9::int END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::double precision ELSE 9::int END
+-	double precision	7	Float64	7	COALESCE(7::double precision, 9::int)
+-	double precision	9	Float64	9	GREATEST(7::double precision, 9::int)
+-	double precision	7	Float64	7	LEAST(7::double precision, 9::int)
+-	double precision	7	Float64	7	NULLIF(7::double precision, 9::int)
+-	double precision	9	Float64	9	COALESCE(NULL::double precision, 9::int)
+-	double precision	16777217	Float64	16777217	CASE WHEN k = 1 THEN 16777217::double precision ELSE NULL::int END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::double precision ELSE 9::bigint END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::double precision ELSE 9::bigint END
+-	double precision	7	Float64	7	COALESCE(7::double precision, 9::bigint)
+-	double precision	9	Float64	9	GREATEST(7::double precision, 9::bigint)
+-	double precision	7	Float64	7	LEAST(7::double precision, 9::bigint)
+-	double precision	7	Float64	7	NULLIF(7::double precision, 9::bigint)
+-	double precision	9	Float64	9	COALESCE(NULL::double precision, 9::bigint)
+-	double precision	16777217	Float64	16777217	CASE WHEN k = 1 THEN 16777217::double precision ELSE NULL::bigint END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::double precision ELSE 9::numeric END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::double precision ELSE 9::numeric END
+-	double precision	7	Float64	7	COALESCE(7::double precision, 9::numeric)
+-	double precision	9	Float64	9	GREATEST(7::double precision, 9::numeric)
+-	double precision	7	Float64	7	LEAST(7::double precision, 9::numeric)
+-	double precision	7	Float64	7	NULLIF(7::double precision, 9::numeric)
+-	double precision	9	Float64	9	COALESCE(NULL::double precision, 9::numeric)
+-	double precision	16777217	Float64	16777217	CASE WHEN k = 1 THEN 16777217::double precision ELSE NULL::numeric END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::double precision ELSE 9::real END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::double precision ELSE 9::real END
+-	double precision	7	Float64	7	COALESCE(7::double precision, 9::real)
+-	double precision	9	Float64	9	GREATEST(7::double precision, 9::real)
+-	double precision	7	Float64	7	LEAST(7::double precision, 9::real)
+-	double precision	7	Float64	7	NULLIF(7::double precision, 9::real)
+-	double precision	9	Float64	9	COALESCE(NULL::double precision, 9::real)
+-	double precision	16777217	Float64	16777217	CASE WHEN k = 1 THEN 16777217::double precision ELSE NULL::real END
+-	double precision	7	Float64	7	CASE WHEN k = 1 THEN 7::double precision ELSE 9::double precision END
+-	double precision	9	Float64	9	CASE k WHEN 0 THEN 7::double precision ELSE 9::double precision END
+-	double precision	7	Float64	7	COALESCE(7::double precision, 9::double precision)
+-	double precision	9	Float64	9	GREATEST(7::double precision, 9::double precision)
+-	double precision	7	Float64	7	LEAST(7::double precision, 9::double precision)
+-	double precision	7	Float64	7	NULLIF(7::double precision, 9::double precision)
+-	double precision	9	Float64	9	COALESCE(NULL::double precision, 9::double precision)
+-	double precision	16777217	Float64	16777217	CASE WHEN k = 1 THEN 16777217::double precision ELSE NULL::double precision END
+-	integer	1	Int32	1	CASE WHEN k = 1 THEN 1 ELSE 2 END
+-	integer	2	Int32	2	CASE k WHEN 0 THEN 1 ELSE 2 END
+-	integer	1	Int32	1	COALESCE(1, 2)
+-	integer	2	Int32	2	GREATEST(1, 2)
+-	integer	1	Int32	1	LEAST(1, 2)
+-	integer	1	Int64	1	NULLIF(1, 2)
+-	integer	-1	Int32	-1	CASE WHEN k = 1 THEN -1 ELSE 2 END
+-	integer	2	Int32	2	CASE k WHEN 0 THEN -1 ELSE 2 END
+-	integer	-1	Int32	-1	COALESCE(-1, 2)
+-	integer	2	Int32	2	GREATEST(-1, 2)
+-	integer	-1	Int32	-1	LEAST(-1, 2)
+-	integer	-1	Int64	-1	NULLIF(-1, 2)
+-	integer	1	Int32	1	CASE WHEN k = 1 THEN +1 ELSE 2 END
+-	integer	2	Int32	2	CASE k WHEN 0 THEN +1 ELSE 2 END
+-	integer	1	Int32	1	COALESCE(+1, 2)
+-	integer	2	Int32	2	GREATEST(+1, 2)
+-	integer	1	Int32	1	LEAST(+1, 2)
+-	integer	1	Int64	1	NULLIF(+1, 2)
+-	integer	-2147483648	Int32	-2147483648	CASE WHEN k = 1 THEN -2147483648 ELSE 0 END
+-	integer	0	Int32	0	CASE k WHEN 0 THEN -2147483648 ELSE 0 END
+-	integer	-2147483648	Int32	-2147483648	COALESCE(-2147483648, 0)
+-	integer	0	Int32	0	GREATEST(-2147483648, 0)
+-	integer	-2147483648	Int32	-2147483648	LEAST(-2147483648, 0)
+-	integer	-2147483648	Int64	-2147483648	NULLIF(-2147483648, 0)
+-	integer	2147483647	Int32	2147483647	CASE WHEN k = 1 THEN 2147483647 ELSE -1 END
+-	integer	-1	Int32	-1	CASE k WHEN 0 THEN 2147483647 ELSE -1 END
+-	integer	2147483647	Int32	2147483647	COALESCE(2147483647, -1)
+-	integer	2147483647	Int32	2147483647	GREATEST(2147483647, -1)
+-	integer	-1	Int32	-1	LEAST(2147483647, -1)
+-	integer	2147483647	Int64	2147483647	NULLIF(2147483647, -1)
+-	bigint	2147483648	Int64	2147483648	CASE WHEN k = 1 THEN 2147483648 ELSE 0 END
+-	bigint	0	Int64	0	CASE k WHEN 0 THEN 2147483648 ELSE 0 END
+-	bigint	2147483648	Int64	2147483648	COALESCE(2147483648, 0)
+-	bigint	2147483648	Int64	2147483648	GREATEST(2147483648, 0)
+-	bigint	0	Int64	0	LEAST(2147483648, 0)
+-	bigint	2147483648	Int64	2147483648	NULLIF(2147483648, 0)
+-	bigint	-2147483649	Int64	-2147483649	CASE WHEN k = 1 THEN -2147483649 ELSE 2 END
+-	bigint	2	Int64	2	CASE k WHEN 0 THEN -2147483649 ELSE 2 END
+-	bigint	-2147483649	Int64	-2147483649	COALESCE(-2147483649, 2)
+-	bigint	2	Int64	2	GREATEST(-2147483649, 2)
+-	bigint	-2147483649	Int64	-2147483649	LEAST(-2147483649, 2)
+-	bigint	-2147483649	Int64	-2147483649	NULLIF(-2147483649, 2)
+-	bigint	2147483648	Int64	2147483648	CASE WHEN k = 1 THEN +2147483648 ELSE 1 END
+-	bigint	1	Int64	1	CASE k WHEN 0 THEN +2147483648 ELSE 1 END
+-	bigint	2147483648	Int64	2147483648	COALESCE(+2147483648, 1)
+-	bigint	2147483648	Int64	2147483648	GREATEST(+2147483648, 1)
+-	bigint	1	Int64	1	LEAST(+2147483648, 1)
+-	bigint	2147483648	Int64	2147483648	NULLIF(+2147483648, 1)
+-	bigint	9223372036854775807	Int64	9223372036854775807	CASE WHEN k = 1 THEN 9223372036854775807 ELSE -2 END
+-	bigint	-2	Int64	-2	CASE k WHEN 0 THEN 9223372036854775807 ELSE -2 END
+-	bigint	9223372036854775807	Int64	9223372036854775807	COALESCE(9223372036854775807, -2)
+-	bigint	9223372036854775807	Int64	9223372036854775807	GREATEST(9223372036854775807, -2)
+-	bigint	-2	Int64	-2	LEAST(9223372036854775807, -2)
+-	bigint	9223372036854775807	Int64	9223372036854775807	NULLIF(9223372036854775807, -2)
+-	bigint	-9223372036854775808	Int64	-9223372036854775808	CASE WHEN k = 1 THEN -9223372036854775808 ELSE 1 END
+-	bigint	1	Int64	1	CASE k WHEN 0 THEN -9223372036854775808 ELSE 1 END
+-	bigint	-9223372036854775808	Int64	-9223372036854775808	COALESCE(-9223372036854775808, 1)
+-	bigint	1	Int64	1	GREATEST(-9223372036854775808, 1)
+-	bigint	-9223372036854775808	Int64	-9223372036854775808	LEAST(-9223372036854775808, 1)
+-	bigint	-9223372036854775808	Int64	-9223372036854775808	NULLIF(-9223372036854775808, 1)
+-	integer	1	Int32	1	CASE WHEN k = 1 THEN 1 ELSE NULL END
+-	integer	<NULL>	Int32	<NULL>	CASE k WHEN 0 THEN 1 ELSE NULL END
+-	integer	1	Int32	1	COALESCE(1, NULL)
+-	integer	1	Int32	1	GREATEST(1, NULL)
+-	integer	1	Int32	1	LEAST(1, NULL)
+-	integer	1	Int64	1	NULLIF(1, NULL)
+-	text	<NULL>	String	<NULL>	CASE WHEN k = 1 THEN NULL ELSE NULL END
+-	text	<NULL>	String	<NULL>	CASE k WHEN 0 THEN NULL ELSE NULL END
+-	text	<NULL>	String	<NULL>	COALESCE(NULL, NULL)
+-	text	<NULL>	String	<NULL>	GREATEST(NULL, NULL)
+-	text	<NULL>	String	<NULL>	LEAST(NULL, NULL)
+-	text	<NULL>	Null	<NULL>	NULLIF(NULL, NULL)
+-	text	x	String	x	CASE WHEN k = 1 THEN 'x' ELSE NULL END
+-	text	<NULL>	String	<NULL>	CASE k WHEN 0 THEN 'x' ELSE NULL END
+-	text	x	String	x	COALESCE('x', NULL)
+-	text	x	String	x	GREATEST('x', NULL)
+-	text	x	String	x	LEAST('x', NULL)
+-	text	x	String	x	NULLIF('x', NULL)
+-	integer	11	Int32	11	CASE WHEN k = 1 THEN '11' ELSE 2::int END
+-	integer	2	Int32	2	CASE k WHEN 0 THEN '11' ELSE 2::int END
+-	integer	11	Int32	11	COALESCE('11', 2::int)
+-	integer	11	Int32	11	GREATEST('11', 2::int)
+-	integer	2	Int32	2	LEAST('11', 2::int)
+-	integer	11	CS01006	-	NULLIF('11', 2::int)
+-	text	<NULL>	String	<NULL>	CASE WHEN k = 1 THEN NULL ELSE 'ab'::text END
+-	text	ab	String	ab	CASE k WHEN 0 THEN NULL ELSE 'ab'::text END
+-	text	ab	String	ab	COALESCE(NULL, 'ab'::text)
+-	text	ab	String	ab	GREATEST(NULL, 'ab'::text)
+-	text	ab	String	ab	LEAST(NULL, 'ab'::text)
+-	text	<NULL>	Null	<NULL>	NULLIF(NULL, 'ab'::text)
+-	boolean	true	Boolean	true	CASE WHEN k = 1 THEN TRUE ELSE 'f' END
+-	boolean	false	Boolean	false	CASE k WHEN 0 THEN TRUE ELSE 'f' END
+-	boolean	true	Boolean	true	COALESCE(TRUE, 'f')
+-	boolean	true	Boolean	true	GREATEST(TRUE, 'f')
+-	boolean	false	Boolean	false	LEAST(TRUE, 'f')
+-	boolean	true	CS01006	-	NULLIF(TRUE, 'f')
+-	boolean	true	Boolean	true	CASE WHEN k = 1 THEN 'yes' ELSE FALSE END
+-	boolean	false	Boolean	false	CASE k WHEN 0 THEN 'yes' ELSE FALSE END
+-	boolean	true	Boolean	true	COALESCE('yes', FALSE)
+-	boolean	true	Boolean	true	GREATEST('yes', FALSE)
+-	boolean	false	Boolean	false	LEAST('yes', FALSE)
+-	boolean	true	CS01006	-	NULLIF('yes', FALSE)
+-	boolean	<NULL>	Boolean	<NULL>	CASE WHEN k = 1 THEN NULL::boolean ELSE TRUE END
+-	boolean	true	Boolean	true	CASE k WHEN 0 THEN NULL::boolean ELSE TRUE END
+-	boolean	true	Boolean	true	COALESCE(NULL::boolean, TRUE)
+-	boolean	true	Boolean	true	GREATEST(NULL::boolean, TRUE)
+-	boolean	true	Boolean	true	LEAST(NULL::boolean, TRUE)
+-	boolean	<NULL>	Boolean	<NULL>	NULLIF(NULL::boolean, TRUE)
+-	text	a	String	a	CASE WHEN k = 1 THEN 'a'::varchar(4) ELSE 'b'::text END
+-	text	b	String	b	CASE k WHEN 0 THEN 'a'::varchar(4) ELSE 'b'::text END
+-	character varying	a	String	a	COALESCE('a'::varchar(4), 'b'::text)
+-	character varying	b	String	b	GREATEST('a'::varchar(4), 'b'::text)
+-	character varying	a	String	a	LEAST('a'::varchar(4), 'b'::text)
+-	text	a	String	a	NULLIF('a'::varchar(4), 'b'::text)
+-	character varying	a	String	a	CASE WHEN k = 1 THEN 'a'::text ELSE 'b'::varchar(4) END
+-	character varying	b	String	b	CASE k WHEN 0 THEN 'a'::text ELSE 'b'::varchar(4) END
+-	text	a	String	a	COALESCE('a'::text, 'b'::varchar(4))
+-	text	b	String	b	GREATEST('a'::text, 'b'::varchar(4))
+-	text	a	String	a	LEAST('a'::text, 'b'::varchar(4))
+-	text	a	String	a	NULLIF('a'::text, 'b'::varchar(4))
+-	character	c   	Character	c   	CASE WHEN k = 1 THEN 'c'::char(4) ELSE '11' END
+-	character	11	Character	11	CASE k WHEN 0 THEN 'c'::char(4) ELSE '11' END
+-	character	c   	Character	c   	COALESCE('c'::char(4), '11')
+-	character	c   	Character	c   	GREATEST('c'::char(4), '11')
+-	character	11	Character	11	LEAST('c'::char(4), '11')
+-	character	c   	Character	c   	NULLIF('c'::char(4), '11')
+-	text	c	String	c	CASE WHEN k = 1 THEN 'c'::char(4) ELSE 'd'::text END
+-	text	d	String	d	CASE k WHEN 0 THEN 'c'::char(4) ELSE 'd'::text END
+-	character	c   	String	c	COALESCE('c'::char(4), 'd'::text)
+-	character	d	String	d	GREATEST('c'::char(4), 'd'::text)
+-	character	c   	String	c	LEAST('c'::char(4), 'd'::text)
+-	text	c	Character	c   	NULLIF('c'::char(4), 'd'::text)
+-	character varying	c	String	c	CASE WHEN k = 1 THEN 'c'::char(4) ELSE 'd'::varchar(3) END
+-	character varying	d	String	d	CASE k WHEN 0 THEN 'c'::char(4) ELSE 'd'::varchar(3) END
+-	character	c   	String	c	COALESCE('c'::char(4), 'd'::varchar(3))
+-	character	d	String	d	GREATEST('c'::char(4), 'd'::varchar(3))
+-	character	c   	String	c	LEAST('c'::char(4), 'd'::varchar(3))
+-	character	c   	Character	c   	NULLIF('c'::char(4), 'd'::varchar(3))
+-	timestamp without time zone	2024-02-29 00:00:00	DateTime	2024-02-29 00:00:00	CASE WHEN k = 1 THEN DATE '2024-02-29' ELSE TIMESTAMP '2024-03-01 01:02:03' END
+-	timestamp without time zone	2024-03-01 01:02:03	DateTime	2024-03-01 01:02:03	CASE k WHEN 0 THEN DATE '2024-02-29' ELSE TIMESTAMP '2024-03-01 01:02:03' END
+-	timestamp without time zone	2024-02-29 00:00:00	DateTime	2024-02-29 00:00:00	COALESCE(DATE '2024-02-29', TIMESTAMP '2024-03-01 01:02:03')
+-	timestamp without time zone	2024-03-01 01:02:03	DateTime	2024-03-01 01:02:03	GREATEST(DATE '2024-02-29', TIMESTAMP '2024-03-01 01:02:03')
+-	timestamp without time zone	2024-02-29 00:00:00	DateTime	2024-02-29 00:00:00	LEAST(DATE '2024-02-29', TIMESTAMP '2024-03-01 01:02:03')
+-	date	2024-02-29	Date	2024-02-29	NULLIF(DATE '2024-02-29', TIMESTAMP '2024-03-01 01:02:03')
+-	timestamp with time zone	2024-03-03 02:00:00+00	DateTimeOffset	2024-03-03 02:00:00+00	CASE WHEN k = 1 THEN TIMESTAMP '2024-03-03 02:00:00' ELSE TIMESTAMPTZ '2024-03-01 01:02:03+00:00' END
+-	timestamp with time zone	2024-03-01 01:02:03+00	DateTimeOffset	2024-03-01 01:02:03+00	CASE k WHEN 0 THEN TIMESTAMP '2024-03-03 02:00:00' ELSE TIMESTAMPTZ '2024-03-01 01:02:03+00:00' END
+-	timestamp with time zone	2024-03-03 02:00:00+00	DateTimeOffset	2024-03-03 02:00:00+00	COALESCE(TIMESTAMP '2024-03-03 02:00:00', TIMESTAMPTZ '2024-03-01 01:02:03+00:00')
+-	timestamp with time zone	2024-03-03 02:00:00+00	DateTimeOffset	2024-03-03 02:00:00+00	GREATEST(TIMESTAMP '2024-03-03 02:00:00', TIMESTAMPTZ '2024-03-01 01:02:03+00:00')
+-	timestamp with time zone	2024-03-01 01:02:03+00	DateTimeOffset	2024-03-01 01:02:03+00	LEAST(TIMESTAMP '2024-03-03 02:00:00', TIMESTAMPTZ '2024-03-01 01:02:03+00:00')
+-	timestamp without time zone	2024-03-03 02:00:00	DateTime	2024-03-03 02:00:00	NULLIF(TIMESTAMP '2024-03-03 02:00:00', TIMESTAMPTZ '2024-03-01 01:02:03+00:00')
+-	timestamp with time zone	2024-02-29 00:00:00+00	DateTimeOffset	2024-02-29 00:00:00+00	CASE WHEN k = 1 THEN DATE '2024-02-29' ELSE TIMESTAMPTZ '2024-03-01 01:02:03+00:00' END
+-	timestamp with time zone	2024-03-01 01:02:03+00	DateTimeOffset	2024-03-01 01:02:03+00	CASE k WHEN 0 THEN DATE '2024-02-29' ELSE TIMESTAMPTZ '2024-03-01 01:02:03+00:00' END
+-	timestamp with time zone	2024-02-29 00:00:00+00	DateTimeOffset	2024-02-29 00:00:00+00	COALESCE(DATE '2024-02-29', TIMESTAMPTZ '2024-03-01 01:02:03+00:00')
+-	timestamp with time zone	2024-03-01 01:02:03+00	DateTimeOffset	2024-03-01 01:02:03+00	GREATEST(DATE '2024-02-29', TIMESTAMPTZ '2024-03-01 01:02:03+00:00')
+-	timestamp with time zone	2024-02-29 00:00:00+00	DateTimeOffset	2024-02-29 00:00:00+00	LEAST(DATE '2024-02-29', TIMESTAMPTZ '2024-03-01 01:02:03+00:00')
+-	date	2024-02-29	Date	2024-02-29	NULLIF(DATE '2024-02-29', TIMESTAMPTZ '2024-03-01 01:02:03+00:00')
+-	uuid	00000000-0000-0000-0000-000000000011	Guid	00000000-0000-0000-0000-000000000011	CASE WHEN k = 1 THEN '00000000-0000-0000-0000-000000000011'::uuid ELSE '00000000-0000-0000-0000-000000000012'::uuid END
+-	uuid	00000000-0000-0000-0000-000000000012	Guid	00000000-0000-0000-0000-000000000012	CASE k WHEN 0 THEN '00000000-0000-0000-0000-000000000011'::uuid ELSE '00000000-0000-0000-0000-000000000012'::uuid END
+-	uuid	00000000-0000-0000-0000-000000000011	Guid	00000000-0000-0000-0000-000000000011	COALESCE('00000000-0000-0000-0000-000000000011'::uuid, '00000000-0000-0000-0000-000000000012'::uuid)
+-	uuid	00000000-0000-0000-0000-000000000012	Guid	00000000-0000-0000-0000-000000000012	GREATEST('00000000-0000-0000-0000-000000000011'::uuid, '00000000-0000-0000-0000-000000000012'::uuid)
+-	uuid	00000000-0000-0000-0000-000000000011	Guid	00000000-0000-0000-0000-000000000011	LEAST('00000000-0000-0000-0000-000000000011'::uuid, '00000000-0000-0000-0000-000000000012'::uuid)
+-	uuid	00000000-0000-0000-0000-000000000011	Guid	00000000-0000-0000-0000-000000000011	NULLIF('00000000-0000-0000-0000-000000000011'::uuid, '00000000-0000-0000-0000-000000000012'::uuid)
+-	bytea	\x0102	Binary	\x0102	CASE WHEN k = 1 THEN X'0102' ELSE X'0203' END
+-	bytea	\x0203	Binary	\x0203	CASE k WHEN 0 THEN X'0102' ELSE X'0203' END
+-	bytea	\x0102	Binary	\x0102	COALESCE(X'0102', X'0203')
+-	bytea	\x0203	Binary	\x0203	GREATEST(X'0102', X'0203')
+-	bytea	\x0102	Binary	\x0102	LEAST(X'0102', X'0203')
+-	bytea	\x0102	Binary	\x0102	NULLIF(X'0102', X'0203')
+-	jsonb	{}	JsonBinary	{}	CASE WHEN k = 1 THEN '{}'::jsonb ELSE '{}'::jsonb END
+-	jsonb	{}	JsonBinary	{}	CASE k WHEN 0 THEN '{}'::jsonb ELSE '{}'::jsonb END
+-	jsonb	{}	JsonBinary	{}	COALESCE('{}'::jsonb, '{}'::jsonb)
+-	jsonb	{}	JsonBinary	{}	GREATEST('{}'::jsonb, '{}'::jsonb)
+-	jsonb	{}	JsonBinary	{}	LEAST('{}'::jsonb, '{}'::jsonb)
+-	jsonb	<NULL>	JsonBinary	<NULL>	NULLIF('{}'::jsonb, '{}'::jsonb)
+-	integer[]	{1,2}	Array[Int32]	{1,2}	CASE WHEN k = 1 THEN ARRAY[1,2] ELSE ARRAY[2,3] END
+-	integer[]	{2,3}	Array[Int32]	{2,3}	CASE k WHEN 0 THEN ARRAY[1,2] ELSE ARRAY[2,3] END
+-	integer[]	{1,2}	Array[Int32]	{1,2}	COALESCE(ARRAY[1,2], ARRAY[2,3])
+-	integer[]	{2,3}	Array[Int32]	{2,3}	GREATEST(ARRAY[1,2], ARRAY[2,3])
+-	integer[]	{1,2}	Array[Int32]	{1,2}	LEAST(ARRAY[1,2], ARRAY[2,3])
+-	integer[]	{1,2}	Array[Int32]	{1,2}	NULLIF(ARRAY[1,2], ARRAY[2,3])
+-	integer[]	{1,NULL}	Array[Int32]	{1,NULL}	CASE WHEN k = 1 THEN ARRAY[1,NULL] ELSE NULL::int[] END
+-	integer[]	<NULL>	Array[Int32]	<NULL>	CASE k WHEN 0 THEN ARRAY[1,NULL] ELSE NULL::int[] END
+-	integer[]	{1,NULL}	Array[Int32]	{1,NULL}	COALESCE(ARRAY[1,NULL], NULL::int[])
+-	integer[]	{1,NULL}	Array[Int32]	{1,NULL}	GREATEST(ARRAY[1,NULL], NULL::int[])
+-	integer[]	{1,NULL}	Array[Int32]	{1,NULL}	LEAST(ARRAY[1,NULL], NULL::int[])
+-	integer[]	{1,NULL}	Array[Int32]	{1,NULL}	NULLIF(ARRAY[1,NULL], NULL::int[])
+-	mood	low	String	low	CASE WHEN k = 1 THEN 'low'::mood ELSE 'high' END
+-	mood	high	String	high	CASE k WHEN 0 THEN 'low'::mood ELSE 'high' END
+-	mood	low	String	low	COALESCE('low'::mood, 'high')
+-	mood	high	String	high	GREATEST('low'::mood, 'high')
+-	mood	low	String	low	LEAST('low'::mood, 'high')
+-	mood	low	String	low	NULLIF('low'::mood, 'high')
+-	bigint	-1	Int64	-1	CASE WHEN k = 1 THEN COALESCE(-1, 2::int) ELSE 3::bigint END
+-	bigint	3	Int64	3	CASE k WHEN 0 THEN COALESCE(-1, 2::int) ELSE 3::bigint END
+-	bigint	-1	Int64	-1	COALESCE(COALESCE(-1, 2::int), 3::bigint)
+-	bigint	3	Int64	3	GREATEST(COALESCE(-1, 2::int), 3::bigint)
+-	bigint	-1	Int64	-1	LEAST(COALESCE(-1, 2::int), 3::bigint)
+-	integer	-1	Int32	-1	NULLIF(COALESCE(-1, 2::int), 3::bigint)
+-	real	7	Float32	7	CASE WHEN k = 1 THEN NULLIF(7::int, 9::int) ELSE 8::real END
+-	real	8	Float32	8	CASE k WHEN 0 THEN NULLIF(7::int, 9::int) ELSE 8::real END
+-	real	7	Float32	7	COALESCE(NULLIF(7::int, 9::int), 8::real)
+-	real	8	Float32	8	GREATEST(NULLIF(7::int, 9::int), 8::real)
+-	real	7	Float32	7	LEAST(NULLIF(7::int, 9::int), 8::real)
+-	double precision	7	Int32	7	NULLIF(NULLIF(7::int, 9::int), 8::real)
+-	real	7.5	Float32	7.5	CASE WHEN k = 1 THEN GREATEST(NULL, 7.5) ELSE LEAST(9::real, 8::real) END
+-	real	8	Float32	8	CASE k WHEN 0 THEN GREATEST(NULL, 7.5) ELSE LEAST(9::real, 8::real) END
+-	real	7.5	Float32	7.5	COALESCE(GREATEST(NULL, 7.5), LEAST(9::real, 8::real))
+-	real	8	Float32	8	GREATEST(GREATEST(NULL, 7.5), LEAST(9::real, 8::real))
+-	real	7.5	Float32	7.5	LEAST(GREATEST(NULL, 7.5), LEAST(9::real, 8::real))
+-	double precision	7.5	Decimal	7.5	NULLIF(GREATEST(NULL, 7.5), LEAST(9::real, 8::real))
+-	smallint	12	Int16	12	COALESCE(NULL, '12', 3::smallint)
+-	22P02	-	CS02022	-	COALESCE(1, 'bad')
+-	22P02	-	CS02022	-	CASE WHEN TRUE THEN 1 ELSE 'bad' END
+-	json	{}	Json	{}	COALESCE(NULL::json, '{}')
+-	json	[]	Json	[]	CASE WHEN k = 1 THEN '[]'::json ELSE NULL::json END
+-	42846	-	CS02080	-	COALESCE('{}'::json, '{}'::jsonb)
+-	42804	-	CS02055	-	COALESCE('low'::mood, 'high'::text)
+-	42804	-	CS02055	-	CASE k WHEN 1 THEN 'high'::mood ELSE 'low'::text END
+-	42804	-	CS02080	-	COALESCE(1::int, 'a'::text)
+-	boolean	true	Boolean	true	GREATEST('t', FALSE, NULL)
+-	date	2024-02-29	Date	2024-02-29	LEAST('2024-02-29', DATE '2024-03-02')
+-	integer[]	{2,3}	Array[Int32]	{2,3}	COALESCE(NULL, ARRAY[2,3])
+-	bigint[]	{1}	Array[Int64]	{1}	COALESCE(ARRAY[1], ARRAY[2::bigint])
+-	bigint[]	{1}	Array[Int64]	{1}	CASE WHEN TRUE THEN ARRAY[1] ELSE ARRAY[2::bigint] END
+-	text[]	{x}	Array[String]	{x}	COALESCE(ARRAY['x'], ARRAY['y'])
+-	integer[]	{1,2}	Array[Int32]	{1,2}	COALESCE(NULL::int[], '{1,2}')
+-	integer	<NULL>	Int32	<NULL>	CASE WHEN k = 0 THEN 1 END
+-	integer	-2	Int32	-2	CASE k WHEN 0 THEN 1 WHEN 1 THEN -2 ELSE NULL END
+-	42804	-	CS02080	-	COALESCE(CASE WHEN TRUE THEN NULL ELSE NULL END, 2)
+-	42804	-	CS02080	-	COALESCE(COALESCE(NULL,NULL), 2)
+-	42804	-	CS02080	-	CASE WHEN TRUE THEN 2 ELSE COALESCE(NULL,NULL) END
+-	double precision	16777216	Float64	16777216	COALESCE(CASE WHEN k = 1 THEN 16777217 ELSE NULL::real END, NULL::double precision)
+-	real	1.25	Float32	1.25	CASE WHEN k = 1 THEN 1.25::numeric ELSE 3::real END
+-	double precision	1.25	Float64	1.25	COALESCE(NULL::real, 1.25::numeric, 2::double precision)
+-	real	1	Float32	1	CASE WHEN k = 1 THEN k ELSE NULL::real END
+-	numeric	1	Decimal	1	COALESCE(k, 0.25)
+-	integer	-1	Int32	-1	LEAST(k, -1)
+-	numeric	1	Decimal	1	GREATEST(k, 0.25)
+-	integer	1	Int32	1	NULLIF(k, 2)
+-	boolean	true	Boolean	true	CASE k WHEN 1 THEN TRUE END
+-	boolean	true	Boolean	true	COALESCE(NULL, TRUE)
+-	real	1	Float32	1	COALESCE(1, 1::numeric, 1::real)
+-	double precision	1	Float64	1	LEAST(1::real, 3::numeric, 2::double precision)
+-	smallint	11	Int16	11	GREATEST(NULL, '11', 2::smallint)
+-	real	1	Float32	1	CASE WHEN k = 1 THEN 1::real ELSE 2::numeric END
+int	integer	7	Int32	7	CASE WHEN k = 1 THEN $1 ELSE 2::int END
+int	integer	2	Int32	2	CASE k WHEN 0 THEN $1 ELSE 2::int END
+int	integer	7	Int32	7	COALESCE($1, 2::int)
+int	integer	7	Int32	7	GREATEST($1, 2::int)
+int	integer	2	Int32	2	LEAST($1, 2::int)
+int	integer	7	Int32	7	NULLIF($1, 2::int)
+smallint	integer	8	Int32	8	CASE WHEN k = 1 THEN $1 ELSE 2::int END
+smallint	integer	2	Int32	2	CASE k WHEN 0 THEN $1 ELSE 2::int END
+smallint	integer	8	Int32	8	COALESCE($1, 2::int)
+smallint	integer	8	Int32	8	GREATEST($1, 2::int)
+smallint	integer	2	Int32	2	LEAST($1, 2::int)
+smallint	smallint	8	Int16	8	NULLIF($1, 2::int)
+bigint	bigint	2147483649	Int64	2147483649	CASE WHEN k = 1 THEN $1 ELSE 2::int END
+bigint	bigint	2	Int64	2	CASE k WHEN 0 THEN $1 ELSE 2::int END
+bigint	bigint	2147483649	Int64	2147483649	COALESCE($1, 2::int)
+bigint	bigint	2147483649	Int64	2147483649	GREATEST($1, 2::int)
+bigint	bigint	2	Int64	2	LEAST($1, 2::int)
+bigint	bigint	2147483649	Int64	2147483649	NULLIF($1, 2::int)
+numeric	numeric	2.5	Decimal	2.5	CASE WHEN k = 1 THEN $1 ELSE 2::int END
+numeric	numeric	2	Decimal	2	CASE k WHEN 0 THEN $1 ELSE 2::int END
+numeric	numeric	2.5	Decimal	2.5	COALESCE($1, 2::int)
+numeric	numeric	2.5	Decimal	2.5	GREATEST($1, 2::int)
+numeric	numeric	2	Decimal	2	LEAST($1, 2::int)
+numeric	numeric	2.5	Decimal	2.5	NULLIF($1, 2::int)
+real	real	1.5	Float32	1.5	CASE WHEN k = 1 THEN $1 ELSE 2::int END
+real	real	2	Float32	2	CASE k WHEN 0 THEN $1 ELSE 2::int END
+real	real	1.5	Float32	1.5	COALESCE($1, 2::int)
+real	real	2	Float32	2	GREATEST($1, 2::int)
+real	real	1.5	Float32	1.5	LEAST($1, 2::int)
+real	real	1.5	Float32	1.5	NULLIF($1, 2::int)
+double precision	double precision	2.25	Float64	2.25	CASE WHEN k = 1 THEN $1 ELSE 2::int END
+double precision	double precision	2	Float64	2	CASE k WHEN 0 THEN $1 ELSE 2::int END
+double precision	double precision	2.25	Float64	2.25	COALESCE($1, 2::int)
+double precision	double precision	2.25	Float64	2.25	GREATEST($1, 2::int)
+double precision	double precision	2	Float64	2	LEAST($1, 2::int)
+double precision	double precision	2.25	Float64	2.25	NULLIF($1, 2::int)
+text	text	a	String	a	CASE WHEN k = 1 THEN $1 ELSE 'z'::text END
+text	text	z	String	z	CASE k WHEN 0 THEN $1 ELSE 'z'::text END
+text	text	a	String	a	COALESCE($1, 'z'::text)
+text	text	z	String	z	GREATEST($1, 'z'::text)
+text	text	a	String	a	LEAST($1, 'z'::text)
+text	text	a	String	a	NULLIF($1, 'z'::text)
+boolean	boolean	true	Boolean	true	CASE WHEN k = 1 THEN $1 ELSE FALSE END
+boolean	boolean	false	Boolean	false	CASE k WHEN 0 THEN $1 ELSE FALSE END
+boolean	boolean	true	Boolean	true	COALESCE($1, FALSE)
+boolean	boolean	true	Boolean	true	GREATEST($1, FALSE)
+boolean	boolean	false	Boolean	false	LEAST($1, FALSE)
+boolean	boolean	true	Boolean	true	NULLIF($1, FALSE)
+unknown	integer	<NULL>	Int32	<NULL>	CASE WHEN k = 1 THEN $1 ELSE 2::int END
+unknown	integer	2	Int32	2	CASE k WHEN 0 THEN $1 ELSE 2::int END
+unknown	integer	2	Int32	2	COALESCE($1, 2::int)
+unknown	integer	2	Int32	2	GREATEST($1, 2::int)
+unknown	integer	2	Int32	2	LEAST($1, 2::int)
+unknown	integer	<NULL>	Null	<NULL>	NULLIF($1, 2::int)
+-	numeric	1	Decimal	1	MIN(CASE WHEN k = 1 THEN k ELSE 2.5 END)
+-	numeric	2.5	Decimal	2.5	MIN(CASE k WHEN 0 THEN k ELSE 2.5 END)
+-	numeric	1	Decimal	1	MIN(COALESCE(k, 2.5))
+-	numeric	2.5	Decimal	2.5	MIN(GREATEST(k, 2.5))
+-	numeric	1	Decimal	1	MIN(LEAST(k, 2.5))
+-	numeric	1	Int32	1	MIN(NULLIF(k, 2.5))
+-	real	1	Float32	1	MIN(CASE WHEN k = 1 THEN k ELSE 2::real END)
+-	real	2	Float32	2	MIN(CASE k WHEN 0 THEN k ELSE 2::real END)
+-	real	1	Float32	1	MIN(COALESCE(k, 2::real))
+-	real	2	Float32	2	MIN(GREATEST(k, 2::real))
+-	real	1	Float32	1	MIN(LEAST(k, 2::real))
+-	double precision	1	Int32	1	MIN(NULLIF(k, 2::real))
+-	integer	1	Int32	1	MIN(CASE WHEN k = 1 THEN k ELSE -1 END)
+-	integer	-1	Int32	-1	MIN(CASE k WHEN 0 THEN k ELSE -1 END)
+-	integer	1	Int32	1	MIN(COALESCE(k, -1))
+-	integer	1	Int32	1	MIN(GREATEST(k, -1))
+-	integer	-1	Int32	-1	MIN(LEAST(k, -1))
+-	integer	1	Int32	1	MIN(NULLIF(k, -1))
+-	numeric	1	Decimal	1	MAX(CASE WHEN k = 1 THEN k ELSE 2.5 END)
+-	numeric	2.5	Decimal	2.5	MAX(CASE k WHEN 0 THEN k ELSE 2.5 END)
+-	numeric	1	Decimal	1	MAX(COALESCE(k, 2.5))
+-	numeric	2.5	Decimal	2.5	MAX(GREATEST(k, 2.5))
+-	numeric	1	Decimal	1	MAX(LEAST(k, 2.5))
+-	numeric	1	Int32	1	MAX(NULLIF(k, 2.5))
+-	real	1	Float32	1	MAX(CASE WHEN k = 1 THEN k ELSE 2::real END)
+-	real	2	Float32	2	MAX(CASE k WHEN 0 THEN k ELSE 2::real END)
+-	real	1	Float32	1	MAX(COALESCE(k, 2::real))
+-	real	2	Float32	2	MAX(GREATEST(k, 2::real))
+-	real	1	Float32	1	MAX(LEAST(k, 2::real))
+-	double precision	1	Int32	1	MAX(NULLIF(k, 2::real))
+-	integer	1	Int32	1	MAX(CASE WHEN k = 1 THEN k ELSE -1 END)
+-	integer	-1	Int32	-1	MAX(CASE k WHEN 0 THEN k ELSE -1 END)
+-	integer	1	Int32	1	MAX(COALESCE(k, -1))
+-	integer	1	Int32	1	MAX(GREATEST(k, -1))
+-	integer	-1	Int32	-1	MAX(LEAST(k, -1))
+-	integer	1	Int32	1	MAX(NULLIF(k, -1))
+-	numeric	1	Decimal	1	SUM(CASE WHEN k = 1 THEN k ELSE 2.5 END)
+-	numeric	2.5	Decimal	2.5	SUM(CASE k WHEN 0 THEN k ELSE 2.5 END)
+-	numeric	1	Decimal	1	SUM(COALESCE(k, 2.5))
+-	numeric	2.5	Decimal	2.5	SUM(GREATEST(k, 2.5))
+-	numeric	1	Decimal	1	SUM(LEAST(k, 2.5))
+-	numeric	1	Decimal	1	SUM(NULLIF(k, 2.5))
+-	real	1	Decimal	1	SUM(CASE WHEN k = 1 THEN k ELSE 2::real END)
+-	real	2	Decimal	2	SUM(CASE k WHEN 0 THEN k ELSE 2::real END)
+-	real	1	Decimal	1	SUM(COALESCE(k, 2::real))
+-	real	2	Decimal	2	SUM(GREATEST(k, 2::real))
+-	real	1	Decimal	1	SUM(LEAST(k, 2::real))
+-	double precision	1	Decimal	1	SUM(NULLIF(k, 2::real))
+-	bigint	1	Decimal	1	SUM(CASE WHEN k = 1 THEN k ELSE -1 END)
+-	bigint	-1	Decimal	-1	SUM(CASE k WHEN 0 THEN k ELSE -1 END)
+-	bigint	1	Decimal	1	SUM(COALESCE(k, -1))
+-	bigint	1	Decimal	1	SUM(GREATEST(k, -1))
+-	bigint	-1	Decimal	-1	SUM(LEAST(k, -1))
+-	bigint	1	Decimal	1	SUM(NULLIF(k, -1))
+-	numeric	1	Decimal	1	CASE WHEN COUNT(*) > 0 THEN MIN(k) ELSE 2.5 END
+-	numeric	2.5	Decimal	2.5	CASE COUNT(*) WHEN 0 THEN MIN(k) ELSE 2.5 END
+-	numeric	1	Decimal	1	COALESCE(MIN(k), 2.5)
+-	numeric	2.5	Decimal	2.5	GREATEST(MIN(k), 2.5)
+-	numeric	1	Decimal	1	LEAST(MIN(k), 2.5)
+-	numeric	1	Int32	1	NULLIF(MIN(k), 2.5)
+-	real	1	Float32	1	CASE WHEN COUNT(*) > 0 THEN MIN(k) ELSE 2::real END
+-	real	2	Float32	2	CASE COUNT(*) WHEN 0 THEN MIN(k) ELSE 2::real END
+-	real	1	Float32	1	COALESCE(MIN(k), 2::real)
+-	real	2	Float32	2	GREATEST(MIN(k), 2::real)
+-	real	1	Float32	1	LEAST(MIN(k), 2::real)
+-	double precision	1	Int32	1	NULLIF(MIN(k), 2::real)
+-	integer	1	Int32	1	CASE WHEN COUNT(*) > 0 THEN MIN(k) ELSE -1 END
+-	integer	-1	Int32	-1	CASE COUNT(*) WHEN 0 THEN MIN(k) ELSE -1 END
+-	integer	1	Int32	1	COALESCE(MIN(k), -1)
+-	integer	1	Int32	1	GREATEST(MIN(k), -1)
+-	integer	-1	Int32	-1	LEAST(MIN(k), -1)
+-	integer	1	Int32	1	NULLIF(MIN(k), -1)
+-	numeric	1	Decimal	1	CASE WHEN COUNT(*) > 0 THEN MAX(k) ELSE 2.5 END
+-	numeric	2.5	Decimal	2.5	CASE COUNT(*) WHEN 0 THEN MAX(k) ELSE 2.5 END
+-	numeric	1	Decimal	1	COALESCE(MAX(k), 2.5)
+-	numeric	2.5	Decimal	2.5	GREATEST(MAX(k), 2.5)
+-	numeric	1	Decimal	1	LEAST(MAX(k), 2.5)
+-	numeric	1	Int32	1	NULLIF(MAX(k), 2.5)
+-	real	1	Float32	1	CASE WHEN COUNT(*) > 0 THEN MAX(k) ELSE 2::real END
+-	real	2	Float32	2	CASE COUNT(*) WHEN 0 THEN MAX(k) ELSE 2::real END
+-	real	1	Float32	1	COALESCE(MAX(k), 2::real)
+-	real	2	Float32	2	GREATEST(MAX(k), 2::real)
+-	real	1	Float32	1	LEAST(MAX(k), 2::real)
+-	double precision	1	Int32	1	NULLIF(MAX(k), 2::real)
+-	integer	1	Int32	1	CASE WHEN COUNT(*) > 0 THEN MAX(k) ELSE -1 END
+-	integer	-1	Int32	-1	CASE COUNT(*) WHEN 0 THEN MAX(k) ELSE -1 END
+-	integer	1	Int32	1	COALESCE(MAX(k), -1)
+-	integer	1	Int32	1	GREATEST(MAX(k), -1)
+-	integer	-1	Int32	-1	LEAST(MAX(k), -1)
+-	integer	1	Int32	1	NULLIF(MAX(k), -1)
+-	numeric	1	Decimal	1	CASE WHEN COUNT(*) > 0 THEN COUNT(*) ELSE 2.5 END
+-	numeric	2.5	Decimal	2.5	CASE COUNT(*) WHEN 0 THEN COUNT(*) ELSE 2.5 END
+-	numeric	1	Decimal	1	COALESCE(COUNT(*), 2.5)
+-	numeric	2.5	Decimal	2.5	GREATEST(COUNT(*), 2.5)
+-	numeric	1	Decimal	1	LEAST(COUNT(*), 2.5)
+-	numeric	1	Int64	1	NULLIF(COUNT(*), 2.5)
+-	real	1	Float32	1	CASE WHEN COUNT(*) > 0 THEN COUNT(*) ELSE 2::real END
+-	real	2	Float32	2	CASE COUNT(*) WHEN 0 THEN COUNT(*) ELSE 2::real END
+-	real	1	Float32	1	COALESCE(COUNT(*), 2::real)
+-	real	2	Float32	2	GREATEST(COUNT(*), 2::real)
+-	real	1	Float32	1	LEAST(COUNT(*), 2::real)
+-	double precision	1	Int64	1	NULLIF(COUNT(*), 2::real)
+-	bigint	1	Int64	1	CASE WHEN COUNT(*) > 0 THEN COUNT(*) ELSE -1 END
+-	bigint	-1	Int64	-1	CASE COUNT(*) WHEN 0 THEN COUNT(*) ELSE -1 END
+-	bigint	1	Int64	1	COALESCE(COUNT(*), -1)
+-	bigint	1	Int64	1	GREATEST(COUNT(*), -1)
+-	bigint	-1	Int64	-1	LEAST(COUNT(*), -1)
+-	bigint	1	Int64	1	NULLIF(COUNT(*), -1)
+-	numeric	1	Decimal	1	CASE WHEN COUNT(*) > 0 THEN SUM(k) ELSE 2.5 END
+-	numeric	2.5	Decimal	2.5	CASE COUNT(*) WHEN 0 THEN SUM(k) ELSE 2.5 END
+-	numeric	1	Decimal	1	COALESCE(SUM(k), 2.5)
+-	numeric	2.5	Decimal	2.5	GREATEST(SUM(k), 2.5)
+-	numeric	1	Decimal	1	LEAST(SUM(k), 2.5)
+-	numeric	1	Decimal	1	NULLIF(SUM(k), 2.5)
+-	real	1	Float32	1	CASE WHEN COUNT(*) > 0 THEN SUM(k) ELSE 2::real END
+-	real	2	Float32	2	CASE COUNT(*) WHEN 0 THEN SUM(k) ELSE 2::real END
+-	real	1	Float32	1	COALESCE(SUM(k), 2::real)
+-	real	2	Float32	2	GREATEST(SUM(k), 2::real)
+-	real	1	Float32	1	LEAST(SUM(k), 2::real)
+-	double precision	1	Decimal	1	NULLIF(SUM(k), 2::real)
+-	bigint	1	Decimal	1	CASE WHEN COUNT(*) > 0 THEN SUM(k) ELSE -1 END
+-	bigint	-1	Decimal	-1	CASE COUNT(*) WHEN 0 THEN SUM(k) ELSE -1 END
+-	bigint	1	Decimal	1	COALESCE(SUM(k), -1)
+-	bigint	1	Decimal	1	GREATEST(SUM(k), -1)
+-	bigint	-1	Decimal	-1	LEAST(SUM(k), -1)
+-	bigint	1	Decimal	1	NULLIF(SUM(k), -1)
+-	numeric	1	Decimal	1	CASE WHEN COUNT(*) > 0 THEN 1 ELSE 2.5 END
+-	integer	-1	Int32	-1	CASE WHEN COUNT(*) > 0 THEN -1 ELSE NULL::int END
+-	text	<NULL>	String	<NULL>	CASE COUNT(*) WHEN 1 THEN NULL ELSE NULL END
+-	real	1	Float32	1	COALESCE(MAX(k), 7.5::real)
+-	integer	1	Int32	1	COALESCE(MAX(k), '42')
+-	real	7.5	Float32	7.5	CASE WHEN COUNT(*) > 0 THEN COALESCE(NULL::real, 7.5::numeric) END
+-	real	3	Float32	3	GREATEST(COUNT(*), COALESCE(NULL::numeric, 3::real))
+-	real	1	Float32	1	LEAST(COUNT(*), COALESCE(NULL::numeric, 3::real))
+-	integer	1	Int32	1	NULLIF(COALESCE(MIN(k), -1), 2)
+-	42804	-	Int32	2	COALESCE(MAX(NULL), 2)
+-	42804	-	Int32	2	COALESCE(MIN(NULL), 2)
+-	real	1.6777216e+07	Decimal	16777216	SUM(CASE WHEN k = 1 THEN 16777217 ELSE NULL::real END)
+-	real	1.6777216e+07	Float32	1.6777216e+07	MAX(CASE k WHEN 1 THEN 16777217 ELSE NULL::real END)

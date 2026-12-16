@@ -10,7 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlExpressionEvaluator
 {
-    // One common result type at each CASE/COALESCE boundary, including skipped
+    // One common result type at each CASE, COALESCE, GREATEST or LEAST boundary, including skipped
     // alternatives. CASE considers ELSE first, as PostgreSQL does.
     // PostgreSQL parse_expr.c:1742-1763,2244-2255; parse_coerce.c:1357-1456.
     private DatabaseType AlternativeResultType(SqlExpression expression, bool alternative = false, Dictionary<SqlExpression, DatabaseType>? types = null, bool jsonPosition = false)
@@ -26,12 +26,6 @@ internal sealed partial class SqlExpressionEvaluator
         if (alternative && expression is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null }) { return DatabaseType.Null; }
         var type = types is not null && types.TryGetValue(expression, out var known)
             ? known : AlternativeResultTypeCore(expression, types, jsonPosition);
-        // A completed all-NULL grouped alternative keeps its Null result contract
-        // when another grouped alternative reads it, just as a native extrema slot does.
-        if (alternative && !jsonPosition && _typing?.GroupedOutput == true && type == DatabaseType.String
-            && (expression is SqlCaseExpression || expression is SqlFunctionCallExpression call && SqlStandardLibrary.IsCommonTypeForm(call.FunctionName))
-            && StaticTypeOf(expression) == DatabaseType.Null)
-        { type = DatabaseType.Null; }
         if (types is not null) { types[expression] = type; }
         return type;
     }
@@ -119,8 +113,7 @@ internal sealed partial class SqlExpressionEvaluator
         }
         if (expression is SqlWindowExpression window)
         {
-            var windowScope = callScope.ForWindowArguments();
-            windowScope.ValidateAlternativeSource(window.Function, type, jsonPosition, windowScope);
+            callScope.ValidateAlternativeSource(window.Function, type, jsonPosition, callScope);
             return;
         }
         if (expression is SqlFunctionCallExpression nullIf && nullIf.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase)
@@ -164,39 +157,6 @@ internal sealed partial class SqlExpressionEvaluator
         return first == DatabaseType.Int16 || next == DatabaseType.Int16 ? DatabaseType.Int16 : DatabaseType.Int8;
     }
 
-    // Only grouped output needs the previous overload-selection type. Remember each
-    // node once per scope; recomputing it inside every enclosing alternative was cubic.
-    private DatabaseType StaticAlternativeType(SqlExpression expression)
-    {
-        if (_typing?.GroupedOutput != true) { return AlternativeResultType(expression); }
-        if (_typing.Calls is { } types && _typing.IsCurrent(_subquerySlots?.Count ?? 0)
-            && types.TryGetValue(expression, out var known)) { return known.Type; }
-        var type = GroupedAlternativeBindingType(expression, AlternativeResultType(expression));
-        _typing.Remember(expression, (null, type), _subquerySlots?.Count ?? 0);
-        return type;
-    }
-
-    // Group output keeps its established normalization and overload typing. Only a
-    // compatible legacy output family is retained; the shared resolver has already
-    // checked every declared alternative. Newly admitted unknown inputs use its type.
-    private DatabaseType GroupedAlternativeBindingType(SqlExpression expression, DatabaseType common, bool jsonPosition = false)
-    {
-        if (jsonPosition || _typing?.GroupedOutput != true) { return common; }
-        DatabaseType previous = DatabaseType.Null;
-        if (expression is SqlCaseExpression conditional)
-        {
-            foreach (var clause in conditional.WhenClauses) { previous = AlternativeType(previous, StaticTypeOf(clause.Result)); }
-            if (conditional.ElseResult is not null) { previous = AlternativeType(previous, StaticTypeOf(conditional.ElseResult)); }
-        }
-        else if (expression is SqlFunctionCallExpression call)
-        {
-            foreach (var argument in call.Arguments) { previous = AlternativeType(previous, StaticTypeOf(argument)); }
-        }
-        return previous == DatabaseType.Null || previous == common
-            || SqlFunctionResolver.IsNumeric(previous) && SqlFunctionResolver.IsNumeric(common)
-            || previous == DatabaseType.String && common == DatabaseType.Character ? previous : common;
-    }
-
     private SqlBoundExpression BindAlternativeOperand(SqlExpression expression, out SqlCollationCandidate collation, bool statisticsInput, Dictionary<SqlExpression, DatabaseType> types, bool jsonPosition = false)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -213,11 +173,6 @@ internal sealed partial class SqlExpressionEvaluator
                 collation = CollationOf(collate, [candidate]);
                 return operand;
         }
-        // Grouped output keeps the value families native polymorphic calls observed
-        // at base, including BIGINT signed literals. Keys and aggregate inputs use
-        // the scalar scope, and JSON positions retain their own conversions.
-        if (!jsonPosition && _typing?.GroupedOutput == true)
-        { return Bind(expression, out collation, statisticsInput: statisticsInput); }
         if (TrySignedIntegerLiteral(expression, out int index)) { collation = default; return new SqlBoundConstant(index); }
         if (expression is SqlLiteralExpression { LiteralType: SqlLiteralType.Integer } integer
             && int.TryParse(integer.Value, NumberStyles.None, CultureInfo.InvariantCulture, out index))
@@ -245,20 +200,20 @@ internal sealed partial class SqlExpressionEvaluator
             && int.TryParse("-" + literal.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out index);
     }
 
-    private SqlBoundExpression CoerceAlternative(SqlExpression syntax, SqlBoundExpression operand, DatabaseType type, Dictionary<SqlExpression, DatabaseType> types, bool jsonPosition = false)
+    private SqlBoundExpression CoerceAlternative(SqlExpression syntax, SqlBoundExpression operand, DatabaseType type,
+        Dictionary<SqlExpression, DatabaseType> types, bool jsonPosition = false, DatabaseTypeInfo? element = null)
     {
         var source = AlternativeResultType(syntax, alternative: true, types, jsonPosition: jsonPosition);
         while (syntax is SqlCollateExpression collate) { syntax = collate.Operand; }
         if (source == DatabaseType.Null && type == DatabaseType.Boolean && TryBooleanLiteral(syntax, out bool flag))
         { return new SqlBoundConstant(flag); }
-        // Grouped projections retain their established output normalization. Their
-        // keys and aggregate inputs bind in the source scope and use per-node casts.
-        if (!jsonPosition && _typing?.GroupedOutput == true && SqlFunctionResolver.IsNumeric(source) && SqlFunctionResolver.IsNumeric(type)) { return operand; }
-        if (source == type && !SqlFunctionResolver.IsNumeric(type) || operand is SqlBoundConstant { Value: null }) { return operand; }
-        var target = SqlType.ForStorage(new DatabaseTypeInfo(type));
+        if (operand is SqlBoundConstant { Value: null }) { return operand; }
+        if (source == type && !SqlFunctionResolver.IsNumeric(type) &&
+            (element is null || ElementOf(syntax)?.Type == element.Type)) { return operand; }
+        var target = SqlType.ForStorage(element is null ? new DatabaseTypeInfo(type) : ArrayType(element));
         // Declared alternatives use built-in implicit conversions only. Unknown
         // literals additionally use the built-in input conversion for their target.
-        var conversions = SqlStandardCasts.AlternativeCasts(type,
+        var conversions = SqlStandardCasts.AlternativeCasts(element?.Type ?? type,
             source == DatabaseType.Null && syntax is SqlLiteralExpression { LiteralType: SqlLiteralType.String });
         var cast = new SqlBoundCast(operand, target.Name, target, conversions,
             _functions.Database, _defaultCollation, syntax.Location, source);

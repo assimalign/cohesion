@@ -129,7 +129,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// <param name="collation">The collation the arguments' values compare under.</param>
     /// <param name="statisticsInput">Whether to normalize every numeric CASE/COALESCE boundary.</param>
     /// <param name="alternativeTypes">Resolved alternative types for NULLIF's first operand, when applicable.</param>
-    /// <param name="jsonPosition">Whether JSON's existing per-node conversions apply within grouped output.</param>
+    /// <param name="jsonPosition">Whether to report JSON operand signature errors.</param>
     /// <returns>The bound arguments.</returns>
     internal SqlBoundExpression[] BindArguments(IReadOnlyList<SqlExpression> arguments, out SqlBoundCollation collation, bool statisticsInput = false,
         Dictionary<SqlExpression, DatabaseType>? alternativeTypes = null, bool jsonPosition = false)
@@ -167,7 +167,7 @@ internal sealed partial class SqlExpressionEvaluator
     internal int? MaximumLengthOf(SqlExpression expression, out DatabaseType? element)
     {
         var info = OutputTypeInfo(expression);
-        element = info?.ElementType?.Type;
+        element = info is null ? AlternativeArrayElement(expression)?.Type : info.ElementType?.Type;
         return info?.MaxLength;
     }
 
@@ -386,7 +386,7 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlSubqueryExpression:
                 return _subquerySlots is not null && _subquerySlots.TryGetValue(expression, out var slot) ? slot.Type : DatabaseType.Null;
             case SqlCaseExpression conditional:
-                return StaticAlternativeType(conditional);
+                return AlternativeResultType(conditional);
             case SqlNextValueExpression:
                 return DatabaseType.Int64;
             case SqlFunctionCallExpression call:
@@ -412,7 +412,7 @@ internal sealed partial class SqlExpressionEvaluator
         if (call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase)) { return call.Arguments.Count > 0 ? StaticTypeOf(call.Arguments[0]) : DatabaseType.Null; }
         if (SqlStandardLibrary.IsCommonTypeForm(call.FunctionName))
         {
-            return StaticAlternativeType(call);
+            return AlternativeResultType(call);
         }
 
         return ResolvedCallType(call, scalarOnly);
@@ -627,8 +627,6 @@ internal sealed partial class SqlExpressionEvaluator
     {
         private int _subquerySlots;
 
-        internal bool GroupedOutput { get; init; }
-
         // The output scope points to its input. Only the input scope owns
         // bound keys. Share one reference so ordinary calls and groupings
         // keep their allocation size.
@@ -655,8 +653,10 @@ internal sealed partial class SqlExpressionEvaluator
         /// <summary>Gets the source scope of grouping or window slots; null when this scope has none.</summary>
         internal SqlExpressionEvaluator? SlotScope => _slots as SqlExpressionEvaluator;
 
-        /// <summary>Gets cached call and alternative types; null until one is remembered.</summary>
-        internal Dictionary<SqlExpression, (SqlFunction? Function, DatabaseType Type)>? Calls { get; private set; }
+        /// <summary>
+        /// Gets the call types cached in this scope, or null before the first call is remembered.
+        /// </summary>
+        internal Dictionary<SqlFunctionCallExpression, (SqlFunction? Function, DatabaseType Type)>? Calls { get; private set; }
 
         /// <summary>Whether the remembered calls were typed with the scope's current subquery slots; forgets them otherwise.</summary>
         /// <param name="subquerySlots">The scope's number of subquery slots now.</param>
@@ -674,11 +674,11 @@ internal sealed partial class SqlExpressionEvaluator
         }
 
         /// <summary>Remembers one typed call.</summary>
-        internal void Remember(SqlExpression call, (SqlFunction? Function, DatabaseType Type) typed, int subquerySlots)
+        internal void Remember(SqlFunctionCallExpression call, (SqlFunction? Function, DatabaseType Type) typed, int subquerySlots)
         {
             if (Calls is null)
             {
-                Calls = new Dictionary<SqlExpression, (SqlFunction?, DatabaseType)>(ReferenceEqualityComparer.Instance);
+                Calls = new Dictionary<SqlFunctionCallExpression, (SqlFunction?, DatabaseType)>(ReferenceEqualityComparer.Instance);
                 _subquerySlots = subquerySlots;
             }
             else
