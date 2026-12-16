@@ -23,8 +23,6 @@ The user may ask for an approach that contradicts one of the repo coding rules (
    <!-- Deviates from the repo <rule name> rule per design decision: <one-line rationale>. -->
    ```
 
-   Historical note: markers written before 2026-07 say `Deviates from AGENTS.md <rule name>` — AGENTS.md was the former home of these rules. They refer to the same rules and are equally binding; do not "fix" them.
-
 5. **Surface the deviation in the change summary** so it is traceable in commit messages and PR descriptions.
 
 ## Rules requiring especially explicit confirmation

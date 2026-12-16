@@ -40,12 +40,13 @@ TFM/AOT defaults: the compiler loads the tooling assembly. Generated code must p
 NativeAOT and trimming compatibility. Test hosts use `$(TargetFrameworkLatest)` and are not
 Roslyn components; their shared defaults also live in `analyzers/Directory.Build.props`.
 
-## Stable diagnostics and generated APIs
+## Diagnostics and generated APIs
 
-A move or rename preserves every diagnostic id, severity and meaning, and preserves generated
-APIs and behavior. Diagnostic ids belong to their existing diagnostic family, not the current
-project spelling. Track diagnostics in `src/AnalyzerReleases.Shipped.md` and
-`src/AnalyzerReleases.Unshipped.md`, included as `AdditionalFiles` in the source project.
-Move release entries with their diagnostics and merge them without duplicate ids when projects
-combine. A project with no diagnostics needs no empty release ledger. Do not reset shipped
-history because a project or assembly has a new name.
+Nothing has shipped publicly. Until the first public release, diagnostic ids, severities, messages
+and generated APIs are free to change on their merits: a move, rename or redesign may renumber,
+re-key or reset them, and needs no alias, no reserved gap and no migration note for an earlier
+build. Diagnostic ids follow the `COH<Family>NNN` pattern of the family that owns them. Track
+diagnostics in `src/AnalyzerReleases.Shipped.md` and `src/AnalyzerReleases.Unshipped.md`,
+included as `AdditionalFiles` in the source project; until the first public release every id is
+listed as unshipped. Move release entries with their diagnostics and merge them without duplicate
+ids when projects combine. A project with no diagnostics needs no release ledger.
