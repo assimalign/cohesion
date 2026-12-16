@@ -41,7 +41,7 @@ public sealed class HnswRecoveryTests
         for (int cut = 1; cut <= writeCount; cut++) { await CrashAndCheckAsync(cut); }
         _output.WriteLine($"{(delete ? "delete" : "insert")} recovered {writeCount} images with one durable torn sector.");
 
-        async Task<(ulong EntryReference, double Distance)[]> RebuildAsync(ulong[] references)
+        async Task<VectorMatch[]> RebuildAsync(ulong[] references)
         {
             await using var rebuilt = new IndexTestHarness();
             var (_, index) = await HnswTestModel.CreateAsync(rebuilt, 2000);
@@ -168,13 +168,13 @@ public sealed class HnswRecoveryTests
             (await recovered.IndexManager.PurgeWritersAsync(repair, aborted)).ShouldBe(0);
             repair.Commit();
         }
-        graph.Search(PostingTestModel.View(), zero, 10).ToArray().ShouldBe(new[] { (1UL, 0d) });
+        graph.Search(PostingTestModel.View(), zero, 10).ToArray().ShouldBe(new VectorMatch[] { new(1, 0) });
         (await recovered.IndexManager.PruneAsync(new(21))).ShouldBe(3);
         HnswTestModel.Walk(graph).ShouldBe(new ulong[] { 1 });
         using var replacement = recovered.Storage.BeginTransaction();
         await graph.InsertAsync(replacement, PostingTestModel.View(30), 2, zero);
         replacement.Commit();
-        graph.Search(PostingTestModel.View(), zero, 10).ToArray().ShouldBe(new[] { (1UL, 0d), (2UL, 0d) });
+        graph.Search(PostingTestModel.View(), zero, 10).ToArray().ShouldBe(new VectorMatch[] { new(1, 0), new(2, 0) });
     }
 
     private static DatabaseVector Wide(ulong value)

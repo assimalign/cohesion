@@ -30,7 +30,7 @@ internal sealed partial class SqlPlanExecutor
         if (budget <= 0) { return null; }
         try
         {
-            var result = posting.FindTopK(statement.Snapshot, query, count, int.MaxValue, budget,
+            PostingTopKResult result = posting.FindTopK(statement.Snapshot, query, count, int.MaxValue, budget,
                 coverDensity: path.CoverDensity, cancellationToken: token);
             if (result.StoppedAtBound) { return null; }
             return FetchPostings(table, result.Matches.Select(hit => hit.EntryReference), statement, token).Select(hit => hit.Values);

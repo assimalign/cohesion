@@ -265,13 +265,13 @@ public sealed class SpatialCellIndex
     /// <param name="scan">Streams visible references for one inclusive key range on the caller's pinned snapshot.</param>
     /// <param name="distance">Computes the reference's exact nonnegative distance using this index's metric on that snapshot.</param>
     /// <param name="cancellationToken">Cancels enumeration, distance evaluation and ring expansion.</param>
-    /// <returns>Distinct matches ordered by distance then unsigned reference, consumed entry count and a flag
-    /// indicating a potentially incomplete result due to the limit.</returns>
+    /// <returns>A <see cref="SpatialNearestResult"/> with distinct matches in distance and unsigned reference order,
+    /// the number of entries consumed and whether the candidate limit stopped the search.</returns>
     /// <exception cref="ArgumentNullException">A callback is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The count or candidate limit is negative.</exception>
     /// <exception cref="SpatialException">Mixed SRID, invalid position, or a negative or NaN candidate distance.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    public ValueTask<((ulong EntryReference, double Distance)[] Matches, int Candidates, bool LimitReached)> NearestAsync(
+    public ValueTask<SpatialNearestResult> NearestAsync(
         DatabaseCoordinate position, int srid, int k, int candidateLimit,
         Func<SpatialKeyRange, CancellationToken, IAsyncEnumerable<ulong>> scan,
         Func<ulong, CancellationToken, ValueTask<double>> distance, CancellationToken cancellationToken = default)

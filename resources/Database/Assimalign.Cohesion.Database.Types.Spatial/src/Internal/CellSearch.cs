@@ -13,17 +13,25 @@ internal static class CellSearch
     // already includes all finer descendants, avoiding fourteen sparse rings.
     internal const int InitialLevel = 16;
 
-    internal static async ValueTask<((ulong, double)[], int, bool)> FindAsync(
+    private static readonly Comparer<SpatialNearestMatch> _worstFirst =
+        Comparer<SpatialNearestMatch>.Create(static (left, right) => Compare(right, left));
+
+    private static int Compare(SpatialNearestMatch left, SpatialNearestMatch right)
+    {
+        int order = left.Distance.CompareTo(right.Distance);
+        return order == 0 ? left.EntryReference.CompareTo(right.EntryReference) : order;
+    }
+
+    internal static async ValueTask<SpatialNearestResult> FindAsync(
         SpatialCellIndex index, DatabaseCoordinate position, SpatialCell centre, int k, int candidateLimit,
         Func<SpatialKeyRange, CancellationToken, IAsyncEnumerable<ulong>> scan,
         Func<ulong, CancellationToken, ValueTask<double>> distance, CancellationToken cancellationToken = default)
     {
-        if (k == 0 || candidateLimit == 0) { return ([], 0, k > 0); }
+        if (k == 0 || candidateLimit == 0) { return new([], 0, k > 0); }
 
         // Reverse the priority comparison to keep the worst winner at the root.
         // Replace it in place, even if every new candidate improves the cutoff.
-        var best = new PriorityQueue<ulong, (double Distance, ulong Reference)>(
-            Comparer<(double, ulong)>.Create(static (a, b) => b.CompareTo(a)));
+        var best = new PriorityQueue<ulong, SpatialNearestMatch>(_worstFirst);
         var retained = new HashSet<ulong>();
         int candidates = 0;
         SpatialKeyRange[] previous = [];
@@ -69,13 +77,13 @@ internal static class CellSearch
                     }
                     // An evicted reference can never qualify again. Only current
                     // winners need to be remembered across keys of the same shape.
-                    var candidate = (score, reference);
+                    var candidate = new SpatialNearestMatch(reference, score);
                     if (best.Count < k)
                     {
                         best.Enqueue(reference, candidate);
                         retained.Add(reference);
                     }
-                    else if (best.TryPeek(out _, out var worst) && candidate.CompareTo(worst) < 0)
+                    else if (best.TryPeek(out _, out var worst) && Compare(candidate, worst) < 0)
                     {
                         retained.Remove(best.DequeueEnqueue(reference, candidate));
                         retained.Add(reference);
@@ -86,16 +94,16 @@ internal static class CellSearch
             return true;
         }
 
-        ((ulong, double)[], int, bool) Finish(bool limited)
+        SpatialNearestResult Finish(bool limited)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var matches = new (ulong, double)[best.Count];
-            while (best.TryDequeue(out var reference, out var rank))
+            var matches = new SpatialNearestMatch[best.Count];
+            while (best.TryDequeue(out _, out var match))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                matches[best.Count] = (reference, rank.Distance);
+                matches[best.Count] = match;
             }
-            return (matches, candidates, limited);
+            return new(matches, candidates, limited);
         }
     }
 

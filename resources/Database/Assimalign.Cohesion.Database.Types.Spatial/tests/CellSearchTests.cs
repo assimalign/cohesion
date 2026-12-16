@@ -67,7 +67,7 @@ public sealed class CellSearchTests
         var result = await index.NearestAsync(position, 0, 3, 3, Scan, Distance);
         result.LimitReached.ShouldBeTrue();
         result.Candidates.ShouldBe(3);
-        result.Matches.ShouldBe(new (ulong, double)[] { (1, 0), (ulong.MaxValue, 0) });
+        result.Matches.ShouldBe(new SpatialNearestMatch[] { new(1, 0), new(ulong.MaxValue, 0) });
         evaluated.ShouldBe(2);
         visits.ShouldBe(3);
         disposed.ShouldBe(1);
@@ -137,7 +137,7 @@ public sealed class CellSearchTests
             var result = await index.NearestAsync(position, 0, 4, int.MaxValue, Scan, (_, _) => new(0.0));
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             result.Candidates.ShouldBe((int)count);
-            result.Matches.ShouldBe(new (ulong, double)[] { (1, 0), (2, 0), (3, 0), (4, 0) });
+            result.Matches.ShouldBe(new SpatialNearestMatch[] { new(1, 0), new(2, 0), new(3, 0), new(4, 0) });
             return allocated;
 
             async IAsyncEnumerable<ulong> Scan(SpatialKeyRange range, [EnumeratorCancellation] CancellationToken token)
@@ -160,8 +160,8 @@ public sealed class CellSearchTests
         var reads = new List<SpatialKeyRange>();
         using var tree = new CellTree();
         await tree.LoadAsync(cells);
-        var expected = points.Select((_, id) => (Reference: (ulong)id, Distance: Measure((ulong)id)))
-            .OrderBy(row => row.Distance).ThenBy(row => row.Reference).Take(k).ToArray();
+        var expected = points.Select((_, id) => new SpatialNearestMatch((ulong)id, Measure((ulong)id)))
+            .OrderBy(row => row.Distance).ThenBy(row => row.EntryReference).Take(k).ToArray();
 
         var actual = await index.NearestAsync(position, index.Srid, k, 1000,
             (range, token) => { reads.Add(range); return tree.Scan(range, token); },

@@ -106,7 +106,7 @@ public sealed class HnswContractTests
         reopened.Pages.M.ShouldBe(4);
         reopened.Pages.EfConstruction.ShouldBe(19);
         reopened.Pages.Metric.ShouldBe(VectorMetric.InnerProduct);
-        reopened.Search(snapshot, point, 25).ToArray().ShouldBe(Enumerable.Range(0, 24).Select(i => ((ulong)i, -25d)));
+        reopened.Search(snapshot, point, 25).ToArray().ShouldBe(Enumerable.Range(0, 24).Select(i => new VectorMatch((ulong)i, -25d)));
         var drop = await recovered.BeginAsync();
         await directory.DropIndexAsync(drop, HnswTestModel.Owner, HnswTestModel.Name);
         await recovered.CommitAsync(drop);
