@@ -11,7 +11,7 @@ public enum SpatialErrorCode
     MixedSrid = 1,
 
     /// <summary>
-    /// The distance threshold is negative or nonfinite.
+    /// The threshold is negative or nonfinite, or a candidate distance is negative or NaN.
     /// </summary>
     InvalidDistance = 2,
 
@@ -21,7 +21,7 @@ public enum SpatialErrorCode
     AntipodalEdge = 3,
 
     /// <summary>
-    /// WGS84 geography requires SRID 4326 or 0.
+    /// The reference identifier is unsupported for the selected coordinate system.
     /// </summary>
     UnsupportedSrid = 4,
 
@@ -39,4 +39,24 @@ public enum SpatialErrorCode
     /// A ring dividing the sphere in half has no smaller side.
     /// </summary>
     AmbiguousHemisphere = 7,
+
+    /// <summary>
+    /// The index requires a nonempty planar box with increasing ordinates or the whole sphere for geography.
+    /// </summary>
+    InvalidExtent = 8,
+
+    /// <summary>
+    /// The position is outside the planar index extent.
+    /// </summary>
+    OutsideExtent = 9,
+
+    /// <summary>
+    /// The cell level must be between 0 and 30.
+    /// </summary>
+    InvalidLevel = 10,
+
+    /// <summary>
+    /// The cell limit must be between 1 and 64 on the plane or between 6 and 64 on the sphere.
+    /// </summary>
+    InvalidCoveringLimit = 11,
 }

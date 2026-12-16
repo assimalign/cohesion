@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Spatial;
 using Assimalign.Cohesion.Database.Types;
@@ -12,7 +16,14 @@ var antipode = DatabaseGeography.Parse("POINT(179.999999 0)");
 var origin = DatabaseGeography.Parse("POINT(0 0)");
 var clockwise = DatabaseGeometry.Parse("POLYGON((0 0,0 1,1 0,0 0))");
 var shapes = DatabaseGeometry.Parse("GEOMETRYCOLLECTION(POINT EMPTY,MULTIPOINT(1 2,3 4),MULTILINESTRING EMPTY,MULTIPOLYGON EMPTY)");
-if (!Sphere.IsValid(geography, out _) || !Sphere.Within(DatabaseGeography.Parse("POINT(180 0)"), seam) ||
+var index = SpatialCellIndex.CreateGeography(radius: 1);
+var keys = index.Cover(seam);
+var query = DatabaseGeography.Parse("POINT(180 0)");
+var nearest = await index.NearestAsync(query.Geometry.Coordinates[0], query.Srid, 1, 64,
+    Scan, (_, token) => new(Sphere.Distance(query, seam, 1, token)!.Value));
+if (keys.Length == 0 || index.Ranges(keys).Length == 0 || keys[0].EncodeKey().Length != 8 ||
+    nearest.LimitReached || nearest.Matches.Length != 1 || nearest.Matches[0] != (7UL, 0.0) ||
+    !Sphere.IsValid(geography, out _) || !Sphere.Within(DatabaseGeography.Parse("POINT(180 0)"), seam) ||
     Math.Abs(Sphere.Length(seam, 1) - Math.PI / 90) > 1e-15 ||
     Math.Abs(Wgs84.Distance(origin, antipode)!.Value - 20003931.458625354) > 1.5e-8 ||
     Wgs84.Area(geography) <= 0 || !Planar.IsValid(region, out _) || Planar.Area(region) != 32 || Planar.Length(line) != 5 ||
@@ -39,4 +50,14 @@ catch (SpatialException error) when (error.Code == SpatialErrorCode.MixedSrid)
 {
     Console.WriteLine("Database.Spatial NativeAOT: checks passed.");
     return 0;
+}
+
+async IAsyncEnumerable<ulong> Scan(SpatialKeyRange range, [EnumeratorCancellation] CancellationToken cancellationToken)
+{
+    await Task.CompletedTask;
+    foreach (var key in keys)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (key.Id >= range.Start && key.Id <= range.End) { yield return 7; }
+    }
 }
