@@ -26,6 +26,7 @@ public class EndpointBindingGeneratorTests
         using System.Threading.Tasks;
         using Assimalign.Cohesion.Http;
         using Assimalign.Cohesion.Web;
+        using Assimalign.Cohesion.Web.Api;
         using Assimalign.Cohesion.Web.Hosting;
 
         public sealed class Widget { public string Name { get; set; } = ""; public int Quantity { get; set; } }
@@ -79,7 +80,7 @@ public class EndpointBindingGeneratorTests
             .Where(path => path.Length > 0)
             .Append(typeof(Assimalign.Cohesion.Http.IHttpContext).Assembly.Location)
             .Append(typeof(Assimalign.Cohesion.Web.IWebApplicationPipelineBuilder).Assembly.Location)
-            .Append(typeof(Assimalign.Cohesion.Web.WebApplicationPipelineBuilderExtensions).Assembly.Location)
+            .Append(typeof(Assimalign.Cohesion.Web.Api.WebApplicationPipelineBuilderExtensions).Assembly.Location)
             .Append(typeof(Assimalign.Cohesion.Web.Hosting.WebApplication).Assembly.Location)
             .Append(typeof(Assimalign.Cohesion.Web.Routing.RouteValueDictionary).Assembly.Location)
             .Where(path => referenceAntiforgery || !IsSameFile(path, antiforgeryAssembly))
@@ -413,7 +414,7 @@ public class EndpointBindingGeneratorTests
         run.Generated.ShouldContain("__routeValues0.TryGetValue(\"t\\\"enant\", out __raw0)", Case.Sensitive);
         run.Generated.ShouldContain("[\"a\\\"b\"] = new string[] { \"The value is required.\" }", Case.Sensitive);
         run.Generated.ShouldContain("[\"c\\\\d\"] = new string[] { \"The value could not be parsed.\" }", Case.Sensitive);
-        run.Generated.ShouldContain("new global::Assimalign.Cohesion.Web.EndpointParameterMetadata(\"X-\\tTab\"", Case.Sensitive);
+        run.Generated.ShouldContain(parameterMetadata + "\"X-\\tTab\"", Case.Sensitive);
         run.CompileErrors.ShouldBeEmpty(Describe(run.CompileErrors));
     }
 
@@ -439,8 +440,8 @@ public class EndpointBindingGeneratorTests
         run.Generated.ShouldContain("global::Assimalign.Cohesion.Http.IHttpRequest __arg1 = context.Request;", Case.Sensitive);
         run.Generated.ShouldContain("global::Assimalign.Cohesion.Http.IHttpResponse __arg2 = context.Response;", Case.Sensitive);
         run.Generated.ShouldNotContain("ReadContentAsync", Case.Sensitive);
-        run.Generated.Split("new global::Assimalign.Cohesion.Web.EndpointParameterMetadata(").Length.ShouldBe(2);
-        run.Generated.ShouldContain("new global::Assimalign.Cohesion.Web.EndpointParameterMetadata(\"id\"", Case.Sensitive);
+        run.Generated.Split(parameterMetadata).Length.ShouldBe(2);
+        run.Generated.ShouldContain(parameterMetadata + "\"id\"", Case.Sensitive);
         run.CompileErrors.ShouldBeEmpty(Describe(run.CompileErrors));
     }
 
@@ -450,6 +451,38 @@ public class EndpointBindingGeneratorTests
         string generated = Run("""app.MapGet("/raw", async (IHttpContext context) => { await Task.CompletedTask; });""");
 
         generated.ShouldNotContain("Intercept_", Case.Sensitive);
+    }
+
+    /// <summary>
+    /// Verifies that a custom mapping extension with the same signature in a child namespace
+    /// does not receive a Web.Api interceptor.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Web.SourceGeneration] - Generator: Should ignore mapping extensions outside Web.Api")]
+    public void Generator_MapGetInAnotherNamespace_ShouldIgnoreCall()
+    {
+        // Arrange
+        const string types = """
+            namespace Assimalign.Cohesion.Web.Api.Custom
+            {
+                public static class Routes
+                {
+                    extension(WebApplication app)
+                    {
+                        public void MapGet(string pattern, System.Delegate handler) { }
+                    }
+                }
+            }
+            """;
+
+        // Act
+        GeneratorRun run = Generate(
+            """Assimalign.Cohesion.Web.Api.Custom.Routes.MapGet(app, "/custom", (int id) => id);""",
+            types: types);
+
+        // Assert
+        run.CompileErrors.ShouldBeEmpty(Describe(run.CompileErrors));
+        run.Diagnostics.ShouldBeEmpty(Describe(run.Diagnostics));
+        run.Generated.ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.SourceGeneration] - Generator: interceptors return the mapped route's builder")]
@@ -495,7 +528,7 @@ public class EndpointBindingGeneratorTests
 
         // Assert — the requirement is chained onto the route the raw Map overload returns, after the
         // endpoint's description, so the caller's own chain still follows it.
-        int description = generated.IndexOf("new global::Assimalign.Cohesion.Web.EndpointParameterMetadata(\"title\", global::Assimalign.Cohesion.Web.EndpointParameterSource.Form", StringComparison.Ordinal);
+        int description = generated.IndexOf(parameterMetadata + "\"title\", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.Form", StringComparison.Ordinal);
         int requirement = generated.IndexOf("            " + antiforgeryRequirement, StringComparison.Ordinal);
 
         generated.ShouldContain("await context.ReadFormAsync(context.RequestCancelled);", Case.Sensitive);
@@ -650,9 +683,9 @@ public class EndpointBindingGeneratorTests
         string generated = Run("""app.MapPost("/uploads", (IHttpFormFile upload, IHttpFormFile? thumbnail, IHttpFormFileCollection all) => "ok");""");
 
         // Assert
-        generated.ShouldContain(parameterMetadata + "\"upload\", global::Assimalign.Cohesion.Web.EndpointParameterSource.FormFile, typeof(" + fileType + "), true)", Case.Sensitive);
-        generated.ShouldContain(parameterMetadata + "\"thumbnail\", global::Assimalign.Cohesion.Web.EndpointParameterSource.FormFile, typeof(" + fileType + "), false)", Case.Sensitive);
-        generated.ShouldContain(parameterMetadata + "\"all\", global::Assimalign.Cohesion.Web.EndpointParameterSource.FormFile, typeof(global::Assimalign.Cohesion.Http.IHttpFormFileCollection), false)", Case.Sensitive);
+        generated.ShouldContain(parameterMetadata + "\"upload\", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.FormFile, typeof(" + fileType + "), true)", Case.Sensitive);
+        generated.ShouldContain(parameterMetadata + "\"thumbnail\", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.FormFile, typeof(" + fileType + "), false)", Case.Sensitive);
+        generated.ShouldContain(parameterMetadata + "\"all\", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.FormFile, typeof(global::Assimalign.Cohesion.Http.IHttpFormFileCollection), false)", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.SourceGeneration] - Files: a file read from another source, or an unsupported file shape, reports COHWEB0003")]
@@ -1048,8 +1081,8 @@ public class EndpointBindingGeneratorTests
     // Endpoint description metadata (#152)
     // ---------------------------------------------------------------------
 
-    private const string parameterMetadata = "new global::Assimalign.Cohesion.Web.EndpointParameterMetadata(";
-    private const string responseMetadata = "new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(";
+    private const string parameterMetadata = "new global::Assimalign.Cohesion.Web.Api.EndpointParameterMetadata(";
+    private const string responseMetadata = "new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(";
     private const string noContentResponse = responseMetadata + "global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null)";
 
     [Fact(DisplayName = "Cohesion Test [Web.SourceGeneration] - Description: request-bound parameters and the response are described with typeof values")]
@@ -1059,9 +1092,9 @@ public class EndpointBindingGeneratorTests
         string generated = Run("""app.MapGet("/widgets/{id}", (int id, [FromQuery(Name = "q")] string? filter, [FromHeader(Name = "X-Tenant")] string tenant, IHttpContext context) => new Widget());""");
 
         // Assert — the injected context is not a request input, so three parameters are described.
-        generated.ShouldContain(parameterMetadata + "\"id\", global::Assimalign.Cohesion.Web.EndpointParameterSource.Route, typeof(global::System.Int32), true)", Case.Sensitive);
-        generated.ShouldContain(parameterMetadata + "\"q\", global::Assimalign.Cohesion.Web.EndpointParameterSource.Query, typeof(global::System.String), false)", Case.Sensitive);
-        generated.ShouldContain(parameterMetadata + "\"X-Tenant\", global::Assimalign.Cohesion.Web.EndpointParameterSource.Header, typeof(global::System.String), true)", Case.Sensitive);
+        generated.ShouldContain(parameterMetadata + "\"id\", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.Route, typeof(global::System.Int32), true)", Case.Sensitive);
+        generated.ShouldContain(parameterMetadata + "\"q\", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.Query, typeof(global::System.String), false)", Case.Sensitive);
+        generated.ShouldContain(parameterMetadata + "\"X-Tenant\", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.Header, typeof(global::System.String), true)", Case.Sensitive);
         generated.Split(parameterMetadata).Length.ShouldBe(4);
         generated.ShouldContain(responseMetadata + "global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, typeof(global::Widget), null)", Case.Sensitive);
         generated.ShouldNotContain(noContentResponse, Case.Sensitive);
@@ -1074,8 +1107,8 @@ public class EndpointBindingGeneratorTests
         string generated = Run("""app.MapGroup("api/{tenant}").MapPost("orders", (string tenant, Widget widget) => "ok");""");
 
         // Assert — the group prefix is not visible, so tenant is route-or-query; a body is always required.
-        generated.ShouldContain(parameterMetadata + "\"tenant\", global::Assimalign.Cohesion.Web.EndpointParameterSource.RouteOrQuery, typeof(global::System.String), true)", Case.Sensitive);
-        generated.ShouldContain(parameterMetadata + "\"widget\", global::Assimalign.Cohesion.Web.EndpointParameterSource.Body, typeof(global::Widget), true)", Case.Sensitive);
+        generated.ShouldContain(parameterMetadata + "\"tenant\", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.RouteOrQuery, typeof(global::System.String), true)", Case.Sensitive);
+        generated.ShouldContain(parameterMetadata + "\"widget\", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.Body, typeof(global::Widget), true)", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.SourceGeneration] - Description: a string result is described as text/plain")]

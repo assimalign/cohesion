@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 
+using Assimalign.Cohesion.Web.Server;
 using Assimalign.Cohesion.Web.WebSockets.Internal;
 
 namespace Assimalign.Cohesion.Web.WebSockets;

@@ -1,7 +1,7 @@
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Forms;
 
 using Assimalign.Cohesion.Http;
-using Assimalign.Cohesion.Web.Internal;
+using Assimalign.Cohesion.Web.Forms.Internal;
 
 /// <summary>
 /// Pipeline-builder extensions that wire HTTP form parsing into the Web

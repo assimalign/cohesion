@@ -1,6 +1,6 @@
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>
 /// The default server's interceptor that publishes the transport's client-fault report

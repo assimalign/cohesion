@@ -44,10 +44,9 @@ feature. SecurityHeaders and CORS require starting callbacks and throw if the fe
 
 ## Namespace
 
-The public server, its options and the contracts declare `Assimalign.Cohesion.Web`. The contracts
-keep the namespace they used in the Web root; their earlier move here (decision 33, #1379) changed
-assembly, not namespace. The newly public server and options use the package's pinned root namespace
-(decision 57, #1458).
+Import `Assimalign.Cohesion.Web.Server` to construct the server, configure its options or read
+the exchange features. The pipeline and `IWebApplicationServer` interfaces belong to
+`Assimalign.Cohesion.Web`.
 
 ## Dependencies
 
@@ -83,6 +82,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Server;
 
 static async Task ServeAsync(
     IWebApplicationPipeline pipeline,

@@ -9,6 +9,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.Web.Server;
 using Assimalign.Cohesion.Web.Testing;
 
 using CohesionHttpStatusCode = Assimalign.Cohesion.Http.HttpStatusCode;

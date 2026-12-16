@@ -16,6 +16,7 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 using Assimalign.Cohesion.Web.Testing;
 using Assimalign.Cohesion.Web.WebSockets.Tests.TestObjects;
 

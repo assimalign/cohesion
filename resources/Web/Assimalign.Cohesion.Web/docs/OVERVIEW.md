@@ -15,14 +15,15 @@ contract (owner decision 33, #1379).
   inline `Use(...)` adapter, the `UseWhen(predicate, segment)` segment that rejoins the pipeline,
   and `Run(terminal)` terminal middleware (#1056).
 
-### Packages and namespaces (#1379)
+Each import brings the corresponding pipeline contracts and helpers into scope.
 
-| API | Package | Namespace |
-|---|---|---|
-| `IRouterEndpointFeature`, `WebApplicationTerminal` | `Assimalign.Cohesion.Web.Routing` | `Assimalign.Cohesion.Web.Routing` |
-| `IRouterPathBaseFeature`, `Map(path, branch)`, `MapWhen`, `GetPathBase()`, `GetEffectivePath()` | `Assimalign.Cohesion.Web.Routing` | `Assimalign.Cohesion.Web.Routing` |
-| `IWebRequestIdFeature`, `IWebResponseCompletionFeature`, `IWebServerDrainFeature` | `Assimalign.Cohesion.Web.Server` | `Assimalign.Cohesion.Web` |
-| `UseWhen`, `Run` | this package, class `WebApplicationExtensions` | `Assimalign.Cohesion.Web` |
+| Namespace | Examples |
+|---|---|
+| `Assimalign.Cohesion.Web` | `IWebApplicationServer`, `Use`, `UseWhen`, `Run` |
+| `Assimalign.Cohesion.Web.Routing` | `IRouterEndpointFeature`, `WebApplicationTerminal`, `IRouterPathBaseFeature`, `Map(path, branch)`, `MapWhen`, `GetPathBase()`, `GetEffectivePath()` |
+| `Assimalign.Cohesion.Web.Server` | `WebApplicationServer`, `IWebRequestIdFeature`, `IWebResponseCompletionFeature`, `IWebServerDrainFeature` |
+| `Assimalign.Cohesion.Web.Api` | `MapGet`, `MapPost`, `FromQueryAttribute`, `EndpointParameterMetadata` |
+| `Assimalign.Cohesion.Web.Forms` | `UseForms` |
 
 Feature libraries (`Assimalign.Cohesion.Web.<Feature>`) reference this root and ship their
 registration verbs as `builder.Services.Add<Feature>` component integrations (#1380) and their

@@ -47,6 +47,11 @@ A policy's `MaximumBodySize` override must be positive or null. Zero and negativ
 policy to turn caching off.
 
 ```csharp
+using Assimalign.Cohesion.Web.Api;
+using Assimalign.Cohesion.Web.Caching;
+using Assimalign.Cohesion.Web.Hosting;
+using Assimalign.Cohesion.Web.Routing;
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRouting();
 

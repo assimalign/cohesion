@@ -1,6 +1,6 @@
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>
 /// The default server's <see cref="IWebClientFaultFeature"/>: a read-through view of the exchange

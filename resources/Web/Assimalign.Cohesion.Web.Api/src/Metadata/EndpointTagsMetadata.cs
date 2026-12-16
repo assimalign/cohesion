@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 /// <summary>
 /// Endpoint metadata that groups an endpoint under one or more tags in its API description. The

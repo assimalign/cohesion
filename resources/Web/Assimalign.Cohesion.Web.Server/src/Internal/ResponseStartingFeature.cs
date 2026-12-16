@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>Callback registrations driven by the transport's existing head-commit hook.</summary>
 [global::System.Diagnostics.DebuggerDisplay("ResponseStartingFeature")]

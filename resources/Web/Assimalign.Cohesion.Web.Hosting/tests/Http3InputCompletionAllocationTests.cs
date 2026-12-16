@@ -12,8 +12,8 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
-using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.Hosting.Tests;
 

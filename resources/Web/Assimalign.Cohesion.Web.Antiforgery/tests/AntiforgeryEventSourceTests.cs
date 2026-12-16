@@ -16,6 +16,7 @@ using Assimalign.Cohesion.Security.DataProtection;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.Antiforgery.Internal;
 using Assimalign.Cohesion.Web.Routing;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.Antiforgery.Tests;
 

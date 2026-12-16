@@ -36,6 +36,7 @@ It never references `Assimalign.Cohesion.Web.Hosting` or any `Assimalign.Cohesio
 ## Usage
 
 ```csharp
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Cors;
 using Assimalign.Cohesion.Web.Routing;
 

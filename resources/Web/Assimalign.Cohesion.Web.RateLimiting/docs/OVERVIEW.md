@@ -44,6 +44,7 @@ It never references `Assimalign.Cohesion.Web.Hosting` (the resource hosting-isol
 ```csharp
 using System.Threading.RateLimiting;
 
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Hosting;
 using Assimalign.Cohesion.Web.RateLimiting;
 using Assimalign.Cohesion.Web.Routing;

@@ -1,4 +1,4 @@
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 /// <summary>
 /// Where a typed endpoint reads a request-bound parameter from, as described by

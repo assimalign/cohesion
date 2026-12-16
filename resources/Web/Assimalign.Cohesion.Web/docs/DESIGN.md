@@ -66,13 +66,12 @@ references all three: it ends its pipeline in routing's terminal and installs th
 Feature libraries reference the root and, when they read one of these features, the package that
 declares it.
 
-**Namespaces.** `Web.Server` pins its `RootNamespace` to the family name,
-`Assimalign.Cohesion.Web`, as `Web.Api`, `Web.Forms` and `Web.ProblemDetails` do. `Web.Routing`
-declares `Assimalign.Cohesion.Web.Routing` throughout, including in `Abstractions/` and
-`Extensions/`. This namespace supplies `Map(path)`, `MapWhen`, `GetPathBase`,
-`GetEffectivePath`, `WebApplicationTerminal`, `IRouterEndpointFeature` and
-`IRouterPathBaseFeature`. The root package's `WebApplicationExtensions` declares `UseWhen` and
-`Run`.
+**Namespaces.** The root declares the composition interfaces and `WebApplicationExtensions`
+(`Use`, `UseWhen` and `Run`) in `Assimalign.Cohesion.Web`. Import `Assimalign.Cohesion.Web.Routing`
+for routing and branches, and `Assimalign.Cohesion.Web.Server` for the engine and exchange
+contracts. `Web.Api` and `Web.Forms` likewise declare their assembly names so imports show which
+feature supplies each extension (owner decision, 2026-12-16). `Web.ProblemDetails` uses the root
+namespace to avoid a collision with the `ProblemDetails` type.
 
 ## The pipeline model (middleware-first)
 

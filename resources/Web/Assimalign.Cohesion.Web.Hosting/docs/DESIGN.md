@@ -119,8 +119,8 @@ pipeline with a single value, which the hosted `IWebApplicationPipeline` registe
 
 ## Server engine and host wrapper (decision 57 (b), #1458)
 
-The public `WebApplicationServer` and `WebApplicationServerOptions` now live in Web.Server,
-namespace `Assimalign.Cohesion.Web`. The engine constructs its HTTP listener, installs its
+The public `WebApplicationServer` and `WebApplicationServerOptions` belong to the
+`Assimalign.Cohesion.Web.Server` namespace. The engine constructs its HTTP listener, installs its
 client-fault and response-starting interceptors, sizes exchange features, dispatches connections
 and multiplexed exchanges, isolates application faults, and drains on stop. Its complete
 [dispatch, drain and telemetry design](../../Assimalign.Cohesion.Web.Server/docs/DESIGN.md#server-dispatch-model)

@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Server;
 
 /// <summary>Registers work to run after the response has been written to the transport.</summary>
 /// <remarks>

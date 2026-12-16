@@ -42,10 +42,9 @@ flowchart LR
 | `ITlsConnectionInfo` | `Assimalign.Cohesion.Connections.Tls` | The connection's registered TLS feature; HTTP's connection-info snapshot carries the same contract. |
 | `HttpTlsConnectionInfo` | `Assimalign.Cohesion.Http.Connections` (internal) | The transport's connection info for a TLS exchange: the endpoints plus a snapshot of the facet. |
 
-The package surfaces its types under the `Assimalign.Cohesion.Http` namespace, not the assembly name.
-The `IHttpContext` extension member is then discoverable without an extra `using`, and code written
-while the feature lived in core Http compiles unchanged. This matches `Http.Cookies` and
-`Http.ExtendedConnect` and is recorded as a deliberate deviation in the csproj.
+The package surfaces its types under the `Assimalign.Cohesion.Http` namespace, not the assembly name,
+so the `IHttpContext` extension member is discoverable without an extra `using`. This is the HTTP
+family namespace that `Http.Cookies` and `Http.ExtendedConnect` share, and the csproj records it.
 
 ## How the session reaches a handler
 

@@ -21,8 +21,9 @@ and the static form, which is a member access on the extension class
 (`WebApplicationPipelineBuilderExtensions.MapGet(app, ...)`, `RouterGroupBuilderEndpointExtensions.MapGet(group, ...)`).
 Before #1175 the predicate matched only a member access and the transform read the receiver from it,
 so a conditional-access call was never seen and a static-form call produced an interceptor typed over
-the static class; both reached the throwing placeholder or broke the build. The semantic transform then
-keeps only the calls that resolve to a typed overload — one whose handler parameter is `System.Delegate`
+the static class; both reached the throwing placeholder or broke the build. The semantic transform
+matches the mapping methods and binding attributes in the exact `Assimalign.Cohesion.Web.Api`
+namespace. It keeps only the calls that resolve to a typed overload whose handler parameter is `System.Delegate`
 (the `WebApplicationMiddleware` overloads are registered verbatim and ignored). A static-form call binds
 the extension block's implementation method directly, so its receiver is that method's first parameter
 rather than the block's extension parameter; both resolve to the same interceptor signature.
@@ -181,9 +182,9 @@ requirement and before the caller's own chain:
 ```csharp
 })
 .WithMetadata(
-    new global::Assimalign.Cohesion.Web.EndpointParameterMetadata("id", global::Assimalign.Cohesion.Web.EndpointParameterSource.Route, typeof(global::System.Int64), true),
-    new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, typeof(global::Order), null),
-    new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null))
+    new global::Assimalign.Cohesion.Web.Api.EndpointParameterMetadata("id", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.Route, typeof(global::System.Int64), true),
+    new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, typeof(global::Order), null),
+    new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null))
 ```
 
 - **Parameters.** One item per parameter whose `BindingSource` is a request source; injections are

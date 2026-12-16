@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Server;
 
 /// <summary>
 /// Exposes the server activity owned by the current HTTP exchange.

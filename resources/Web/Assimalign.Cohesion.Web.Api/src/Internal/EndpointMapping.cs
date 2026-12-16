@@ -3,7 +3,7 @@ using System.Linq;
 
 using Assimalign.Cohesion.Web.Routing;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Api.Internal;
 
 /// <summary>
 /// Shared plumbing for the endpoint-mapping verbs on web applications and route groups.

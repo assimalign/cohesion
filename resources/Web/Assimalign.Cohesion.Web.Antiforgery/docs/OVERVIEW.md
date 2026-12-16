@@ -55,8 +55,8 @@ members of the `App.Web` shared framework.
 ```csharp
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Security.DataProtection;
-using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Antiforgery;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Hosting;
 using Assimalign.Cohesion.Web.Routing;
 

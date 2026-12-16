@@ -95,9 +95,8 @@ The server implements `IWebApplicationServer`, never `IHostService`. Start and s
 Web lifecycle contract. The hosting wrapper owns its own service id and forwards that contract;
 it never disposes the server. Direct usage is shown in [OVERVIEW.md](OVERVIEW.md#direct-use).
 
-`UseServer<TServer>` accepts any `IWebApplicationServer`. The EventSource, Meter and
-ActivitySource all use `Assimalign.Cohesion.Web.Server`. Web.Hosting raises no events of its
-own.
+`UseServer<TServer>` accepts any `IWebApplicationServer`. The server's EventSource, Meter and
+ActivitySource all use `Assimalign.Cohesion.Web.Server`. Web.Hosting raises no events of its own.
 
 ## Why the contracts share one package
 
@@ -231,12 +230,13 @@ reader of the client fault treats an absent feature as no fault reported. HTTP l
 trace correlation when the request-id feature is absent and omits the span id when there is no
 activity feature or server activity.
 
-## Namespace: `Assimalign.Cohesion.Web`
+## Namespace
 
-The package pins its `RootNamespace` to the family name, `Assimalign.Cohesion.Web`, and its
-contracts declare it. The family pin follows `general-rules.md`. `Web.Api`, `Web.Forms` and
-`Web.ProblemDetails` pin the same name, as `Http.Cookies` and `Http.Forwarded` pin
-`Assimalign.Cohesion.Http`.
+The engine, options and seven exchange contracts declare the assembly's root namespace,
+`Assimalign.Cohesion.Web.Server`. This makes the package that publishes the features visible
+in a reader's imports (owner decision, 2026-12-16). The interceptors, feature implementations
+and telemetry helpers live in `Assimalign.Cohesion.Web.Server.Internal`.
+`IWebApplicationServer` remains a composition contract in `Assimalign.Cohesion.Web`.
 
 ## Framework membership
 

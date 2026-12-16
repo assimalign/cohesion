@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Web.Server;
+
 namespace Assimalign.Cohesion.Web.Caching.Tests.TestObjects;
 
 internal sealed class OutputCacheCompletionFeature : IWebResponseCompletionFeature

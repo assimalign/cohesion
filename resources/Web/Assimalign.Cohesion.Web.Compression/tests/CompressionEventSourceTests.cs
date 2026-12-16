@@ -14,6 +14,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.Compression.Internal;
 using Assimalign.Cohesion.Web.Compression.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.Compression.Tests;
 

@@ -39,7 +39,7 @@ rather than from runtime reflection, so the same document is produced under Nati
 ```csharp
 using Assimalign.Cohesion.OpenApi;
 using Assimalign.Cohesion.OpenApi.Attributes;
-using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Authorization;
 using Assimalign.Cohesion.Web.Hosting;
 using Assimalign.Cohesion.Web.OpenApi;

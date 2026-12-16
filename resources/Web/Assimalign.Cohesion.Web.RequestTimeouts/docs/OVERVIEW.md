@@ -37,6 +37,11 @@ takes no arguments: it places the middleware `AddRequestTimeouts` registered, or
 defaults (no global timeout) when the application registered none.
 
 ```csharp
+using Assimalign.Cohesion.Web.Api;
+using Assimalign.Cohesion.Web.Hosting;
+using Assimalign.Cohesion.Web.RequestTimeouts;
+using Assimalign.Cohesion.Web.Routing;
+
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRouting();
 
