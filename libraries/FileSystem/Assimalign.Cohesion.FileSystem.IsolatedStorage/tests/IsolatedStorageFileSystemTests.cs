@@ -33,12 +33,16 @@ public class IsolatedStorageFileSystemTests
         Assert.False(fs.IsReadOnly);
     }
 
-    [Fact(DisplayName = "Cohesion Test [IsolatedStorageFileSystem] - Name: honors options.Name")]
-    public void Name_HonorsOption()
+    /// <summary>
+    /// Verifies that registration rejects a missing name before opening the store.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [IsolatedStorageFileSystem] - AddIsolatedStorageFileSystem: Rejects missing names")]
+    public void AddIsolatedStorageFileSystem_MissingName_Throws()
     {
-        IsolatedStorageFileSystemTestFixture.ClearUserStoreForAssembly();
-        using var fs = new IsolatedStorageFileSystem(new IsolatedStorageFileSystemOptions { Name = "MyStore" });
-        Assert.Equal("MyStore", fs.Name);
+        var builder = new FileSystemFactoryBuilder();
+
+        Should.Throw<ArgumentNullException>(() => builder.AddIsolatedStorageFileSystem(null!));
+        Should.Throw<ArgumentException>(() => builder.AddIsolatedStorageFileSystem(""));
     }
 
     [Fact(DisplayName = "Cohesion Test [IsolatedStorageFileSystem] - IsReadOnly: blocks every write operation")]
@@ -325,37 +329,40 @@ public class IsolatedStorageFileSystemTests
         Assert.Null(fs.RootDirectory.Parent);
     }
 
+    /// <summary>
+    /// Verifies named registration with the default store settings.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [IsolatedStorageFileSystem] - Factory: AddIsolatedStorageFileSystem registers provider")]
     public void Factory_AddIsolatedStorageFileSystem_Registers()
     {
         IsolatedStorageFileSystemTestFixture.ClearUserStoreForAssembly();
 
         using var factory = new FileSystemFactoryBuilder()
-            .AddIsolatedStorageFileSystem()
+            .AddIsolatedStorageFileSystem("preferences")
             .Build();
 
-        Assert.Contains("IsolatedStorageFileSystem", factory.Names);
+        var resolved = factory.Create("preferences");
 
-        var resolved = factory.Create("IsolatedStorageFileSystem");
-        Assert.IsType<IsolatedStorageFileSystem>(resolved);
+        factory.Names.ShouldContain("preferences");
+        resolved.ShouldBeOfType<IsolatedStorageFileSystem>();
+        resolved.Name.ShouldBe("preferences");
     }
 
-    [Fact(DisplayName = "Cohesion Test [IsolatedStorageFileSystem] - Factory: AddIsolatedStorageFileSystem(configure) passes options")]
+    /// <summary>
+    /// Verifies that the named store honors its configured read-only setting.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [IsolatedStorageFileSystem] - Factory: AddIsolatedStorageFileSystem passes options")]
     public void Factory_AddIsolatedStorageFileSystem_Configure_PassesOptions()
     {
         IsolatedStorageFileSystemTestFixture.ClearUserStoreForAssembly();
 
         using var factory = new FileSystemFactoryBuilder()
-            .AddIsolatedStorageFileSystem(options =>
-            {
-                options.Name = "Configured";
-                options.IsReadOnly = true;
-            })
+            .AddIsolatedStorageFileSystem("archive", options => options.IsReadOnly = true)
             .Build();
 
-        var fs = factory.Create("IsolatedStorageFileSystem");
-        Assert.Equal("Configured", fs.Name);
-        Assert.True(fs.IsReadOnly);
+        var fs = factory.Create("archive");
+        fs.Name.ShouldBe("archive");
+        fs.IsReadOnly.ShouldBeTrue();
     }
 
     [Fact(DisplayName = "Cohesion Test [IsolatedStorageFileSystem] - Directory.GetFiles + GetDirectories list children")]

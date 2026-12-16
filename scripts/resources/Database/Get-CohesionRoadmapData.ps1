@@ -42,9 +42,6 @@
 .PARAMETER BoardSnapshot
     Build from this snapshot instead of the one in -OutDir (implies -Stage build).
 
-.PARAMETER Refresh
-    No-op, kept so older command lines keep working: every run already re-reads the board.
-
 .PARAMETER MaxAgeHours
     Reuse cached issue pages up to this many hours old (default 0: re-read every page on every
     run). For repeated local builds only. Bodies are always re-read when their updatedAt changed,
@@ -77,7 +74,6 @@ param(
     [Parameter(Mandatory)][string]$OutDir,
     [ValidateSet('collect', 'build', 'all')][string]$Stage = 'all',
     [string]$BoardSnapshot,
-    [switch]$Refresh,
     [int]$MaxAgeHours = 0,
     [switch]$Html,
     [string]$AsOf,

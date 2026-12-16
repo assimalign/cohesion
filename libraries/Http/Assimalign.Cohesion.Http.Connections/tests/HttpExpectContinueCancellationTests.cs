@@ -118,7 +118,7 @@ public class HttpExpectContinueCancellationTests
             lastFrame.StreamId.ShouldBe(1);
 
             // Act — a transport body rejection wins before the output reports its own failure.
-            exchange.Stream.LatchClientFault(HttpStatusCode.RequestEntityTooLarge, bodyFailure);
+            exchange.Stream.LatchClientFault(HttpStatusCode.ContentTooLarge, bodyFailure);
             peer.Transport.CompleteInput();
             await exchange.RequestCancelled.WhenCancelledAsync();
         }
@@ -130,7 +130,7 @@ public class HttpExpectContinueCancellationTests
         // Assert
         IOException failure = await Should.ThrowAsync<IOException>(() => pending.WaitAsync(_timeout));
         failure.ShouldBeSameAs(bodyFailure);
-        exchange.Stream.ClientFaultStatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        exchange.Stream.ClientFaultStatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.Connections] - Http1 Continue: Caller-only cancellation during the interim flush should preserve the caller token")]

@@ -385,7 +385,7 @@ internal static class RepresentationWriter
     {
         IHttpHeaderCollection headers = response.Headers;
 
-        response.StatusCode = HttpStatusCode.RequestedRangeNotSatisfiable;
+        response.StatusCode = HttpStatusCode.RangeNotSatisfiable;
         // RFC 9110 §14.4: the unsatisfied-range form reports the selected representation's
         // complete length so the client can retry with a valid range.
         headers[HttpHeaderKey.ContentRange] = selection.UnsatisfiedContentRange.ToString();

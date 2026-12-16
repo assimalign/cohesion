@@ -19,14 +19,14 @@ public class PhysicalFileSystemTests
         Directory.CreateDirectory(testRoot);
 
         var factory = new FileSystemFactoryBuilder()
-            .AddPhysicalFileSystem(options =>
+            .AddPhysicalFileSystem("content", options =>
             {
                 options.Root = testRoot;
                 options.IsReadOnly = isReadOnly;
             })
             .Build();
 
-        return factory.Create("PhysicalFileSystem");
+        return factory.Create("content");
     }
 
     private void Cleanup(string path)
@@ -41,6 +41,9 @@ public class PhysicalFileSystemTests
     // Factory and Initialization Tests
     // ================================================================
 
+    /// <summary>
+    /// Verifies that the configured physical file system reports its registration name.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [PhysicalFileSystem] - Factory: Should create file system via factory builder")]
     public void Factory_Create_ShouldReturnFileSystem()
     {
@@ -49,17 +52,14 @@ public class PhysicalFileSystemTests
 
         try
         {
-            var factory = new FileSystemFactoryBuilder()
-                .AddPhysicalFileSystem(options =>
-                {
-                    options.Root = root;
-                })
+            using var factory = new FileSystemFactoryBuilder()
+                .AddPhysicalFileSystem("content", options => options.Root = root)
                 .Build();
 
-            var fileSystem = factory.Create("PhysicalFileSystem");
+            var fileSystem = factory.Create("content");
 
-            Assert.NotNull(fileSystem);
-            Assert.Equal("PhysicalFileSystem", fileSystem.Name);
+            fileSystem.ShouldBeOfType<PhysicalFileSystem>();
+            fileSystem.Name.ShouldBe("content");
         }
         finally
         {
@@ -67,17 +67,20 @@ public class PhysicalFileSystemTests
         }
     }
 
+    /// <summary>
+    /// Verifies that the factory can create a named provider with the default options.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [PhysicalFileSystem] - Factory: Should create with default options")]
     public void Factory_CreateDefault_ShouldReturnFileSystem()
     {
-        var factory = new FileSystemFactoryBuilder()
-            .AddPhysicalFileSystem()
+        using var factory = new FileSystemFactoryBuilder()
+            .AddPhysicalFileSystem("content")
             .Build();
 
-        var fileSystem = factory.Create("PhysicalFileSystem");
+        var fileSystem = factory.Create("content");
 
-        Assert.NotNull(fileSystem);
-        Assert.False(fileSystem.IsReadOnly);
+        fileSystem.Name.ShouldBe("content");
+        fileSystem.IsReadOnly.ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [PhysicalFileSystem] - Properties: Should report size information")]

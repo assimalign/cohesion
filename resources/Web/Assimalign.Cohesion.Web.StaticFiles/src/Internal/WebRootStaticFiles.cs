@@ -50,7 +50,6 @@ internal static class WebRootStaticFiles
         {
             Root = webRoot,
             IsReadOnly = true,
-            Name = "StaticFiles",
         });
 
         StaticFilesMiddleware middleware = registration.WithFileSystem(fileSystem);

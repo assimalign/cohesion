@@ -38,11 +38,17 @@ public sealed partial class InMemoryFileSystem : InMemoryFileSystemLockHandle, I
     /// Creates a new in-memory file system with the specified options.
     /// </summary>
     /// <param name="options">The configuration options for the in-memory file system.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     public InMemoryFileSystem(InMemoryFileSystemOptions options)
+        : this(nameof(InMemoryFileSystem), options)
+    {
+    }
+
+    internal InMemoryFileSystem(string name, InMemoryFileSystemOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        _name = options.Name ?? nameof(InMemoryFileSystem);
+        _name = name;
         _size = options.Size;
         _isReadOnly = options.IsReadOnly;
         _cultureInfo = options.CultureInfo ?? CultureInfo.InvariantCulture;

@@ -46,13 +46,20 @@ collapsed above, is in [docs/DEPENDENCIES.md](../../docs/DEPENDENCIES.md).
 
 ## Quick start
 
+Give each registration a unique, nonempty name. The factory compares names
+case-insensitively, so `Create("SCRATCH")` and `Create("scratch")` return the
+same instance. Two names can use the same provider with different settings.
+
 ```csharp
+using System;
+using System.IO;
+
 using Assimalign.Cohesion.FileSystem;
 
-// Pick a provider by name from a factory:
 using var factory = new FileSystemFactoryBuilder()
-    .AddInMemoryFileSystem(options => options.Name = "scratch")
-    .AddPhysicalFileSystem(options => options.Root = "/var/cohesion")
+    .AddInMemoryFileSystem("scratch", options => options.Size = Size.FromMegabytes(8))
+    .AddInMemoryFileSystem("cache")
+    .AddPhysicalFileSystem("content", options => options.Root = "/var/cohesion")
     .Build();
 
 IFileSystem fs = factory.Create("scratch");
@@ -62,6 +69,10 @@ using (var stream = file.Open(FileMode.Open, FileAccess.Write))
     stream.Write(System.Text.Encoding.UTF8.GetBytes("payload"));
 }
 ```
+
+The provider runs its configuration callback on first use. The resulting
+file system reports the registration name through `IFileSystem.Name`.
+Disposing the factory disposes each file system it created.
 
 ## Aggregate routing
 
