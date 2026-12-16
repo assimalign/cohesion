@@ -2,8 +2,8 @@
 
 A Roslyn incremental source generator that discovers the OpenApi authoring attributes at compile time
 and emits the flat intermediate metadata as static data, so document generation needs no runtime
-reflection. Invalid attribute combinations are reported as compiler diagnostics whose ids match the
-runtime mapper's `OpenApiMetadataDiagnosticCodes`.
+reflection. The generator and runtime mapper use the same `COHOAPI` ids for shared attribute rules.
+The generator also reports warning `COHOAPI0006` when it skips an unusable metadata provider.
 
 Metadata composes across assemblies. Each annotated assembly gets a public provider class, advertised to
 referencing compilations with `[assembly: OpenApiMetadataProvider]`. Each compilation that declares

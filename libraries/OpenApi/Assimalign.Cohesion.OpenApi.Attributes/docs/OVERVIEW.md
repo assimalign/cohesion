@@ -13,7 +13,9 @@ metadata the attributes map to and a mapper that applies the mapping rules with 
 - Provider contract: `IOpenApiMetadataProvider` and `[assembly: OpenApiMetadataProvider]`, through which
   an assembly advertises its generated metadata so a referencing compilation composes it at compile
   time.
-- `OpenApiAttributeMapper`: maps attribute instances to metadata, reporting invalid combinations.
+- `OpenApiAttributeMapper` maps attribute instances to metadata. It uses the same
+  [`COHOAPI` diagnostic codes](./DESIGN.md#mapping-rules-and-diagnostics) as the source generator
+  for shared rules.
 
 ## Dependencies
 

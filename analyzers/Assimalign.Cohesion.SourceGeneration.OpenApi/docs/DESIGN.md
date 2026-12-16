@@ -1,7 +1,6 @@
 # Assimalign.Cohesion.SourceGeneration.OpenApi — Design
 
 The project and analyzer namespace follow the OpenApi area (owner decision 59, 2026-10-13).
-The rename preserves diagnostic ids and generated metadata/provider APIs.
 
 ## Design intent
 
@@ -85,9 +84,8 @@ What the generator emits around it:
   referencing compilation constructs it. Its name, `OpenApiMetadataProvider_` plus the escaped assembly
   name, is unique per assembly, so no two providers in one compilation collide. It is marked
   `[EditorBrowsable(Never)]`, since only generated registries are meant to name it.
-- **One registry per compilation, internal.** Internal types of separate assemblies never conflict, so
-  every compilation can have its own `OpenApiMetadataRegistry`, and code written against the old public
-  registry keeps compiling inside its own assembly.
+- **One registry per compilation, internal.** Each compilation can name its own
+  `OpenApiMetadataRegistry` without exposing that type to consumers.
 - **Composition at compile time.** The registry's provider list is generated from the attributes the
   compilation can see, so it is deterministic, needs no runtime discovery, and survives trimming: each
   provider is constructed with `new`, so the trimmer keeps it. A NativeAOT publish of an application
@@ -137,7 +135,7 @@ Because the attribute is public, an assembly can advertise a provider it writes 
 built without attributes. The registry composes it like a generated one. The provider type must be
 declared in the advertising assembly and must be a public, non-abstract class that is not an open
 generic type, implements `IOpenApiMetadataProvider`, and has a public parameterless constructor. A
-declaration that does not qualify is skipped with warning `OPENAPIGEN0001`. The warning carries the
+declaration that does not qualify is skipped with warning `COHOAPI0006`. The warning carries the
 attribute's location when the declaration is in source, and no location when it comes from a
 referenced assembly's metadata.
 
@@ -198,16 +196,21 @@ inputs. Two decisions enforce that:
 
 ## Diagnostics
 
-The generator reports the runtime mapper's rules for the attributes it reads, under the mapper's ids:
-empty operation path (`OPENAPIATTR0001`), ambiguous body schema (`OPENAPIATTR0002`), non-required path
-parameter (`OPENAPIATTR0003`, a warning; the metadata is corrected), and an incomplete API key scheme
-(`OPENAPIATTR0006`). It does not read `[OpenApiExample]`, so the two example rules are raised only by
-the runtime mapper: `OPENAPIATTR0004` (conflicting values) has a descriptor here but nothing reports it,
-and `OPENAPIATTR0005` (neither value) has none.
+The generator tracks six `COHOAPI` descriptors in `AnalyzerReleases.*.md`. The five attribute
+descriptors share their ids with the runtime mapper's `OpenApiMetadataDiagnosticCodes`.
 
-Composition adds one rule of its own, outside the mapper's `OPENAPIATTR` range because the mapper has no
-counterpart: `OPENAPIGEN0001` (warning), an advertised provider that cannot be composed and was skipped.
-Analyzer release tracking is declared in `AnalyzerReleases.*.md`.
+| Id | Severity | Rule |
+|---|---|---|
+| `COHOAPI0001` | Error | An operation declares an empty path. |
+| `COHOAPI0002` | Error | A body declares both a model type and a schema reference. |
+| `COHOAPI0003` | Warning | A path parameter lacks the required flag. The generator sets it. |
+| `COHOAPI0004` | Error | An example declares both an embedded value and an external value. |
+| `COHOAPI0005` | Error | An API key scheme lacks a parameter name or location. |
+| `COHOAPI0006` | Warning | The registry skips an advertised provider it cannot compose. |
+
+Only the runtime mapper reads `[OpenApiExample]`. It reports conflicting values (`COHOAPI0004`)
+and missing values (`COHOAPI0007`). The generator declares the descriptor for `COHOAPI0004` but
+does not emit either example diagnostic.
 
 ## Build posture
 
