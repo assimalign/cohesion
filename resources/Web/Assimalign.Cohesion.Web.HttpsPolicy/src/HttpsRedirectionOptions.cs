@@ -21,7 +21,7 @@ public sealed class HttpsRedirectionOptions
 {
     /// <summary>
     /// Gets or sets the redirect status code. Defaults to <c>307 Temporary Redirect</c>
-    /// (<see cref="HttpStatusCode.RedirectKeepVerb"/>); set it to <c>308 Permanent Redirect</c>
+    /// (<see cref="HttpStatusCode.TemporaryRedirect"/>); set it to <c>308 Permanent Redirect</c>
     /// (<see cref="HttpStatusCode.PermanentRedirect"/>) to signal a permanent move. Both statuses
     /// preserve the request method and body across the redirect (RFC 9110 §15.4.8 / §15.4.9); no
     /// other status is permitted and any other value is rejected when the verb is called.
@@ -31,7 +31,7 @@ public sealed class HttpsRedirectionOptions
     /// redirects are rewritten to <c>GET</c> by user agents, which would silently drop the method and
     /// body of a non-<c>GET</c> request being upgraded to HTTPS.
     /// </remarks>
-    public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.RedirectKeepVerb;
+    public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.TemporaryRedirect;
 
     /// <summary>
     /// Gets or sets the HTTPS port the redirect targets. Defaults to <c>443</c>, the scheme default,

@@ -503,6 +503,9 @@ payload accepts rows plus a matching affected count without capability negotiati
 | CD01055 | A RANGE offset is not a nonnegative numeric literal exactly representable as Decimal |
 | CD01056 | A GROUPS offset is not a nonnegative Int64 integer literal |
 | CD01057 | EXCLUDE appears without an explicit window frame |
+| CD01058 | SEARCH needs a visible full-text index covering the requested paths and matching the optional index name |
+| CD01059 | SEARCH requires a collection source alias or its path in a supported filter |
+| CD01060 | SEARCH_SCORE requires a matching SEARCH in this query block and a projection or ordering context |
 | CD01036 | Binding/names — VALUES references its destination binding without a source row or local declaration |
 | CD01037 | Binding/names — ORDER BY over an all-RAW/VALUE compound has no named result members |
 | CD01038 | Binding/names — compound ORDER BY uses an unbound result member, source metadata or star |
@@ -514,9 +517,12 @@ payload accepts rows plus a matching affected count without capability negotiati
 | CD02018 | Values/types |
 | CD02019 | Values/types |
 | CD02021 | Values/types |
-| CD02026 | Values/types |
+| CD02026 | Index key or full-text term including any field tag exceeds 1,024 bytes |
 | CD02027 | Values/types — array index WHEN constant is not a supported scalar literal |
 | CD02028 | Values/types — JOIN/NEST key is neither a string, NULL nor MISSING (arrays unsupported) |
+| CD02029 | Invalid search argument or option object for SEARCH or USING FTS |
+| CD02030 | Invalid query string, unsupported operator, positional query limit or prefix expansion limit |
+| CD02031 | Analyzed document vector exceeds the full-text payload limit |
 | CD03010 | Schema/constraints |
 | CD03011 | Schema/constraints |
 | CD03012 | Schema/constraints |
@@ -527,6 +533,8 @@ payload accepts rows plus a matching affected count without capability negotiati
 | CD03026 | Schema/constraints — encoded index definition exceeds the 8,092-byte catalog record limit; refused before posting extraction or tree creation |
 | CD03027 | Schema/constraints — array key source, projection or WHEN is outside the restricted expression grammar |
 | CD03028 | Schema/constraints — array index WHEN exceeds 32 levels or 128 predicate nodes |
+| CD03029 | USING FTS conflicts with UNIQUE, DISTINCT ARRAY, INCLUDE MISSING or WHERE |
+| CD03030 | Unknown full-text analyzer |
 | CD04004 | Transactions/locking |
 | CD04101 | Transactions/locking |
 | CD05001 | Execution/budgets |

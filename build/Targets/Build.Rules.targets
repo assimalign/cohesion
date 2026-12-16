@@ -47,7 +47,7 @@
 
 	        * COHRES005 - Only Assimalign.Cohesion.ResourceManager.Hosting and an
 	          area's Assimalign.Cohesion.<Area>.ResourceProvider may resolve a
-	          fabric/ assembly (rule F3, .claude/rules/fabric.md). The
+	          fabric/ assembly (see .claude/rules/fabric.md). The
 	          ResourceManager area's own framework producers carry RM.Hosting, and
 	          with it the fabric closure, so they are exempt by exact identity.
 	          Every other shipped resource project is a program's runtime and
@@ -94,7 +94,7 @@
 	    on a 'src' folder name, so a project scaffolded with a nonstandard layout
 	    is guarded rather than silently exempt. Projects outside resources/
 	    (libraries/, fabric/, sdks/, build/) are untouched by them; COHLIB001 is the
-	    guard for libraries/, fabric/ and sdks/ (fabric/ joined it as rule F1).
+	    guard for libraries/, fabric/ and sdks/.
 
 	    Framework producers are inside an area but are not libraries.
 	    resources/<Area>/Assimalign.Cohesion.<Area>.Refs and .Runtime are the
@@ -245,7 +245,7 @@
 		<_CohesionFabricArea Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_CohesionRepositoryRelativeDirectory)', '(?i)^fabric/[^/]+/'))">$([System.Text.RegularExpressions.Regex]::Replace('$(_CohesionRepositoryRelativeDirectory)', '(?i)^fabric/([^/]+)/.*$', '$1'))</_CohesionFabricArea>
 		<_CohesionFabricRootDirectoryLower>$(_CohesionFabricDirectoryNormalized.ToLowerInvariant())core/</_CohesionFabricRootDirectoryLower>
 
-		<!-- COHRES005 scope (rule F3): every shipped resource project except the ResourceManager's
+		<!-- COHRES005 scope covers every shipped resource project except the ResourceManager's
 		     hosting module, the area's own resource provider, and the ResourceManager area's
 		     framework producers, all by exact name. -->
 		<_CohesionIsResourceProviderProject>false</_CohesionIsResourceProviderProject>
@@ -261,13 +261,13 @@
 		                                               AND '$(_CohesionIsResourceProviderProject)' == 'true'">true</_CohesionResourceProviderRuleApplies>
 	</PropertyGroup>
 
-	<!-- COHFAB002 scope (rule F6). Select the narrow model rules before the Core/ family rule.
+	<!-- COHFAB002 scope. Select the narrow model rules before the Core/ family rule.
 	     COHLIB001 already identifies repository-relative paths and excludes harness projects. -->
 	<PropertyGroup Condition="'$(_CohesionLibraryRuleApplies)' == 'true' AND '$(_CohesionFabricArea)' != ''">
 		<_CohesionFabricProjectPath>$([System.String]::Copy('$(MSBuildProjectFullPath)').Replace('\', '/'))</_CohesionFabricProjectPath>
-		<!-- Match the current and legacy model names at their conventional project paths. -->
-		<_CohesionFabricRootModelPattern>(?i)^$([System.Text.RegularExpressions.Regex]::Escape('$(_CohesionFabricRootDirectoryLower)'))(?&lt;rootModel>Assimalign[.]Cohesion[.]Fabric(?:[.]ResourceModel)?)/src/\k&lt;rootModel>[.]csproj$</_CohesionFabricRootModelPattern>
-		<_CohesionFabricAreaModelPattern>(?i)^$([System.Text.RegularExpressions.Regex]::Escape('$(_CohesionFabricDirectoryNormalized)'))(?!(?:Core|InProcess)/)(?&lt;area>[^/]+)/(?&lt;areaModel>Assimalign[.]Cohesion[.]Fabric[.]\k&lt;area>(?:[.]ResourceModel)?)/src/\k&lt;areaModel>[.]csproj$</_CohesionFabricAreaModelPattern>
+		<!-- Match the root and area model names at their conventional project paths. -->
+		<_CohesionFabricRootModelPattern>(?i)^$([System.Text.RegularExpressions.Regex]::Escape('$(_CohesionFabricRootDirectoryLower)'))(?&lt;rootModel>Assimalign[.]Cohesion[.]Fabric)/src/\k&lt;rootModel>[.]csproj$</_CohesionFabricRootModelPattern>
+		<_CohesionFabricAreaModelPattern>(?i)^$([System.Text.RegularExpressions.Regex]::Escape('$(_CohesionFabricDirectoryNormalized)'))(?!(?:Core|InProcess)/)(?&lt;area>[^/]+)/(?&lt;areaModel>Assimalign[.]Cohesion[.]Fabric[.]\k&lt;area>)/src/\k&lt;areaModel>[.]csproj$</_CohesionFabricAreaModelPattern>
 		<_CohesionFabricModelPattern>$(_CohesionFabricRootModelPattern)|$(_CohesionFabricAreaModelPattern)</_CohesionFabricModelPattern>
 		<_CohesionFabricLayer Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_CohesionFabricProjectPath)', '$(_CohesionFabricRootModelPattern)'))">RootModel</_CohesionFabricLayer>
 		<_CohesionFabricLayer Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_CohesionFabricProjectPath)', '$(_CohesionFabricAreaModelPattern)'))">AreaModel</_CohesionFabricLayer>
@@ -581,7 +581,7 @@
 		       Text="Fabric hosting boundary: '$(MSBuildProjectName)' resolves '$(_CohesionFabricHostingName)'. Shipped fabric projects cannot depend on '$(_CohesionFabricHostingName)'. See .claude/rules/fabric.md." />
 	</Target>
 
-	<!-- Project-reference graph layer for COHRES005 (rule F3) and COHRES006. -->
+	<!-- Project-reference graph layer for COHRES005 and COHRES006. -->
 	<Target Name="ValidateCohesionResourceFabricProjectReferences"
 	        BeforeTargets="ResolveAssemblyReferences;CoreCompile"
 	        Condition="'$(_CohesionFabricResourceRuleApplies)' == 'true' OR '$(_CohesionResourceProviderRuleApplies)' == 'true'">
@@ -599,7 +599,7 @@
 
 		<Error Condition="'@(_CohesionResourceFabricProjectReferenceViolation)' != ''"
 		       Code="COHRES005"
-		       Text="Resource fabric-isolation rule: '$(MSBuildProjectName)' references fabric/ project(s) '@(_CohesionResourceFabricProjectReferenceViolation->'%(Filename)', ', ')'. Inside resources/, only 'Assimalign.Cohesion.ResourceManager.Hosting' and an area's '$(_CohesionAreaRootProject).ResourceProvider' may depend on the application model's fabric (rule F3); a program's runtime never does. There is no opt-out property. See .claude/rules/fabric.md." />
+		       Text="Resource fabric-isolation rule: '$(MSBuildProjectName)' references fabric/ project(s) '@(_CohesionResourceFabricProjectReferenceViolation->'%(Filename)', ', ')'. Inside resources/, only 'Assimalign.Cohesion.ResourceManager.Hosting' and an area's '$(_CohesionAreaRootProject).ResourceProvider' may depend on the application model's fabric; a program's runtime never does. There is no opt-out property. See .claude/rules/fabric.md." />
 
 		<Error Condition="'@(_CohesionResourceProviderRootProjectReferenceViolation)' != ''"
 		       Code="COHRES006"
@@ -633,7 +633,7 @@
 
 		<Error Condition="'@(_CohesionResourceFabricResolvedReferenceViolation)' != ''"
 		       Code="COHRES005"
-		       Text="Resource fabric-isolation rule: '$(MSBuildProjectName)' resolves fabric/ assembly/assemblies '@(_CohesionResourceFabricResolvedReferenceViolation, ', ')' through its direct/transitive/package/HintPath closure. Inside resources/, only 'Assimalign.Cohesion.ResourceManager.Hosting' and an area's '$(_CohesionAreaRootProject).ResourceProvider' may depend on the application model's fabric (rule F3). See .claude/rules/fabric.md." />
+		       Text="Resource fabric-isolation rule: '$(MSBuildProjectName)' resolves fabric/ assembly/assemblies '@(_CohesionResourceFabricResolvedReferenceViolation, ', ')' through its direct/transitive/package/HintPath closure. Inside resources/, only 'Assimalign.Cohesion.ResourceManager.Hosting' and an area's '$(_CohesionAreaRootProject).ResourceProvider' may depend on the application model's fabric. See .claude/rules/fabric.md." />
 
 		<Error Condition="'@(_CohesionResourceProviderRootResolvedReferenceViolation)' != ''"
 		       Code="COHRES006"

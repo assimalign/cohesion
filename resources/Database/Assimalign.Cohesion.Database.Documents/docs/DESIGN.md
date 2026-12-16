@@ -735,7 +735,15 @@ CD00007 for the same count rule at parse and plan time:
 | `CD01025` | Index does not exist |
 | `CD01026` | A directly constructed RETURNING projection has an empty output name |
 | `CD01027` | A directly constructed comprehension has an empty variable name |
-| `CD02026` | Composite index key exceeds the shared 1024-byte limit |
+| `CD02026` | Index key or tagged full-text term exceeds the shared 1,024-byte limit |
+| `CD01058` | SEARCH requires a covering full-text index |
+| `CD01059` | Invalid SEARCH receiver or filter context |
+| `CD01060` | SEARCH_SCORE has no valid matching search in this query block |
+| `CD02029` | Invalid search argument or option object |
+| `CD02030` | Malformed query text, query limit or prefix expansion limit |
+| `CD02031` | Analyzed document exceeds the vector payload limit |
+| `CD03029` | USING FTS combined with UNIQUE, DISTINCT ARRAY, INCLUDE MISSING or WHERE |
+| `CD03030` | Unknown full-text analyzer |
 
 `DocumentQueryRequest.FromOql` and a directly constructed typed query with parse errors
 throw `DatabaseParseException` carrying the complete, ordered parser diagnostics and the
@@ -755,7 +763,7 @@ and these virtual OQL sources.
 
 | Source | Document properties | Cardinality |
 | --- | --- | --- |
-| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING` | One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
+| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING`, `INDEX_KIND`, `ANALYZER` | INDEX_KIND is BTREE or FTS. ANALYZER is NULL or the analyzer name. One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One document per visible collection; `OBJECT_TYPE` is `COLLECTION` |
 | `COHESION_SCHEMA.COLLECTIONS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OWNER`, `OWNING_SCHEMA`, `INDEX_COUNT` | One document per visible collection. The count includes its visible index definitions |
 | `COHESION_SCHEMA.FIELDS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `FIELD_PATH`, `FIELD_DEPTH`, `DATA_TYPE`, `DOCUMENT_COUNT`, `SAMPLED_DOCUMENTS`, `IS_SAMPLE_COMPLETE`, `IS_PATH_LIST_COMPLETE` | One document per sampled collection, field path and JSON kind |
@@ -1124,7 +1132,7 @@ repeatedly. Expansion checks cancellation and transaction activity for every row
 and structural-equality loops also observe cancellation. The expansion method is internal for
 the owning test assembly to cancel from borrowed JSON reads and verify per-element checks.
 No reflection or runtime code generation is involved. No catalog, storage or wire layout
-changes, format bump or upgrade path are needed for these expressions; the current index record format is v4 (#1808; v3 introduced array descriptors in #1530).
+changes, format bump or upgrade path are needed for these expressions; the current index record format is v5 (v3 introduced array descriptors in #1530).
 
 #### ARRAY and FIRST comprehensions (#1728)
 
@@ -1656,7 +1664,7 @@ an absent value has `IsMissing(ordinal) == true`, `IsNull(ordinal) == false`, an
 `GetValue(ordinal) == null`. Explicit NULL has the reverse predicates. SELECT * keeps the
 whole source value. SQL, Graph and KeyValuePair leaves keep the default unsupported capability.
 The evaluator's sentinel remains internal to Documents; no catalog value or public sentinel
-type is introduced. Index definitions and physical registrations use v4 (#1808); collections,
+type is introduced. Index definitions and physical registrations use v5; collections,
 documents and content retain their current versions. Leading MISSING omits a sparse index entry; the typed catalog IncludeMissing mode retains it;
 trailing MISSING and NULL have distinct component tags. See the catalog's key-layout contract.
 Unary NULL/MISSING/VALUED tests never select an index seek.
@@ -1977,11 +1985,103 @@ is recorded for owner review; P8 (#1264) later absorbs the description into its 
 
 ## Index planning and writes
 
-Index definition and physical registration records use catalog v4 (#1808); other record kinds
+### Full-text indexes
+
+The engine supplies `DocumentTextAnalysis.Read` to the catalog, keeping the analyzer dependency
+in the engine. The catalog supplies the document bytes, path descriptors, cancellation token
+and optional build reservation. The same routine produces `PostingTerm` payloads and the
+document length for incremental writes and bulk construction. Single-path indexes store
+unmodified terms. With multiple paths, prepend one byte equal to the one-based field ordinal
+to each UTF-8 term and to its query operands. This also scopes prefix expansion. A field
+value is a string or one level of array elements that are strings. Merge their vectors in
+descriptor and element order with one unused position between independently analyzed strings.
+All other values contribute nothing. The vector has the core's limits on positions and
+encoded bytes. See the [OQL limits](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#limits-and-diagnostics).
+
+#### Writes, snapshots and retirement
+
+A posting reference packs the page and slot of the document **version**. Every replacement
+tombstones the old reference and inserts the new reference, including when all indexed text
+is unchanged. Delete performs just the removal. A document with no terms still has a length
+entry. Each side runs in the document's statement bracket and registers its posting undo
+receipt with the coordinator's version store before proceeding. Statement failure, rollback
+to a savepoint and transaction rollback reverse those receipts with the metadata and content.
+Write conflict checks and the schema lock apply to these definitions too. Deployment
+ownership follows the containing collection, including conditional session DDL.
+
+One pinned statement snapshot controls definition lookup, posting cursors, ranking, metadata
+visibility and content reads. The issuing transaction sees its own stamps. Other sessions
+keep the versions selected by their snapshots. A pin older than the first usable definition
+receives CD01058. A pin preceding a drop can continue to search the retired generation.
+Posting registrations share the B-tree manager's maintenance directory, so logical recovery
+scrubs aborted stamps and the prune horizon protects visible entries. Index and collection
+drop use the existing signed-root retirement and exact page owner reclamation protocol.
+
+#### Bulk construction and recovery
+
+Under exclusive index DDL admission, reserve the generation and validate the encoded definition
+before building. A detached posting manager creates the empty index. The same durable bracket
+writes a negative-root registration for its owner. The owner stays pinned while construction
+is active. Stage visible references and lengths in unsigned reference order and postings
+in bytewise term, unsigned reference order. Charge the statement grant for the name snapshot,
+both sorted inputs, one extraction at a time and 192 KiB of core workspace. The inputs remain in
+memory, with no spill. Exceeding the grant fails with CD05018 and abandons the owner.
+
+Advance `PostingIndex.BulkBuild` under checkpoint admission for each storage transaction
+of at most 64 input records. Checkpointing can proceed between steps. The final advance
+installs the trees. Only then does a durable bracket flip the sign of the registration
+and insert the versioned definition. Reattach the directory, publish the in-memory version
+and commit the DDL transaction. A crash before publication leaves a retirement receipt.
+A crash between publication and logical commit leaves an aborted definition for recovery
+to discard and a registered orphan for retirement. After logical commit both trees and
+the definition are durable. No reader can select a partly built generation.
+
+#### Planning, execution and relevance
+
+Bind SEARCH calls per query block before binding SEARCH_SCORE. Parse the clause restrictions
+before choosing the first visible covering FTS definition in ordinal name order, honoring
+the optional name. Compile clauses with its analyzer to positional `TextQuery` nodes. A
+clause over all paths becomes a disjunction of path-local expressions. Conjoin positive
+clauses within each alternative and subtract the union of its exclusions. Ordinary index
+selection skips FTS definitions. EXPLAIN emits `FullTextSearch` with the selected name.
+
+An execution stores visible hit sets by call identity and resolves scores by source binding.
+A positive mandatory conjunct on the driving collection can seed candidate reads. Choose the
+smallest such set, then evaluate the original predicate. Without a mandatory conjunct,
+evaluate membership over the visible source so OR, NOT, outer rows and nonmatching documents
+remain correct. UPDATE and DELETE materialize the same snapshot's targets before mutation.
+Query structures, posting workspaces, retained hits and result buffers use the statement
+grant. A bound stop gives CD05018 instead of returning a partial answer. An overbroad
+prefix gives CD02030.
+
+For a single mandatory search ordered solely by descending score with LIMIT and no residual
+predicate, grouping, window, binding or DISTINCT operation, request the best OFFSET + LIMIT
+hits from `FindTopK`. This bounds the heap and subsequent document reads. A score-only
+sort of that form retains the core's ascending unsigned reference tie break for both
+unpaged and paged results on a snapshot. The core still
+visits all matching postings. Without that bound, first count hits for the exact heap size.
+Unranked searches use a streaming posting cursor. The executor evaluates any additional
+filter and order requirements before applying a page.
+
+The default shared rank uses weight 0.1 and no length normalization or corpus statistics.
+Use distinct query spellings including field tags. For a conjunction or phrase root with
+multiple spellings, consider position pairs across operands at positive distance `d`.
+The contribution is `0.1 * sqrt(f(d))`, where `f(d) = 1 / (1.005 + 0.05 * exp(d / 1.5 - 2))`
+through 100 and `1e-30` thereafter. Combine contributions as one minus the product of
+their complements, with `1e-20` for no effective pair. For prefix matches, the last matching
+lexeme in UTF-8 order represents that operand when pairing with later operands. Otherwise
+sum `0.1 / n²` over the one-based occurrences of each matching lexeme for each operand,
+then divide by `π² / 6` and by the distinct operand count, including absent terms. SEARCH_SCORE
+exposes the resulting single-precision value as an OQL number. Differential tests independently
+count positions and compare scores within absolute error `0.000002`.
+
+### Scalar and array indexes
+
+Index definition and physical registration records use catalog v5; other record kinds
 retain their current versions. Startup validates metadata and tree formats before the recovery
-scrub. V1/v2 index catalogs are refused with a recreate remedy; no legacy reader or upgrade exists.
+scrub. V1 through v4 index catalogs are refused with a recreate remedy; no legacy reader or upgrade exists.
 The engine-level preflight refusal names the database before constructing its coordinator and leaves
-clean or crashed file sets byte-identical, for both v1/v2 definition and registration records.
+clean or crashed file sets byte-identical, for both older definition and registration records.
 
 
 `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <index-name> ON <collection> (<path>, ...)` and
@@ -3143,14 +3243,17 @@ The fields below appear consecutively beginning at offset 18. No trailing fields
 | --- | --- | --- |
 | 1 collection | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
 | 2 document | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 IEEE CRC-32 |
-| 4 index definition (v4) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (bit 0 UNIQUE, bit 1 INCLUDE MISSING); UInt64 physical generation identity |
-| 5 physical registration (v4) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte unique flag (0 or 1) |
+| 4 index definition (v5) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS); UInt64 physical generation identity |
+| 5 physical registration (v5) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index) |
 
-Kinds 1 and 2 remain v1. Every index uses v4, including scalar-only definitions and physical
-registrations. V1, v2 and v3 index records are refused at the pre-recovery fence with CD06105,
+Kinds 1 and 2 remain v1. Every index uses v5, including scalar-only definitions and physical
+registrations. V1 through v4 index records are refused at the pre-recovery fence with CD06105,
 found/supported versions and a recreate remedy. There is no upgrade path or legacy reader.
-Earlier readers refuse v4 at their fences. The shared storage and B-tree page formats
+Earlier readers refuse v5 at their fences. The shared storage and B-tree page formats
 are unchanged. Engines predating the fence must never open these files.
+
+FTS uses only scalar path descriptors. Its flag fixes analyzer version 1 with accent folding disabled.
+Other flag combinations are invalid. The posting registration names the shared posting root.
 
 Each key descriptor is a byte kind (0 scalar path, 1 DISTINCT array), then a string path.
 For an array key the path is element-relative (empty means the element itself), followed by
@@ -3198,7 +3301,7 @@ Each index has 1..32 ordered keys and immutable UNIQUE and IncludeMissing flags.
 matches PostgreSQL `src/include/pg_config_manual.h:79` (INDEX_MAX_KEYS). Paths retain the
 lossless dotted/bracket-string encoding: `customer.address.zip`, `items[0].price`, and
 `['root.name']`. Wildcards and sort directions remain unsupported. The typed catalog API additionally admits one DISTINCT array key (#1530).
-The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v4.
+The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v5.
 
 A scalar-only document index emits one entry when the leading path is not MISSING, or when IncludeMissing is true. Absent members, incompatible
 shapes, navigation through NULL and out-of-range subscripts yield MISSING; reading a NULL
@@ -3350,7 +3453,7 @@ creation; those snapshots use scans.
 
 #### Catalog: Retired trees and bounded builds (#1808)
 
-Index definitions and registrations now use version 4; earlier versions are refused by the
+Index definitions and registrations now use version 5. Earlier versions are refused by the
 recovered read-only fence before any write. The layout adds signed-root semantics: a positive
 root attaches a tree; a negative root is a committed retirement receipt and is never opened.
 A receipt with a recovered live definition, including an abandoned DROP deleter, is damage
@@ -3367,7 +3470,7 @@ and rebuilds attachment once. Due checkpoints, pending checkpoint signals and ad
 stop further retirement brackets. Open collects allocated index owners without a registration
 or retained definition into receipts after all format/liveness checks pass.
 
-Builds use the shared 64-posting loop with a durable root/registration bracket, durable chunks
+Scalar and array builds use the shared 64-posting loop with a durable root/registration bracket, durable chunks
 and one final definition publication. The logical transaction and writer reservation span all
 chunks. An exact-size array snapshots references to existing catalog names (24 + 8 bytes per name), preserving ordinal validation order. Visible versions resolve briefly under the catalog monitor once per source chunk. The build retains only a bounded chunk and one document's extracted keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys without a collection-wide set. Build state shares the configured statement memory budget; direct raw catalogs default to 256 MiB. Duplicate refusal keeps CD03020 and still names the same index and collection.
 The existing CD05018 retained-memory refusal applies. Start/stop events 15/16 carry database,

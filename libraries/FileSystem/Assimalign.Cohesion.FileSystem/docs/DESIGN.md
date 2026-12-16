@@ -87,20 +87,31 @@ handle contract; it is not wrapped as a generic file-system error.
 
 ## Factory and lifecycle
 
+Every registration takes a caller-supplied, nonempty name. The builder
+rejects duplicate names using `StringComparer.OrdinalIgnoreCase` across
+all providers. This lets an application use the same provider for several
+roles, each with its own settings and cached instance.
+
+`AddFileSystem(name, fileSystem)` registers an existing instance.
+`AddFileSystem(name, factory)` defers creation until first use. The provider
+extensions use the deferred form, run their configuration callback at
+creation time, and pass the registered spelling through to `IFileSystem.Name`.
+Directly constructed providers use their type name for display. Registering
+an existing instance leaves its display name alone.
+
 `FileSystemFactoryBuilder` is single-use. After `Build()` returns the
-factory, further calls throw `InvalidOperationException` — preserving
-ownership clarity. The factory itself caches each created file system by
-name (case-insensitive lookup) and cascades `Dispose` to every materialized
-instance.
+factory, further calls throw `InvalidOperationException`. The factory caches
+each resolved instance by name and disposes it when the factory is disposed.
 
 ```csharp
 using var factory = new FileSystemFactoryBuilder()
-    .AddInMemoryFileSystem(o => o.Name = "scratch")
+    .AddInMemoryFileSystem("scratch")
+    .AddInMemoryFileSystem("cache", options => options.Size = Size.FromMegabytes(8))
     .Build();
 
-IFileSystem fs = factory.Create("scratch");       // first call materializes
-IFileSystem same = factory.Create("scratch");     // subsequent calls return the cache
-Assert.Same(fs, same);
+IFileSystem scratch = factory.Create("scratch");
+IFileSystem same = factory.Create("SCRATCH"); // the same instance
+IFileSystem cache = factory.Create("cache");   // a separate tree with an 8 MB quota
 ```
 
 ## Contract suite
@@ -213,6 +224,8 @@ mount-relative paths; it also catches `FileSystemException`, so a refusal is a 4
    one containment check that follows *Root containment*, and test escapes
    against every member, as the physical and in-memory containment tests do.
 3. Add a `FileSystemFactoryBuilder` extension named `Add<Name>FileSystem`.
+   Require `string name` first and use it for both `AddFileSystem(name, factory)`
+   and the provider's `IFileSystem.Name`.
 4. Create `tests/<Name>FileSystemStandardTests.cs` inheriting
    `FileSystemStandardTests`, plus any provider-specific tests in a
    separate file.
