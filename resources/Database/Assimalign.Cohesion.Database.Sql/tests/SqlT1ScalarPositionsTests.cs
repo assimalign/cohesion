@@ -45,13 +45,12 @@ public sealed class SqlT1ScalarPositionsTests
             .ShouldBe([names.Select(_ => (object?)"value").ToArray()]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - T1 scalar names: applications cannot register new built-in names at another arity")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Applications cannot register built-in names at another arity")]
     public void Add_NewBuiltinName_ShouldRemainReservedAtEveryArity()
     {
         // Arrange
         var functions = SqlDatabaseEngine.CreateBuilder("t1-reserved").Functions;
-        var original = new HashSet<string>(["UPPER", "LOWER", "LENGTH", "ABS"], StringComparer.OrdinalIgnoreCase);
-        var names = SqlT1ScalarTests.Cases().Select(item => (string)item[0]!).Where(name => !original.Contains(name));
+        var names = SqlT1ScalarTests.Cases().Select(item => (string)item[0]!);
 
         // Act / Assert
         foreach (string name in names)
@@ -139,7 +138,7 @@ public sealed class SqlT1ScalarPositionsTests
 
         // Act / Assert
         (await Rows(session, "SELECT LENGTH('😀'), SUBSTRING('A😀BC' FROM 0 FOR 3), LEFT('A😀BC', -1), RIGHT('A😀BC', -1), LPAD('😀', 0), RPAD('😀', -1), REVERSE('😀a'), POSITION('x' IN '😀'), STRPOS('😀a', 'a'), TRIM(BOTH '😀' FROM '😀a😀') FROM t;"))
-            .ShouldBe([[1L, "A😀", "A😀B", "😀BC", "", "", "a😀", 0L, 2L, "a"]]);
+            .ShouldBe([[1, "A😀", "A😀B", "😀BC", "", "", "a😀", 0L, 2L, "a"]]);
         (await Rows(session, "SELECT SUBSTRING('x' FROM -9223372036854775807 FOR 1) FROM t;")).ShouldBe([[""]]);
         (await Rows(session, "SELECT ROUND(2.5), ROUND(-2.5), ROUND(125, -1), ROUND(-125, -1), ROUND(CAST(2.5 AS DOUBLE PRECISION)), ROUND(CAST(3.5 AS REAL)), POWER(2, -1), POWER(4, 0.5) FROM t;"))
             .ShouldBe([[3m, -3m, 130L, -130L, 2d, 4f, 0.5m, 2d]]);

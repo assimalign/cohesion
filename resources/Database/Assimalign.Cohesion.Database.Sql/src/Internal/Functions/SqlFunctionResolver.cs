@@ -29,12 +29,12 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// FLOAT64, or one step for FLOAT32 → FLOAT64 and CHAR ↔ TEXT (nothing widens to FLOAT32),
 /// and more than any widening for a pseudo-type, so a concrete
 /// overload is preferred to a polymorphic one. An argument whose type the plan cannot tell — a NULL
-/// literal, a NULL parameter — matches any parameter for nothing; a grouping key or aggregate
-/// result has its type over the input row. Every
+/// literal, a NULL parameter — matches any parameter. For built-in numeric signatures DOUBLE
+/// is preferred for such inputs. A grouping key or aggregate result retains its source type. Every
 /// <see cref="SqlType.AnyElement"/> argument of one candidate must have one type. The unique
 /// cheapest candidate wins; none is <c>CS01006</c>, several are <c>CS01008</c> (SQLSTATE
 /// 42725). When the candidates by count are a single overload over <see cref="SqlType.Any"/> and at
-/// most one <see cref="SqlType.AnyElement"/>, as every standard-library scalar is, no type is needed
+/// most one <see cref="SqlType.AnyElement"/>, no type is needed
 /// and none is computed, so resolving a deep nest of built-in calls stays linear.
 /// </para>
 /// </remarks>
@@ -101,7 +101,7 @@ internal static class SqlFunctionResolver
             return false;
         }
 
-        if (candidate is SqlBuiltinScalarFunction or SqlAbsFunction) { return true; }
+        if (candidate is SqlBuiltinScalarFunction) { return true; }
 
         int elements = 0;
         for (int index = 0; index < arguments.Count; index++)
@@ -222,19 +222,7 @@ internal static class SqlFunctionResolver
             }
         }
 
-        if (function.ResultRule == SqlResultRule.TextElement && element == DatabaseType.Character)
-        {
-            return DatabaseType.String;
-        }
-
-        // ABS widens an exact integer to BIGINT and keeps any other type, a non-number included, as
-        // it did before typed signatures (owner decision 67): ABS('x') is still typed TEXT, so a CASE
-        // or SUM over it is refused while planning, and the call itself fails only when it runs.
-        return function.ResultRule != SqlResultRule.NumericElement ? element : element switch
-        {
-            DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64 => DatabaseType.Int64,
-            _ => element,
-        };
+        return element;
     }
 
     /// <summary>The storage type each argument converts to before the call, or null when none converts.</summary>
@@ -428,7 +416,6 @@ internal static class SqlFunctionResolver
         // integers stay numeric; an untyped NULL chooses the preferred double overload.
         if (overload is SqlStatisticsFunction statistics && types.Length == 1 && !statistics.AcceptsInput(types[0])) { return -1; }
         if (overload is SqlBuiltinScalarFunction builtin && !builtin.AcceptsTypes(types)) { return -1; }
-        if (overload is SqlAbsFunction && types.Length > 0 && types[0] != DatabaseType.Null && !IsNumeric(types[0])) { return -1; }
         // PostgreSQL selects the flags overload for an unknown fourth argument.
         if (overload is SqlRegexpFunction { Name: "REGEXP_REPLACE", FlagsIndex: -1 } &&
             types.Length == 4 && types[3] == DatabaseType.Null) { return -1; }
@@ -459,13 +446,14 @@ internal static class SqlFunctionResolver
             }
             if (argument == DatabaseType.Null)
             {
+                // DOUBLE is the preferred numeric input for an untyped built-in argument.
+                if (overload is SqlBuiltinScalarFunction && IsNumeric(parameter.Storage.Type) && parameter != SqlType.Double) { cost++; }
                 continue;
             }
 
-            // Regex position arguments are int4. The SQL parser represents their signed
-            // integer literals as unary negation (normally typed BIGINT by this dialect).
-            if (overload is SqlRegexpFunction or SqlBuiltinScalarFunction { Name: "TS_RANK" or "TS_RANK_CD" } && parameter == SqlType.Integer && argument == DatabaseType.Int64 &&
-                SqlExpressionEvaluator.TrySignedIntegerLiteral(arguments[index], out _)) { continue; }
+            // Fold the sign into an integer literal before matching built-in signatures.
+            if (overload is SqlRegexpFunction or SqlBuiltinScalarFunction && argument == DatabaseType.Int64 &&
+                SqlExpressionEvaluator.TrySignedIntegerLiteral(arguments[index], out _)) { argument = DatabaseType.Int32; }
 
             if (parameter == SqlType.RankWeights && arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String }) { continue; }
             if (parameter.Storage.ElementType is { } target)

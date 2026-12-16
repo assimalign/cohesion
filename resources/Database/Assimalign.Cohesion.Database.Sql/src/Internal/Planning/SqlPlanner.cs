@@ -2064,8 +2064,7 @@ internal sealed partial class SqlPlanner
                 or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo) } => DatabaseType.Boolean,
             SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression or SqlExistsExpression => DatabaseType.Boolean,
             SqlSubqueryExpression when boundSubqueries is not null && boundSubqueries.TryGetValue(expression, out var type) => type,
-            // A scalar call's resolved result type: UPPER and LOWER take their argument's type, so
-            // UPPER over text is text. CAST's binder fallback also types aggregate results.
+            // Use the resolved scalar result. CAST's binder fallback also types aggregate results.
             SqlFunctionCallExpression call => evaluator.StaticCallType(call, scalarOnly: true) is var result && result != DatabaseType.Null
                 ? result
                 : null,

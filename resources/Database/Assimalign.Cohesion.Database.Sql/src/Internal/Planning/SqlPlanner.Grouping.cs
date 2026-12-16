@@ -570,7 +570,7 @@ internal sealed partial class SqlPlanner
     /// <summary>
     /// A call's declared output type: the result type of the overload it resolves to, a polymorphic
     /// result typed from the arguments' output types (<c>UPPER(name)</c> is text, <c>MAX(amount)</c>
-    /// has the amount's type, <c>ABS</c> of an integer is BIGINT). A call outside the catalog keeps
+    /// has the amount's type). A call outside the catalog keeps
     /// the type of its first argument, as before.
     /// </summary>
     private DatabaseType CallResultType(SqlFunctionCallExpression call, IReadOnlyList<SqlCatalogColumn> columns,

@@ -24,7 +24,7 @@ public sealed class SqlT1ScalarTests
         ["NULLIF", "NULLIF(s, s)", null, null, DatabaseType.String],
         ["UPPER", "UPPER(s)", "A😀B", null, DatabaseType.String],
         ["LOWER", "LOWER(s)", "a😀b", null, DatabaseType.String],
-        ["LENGTH", "LENGTH(s)", 3L, null, DatabaseType.Int64],
+        ["LENGTH", "LENGTH(s)", 3, null, DatabaseType.Int32],
         ["CHAR_LENGTH", "CHAR_LENGTH(s)", 3L, null, DatabaseType.Int64],
         ["CHARACTER_LENGTH", "CHARACTER_LENGTH(s)", 3L, null, DatabaseType.Int64],
         ["TRIM", "TRIM(s)", "A😀b", null, DatabaseType.String],

@@ -160,7 +160,7 @@ public sealed class SqlCommonTypePass4Tests
             // Assert
             value.ShouldBe(new object?[][] { [null] });
             object expected = fallback.StartsWith("TIMESTAMP", StringComparison.Ordinal) ? new DateTime(2001, 1, 1)
-                : 2;
+                : expression is "ABS(NULL)" or "ABS(@p)" ? 2d : (object)2;
             coalesced.ShouldBe(new object?[][] { [expected] });
         });
 

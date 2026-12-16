@@ -128,7 +128,7 @@ public sealed class SqlFunctionArityTests : IDisposable
     /// <param name="sql">A statement with one wrong-arity call.</param>
     /// <param name="message">The complete message.</param>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Functions: the wrong-arity error names the function, its accepted counts and its call forms")]
-    [InlineData("SELECT ABS(1, 2) FROM t;", "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(numeric).")]
+    [InlineData("SELECT ABS(1, 2) FROM t;", "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(TINYINT) or ABS(SMALLINT) or ABS(INTEGER) or ABS(BIGINT) or ABS(REAL) or ABS(DOUBLE) or ABS(NUMERIC).")]
     [InlineData("SELECT upper() FROM t;", "CS01006: Function 'upper' takes exactly 1 argument but was called with none. Accepted: UPPER(TEXT).")]
     [InlineData("SELECT COALESCE() FROM t;", "CS01006: Function 'COALESCE' takes 1 or more arguments but was called with none. Accepted: COALESCE(value [, value ...]).")]
     [InlineData("SELECT COUNT(id, age) FROM t;", "CS01006: Function 'COUNT' takes exactly 1 argument or '*' but was called with 2. Accepted: COUNT(*) or COUNT(value).")]
@@ -198,9 +198,9 @@ public sealed class SqlFunctionArityTests : IDisposable
         // Assert
         scalars.ShouldBe(
         [
-            new object?[] { "ann", "ann", "ANN", "ann", 3L, 36L },
-            new object?[] { "bob", "bob", "BOB", "bob", 3L, 45L },
-            new object?[] { null, "z", null, null, null, 41L },
+            new object?[] { "ann", "ann", "ANN", "ann", 3, 36 },
+            new object?[] { "bob", "bob", "BOB", "bob", 3, 45 },
+            new object?[] { null, "z", null, null, null, 41 },
         ]);
         aggregates.ShouldHaveSingleItem().ShouldBe(new object?[] { 3L, 2L, 32m, 32m / 3m, "ann", 41 });
     }
@@ -289,7 +289,12 @@ public sealed class SqlFunctionArityTests : IDisposable
                     parameter == SqlType.RankWeights ? (object)SqlArray.FromParameter(new float[] { 0.1f, 0.2f, 0.4f, 1 }) :
                     index == 0 && function.Parameters.Count == 2 &&
                         (function.ReturnType == SqlType.TsVector || function.ReturnType == SqlType.TsQuery) ? (object)"simple" :
+                    parameter == SqlType.TinyInt ? (object)(sbyte)1 :
+                    parameter == SqlType.SmallInt ? (object)(short)1 :
                     parameter == SqlType.Integer ? (object)1 :
+                    parameter == SqlType.Real ? (object)1f :
+                    parameter == SqlType.Double ? (object)1d :
+                    parameter == SqlType.Numeric ? (object)1m :
                     parameter == SqlType.Text ? (object)"x" : 2L)).ToArray();
                 Should.NotThrow(() => ((SqlScalarFunction)function).Invoke(new SqlArguments(values,
                     new SqlFunctionContext(default, null, CancellationToken.None, SqlT1ScalarTests.Instant))), $"{function.Name}/{function.Parameters.Count}");
@@ -361,11 +366,8 @@ public sealed class SqlFunctionArityTests : IDisposable
     /// arguments, which never had a value. Format 4 is unreleased and has no upgrade path (#1152),
     /// so such a definition is not carried: the open fails with the coded error, naming the
     /// constraint, and points at the build that stored it rather than at a backup holding the
-    /// same definition. That holds for the special form <c>COALESCE</c>; a call of a function name
-    /// no built-in takes, such as <c>ABS(qty, 1)</c>, can only have called an application's overload
-    /// since phase E2 lets an application overload a standard-library name, so it is a function the
-    /// engine no longer registers (owner decision 65; <c>SqlFunctionExtensibilityTests</c>,
-    /// <c>Open_StoredStandardNameCallNoBuiltInTakes_ShouldOpenAndRefuseWrites</c>).
+    /// same definition. This applies to the special form <c>COALESCE</c>. Catalog functions
+    /// bind by recorded signature and follow the unavailable function rule.
     /// </summary>
     /// <param name="predicate">The persisted predicate.</param>
     /// <param name="call">The start of the coded error the open reports.</param>

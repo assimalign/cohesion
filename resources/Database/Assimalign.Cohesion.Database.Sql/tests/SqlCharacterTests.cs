@@ -131,9 +131,9 @@ public sealed class SqlCharacterTests
                 stored.Rows.ShouldBe([["a  ", "a ", "x"]]);
                 (await Query("SELECT c FROM chars WHERE id = 4")).Rows.ShouldBe([["q  "]]);
                 (await Query("SELECT CAST(c AS TEXT), CAST(c AS VARCHAR(5)), LENGTH(c), c || 'b', LOWER(c), UPPER(c), c LIKE 'a', c LIKE 'a  ', c LIKE 'a%' FROM chars WHERE id = 1"))
-                    .Rows.ShouldBe([["a", "a", 1L, "ab", "a", "A", false, true, true]]);
+                    .Rows.ShouldBe([["a", "a", 1, "ab", "a", "A", false, true, true]]);
                 (await Query("SELECT CAST('abcdef' AS CHAR(3)), CAST('a' AS CHAR(5)), CAST('😀' AS CHAR(3)), LENGTH(CAST('😀' AS CHAR(3))) FROM chars WHERE id = 1"))
-                    .Rows.ShouldBe([["abc", "a    ", "😀  ", 1L]]);
+                    .Rows.ShouldBe([["abc", "a    ", "😀  ", 1]]);
                 (await Query("SELECT c = 'a ', c <> 'a', c < 'b', c = CAST('a ' AS VARCHAR(3)), c IN ('a '), c BETWEEN 'a ' AND 'b' FROM chars WHERE id = 1"))
                     .Rows.ShouldBe([[true, false, true, false, true, true]]);
                 (await Query("SELECT id FROM chars WHERE c = 'a' ORDER BY id")).Rows.ShouldBe([[1], [3]]);
@@ -142,10 +142,10 @@ public sealed class SqlCharacterTests
                 (await Query("SELECT id FROM chars WHERE c >= 'a' AND c < 'q' ORDER BY c, id")).Rows.ShouldBe([[1], [3], [2]]);
                 (await Query("SELECT c, COUNT(*) FROM chars GROUP BY c ORDER BY c")).Rows.ShouldBe([["a  ", 2L], ["b  ", 1L], ["q  ", 1L]]);
                 (await Query("SELECT DISTINCT c FROM chars ORDER BY c")).Rows.ShouldBe([["a  "], ["b  "], ["q  "]]);
-                (await Query("SELECT LENGTH(c), COUNT(*) FROM chars GROUP BY c ORDER BY c")).Rows.ShouldBe([[1L, 2L], [1L, 1L], [1L, 1L]]);
-                (await Query("SELECT LENGTH(MIN(c)), MIN(c) || 'x', MAX(c) FROM chars")).Rows.ShouldBe([[1L, "ax", "q  "]]);
+                (await Query("SELECT LENGTH(c), COUNT(*) FROM chars GROUP BY c ORDER BY c")).Rows.ShouldBe([[1, 2L], [1, 1L], [1, 1L]]);
+                (await Query("SELECT LENGTH(MIN(c)), MIN(c) || 'x', MAX(c) FROM chars")).Rows.ShouldBe([[1, "ax", "q  "]]);
                 (await Query("SELECT c LIKE CAST('a' AS CHAR(3)), LENGTH((SELECT c FROM chars WHERE id = 1)) FROM chars WHERE id = 1"))
-                    .Rows.ShouldBe([[false, 1L]]);
+                    .Rows.ShouldBe([[false, 1]]);
                 // PostgreSQL parse_expr.c:1668-1669 forces a simple CASE literal input to TEXT.
                 (await Query("SELECT CASE 'a ' WHEN c THEN TRUE ELSE FALSE END, CASE c WHEN 'a ' THEN TRUE ELSE FALSE END, CASE CAST('a ' AS CHAR(5)) WHEN c THEN TRUE ELSE FALSE END FROM chars WHERE id = 1"))
                     .Rows.ShouldBe([[false, true, true]]);

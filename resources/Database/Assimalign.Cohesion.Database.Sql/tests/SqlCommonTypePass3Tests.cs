@@ -27,11 +27,11 @@ public sealed class SqlCommonTypePass3Tests
     {
         // Arrange
         var functions = SqlFunctionCatalog.Standard.Where(function => function.ReturnType.IsPseudo
-            && function.ResultRule is SqlResultRule.NumericElement or SqlResultRule.Builtin).ToArray();
+            && function.ResultRule == SqlResultRule.Builtin).ToArray();
 
         // Act / Assert: enumerate the entire family, including ROUND's second overload.
         functions.Select(function => function.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray()
-            .ShouldBe(new[] { "ABS", "CEIL", "CEILING", "DATE_TRUNC", "FLOOR", "MOD", "POWER", "ROUND", "ROUND" });
+            .ShouldBe(new[] { "CEIL", "CEILING", "DATE_TRUNC", "FLOOR", "MOD", "POWER", "ROUND", "ROUND" });
         SqlFunctionCatalog.Standard.Where(function => function.ReturnType.IsPseudo && function.ResultRule == SqlResultRule.Declared)
             .Select(function => function.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray()
             .ShouldBe(new[] { "MAX", "MIN" });
@@ -39,7 +39,7 @@ public sealed class SqlCommonTypePass3Tests
         {
             var inputs = new DatabaseType[function.ParameterTypes.Length];
             var type = SqlFunctionResolver.ResultType(function, inputs);
-            type.ShouldBe(function.Name is "ABS" or "DATE_TRUNC" ? DatabaseType.Null
+            type.ShouldBe(function.Name == "DATE_TRUNC" ? DatabaseType.Null
                 : function.Name == "POWER" ? DatabaseType.Float64 : DatabaseType.Decimal, function.Name);
         }
     }
@@ -83,7 +83,7 @@ public sealed class SqlCommonTypePass3Tests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: NULL built-in results remain unknown in process and over TCP (#1788)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - CASE and COALESCE use the selected signature for NULL built-in results in process and over TCP")]
     [MemberData(nameof(NullBuiltinCases))]
     public async Task Execute_NullBuiltinAlternative_ShouldReturnFallback(string expression, bool tcp)
     {
@@ -108,6 +108,7 @@ public sealed class SqlCommonTypePass3Tests
 
         // Assert
         object? expected = expression.StartsWith("DATE_TRUNC", StringComparison.Ordinal) ? null
+            : expression.Contains("ABS(@p)", StringComparison.Ordinal) || expression.Contains("ABS(NULL)", StringComparison.Ordinal) ? 0d
             : expression.Contains("TIMESTAMP", StringComparison.Ordinal) ? new DateTime(2001, 1, 1)
             : expression.Contains("ROUND", StringComparison.Ordinal) || expression.Contains("FLOOR", StringComparison.Ordinal)
                 || expression.Contains("CEIL", StringComparison.Ordinal) || expression.Contains("POWER", StringComparison.Ordinal)
@@ -117,7 +118,7 @@ public sealed class SqlCommonTypePass3Tests
         {
             parameters["p"] = 5;
             (await Read(session, tcp ? connection : null, "SELECT " + expression, parameters, timeout.Token))
-                .ShouldBe(new object?[][] { [5L] });
+                .ShouldBe(new object?[][] { [5] });
         }
     }
 

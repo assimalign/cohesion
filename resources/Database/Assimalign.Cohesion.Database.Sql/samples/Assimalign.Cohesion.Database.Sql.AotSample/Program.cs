@@ -113,7 +113,7 @@ internal static class Program
     private static readonly object?[][] _predicates = [[true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, null, -7L, 7]];
 
     private const string characters = "SELECT c, CAST(c AS TEXT), LENGTH(c), c || 'b', c LIKE 'a' FROM fixed_codes WHERE c = 'a'";
-    private static readonly object?[][] _characters = [["a  ", "a", 1L, "ab", false]];
+    private static readonly object?[][] _characters = [["a  ", "a", 1, "ab", false]];
 
     private const string bitwise = "SELECT 1 | 2 & 3, 5 # 3, ~1::SMALLINT, 1 << 32, (-8)::BIGINT >> 65, NULL & 1, ~1 + 2";
     private static readonly object?[][] _bitwise = [[3, 6, (short)-2, 1, -4L, null, -4L]];
