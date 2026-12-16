@@ -77,13 +77,14 @@ internal static class SecurityHeadersTestHost
             ?? throw new InvalidOperationException("UseSecurityHeaders installed no ISecurityHeadersFeature.");
     }
 
-    /// <summary>Creates an in-memory site holding the given files.</summary>
+    /// <summary>
+    /// Creates an in-memory site for security header tests.
+    /// </summary>
+    /// <param name="files">Paths and UTF-8 text to store in the site.</param>
+    /// <returns>The populated file system, owned by the caller.</returns>
     public static InMemoryFileSystem CreateSite(params (string Path, string Content)[] files)
     {
-        InMemoryFileSystem fileSystem = new(new InMemoryFileSystemOptions
-        {
-            Name = "security-headers-site",
-        });
+        InMemoryFileSystem fileSystem = new(new InMemoryFileSystemOptions());
 
         foreach ((string path, string content) in files)
         {
