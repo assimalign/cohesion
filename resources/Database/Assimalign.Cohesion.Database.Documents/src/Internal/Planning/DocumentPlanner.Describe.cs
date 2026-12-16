@@ -305,6 +305,15 @@ internal sealed partial class DocumentPlanner
                                     ? "intersection_erases_order" : "not_selected") : "")));
                     }
                     break;
+                case DocumentSearchPath search:
+                    foreach (var input in search.Inputs)
+                    {
+                        Add("FullTextSearch", parent, input.Index.Name,
+                            $"alias={input.Alias}; analyzer={DocumentTextAnalysis.Analyzer(input.Index.AnalyzerId).Descriptor.Name}; " +
+                            $"candidates={input.Mandatory}; top_k={search.TopK?.ToString() ?? "all"}");
+                    }
+                    if (!search.Inputs.Any(input => input.Mandatory)) { Add("CollectionScan", parent); }
+                    break;
                 case DocumentScanPath:
                     Add("CollectionScan", parent, detail: analysis is null ? null : OrderDetail(new(false, "collection_scan")));
                     break;
@@ -393,6 +402,7 @@ internal sealed partial class DocumentPlanner
 
     private static string AccessName(DocumentAccessPath access) => access switch
     {
+        DocumentSearchPath => "FullTextSearch",
         DocumentIndexPath => "IndexSeek",
         DocumentIntersectionPath => "IndexIntersection",
         _ => "CollectionScan",

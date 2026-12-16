@@ -36,6 +36,7 @@ internal sealed partial class DocumentExpressionEvaluator
                 OqlLikeExpression like => (await LikeAsync(like, document, group, nested).ConfigureAwait(false)),
                 OqlCaseExpression conditional => (await CaseAsync(conditional, document, group, nested).ConfigureAwait(false)),
                 OqlWindowExpression window => WindowValue(window, document),
+                OqlCallExpression { Name: "SEARCH" or "SEARCH_SCORE" } search => nested.SearchValue(search, document),
                 OqlCallExpression call => (await CallAsync(call, document, group, nested).ConfigureAwait(false)),
                 _ => throw new DocumentPlanningException("CD05001", ErrorMessages.ExpressionEvaluatorEvaluateFailure),
             };

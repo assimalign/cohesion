@@ -3,4 +3,4 @@ using Assimalign.Cohesion.Database.Documents.Catalog;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-internal sealed record DocumentCreateIndexPlan(DocumentCollectionMetadata Collection, string IndexName, IReadOnlyList<DocumentIndexKey> Keys, bool IsUnique, bool IfNotExists, bool IncludeMissing = false) : DocumentStatementPlan;
+internal sealed record DocumentCreateIndexPlan(DocumentCollectionMetadata Collection, string IndexName, IReadOnlyList<DocumentIndexKey> Keys, bool IsUnique, bool IfNotExists, bool IncludeMissing = false, byte AnalyzerId = 0) : DocumentStatementPlan;
