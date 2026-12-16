@@ -45,7 +45,7 @@ Roslyn components; their shared defaults also live in `analyzers/Directory.Build
 Nothing has shipped publicly. Until the first public release, diagnostic ids, severities, messages
 and generated APIs are free to change on their merits: a move, rename or redesign may renumber,
 re-key or reset them, and needs no alias, no reserved gap and no migration note for an earlier
-build. Diagnostic ids follow the `COH<Family>NNN` pattern of the family that owns them. Track
+build. Diagnostic ids carry the `COH<Family>` prefix of the family that owns them, numbered as that family already numbers (`COHWEB0001`, `COHFAB105`). Track
 diagnostics in `src/AnalyzerReleases.Shipped.md` and `src/AnalyzerReleases.Unshipped.md`,
 included as `AdditionalFiles` in the source project; until the first public release every id is
 listed as unshipped. Move release entries with their diagnostics and merge them without duplicate
