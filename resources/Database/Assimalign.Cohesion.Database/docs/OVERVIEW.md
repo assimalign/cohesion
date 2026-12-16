@@ -134,8 +134,7 @@ mutable registry or Use stage.
 
 Thrown statement failures report the first error diagnostic's code, or the first diagnostic
 when none is an error. Events never recover codes from exception messages. Offline and
-unconfirmed-commit exceptions now carry structured model diagnostics and unprefixed detail;
-legacy wire error text keeps its single code prefix. See DESIGN, structured failure-event codes.
+unconfirmed-commit exceptions now carry structured model diagnostics and unprefixed detail.
 
 ## Dedicated test actors (#1285)
 

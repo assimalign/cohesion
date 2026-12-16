@@ -13,22 +13,23 @@ namespace Assimalign.Cohesion.Database.Protocol;
 /// <param name="Principal">The principal name the client claims.</param>
 public sealed record ProtocolStartupMessage(ProtocolVersion Version, string Database, string Principal)
 {
-    /// <summary>Gets the optional capability names understood by the client.</summary>
+    /// <summary>Gets the capability names understood by the client.</summary>
     public IReadOnlyList<string> Capabilities { get; init; } = Array.Empty<string>();
 
     /// <summary>
     /// Encodes the message payload.
     /// </summary>
     /// <returns>The payload bytes for a <see cref="ProtocolMessageType.Startup"/> frame.</returns>
-    /// <exception cref="ProtocolException">The capability list is malformed.</exception>
+    /// <exception cref="ProtocolException">The protocol version is unsupported or the capability list is malformed.</exception>
     public byte[] Encode()
     {
+        if (Version != ProtocolVersion.Current) { throw new ProtocolException(ErrorMessages.ReadyInvalid); }
         var buffer = new List<byte>(64);
         ProtocolPayload.WriteUInt16(buffer, Version.Major);
         ProtocolPayload.WriteUInt16(buffer, Version.Minor);
         ProtocolPayload.WriteString(buffer, Database);
         ProtocolPayload.WriteString(buffer, Principal);
-        if (Version.Minor >= 1) { Internal.ProtocolCapabilityCodec.Write(buffer, Capabilities); }
+        Internal.ProtocolCapabilityCodec.Write(buffer, Capabilities);
         return buffer.ToArray();
     }
 
@@ -43,9 +44,13 @@ public sealed record ProtocolStartupMessage(ProtocolVersion Version, string Data
         int position = 0;
         ushort major = ProtocolPayload.ReadUInt16(payload, ref position);
         ushort minor = ProtocolPayload.ReadUInt16(payload, ref position);
+        if (!ProtocolVersion.TryNegotiate(new ProtocolVersion(major, minor), out _))
+        {
+            throw new ProtocolException(ErrorMessages.ReadyInvalid);
+        }
         string database = ProtocolPayload.ReadString(payload, ref position);
         string principal = ProtocolPayload.ReadString(payload, ref position);
-        var capabilities = position == payload.Length ? Array.Empty<string>() : Internal.ProtocolCapabilityCodec.Read(payload, ref position);
+        var capabilities = Internal.ProtocolCapabilityCodec.Read(payload, ref position);
         return new ProtocolStartupMessage(new ProtocolVersion(major, minor), database, principal) { Capabilities = capabilities };
     }
 }

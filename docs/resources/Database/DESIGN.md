@@ -309,8 +309,8 @@ facts it depicts are stated here in prose so the section stands without it:
   one process. `ProtocolStartupMessage(Version, Database, Principal)` carries **no model field** —
   connecting to a given endpoint has already chosen the model. Routing several models behind one
   endpoint would require a model discriminator in the handshake, which is a protocol change.
-  Each accepted session binds one immutable message family. Core codes 1–4 and 10–13 retain
-  their meanings; model codes 5–9 preserve legacy clients and 64–255 allow new family messages.
+  Each accepted session binds one immutable message family. Core codes 1–4 and 10–14 belong to the shared protocol.
+  Each model assigns its own codes from 64 through 255.
   Bytes are interpreted only by the bound endpoint family, never by a union of model codecs.
 - **Provisioning always precedes accept, regardless of composition order.** A model engine's
   build provisions the databases its builder declares before it returns, inside application
@@ -339,10 +339,9 @@ facts it depicts are stated here in prose so the section stands without it:
 - **Transport selection belongs to the composition root.** All engine servers accept
   `IDuplexConnectionListener`; `Database.Sql.Tcp` supplies the existing `Listen(Uri)` convenience
   for consumers that choose TCP. Engine packages reference no concrete transport.
-- **Wire version is 2.1** with #1105's negotiated capabilities, retaining #1126's major-2
-  Documents projection contract. The startup version is shared by all models; incompatible
-  majors are refused before authentication. See the
-  [shared negotiation contract](../../../resources/Database/Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105).
+- **Wire version is 3.0** for all models. Startup and Ready require counted capability lists.
+  Servers reject incompatible versions before authentication. See the
+  [shared negotiation contract](../../../resources/Database/Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#statement-diagnostics).
 
 The flow below follows composition into the two server execution paths and their shared kernel.
 
@@ -555,8 +554,7 @@ The integration architecture, in the order the work items landed:
   minimum over all contributions; `/livez` is the minimum over engine and database contributions.
   `database.accepting` alone is the outer host's accept gate, Healthy only after every server
   confirms accept. The internal admin service serves `/healthz`, `/readyz` and `/livez` through
-  private `Web.Health` routes; `/cohesion/v1` health aliases admit loopback transport peers only,
-  and other `/cohesion/v1` routes return 403. `AddHealthEndpoint(Uri)` enables the listener.
+  private `Web.Health` routes. Other paths return 404. `AddHealthEndpoint(Uri)` enables the listener.
   A bind failure fails start with `CK07102`. The wire protocol's
   `Ping` remains distinct from readiness.
 - **Backup/restore (#161):** becomes an **engine-level, per-model operation on the data-machine contract** — a data machine that can be snapshotted while running (checkpoint + copy of the file sets; PITR later via WAL archiving per R11), not a host service (embedded consumers need it identically, R10). The storage layer already reserves the backup seams (`.bak` asset naming in the strategy contract). Design note only; the contract lands with #161.

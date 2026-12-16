@@ -97,7 +97,7 @@ public sealed class DocumentCollectionDdlWireTests
         response.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Failure);
         var failure = DocumentProtocolFailureMessage.Decode(response.Payload.Span);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldBe($"{code}: {original.Message}");
+        failure.Message.ShouldBe(original.Message);
         failure.Diagnostics.Select(Value).ShouldBe(original.Diagnostics.Select(Value));
         var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe(code);
@@ -107,6 +107,7 @@ public sealed class DocumentCollectionDdlWireTests
         diagnostic.Start.ShouldBe(oql ? 7 : null);
         diagnostic.End.ShouldBe(oql ? statement.Length - 1 : null);
         diagnostic.Line.ShouldBe(oql ? 2 : 1);
+        (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Ready);
         await WriteAsync((ProtocolMessageType)DocumentProtocolMessageType.Execute,
             new DocumentProtocolExecuteMessage("CREATE COLLECTION reusable", "{}"u8.ToArray()).Encode());
         var complete = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();

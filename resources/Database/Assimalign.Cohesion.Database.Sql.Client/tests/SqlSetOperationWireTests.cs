@@ -73,7 +73,8 @@ public sealed class SqlSetOperationWireTests
             await connection.QueryAsync(sql, cancellationToken: SqlClientTestHarness.Timeout()));
 
         // Assert
-        error.Message.ShouldContain(code, Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         if (code == "CS02003") { error.Message.ShouldContain("column 1", Case.Sensitive); }
         (await connection.QueryAsync("SELECT id FROM users ORDER BY id", cancellationToken: SqlClientTestHarness.Timeout()))

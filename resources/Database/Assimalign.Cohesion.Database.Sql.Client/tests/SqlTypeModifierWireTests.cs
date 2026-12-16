@@ -70,7 +70,8 @@ public sealed class SqlTypeModifierWireTests
             var error = await Should.ThrowAsync<SqlClientException>(async () => await connection.ExecuteAsync(sql, cancellationToken: timeout.Token));
             error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
             error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-            error.Message.ShouldContain("CK00001", Case.Sensitive);
+            error.Diagnostics.ShouldContain(item => item.Code == "CK00001");
+            error.Message.ShouldNotContain("CK00001:", Case.Sensitive);
             error.Message.ShouldContain(subject, Case.Sensitive);
             error.Message.ShouldContain(type, Case.Sensitive);
             error.ConnectionUsable.ShouldBeTrue();
@@ -195,7 +196,8 @@ public sealed class SqlTypeModifierWireTests
                     await connection.ExecuteAsync(sql, cancellationToken: timeout.Token));
                 error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
                 error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-                error.Message.ShouldContain("CS00005", Case.Sensitive);
+                error.Diagnostics.ShouldContain(item => item.Code == "CS00005");
+                error.Message.ShouldNotContain("CS00005:", Case.Sensitive);
                 error.Message.ShouldContain(subject, Case.Sensitive);
                 if (type == "FLOAT(0)") { error.Message.ShouldContain("at least 1 bit", Case.Sensitive); }
                 if (type is "FLOAT(54)" or "FLOAT(2147483647)") { error.Message.ShouldContain("less than 54 bits", Case.Sensitive); }

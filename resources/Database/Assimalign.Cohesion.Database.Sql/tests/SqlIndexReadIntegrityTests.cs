@@ -125,8 +125,8 @@ public sealed class SqlIndexReadIntegrityTests
 
             // Assert
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.Message.ShouldStartWith(failureKind == 0 ? "CK06003: " : "CS06041: ", Case.Sensitive);
-            error.Message.ShouldNotContain("CK06003: CK06003:", Case.Sensitive);
+            client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(failureKind == 0 ? "CK06003" : "CS06041");
+            error.Message.ShouldNotContain("CK06003:", Case.Sensitive);
             if (failureKind == 0)
             {
                 error.Message.ShouldContain("page " + (long)pageId, Case.Sensitive);
@@ -150,7 +150,8 @@ public sealed class SqlIndexReadIntegrityTests
                 await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("COMMIT").Encode());
                 var commit = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
                 commit.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-                commit.Message.ShouldStartWith("CS04005: ", Case.Sensitive);
+                client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04005");
+                commit.Message.ShouldNotContain("CS04005:", Case.Sensitive);
                 engineSession.CurrentTransaction.ShouldBeNull();
             }
             else { await transaction.RollbackAsync(CancellationToken.None); }

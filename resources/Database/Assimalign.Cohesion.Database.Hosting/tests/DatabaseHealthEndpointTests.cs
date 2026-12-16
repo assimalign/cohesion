@@ -57,7 +57,7 @@ public sealed class DatabaseHealthEndpointTests
             if (!await TestHealthEndpoint.TryBindAsync(start, endpoint, attempt)) { continue; }
 
             // Assert: Start awaited the bind, so no retry or delay is needed.
-            foreach (string path in new[] { "/healthz", "/readyz", "/livez", "/cohesion/v1/healthz", "/cohesion/v1/readyz", "/cohesion/v1/livez" })
+            foreach (string path in new[] { "/healthz", "/readyz", "/livez" })
             {
                 using HttpResponseMessage response = await client.GetAsync(path, guard.Token);
                 response.StatusCode.ShouldBe(HttpStatusCode.OK);

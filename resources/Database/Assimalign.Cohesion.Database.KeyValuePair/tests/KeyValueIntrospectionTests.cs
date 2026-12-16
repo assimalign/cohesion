@@ -152,7 +152,8 @@ public sealed class KeyValueIntrospectionTests
         await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("DELETE KEYSPACES").Encode());
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldBe("CV03002: The KEYSPACES catalog surface is read-only.");
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV03002");
+        error.Message.ShouldBe("The KEYSPACES catalog surface is read-only.");
 
         await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("KEYSPACES").Encode());
         await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);

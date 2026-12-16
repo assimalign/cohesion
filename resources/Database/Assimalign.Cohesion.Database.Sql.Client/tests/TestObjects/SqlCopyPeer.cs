@@ -33,33 +33,28 @@ internal sealed class SqlCopyPeer : IAsyncDisposable
             _ = await channel.Reader.ReadFrameAsync(_lifetime.Token);
             await Send(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty);
             _ = await channel.Reader.ReadFrameAsync(_lifetime.Token);
-            await Send(ProtocolMessageType.Ready, channel.Negotiate(response == "legacy" ? new ProtocolVersion(2, 0) : ProtocolVersion.Current,
-                response == "legacy" ? [] : response == "bad-ready"
-                    ? [SqlProtocol.OutboundWindow.Name, ProtocolCapability.TransactionStatus.Name]
-                    : [SqlProtocol.OutboundWindow.Name]).Encode());
+            await Send(ProtocolMessageType.Ready, response == "empty-ready" ? ReadOnlyMemory<byte>.Empty : channel.Negotiate(ProtocolVersion.Current, []).Encode());
             while (await channel.Reader.ReadFrameAsync(_lifetime.Token) is { } request)
             {
                 if (request.Type == ProtocolMessageType.Terminate) { return; }
                 Requests++;
-                if (response == "legacy")
-                {
-                    await Send((ProtocolMessageType)8, new ProtocolResultCompleteMessage(0).Encode());
-                    continue;
-                }
-                if (response == "bad-start") { await Send((ProtocolMessageType)81, new byte[] {1}); return; }
-                if (response == "empty-start") { await Send((ProtocolMessageType)81, ReadOnlyMemory<byte>.Empty); return; }
-                if (response == "zero-window") { await Send((ProtocolMessageType)81, new byte[4]); return; }
+                if (response == "bad-start") { await Send((ProtocolMessageType)SqlProtocolMessageType.CopyStart, new byte[] {1}); return; }
+                if (response == "empty-start") { await Send((ProtocolMessageType)SqlProtocolMessageType.CopyStart, ReadOnlyMemory<byte>.Empty); return; }
+                if (response == "zero-window") { await Send((ProtocolMessageType)SqlProtocolMessageType.CopyStart, new byte[4]); return; }
                 // A different window makes the client follow CopyStart even on the late-error path.
-                await Send((ProtocolMessageType)81, new ProtocolCopyStartMessage(2).Encode());
-                if (response == "unexpected-ack") { await Send((ProtocolMessageType)84, new ProtocolCopyAcknowledgedMessage(0).Encode()); return; }
-                if (response == "oversize") { await Send((ProtocolMessageType)82, new byte[16385]); return; }
-                if (response == "empty") { await Send((ProtocolMessageType)82, ReadOnlyMemory<byte>.Empty); return; }
+                await Send((ProtocolMessageType)SqlProtocolMessageType.CopyStart, new ProtocolCopyStartMessage(2).Encode());
+                if (response == "unexpected-ack") { await Send((ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged, new ProtocolCopyAcknowledgedMessage(0).Encode()); return; }
+                if (response == "oversize") { await Send((ProtocolMessageType)SqlProtocolMessageType.CopyData, new byte[16385]); return; }
+                if (response == "empty") { await Send((ProtocolMessageType)SqlProtocolMessageType.CopyData, ReadOnlyMemory<byte>.Empty); return; }
                 if (response == "truncated") { return; }
-                await Send((ProtocolMessageType)82, new byte[] {(byte)'1'});
-                await Send((ProtocolMessageType)82, new byte[] {(byte)'\n'});
+                await Send((ProtocolMessageType)SqlProtocolMessageType.CopyData, new byte[] {(byte)'1'});
+                await Send((ProtocolMessageType)SqlProtocolMessageType.CopyData, new byte[] {(byte)'\n'});
                 if (response == "error-before-ack")
                 {
-                    await Send(ProtocolMessageType.Error, new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "CS05007: injected cast failure.").Encode());
+                    await Send(ProtocolMessageType.Diagnostics, new ProtocolDiagnosticsMessage(
+                        [new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Error, "CS05007", "Injected cast failure.", null, null, 1)]).Encode());
+                    await Send(ProtocolMessageType.Error, new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "Injected cast failure.").Encode());
+                    await Send(ProtocolMessageType.Ready, new byte[] { (byte)'I', 0 });
                 }
                 var acknowledged = await channel.Reader.ReadFrameAsync(_lifetime.Token);
                 if (acknowledged is not { } ack || ack.Type != (ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged ||
@@ -68,11 +63,14 @@ internal sealed class SqlCopyPeer : IAsyncDisposable
                 if (response == "error-before-ack") { return; }
                 if (response is "error" or "bad-ready")
                 {
-                    await Send(ProtocolMessageType.Error, new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "CS05007: injected cast failure.").Encode());
+                    await Send(ProtocolMessageType.Diagnostics, new ProtocolDiagnosticsMessage(
+                        [new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Error, "CS05007", "Injected cast failure.", null, null, 1)]).Encode());
+                    await Send(ProtocolMessageType.Error, new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "Injected cast failure.").Encode());
+                    if (response != "bad-ready") { await Send(ProtocolMessageType.Ready, new byte[] { (byte)'I', 0 }); }
                     if (response == "bad-ready") { await Send(ProtocolMessageType.Ready, new byte[] {(byte)'I'}); }
                     return;
                 }
-                await Send((ProtocolMessageType)83, response == "bad-complete" ? new byte[15] : new ProtocolCopyCompleteMessage(1, 3).Encode());
+                await Send((ProtocolMessageType)SqlProtocolMessageType.CopyComplete, response == "bad-complete" ? new byte[15] : new ProtocolCopyCompleteMessage(1, 3).Encode());
                 return;
             }
             async ValueTask Send(ProtocolMessageType type, ReadOnlyMemory<byte> payload)

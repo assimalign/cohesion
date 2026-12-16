@@ -379,7 +379,8 @@ public sealed class SqlAggregateWireTests
         var error = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(
             statement, cancellationToken: SqlClientTestHarness.Timeout()));
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain("CK00001", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CK00001");
+        error.Message.ShouldNotContain("CK00001:", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         (await connection.QueryAsync("SELECT COUNT(*) AS rows FROM users", cancellationToken: SqlClientTestHarness.Timeout()))
             .ShouldHaveSingleItem()["rows"].ShouldBe(2L);

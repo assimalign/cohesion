@@ -332,15 +332,8 @@ the other writes use stored post-images and fresh metadata. Complete keeps its t
 
 DocumentExchange.ValidateCompletion now accepts an Execute result header with affected count -1
 or a nonnegative value equal to the received row count. Mismatched result/affected counts and
-negative affected counts below -1 still discard the connection. Owner decision 8 (2026-10-25)
-requires no capability or negotiation; older clients that insist on -1 reject these responses.
-This deliberately changes validation semantics without a byte-layout or version change.
-That rejection is a client-side ProtocolViolation and closes the connection after the server
-has already committed an autocommit statement. Its writes remain committed even though the
-client reports failure; retrying a non-idempotent write can apply it again (for example,
-`SET n = n + 10` changes 1 to 11, then a retry changes 11 to 21). In an explicit transaction,
-the disconnect rolls back the uncommitted writes instead. Use an updated client for RETURNING;
-a legacy client's rejection does not certify that an autocommit write was rolled back.
+negative affected counts below -1 still discard the connection. If the client fails after completion, an autocommit write remains committed.
+The same failure in an explicit transaction closes the session and rolls back pending work.
 
 The engine materializes RETURNING inside the statement transaction and charges retained rows to
 its StatementMemoryBudget (64 MiB by default). Projection, serialization preflight or budget failure rolls back all writes,
@@ -373,17 +366,11 @@ and connection reuse on both transports. No production client API or frame chang
 BEGIN/START, COMMIT and ROLLBACK use ordinary Execute on the connection-owned session.
 Snapshot is the default and READ COMMITTED is explicit. Command CRUD and collection operations
 share that transaction. OQL DDL retains CD04105; failed work retains CD04101 until ROLLBACK,
-or a failed COMMIT that ends it without committing. CD07002 refuses every text control when
-transaction-status was not negotiated, before touching any transaction; ordinary autocommit
-work remains available. Capability-free pooled-driver regressions verify refusal and clean reuse
-over InMemory and TCP, including after a statement failure.
+or a failed COMMIT that ends it without committing. Every statement response ends with Ready.
 
-Documents advertises transaction-status. Every Execute and Command terminal response is followed
-by negotiated Ready (Idle, Active or Failed), including decoded Failure. The shared client observes
-both request identifiers, drains status before completing the operation, and rolls back active or
-failed transactions before pooling. Reset validates Execute 64 / Complete 66 with two zero counts
-and Idle status. Missing, malformed, unnegotiated or failed reset evidence discards the session.
-A 2.0 or unnegotiated 2.1 peer remains usable for its rental but cannot be pooled.
+Execute and Command end in Ready after Complete or Failure. The shared client drains
+status before returning to the caller and rolls back open transactions before pooling.
+A missing or malformed status discards the connection.
 
 Status bookkeeping after Complete uses the shared bounded cleanup token, so caller cancellation
 cannot turn acknowledged COMMIT into caller cancellation. Any exception from COMMIT leaves its
@@ -407,14 +394,13 @@ The typed connection captures its immutable database name when it receives the s
 (#1313). Operation diagnostics can finish after disposal returns that lease, whose members then
 refuse access. The cached name keeps diagnostics independent of the returned rental.
 
-A statement or serialization failure ends the response with one terminal model `Failure` (72),
+A statement or serialization failure ends the response with one terminal model `Failure` (71),
 including after partial rows or documents, with no `Complete` after it. The client discards all
 accumulated results and throws the typed error; the authenticated session remains reusable. Failure
 carries the shared classification
 and the server's structured `Diagnostic` values, including codes and nullable locations. Parser
 diagnostics, planning and evaluation diagnostics (`CD05001`–`CD02018`), and offline `CD06102`
-survive intact. The server reads the database exception carrier and composes `CODE: message`
-once; the client preserves that text without adding a prefix. Located diagnostics retain their
+survive intact. The server sends plain message text and the complete diagnostic list. Located diagnostics retain their
 spans; direct collection APIs retain unlocated diagnostics. An engine failure without structured diagnostics
 has an empty list; the client never extracts codes from message text. The server bounds failure
 text to 4096 UTF-16 characters and diagnostics to 256 (codes to 256 characters), with explicit
@@ -423,7 +409,7 @@ keeps even a near-frame-sized failing identifier from turning a statement error 
 
 Blank OQL collection names return `CD05001` at the quoted name's span; empty quoted names
 return the parser's `CD00002`. Both preserve the connection. The typed command API rejects blank
-names locally with its existing argument guard. A peer sending one through Command (69) receives
+names locally with its existing argument guard. A peer sending one through Command (68) receives
 an unlocated `CD05001` Failure and can continue using the same server session.
 Within an explicit transaction, that semantic command failure aborts pending work and requires
 an end control before further statements. Oversized Put response preflight and query response
@@ -493,10 +479,8 @@ Documents.Client is inventoried and built in the Database workflow, but remains 
 Graph.Client. Model-specific Documents security remains deferred within the engine. Remote database administration,
 replication and model-specific security policies are outside this wire slice. OQL INSERT, UPSERT, UPDATE and DELETE
 return their affected counts through the existing completion field. Wire negotiation remains
-the shared protocol's responsibility, with no model-specific version exchange. The startup version
-is 2.1, retaining the major-2 projection contract; old-major peers receive the existing coded
-startup refusal and close before authentication. See [Shared startup 2.1](#shared-startup-21-1105)
-for #1105's capability negotiation.
+the shared protocol's responsibility, with no model-specific version exchange. Startup uses protocol 3.0.
+An incompatible version receives UnsupportedVersion before authentication.
 
 ## Graph precedent differences
 
@@ -527,9 +511,11 @@ of 256 applies, including values deeper than 64 levels. The other wire readers e
 256. Embedded stored-document validation and query reads explicitly use 128; system-collection
 JSON uses fixed, one-level objects and cannot carry arbitrary nested content.
 
-## Shared startup 2.1 (#1105)
+## Handshake
 
-The shared client reads the negotiated Ready version and capability intersection. Documents agrees 2.1 with transaction-status and retains its existing structured Failure payload; it does not adopt the core Diagnostics frame. A negotiated 2.0 peer still sends empty Ready.
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication. Documents reports statement failures in its structured Failure payload.
 
 ## Dedicated test actors (#1285)
 
@@ -567,8 +553,7 @@ Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Datab
 Execute/Query send ordinary OQL text; no client-side registration or catalog argument is needed.
 The server binds application scalar and aggregate names against its engine-wide frozen catalog.
 Existing result headers preserve declared types, including empty results. CD05017 callback
-failures use the existing Failure exchange with one message prefix and structured spans; the
-connection remains reusable under the existing policy. DocumentRegisteredFunctionWireTests
+failures carry structured codes and source spans in Failure. The connection remains reusable. DocumentRegisteredFunctionWireTests
 covers registered scalars, aggregates and NULL/MISSING-aware calls over InMemory and loopback TCP.
 No client production API, frame layout, format version or dependency changes.
 

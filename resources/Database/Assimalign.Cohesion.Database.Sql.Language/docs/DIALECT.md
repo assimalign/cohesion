@@ -280,7 +280,7 @@ Custom casts own their representation; malformed UTF-16 output refuses with exis
 Files, PROGRAM, binary, direct table-form exports of views and COPY FROM use CK00001. PostgreSQL's file
 privilege alternative is `src/backend/commands/copy.c:74-110`; Cohesion deliberately refuses it.
 COPY inside BEGIN uses CS04075. Embedded consumers use SqlDatabaseSession.CopyToAsync;
-remote consumers use SqlConnection.CopyToAsync with separately negotiated `sql.outbound-window`.
+remote consumers use SqlConnection.CopyToAsync with a bounded delivery window.
 Ordinary Execute/Query has no export sink and refuses COPY with CS05096.
 
 SELECT INTO fails with CS01077, `COPY (SELECT INTO) is not supported`. A utility command
@@ -311,8 +311,7 @@ snapshot and buffers. Concurrent commits remain invisible to the export. A desti
 contain partial output on failure. A statement Error before CopyStart preserves the connection and transaction. Late Errors
 retain their diagnostics but discard the incomplete transfer, including any pending acknowledgment.
 Cancellation, malformed/incomplete responses and destination failures discard the
-rental; missing capability refuses locally and leaves it usable. Existing Execute framing and
-disk formats are unchanged. Remote COPY drains the existing negotiated Ready status postamble.
+rental. Remote COPY drains the statement Ready status.
 Blank text in a COPY frame receives CS00003 ParseFailure and keeps the session. A peer closing
 while an acknowledgment is awaited is recorded as PeerClosed. Destinations must honor cancellation;
 embedded session disposal cancels and waits for its export to release its snapshot.
@@ -7515,12 +7514,10 @@ when an entry's diagnostic does not name the construct the table records for it.
 
 Every planner rejection carries structured `DatabaseException.Diagnostics`: a stable code,
 severity, message and the offending AST location where available. The in-process message
-contains no code prefix. SQL composes `CODE: message` from the structured code
-for `ExecutionFailure`; [negotiated diagnostics](#wire-diagnostics-1105) add structured delivery.
+contains no code prefix. SQL sends Diagnostics before Error for execution failures.
 Text factories and sessions throw `DatabaseParseException` containing every statement
 diagnostic, ordered by start offset. A parsed typed request with errors throws the same
-exception with the same complete list; no recovery AST executes. The first-error message
-retains its existing `SQL parse error CODE: message` spelling.
+exception with the same complete list; no recovery AST executes. Error carries the first error’s detail.
 While planning, the engine raises `CS02003` for a sign over an operand it knows
 is not a number, `CS01005` for a column reference where no columns are in
 scope, `CS01006` for a function call whose arguments no overload of its function
@@ -7751,7 +7748,7 @@ DatabaseException.Diagnostics. The span identifies the offending expression, or 
 when a parameter/type has no separate token location. Binding retained catalog metadata uses its
 canonical expression/type fragment when the original declaration is unavailable. In particular,
 CREATE TABLE c (id INT CHECK (id)); locates id in CHECK, and DROP DOMAIN absent; locates DROP.
-The in-process message is unprefixed; the SQL server composes CODE: message.
+The in-process message is unprefixed; the SQL server sends structured diagnostics.
 
 SqlDatabaseBuilder.Script(name, sql) runs after the typed schema in declaration order. Names are
 case-sensitive, unique and at most 128 characters. Exact UTF-8 bodies are SHA-256 checked;
@@ -7806,7 +7803,7 @@ PostgreSQL raises the same constraint category in `src/backend/executor/execMain
 Execution-time diagnostic work #1653 now treats NOT NULL as done; `CS01023` belongs to #1102.
 
 Execution and DDL diagnostic completion (#1653) uses the following additional mappings.
-Codes are separate from in-process message text; wire errors compose `CODE: message` once.
+Codes are separate from in-process message text; wire errors carry codes in Diagnostics.
 Unlocated execution failures receive the statement span; a more precise current-statement expression span is
 preserved. Locations from persisted CHECK/DEFAULT/function text and synthetic provisioning carriers are discarded
 before the statement fallback, even when their numeric offsets happen to fit inside the statement. These are the parser's existing locations: SELECT query tails can extend beyond
@@ -7866,7 +7863,7 @@ PostgreSQL's corresponding data exception codes are declared in
 
 ## Wire diagnostics (#1105)
 
-On negotiated protocol 2.1 with the diagnostics capability, Warning and Error diagnostics retain code, severity, message and source span over the model wire within the 4,096-entry and 1 MiB limits. Overflow retains a leading prefix plus CK07001 with exact omission counts, preserving the original failure text or successful result and a usable session. Null/empty code and message fields decode as null. Information diagnostics are omitted. A negotiated 2.0 connection retains the existing Error text and result frames. Language admission and execution semantics are unchanged.
+On the wire, Warning and Error diagnostics retain code, severity, message and source span over the model wire within the 4,096-entry and 1 MiB limits. Overflow retains a leading prefix plus CK07001 with exact omission counts, preserving the original failure text or successful result and a usable session. Null/empty code and message fields decode as null. Information diagnostics are omitted.
 
 ## Concurrent foreign-key catalog changes (#1198)
 

@@ -154,9 +154,9 @@ public sealed class KeyValueStorageOperationsTests
         canceledCalls.ShouldAllBe(refusal => refusal.CancellationToken == canceled.Token);
         closedState.ShouldBe(TransactionState.Faulted);
         commandError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        commandError.Message.ShouldStartWith("CV06102", Case.Sensitive);
+        wire.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06102");
         handshakeError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        handshakeError.Message.ShouldStartWith("CV06102", Case.Sensitive);
+        late.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06102");
         harness.Engine.State.ShouldBe(EngineState.Running);
 
         // Assert: nothing reached either file set after the failure, from the workers or the close.

@@ -8,7 +8,17 @@ The engine defaults are 256 MiB retained memory and 1,000,000 physical work unit
 bindings stream and an unordered LIMIT can stop upstream work; final results remain materialized.
 This changes no grammar or wire bytes; remote execution uses the server engine ceilings.
 
-SQL and Graph negotiate transaction-status: each Execute ends with a two-byte Ready I/T/E plus retained-session-state status, enabling rollback before pool reuse. Existing identifiers and protocol 2.1 are retained (#1540).
+SQL Execute and CopyTo, Graph Execute and ExecutePaths, and Documents Execute and Command
+end with Ready (4) after completion or a statement failure. Its two bytes report
+transaction state (ASCII `I` idle, `T` active or `E` failed) and retained state (0 clean or
+1 requires reset). Invalid payloads are protocol violations (CK07002). Ping, Pong
+and terminal connection failures have no statement status.
+
+Pool return rolls back active or failed transactions. SQL and Graph use Execute (64)
+with ROLLBACK and an empty parameter list, then ResultComplete (67) with a zero
+Int64. Documents uses Execute (64) with ROLLBACK and an empty JSON object, then
+Complete (66) with two zero Int64 counts. The client checks Ready after cleanup
+and reuses a connector only when it reports idle with no retained state.
 
 ## Graph diagnostic conventions (#1470)
 

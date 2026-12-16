@@ -63,6 +63,14 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
         {
             ProtocolFrame frame = await reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false)
                 ?? throw new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ExecuteCoreAsyncDatabaseClient);
+            IReadOnlyList<ProtocolDiagnostic> diagnostics = [];
+            if (frame.Type == ProtocolMessageType.Diagnostics)
+            {
+                diagnostics = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries;
+                frame = await reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false)
+                    ?? throw new ProtocolException(ErrorMessages.DiagnosticErrorExpected);
+                if (frame.Type != ProtocolMessageType.Error) { throw new ProtocolException(ErrorMessages.DiagnosticErrorExpected); }
+            }
             switch ((byte)frame.Type)
             {
                 case (byte)KeyValueProtocolMessageType.ResultHeader:
@@ -98,7 +106,7 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
                     {
                         MarkResponseComplete();
                     }
-                    throw new DatabaseClientException(error.Code, error.Message);
+                    throw new DatabaseClientException(error.Code, error.Message, diagnostics, null);
                 }
                 default:
                     throw new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecuteCoreAsyncDatabaseClient2, frame.Type));

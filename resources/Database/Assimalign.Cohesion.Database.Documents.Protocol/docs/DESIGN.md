@@ -32,14 +32,16 @@ DocumentId debugger inspection exposes its existing public Value getter, which r
 
 Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Database/docs/CONVENTIONS.md) debugger display/proxy rules. Views are private and read-only; inspection does not change the public API, execution paths, error contracts, storage formats or protocol bytes.
 
-## Transaction-status agreement (#1725)
+## Statement status
 
-Documents advertises the existing core transaction-status capability without Diagnostics.
-Negotiated Ready follows Complete or Failure for Execute (64) and Command (69). Its exact two-byte
-payload carries ASCII I, T or E followed by a retained-session-state byte, always zero for Documents
-(#1717). It replaces the former one-byte public record/payload without a compatibility reader;
-other lengths or retained bytes outside 0/1 are CK07002. The family declares no retained-state
-reset statement. Pool return sends only a needed ROLLBACK and requires Idle with zero retained state.
-Legacy 2.0 and unnegotiated 2.1 responses retain their terminal framing. Reset uses the existing
-Execute payload with ROLLBACK and an empty JSON object; Complete (66) must carry two zero Int64
-counts, followed by Idle. No new message identifiers or protocol version are introduced.
+SQL Execute and CopyTo, Graph Execute and ExecutePaths, and Documents Execute and Command
+end with Ready (4) after completion or a statement failure. Its two bytes report
+transaction state (ASCII `I` idle, `T` active or `E` failed) and retained state (0 clean or
+1 requires reset). Invalid payloads are protocol violations (CK07002). Ping, Pong
+and terminal connection failures have no statement status.
+
+Pool return rolls back active or failed transactions. SQL and Graph use Execute (64)
+with ROLLBACK and an empty parameter list, then ResultComplete (67) with a zero
+Int64. Documents uses Execute (64) with ROLLBACK and an empty JSON object, then
+Complete (66) with two zero Int64 counts. The client checks Ready after cleanup
+and reuses a connector only when it reports idle with no retained state.

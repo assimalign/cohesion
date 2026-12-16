@@ -99,7 +99,8 @@ public sealed class SqlTransactionControlTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldContain("CS00012", Case.Sensitive);
+        client.Diagnostics.ShouldContain(item => item.Code == "CS00012");
+        error.Message.ShouldNotContain("CS00012", Case.Sensitive);
         session.CurrentTransaction.ShouldBeNull();
         (await CountAsync(client)).ShouldBe(2);
         session.CurrentTransaction.ShouldBeNull();
@@ -287,8 +288,8 @@ public sealed class SqlTransactionControlTests
 
         // Assert
         await client.ExpectAsync(ProtocolMessageType.Pong);
-        statement.ShouldStartWith("CS04005: The session's transaction is aborted; statements are refused until it is rolled back.", Case.Sensitive);
-        commit.ShouldStartWith("CS04005: The session's transaction is aborted and cannot commit; nothing was committed.", Case.Sensitive);
+        statement.ShouldStartWith("The session's transaction is aborted; statements are refused until it is rolled back.", Case.Sensitive);
+        commit.ShouldStartWith("The session's transaction is aborted and cannot commit; nothing was committed.", Case.Sensitive);
         transaction.State.ShouldNotBe(TransactionState.Committed);
         session.CurrentTransaction.ShouldBeNull();
     }
@@ -299,6 +300,7 @@ public sealed class SqlTransactionControlTests
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        client.Diagnostics.ShouldContain(item => item.Code == "CS04005");
         return error.Message;
     }
 
@@ -314,7 +316,8 @@ public sealed class SqlTransactionControlTests
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ShouldContainMessage(code);
+        client.Diagnostics.ShouldContain(item => item.Code == code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
     }
 
     private static async Task<long> CountAsync(ProtocolTestClient client, string? predicate = null)

@@ -78,7 +78,8 @@ public sealed class ChildRootFailureWireTests
         var failure = DocumentProtocolFailureMessage.Decode(frame.Payload.Span);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.Diagnostics.Select(d => d.Code).ShouldBe(embedded.Diagnostics.Select(d => d.Code));
-        failure.Message.ShouldStartWith("CK06003: ", Case.Sensitive);
+        failure.Message.ShouldNotContain("CK06003: ", Case.Sensitive);
+        (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Ready);
         await SendAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute,
             new DocumentProtocolExecuteMessage("CREATE COLLECTION reusable", "{}"u8.ToArray()).Encode(), token);
         (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
@@ -120,6 +121,7 @@ public sealed class ChildRootFailureWireTests
         embedded.InnerException.ShouldBeSameAs(cause);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06104");
+        (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Ready);
         await SendAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute,
             new DocumentProtocolExecuteMessage("CREATE COLLECTION after", "{}"u8.ToArray()).Encode(), token);
         (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);

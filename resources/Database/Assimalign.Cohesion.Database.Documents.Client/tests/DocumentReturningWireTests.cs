@@ -53,31 +53,31 @@ public sealed class DocumentReturningWireTests
         (await connection.GetAsync("items", "prior", harness.Token)).HasValue.ShouldBe(verb == "UPDATE");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents.Client] - RETURNING: legacy completion rejection follows autocommit but disconnect rolls back explicit work")]
+    [Theory(DisplayName = "Cohesion Test [Documents.Client] - RETURNING: a client failure after completion follows autocommit but disconnect rolls back explicit work")]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task QueryAsync_LegacyCompletionRejected_ShouldPreserveCommitBoundary(bool tcp, bool explicitTransaction)
+    public async Task QueryAsync_ClientRejectsCompletion_ShouldPreserveCommitBoundary(bool tcp, bool explicitTransaction)
     {
         // Arrange
         await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
         await using var observer = await harness.Client.ConnectAsync(harness.Token);
         await observer.CreateCollectionAsync("items", harness.Token);
         await observer.PutAsync("items", "a", "{\"n\":1}"u8.ToArray(), cancellationToken: harness.Token);
-        await using var legacy = DatabaseClient.Create(new()
+        await using var requester = DatabaseClient.Create(new()
         {
-            Settings = new DatabaseConnectionSettings { Database = "documents", Principal = "legacy", EndPoint = harness.Listener.EndPoint },
+            Settings = new DatabaseConnectionSettings { Database = "documents", Principal = "requester", EndPoint = harness.Listener.EndPoint },
             ConnectionFactory = harness.Factory,
             Family = DocumentProtocol.Family,
         });
-        await using var connection = await legacy.RentAsync(harness.Token);
-        var serverSession = harness.Server.Sessions.Single(session => session.Principal == "legacy");
-        if (explicitTransaction) { await connection.ExecuteAsync(new LegacyDocumentExchange("BEGIN"), harness.Token); }
+        await using var connection = await requester.RentAsync(harness.Token);
+        var serverSession = harness.Server.Sessions.Single(session => session.Principal == "requester");
+        if (explicitTransaction) { await connection.ExecuteAsync(new Internal.DocumentExchange("BEGIN", null), harness.Token); }
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync(
-            new LegacyDocumentExchange("UPDATE items SET n = n + 10 RETURNING n"), harness.Token));
+            new InterruptedReturningExchange(), harness.Token));
 
         // Assert: join that closed session's cleanup before reading the rollback outcome.
         failure.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
@@ -233,6 +233,7 @@ public sealed class DocumentReturningWireTests
             var failure = DocumentProtocolFailureMessage.Decode(failedFrame.Payload.Span);
             failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02006");
+            (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Ready);
             (await connection.GetAsync("items", "c", harness.Token)).ShouldBeNull();
             (await connection.GetAsync("items", "a", harness.Token)).ShouldNotBeNull();
         }

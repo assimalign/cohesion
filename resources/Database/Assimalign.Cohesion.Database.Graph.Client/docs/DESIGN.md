@@ -1,6 +1,6 @@
 # Graph client design
 
-With composite values negotiated, the client sends a CLR array such as
+The client sends a CLR array such as
 `new[] { 1, 2, 3 }` as a GQL list with the same bytes as a `List<int>`.
 This rule also applies inside lists and maps. The wire format carries element
 tags and omits the CLR collection type. A GUID inside a composite parameter
@@ -74,7 +74,7 @@ No client API, message, capability or protocol version changes.
 ## Schema text DDL (#1738, GQ-D2)
 
 Read-only unknown entity properties (#1249, GQ-D3) arrive as CG01023 Warning entries in the
-existing negotiated Diagnostics channel before scalar/path completion. InMemory and TCP tests
+Diagnostics channel before scalar/path completion. InMemory and TCP tests
 pin names, spans, statement-wide de-duplication, normal NULL/empty results, known-anywhere and
 map/write exclusions, and authenticated-session reuse. No production client or protocol change
 is required; the typed API already preserves the structured carrier established in GQ-D2.
@@ -158,7 +158,7 @@ No client source, protocol message, codec or capability change is required.
 
 Collection admission regressions (#1736) cover scalar comprehension properties and both MERGE
 action branches over InMemory and TCP. Static slice/filter refusals retain structured codes
-CG00012, CG02014 and CG02013 and the authenticated session; protocol 2.1 is unchanged.
+CG00012, CG02014 and CG02013 and the authenticated session.
 
 SET and REMOVE execute through existing requests and ResultComplete affected counts (#1149).
 QueryAsync returns post-update values and the distinct mutation count. NULL optional targets
@@ -201,9 +201,7 @@ OR/IN/string/arithmetic case compares wire rows with in-process rows. No wire fi
 Scalar element/string/math/conversion functions, CAST and niladic CURRENT_DATE/CURRENT_TIMESTAMP
 execute through the same QueryAsync exchange. Known function and CAST result types are retained
 in column metadata; dynamic math types remain unknown until values arrive. DateOnly and
-DateTimeOffset use existing scalar components. labels/keys/properties use existing composite
-negotiation and preserve list/map runtime types. Unnegotiated possible composites fail before
-writer admission with CG07016. No codec, capability or frame changes are introduced.
+DateTimeOffset use existing scalar components. labels/keys/properties use GraphValueCodec and preserve list and map types.
 
 The static Execute gate rejects nodes/edges/relationships/startNode/endNode entity outputs before
 mutations, including when wrapped in lists/CASE or accessed to an entity. Scalar fields through
@@ -221,11 +219,10 @@ refusal and pooled-session reuse over InMemory and TCP.
 
 Aggregates (#1147) round-trip count and integral sums as Int64, floating averages as Double,
 and Decimal sums/averages as Decimal. Exact SUM preserves the largest input Decimal scale,
-including scale zero for UInt64, through negotiated Graph value tag 7 (decimal.GetBits).
+including scale zero for UInt64, through Graph value tag 7 (decimal.GetBits).
 Scalar Decimal columns receive the existing marked-column framing after materialization.
-Unnegotiated scalar tuples keep the shared numeric encoding. Mixed integer/floating
-sums preserve the integral total before promotion. COLLECT_LIST (Cypher collect) uses the negotiated
-graph.composite-values list encoding. GROUP BY and implicit grouping run before ordering,
+Scalar tuples keep the shared numeric encoding. Mixed integer/floating
+sums preserve the integral total before promotion. COLLECT_LIST (Cypher collect) uses the GraphValueCodec list encoding. GROUP BY and implicit grouping run before ordering,
 including aggregate aliases. Aggregate overflow is CG02013 before ResultHeader; terminal
 failure permits reuse of the exact authenticated pooled session. ExecutePaths retains the
 existing CG05001 projection diagnostic. GraphAggregateWireTests verifies both transports,
@@ -237,13 +234,12 @@ QueryAsync accepts ISO quantified edges/subpaths and Cypher bracketed lengths; Q
 returns the complete source-ordered path under WALK/TRAIL/SIMPLE/ACYCLIC (implicit TRAIL) in the existing Path frame, including intermediate
 nodes, stored relationship directions and zero-length paths. Right index anchors preserve that
 order. Group lists flow through FOR/UNWIND with their entity kinds; scalar projections after
-expansion use the existing result codec. Unnegotiated possible composite final projections
-fail statically with CG07016. Negotiated lists containing entities keep the existing Execute
+expansion use the existing result codec. Lists containing entities keep the existing Execute
 entity-result rejection with CG05001 naming lists of nodes or relationships, as collect(entity)
-does. A provably empty Max=0 group projects as `[]` on a negotiated session. No new wire tag or capability is introduced.
+does. A provably empty Max=0 group projects as `[]` on the wire. No new wire tag or capability is introduced.
 Malformed bounds and adjacent comments hiding Cypher ranges return ParseFailure and keep the authenticated session; the protocol suite
 also pins the following Ping/Pong. GraphQuantifiedPathWireTests exercises rows, paths, aliases,
-linear group flow, empty group results, the negotiated entity-list gate and exact-session reuse
+linear group flow, empty group results, the entity-list gate and exact-session reuse
 over InMemory and TCP.
 
 ## Ordering and paging (#1142)
@@ -261,9 +257,7 @@ paths with in-process execution over InMemory and TCP. No wire bytes or capabili
 
 ## Composite values (#1146)
 
-GraphConnection checks the negotiated graph.composite-values capability before constructing
-an exchange. When absent, GraphRequestEncoder refuses list/map parameters locally with
-ExecutionFailure and sends no frame. When present, scalar and path request parameters use
+Scalar and path request parameters use
 GraphValueCodec. ResultHeader marks possible composite columns with bit 7 of their type byte.
 Unmarked ResultRow columns keep scalar tuple bytes. Marked columns carry tag 0 plus a scalar
 tuple component, or tag 1 plus a little-endian Int32 byte length and GraphValueCodec component.
@@ -274,11 +268,9 @@ Column metadata stays unchanged. No GraphPathResult or Path frame format changes
 The [Graph codec contract](../../Assimalign.Cohesion.Database.Graph/docs/DESIGN.md#composite-values-and-wire-framing-1146)
 defines depth 64, 65536 values and 16777216 bytes, checked before allocations while decoding.
 Malformed result components or row lengths are ProtocolViolation and discard the connection.
-The server rejects unnegotiated possible composite projections statically before writer locking
-with CG07016. Constructors and materialized row sizes enforce bounds inside the transaction,
+Constructors and materialized row sizes enforce bounds inside the transaction,
 so refusals roll back writes and permit pooled-session reuse. Scalar results have no encoding
-preflight or additional value framing. Pattern property maps remain scalar-only. Protocol 2.0 and 2.1 without
-the capability retain legacy scalar bytes. Both halves ship now that #1105 has landed.
+preflight or additional value framing. Pattern property maps remain scalar-only.
 
 ## Named scalar parameters (#1138)
 
@@ -288,7 +280,7 @@ using exact bare names after removing one sigil. Values keep their runtime scala
 An unbound parameter returns ExecutionFailure carrying CG05001; materialized statement
 rejections and terminal path rejections before any path output complete the exchange and allow
 reuse of that authenticated session. Later path failures
-retain the streaming lifetime rules below. No frame or codec change is needed on wire 2.0.
+retain the streaming lifetime rules below. No frame or codec change is needed on the wire.
 
 ## Selector execution (#1734)
 
@@ -302,7 +294,7 @@ No client production API, capability, frame or encoding changes are required.
 
 ## Path lifetime
 
-The typed connection captures its immutable database name and negotiated composite-value flag when it receives the shared lease
+The typed connection captures its immutable database name when it receives the shared lease
 (#1313). Diagnostics can finish after streaming cleanup returns that lease, whose members then
 refuse access. The cached values preserve diagnostics and let subsequent queries reach the
 telemetry path before the disposed lease rejects execution. `AbortAsync` after a failed or
@@ -320,7 +312,7 @@ prefix, per-chunk copies and second decode are removed (#1539); no wire bytes ch
 
 EOF joins the worker after it verifies PathsComplete's count and releases exchange admission.
 A terminal ParseFailure or ExecutionFailure before path output certifies a complete response
-before throwing, preserving the healthy rental and its negotiated diagnostics. Later errors,
+before throwing, preserving the healthy rental and its structured diagnostics. Later errors,
 malformed frames, count mismatches, truncation and cancellation discard the connection. An
 unfinished enumeration cancels and joins the worker before clearing pending values and disposing
 its cancellation source. Cleanup retains the original failure and reports a secondary rental
@@ -358,7 +350,7 @@ ExecutionFailure instead of ParseFailure. Entity-returning INSERT fails before m
 EXPLAIN remains scalar, including `EXPLAIN MATCH (a:Person) RETURN a`. Names and DISTINCT values
 match in-process results; the [GQL dialect](../../Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md#return)
 defines normalization and equality. This implements the owner's static conservative gate default;
-no protocol 2.1 frame or GraphPathResult shape changes.
+no protocol frame or GraphPathResult shape changes.
 
 OPTIONAL MATCH scalar null extension uses the existing scalar NULL encoding. ExecutePaths
 rejects an optional-only projected node, relationship or named path during planning with
@@ -368,7 +360,7 @@ alongside an optional remains valid; unknown optional labels/types still deliver
 on scalar results or GraphPathResult completion. GraphOptionalMatchWireTests covers these cases
 through GraphDatabaseServer over Connections.InMemory without a codec change.
 
-GraphResultSet.Diagnostics exposes negotiated success warnings, including CG01010 and CG01011 for unknown names. QueryPathsAsync returns a sealed GraphPathResult implementing IAsyncEnumerable<GraphPath>. Its Diagnostics property exposes the same ProtocolDiagnostic values as scalar results, finalized after EOF. Each result permits one enumeration. Terminal statement rejections before path output preserve diagnostics on GraphClientException and retain the rental after EOF; later stream failures discard it.
+GraphResultSet.Diagnostics exposes success warnings, including CG01010 and CG01011 for unknown names. QueryPathsAsync returns a sealed GraphPathResult implementing IAsyncEnumerable<GraphPath>. Its Diagnostics property exposes the same ProtocolDiagnostic values as scalar results, finalized after EOF. Each result permits one enumeration. Terminal statement rejections before path output preserve diagnostics on GraphClientException and retain the rental after EOF; later stream failures discard it.
 
 Graph transaction control uses Execute text BEGIN [TRANSACTION] / START TRANSACTION, COMMIT and ROLLBACK;
 the reserved Transaction message remains unsupported. Mutations retain
@@ -456,23 +448,14 @@ can derive from `DuplexConnectionFactory`, implement `ConnectCoreAsync` returnin
 InMemory and TLS-layered duplex factories already satisfy the new contract. Database wire
 framing, handshake and model messages are unchanged.
 
-## Negotiated statement diagnostics (#1105)
+## Statement diagnostics
 
-The shared protocol is 2.1. Startup optionally appends the client's capability names;
-Ready returns the agreed version and the two-sided intersection. A negotiated 2.0
-session retains empty Ready and the existing model and Error bytes. An empty Ready
-from an older endpoint means 2.0 with no capabilities. Different majors are refused.
-Capability names are ordinal and append-only; model names are scoped with the
-lowercase endpoint family followed by a dot. The core owns `diagnostics` and frame 14.
+If a statement has warnings or errors, the server sends one bounded Diagnostics frame
+immediately before Error, ResultComplete or PathsComplete. Error carries the protocol
+category and plain detail. The client preserves codes, severity, messages and source
+locations in the diagnostic collection. Ready carries the resulting transaction status.
 
-SQL and Graph register `ProtocolCapability.Diagnostics`. When agreed, one Diagnostics
-frame carries the bounded Warning/Error list immediately before Error on failure,
-or immediately before ResultComplete (PathsComplete for graph paths) on success.
-Information, including CS00009, is never sent. Error and result payloads are unchanged.
-Statement failures leave the server session ready. Model clients validate diagnostic
-ordering and preserve every code, severity, message, nullable offset and source line.
-
-GraphClientException copies the underlying database diagnostics carrier; GraphResultSet.Diagnostics exposes negotiated ProtocolDiagnostic values. GraphPathResult.Diagnostics exposes path completion warnings. Terminal path statement rejections before path output retain the connection after EOF; later failures discard it.
+GraphClientException copies the underlying database diagnostics carrier; GraphResultSet.Diagnostics exposes ProtocolDiagnostic values. GraphPathResult.Diagnostics exposes path completion warnings. Terminal path statement rejections before path output retain the connection after EOF; later failures discard it.
 The #1230 wire regression sends 500,000 nested label negations through QueryPathsAsync over
 InMemory and TCP, checks ExecutionFailure/CG05008, then queries on the same rental and rents
 again, verifying the exact server session survives both.
@@ -484,7 +467,7 @@ CK07001 reports diagnostic overflow without turning successful reads into failur
 
 ## MERGE (#1735)
 
-MERGE uses the existing Execute request, scalar result and negotiated diagnostic carriers. Whole-path
+MERGE uses the existing Execute request, scalar result and structured diagnostic carriers. Whole-path
 match/create, ON CREATE/ON MATCH SET, repeated-row overlays, undirected relationships and bound
 reuse execute unchanged over InMemory and TCP. GraphMergeWireTests pins counts, values, EXPLAIN,
 coded refusals and reuse of the exact authenticated session after failure. ExecutePaths keeps the
@@ -492,12 +475,12 @@ existing pre-mutation refusal of writing stages. No protocol capability or wire 
 
 ## Linear composition (#1145)
 
-QueryAsync executes LET, FILTER, FOR/UNWIND, WITH and RETURN ... NEXT using the existing request encoding. Lists use the negotiated composite-value parameter codec. Final planned column kinds govern Execute admission: scalar LET/FOR values pass, possible composites require negotiation, and carried entities keep the ExecutePaths hint. Read-only composed path requests preserve optionality; a write stage anywhere rejects the request before execution. GraphLinearCompositionWireTests verifies both InMemory and TCP, own-write reads, row-valued insertion maps, bound MATCH maps, map/entity member access, decoded star bindings and Int64 COUNT metadata through WITH. Scope, duplicate carried-name, INSERT-map and runtime container rejections retain coded diagnostics and permit the next statement on the exact same server session. Comma-separated MATCH maps can reference later pattern parts; their clause-wide predicates, including anonymous elements, execute over both transports and validate under EXPLAIN. FOR/UNWIND retains proven node and relationship list element kinds through WITH/NEXT for later MATCH, DELETE and ExecutePaths; scalar/mixed lists retain coded rejection and exact-session reuse. No protocol format changes.
+QueryAsync executes LET, FILTER, FOR/UNWIND, WITH and RETURN ... NEXT using the existing request encoding. Lists use the composite-value parameter codec. Final planned column kinds govern Execute admission: scalar LET/FOR values pass, possible composites require negotiation, and carried entities keep the ExecutePaths hint. Read-only composed path requests preserve optionality; a write stage anywhere rejects the request before execution. GraphLinearCompositionWireTests verifies both InMemory and TCP, own-write reads, row-valued insertion maps, bound MATCH maps, map/entity member access, decoded star bindings and Int64 COUNT metadata through WITH. Scope, duplicate carried-name, INSERT-map and runtime container rejections retain coded diagnostics and permit the next statement on the exact same server session. Comma-separated MATCH maps can reference later pattern parts; their clause-wide predicates, including anonymous elements, execute over both transports and validate under EXPLAIN. FOR/UNWIND retains proven node and relationship list element kinds through WITH/NEXT for later MATCH, DELETE and ExecutePaths; scalar/mixed lists retain coded rejection and exact-session reuse. No protocol format changes.
 
 ## Pattern comprehensions (#1736, GQ-C3)
 
 QueryAsync carries pattern collection as ordinary GQL. Scalar/property projections and nested
-lists use the existing protocol 2.1 composite capability over InMemory and TCP. Entity-valued
+lists use GraphValueCodec over InMemory and TCP. Entity-valued
 lists (nodes, relationships and paths) retain CG05001 until #1662; no available capability
 encodes those values. Refusal precedes writes and preserves the exact session. Pattern tests
 cover NULL correlation, iterator correlation, projection, EXPLAIN and subsequent rental reuse.
@@ -507,8 +490,7 @@ No client API or wire contract changes.
 
 QueryAsync uses the existing scalar/composite encoding for comprehensions and slices. Lexical
 scalar projections over quantified groups and path lists cross Execute; entity-producing lists
-retain the pre-write static refusal until #1662, even with a FALSE filter. Existing protocol 2.1
-composite negotiation remains required. GraphCompositeWireTests covers InMemory/TCP, nested
+retain the pre-write static refusal until #1662, even with a FALSE filter. GraphCompositeWireTests covers InMemory/TCP, nested
 shadowing, slices, NULLs, parameters, EXPLAIN, rollback and exact-session reuse after CG02014
 and CK00001 ALL admission errors. No client API, capability or wire bytes change.
 
@@ -526,13 +508,12 @@ A failed statement aborts the transaction; subsequent work is refused with CG040
 ROLLBACK. Failed COMMIT rolls back and reports failure, never silently commits. Duplicate START
 uses CG04022 and aborts the existing transaction; COMMIT/ROLLBACK without an open transaction
 uses CG04023. ExecutePaths refuses controls with CG05001 before any control takes effect.
-Disconnect and session teardown roll back. The shared negotiated transaction-status postamble
-also resets unfinished transactions before pool reuse; legacy peers are discarded on return.
+Disconnect and session teardown roll back. The client uses the Ready status
+to roll back unfinished transactions before pool reuse.
 
 An idle open wire transaction holds the database writer lock once it has acquired it, until
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
-short: an idle writer blocks other writers. New clients discard sessions against pre-#1540 servers
-that cannot negotiate transaction-status, so those servers are not pooled.
+short: an idle writer blocks other writers.
 
 The parser exposes GqlQueryExpression.TransactionCommand (GqlTransactionCommand None/Start/Commit/Rollback).
 The server owns the connection's existing transaction, following Neo4j's
@@ -564,7 +545,7 @@ Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Datab
 QueryAsync and ExecuteAsync send ordinary named scalar/aggregate calls through the existing
 GQL request encoding. The server's engine-local catalog resolves them; the client needs no
 registration object or engine reference. Existing planned entity/composite admission,
-negotiated composite encoding and pooled-session cleanup apply. CG05021 callback diagnostics
+composite encoding and pooled-session cleanup apply. CG05021 callback diagnostics
 round-trip through the existing carrier. GraphRegisteredFunctionWireTests covers both InMemory
 and TCP, custom scalar and DISTINCT aggregate values, failure diagnostics and exact-session reuse.
 No frame layout, capability or version changes.

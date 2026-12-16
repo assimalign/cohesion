@@ -1787,5 +1787,5 @@ walking depth or diagnostics enumerations. Parser inspection does not advance le
 a language profile through its protected getter.
 
 DISCARD ALL restores the host timeout values captured before the session's first statement.
-Negotiated Ready carries transaction status and retained session state in two bytes; clean
+Statement Ready carries transaction status and retained session state in two bytes; clean
 returns and user-discarded sessions require no extra reset exchange. See Protocol DESIGN (#1717).

@@ -87,7 +87,8 @@ public sealed class SqlExpressionDepthWireTests
 
         // Assert
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain("CS00006", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CS00006");
+        error.Message.ShouldNotContain("CS00006:", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         (await connection.QueryAsync("SELECT 1 AS one FROM users WHERE id = 1", cancellationToken: SqlClientTestHarness.Timeout()))
             .ShouldHaveSingleItem()["one"].ShouldBe(1L);
@@ -115,7 +116,8 @@ public sealed class SqlExpressionDepthWireTests
         // Assert
         atLimit.ShouldHaveSingleItem()["total"].ShouldBe(32L);
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain("CS00006: Expression nesting exceeds the supported limit of 32 levels.", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CS00006");
+        error.Message.ShouldContain("Expression nesting exceeds the supported limit of 32 levels.", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
     }
 
@@ -155,7 +157,8 @@ public sealed class SqlExpressionDepthWireTests
         else
         {
             error.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-            error.Message.ShouldStartWith("CS05004: Statement too complex", Case.Sensitive);
+            error.Diagnostics.ShouldContain(item => item.Code == "CS05004");
+            error.Message.ShouldStartWith("Statement too complex", Case.Sensitive);
             error.ConnectionUsable.ShouldBeTrue();
         }
         (await connection.QueryAsync("SELECT COUNT(*) AS total FROM users", cancellationToken: SqlClientTestHarness.Timeout()))

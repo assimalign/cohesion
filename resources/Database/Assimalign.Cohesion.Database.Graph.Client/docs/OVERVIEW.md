@@ -25,7 +25,7 @@ through the existing exchanges.
 Core scalar functions, CAST and UTC transaction-start temporal readers preserve their result values and declared types.
 List/map accessors use composite negotiation; entity-valued function results retain the Execute gate.
 Aggregates support implicit or ISO GROUP BY and ordering by aggregate aliases. Count is Int64;
-COLLECT_LIST and its collect alias return lists through graph.composite-values negotiation.
+COLLECT_LIST and its collect alias return lists through GraphValueCodec.
 `ExecuteAsync` sends CREATE, INSERT, DELETE, and DETACH DELETE to the engine and returns its
 affected count. The server retains engine ownership, cycle, and database-scoping enforcement.
 
@@ -41,10 +41,10 @@ completion warnings, including CG01010 for an unknown label. Each result is enum
 Dispose each connection to return a healthy authenticated session to the pool, and dispose the
 client to close the pool. Scalar parse/execution failures and terminal path rejections before any
 path output retain the session; later path failures discard it. Execute accepts BEGIN [TRANSACTION] / START TRANSACTION,
-COMMIT and ROLLBACK. Negotiated server status makes pool return roll back unfinished transactions.
+COMMIT and ROLLBACK. Server status makes pool return roll back unfinished transactions.
 The reserved Transaction message remains unsupported.
 
-Parameters use scalar components, or GraphValueCodec when graph.composite-values is negotiated, and bind `$name` or `@name` in property maps, WHERE
+Parameters use GraphValueCodec and bind `$name` or `@name` in property maps, WHERE
 operands and RETURN expressions. Bare names match case-sensitively after removing one sigil; runtime scalar types are
 preserved, including nested NULLs. Lists materialize as object arrays and maps as read-only ordinal
 string dictionaries. Conditional expressions include CASE, COALESCE and NULLIF. The client never parses GQL or retries statements.

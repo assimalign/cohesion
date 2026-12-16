@@ -83,11 +83,10 @@ the typed client omits empty clauses and their parameters from the wire command.
 
 ## Diagnostic codes (#1105)
 
-Statement Error text is `CODE: message`. In-process DatabaseParseException.Message
-remains code-free and Diagnostics carries the code. The [database error code
-registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md) defines how codes are assigned.
-All parser refusals use ParseFailure and keep the session ready. CV04019 is the
-ExecutionFailure fallback when the engine supplies no structured error code.
+Statement Error carries a category and plain detail. The preceding Diagnostics frame
+carries the model code from the [database error code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md).
+Parser refusals use ParseFailure and keep the session ready. The server uses CV04019
+for execution errors without a model code.
 
 | Code | Refusal |
 |---|---|
@@ -166,16 +165,15 @@ the user key space; index page locations are not exposed. Schema ownership does
 not exist in this model, so there are no invented owner/schema columns.
 
 The surface is read-only. `PUT KEYSPACES ...` and `DELETE KEYSPACES ...` fail
-with `DatabaseParseException` (`ParseFailure` over the wire) and the stable
-wire text `CV03002: The KEYSPACES catalog surface is read-only.` A parameter-bound key
+with `DatabaseParseException` (`ParseFailure` over the wire) and diagnostic
+`CV03002` with the text `The KEYSPACES catalog surface is read-only.` A parameter-bound key
 whose bytes spell `KEYSPACES` remains ordinary user data. A session executes the
 same read through `KeyValueKeySpacesRequest`. `KeyValueConnection.GetKeySpacesAsync`
-sends `KEYSPACES` over Execute and needs no negotiated capability.
+sends `KEYSPACES` over Execute.
 
 ## Function discovery
 
-`KeyValueConnection.GetFunctionsAsync` sends an empty `ListFunctions` request after
-negotiating `keyvaluepair.function-list`. The request is scoped to the database selected
+`KeyValueConnection.GetFunctionsAsync` sends an empty `ListFunctions` request. The request is scoped to the database selected
 at startup. In process, execute `KeyValueFunctionsRequest` on the database session.
 Both paths return these columns in order, with affected count `-1`.
 
@@ -189,16 +187,13 @@ Both paths return these columns in order, with affected count `-1`.
 The result contains one row per registered overload, in registration order. An
 engine with no registrations returns zero rows. Built-in commands are outside the
 scalar function registry. `ListFunctions` has its own message identifier and leaves
-the text grammar unchanged. A client connected without the capability raises
-`KeyValueClientErrorKind.UnsupportedCapability` before sending a listing request.
+the text grammar unchanged.
 
 ## Database statistics
 
 Execute a parameterless `KeyValueStatisticsRequest` in the session or call
 `KeyValueConnection.GetStatisticsAsync`. The client sends the empty `Statistics`
-message only after negotiating `keyvaluepair.statistics`. An older peer receives
-no request. The client reports `UnsupportedCapability` and the connection stays usable.
-There is no text verb or database selector.
+message for the connected database. There is no text verb or database selector.
 
 The result has affected count `-1` and one row with two non-null columns in order.
 

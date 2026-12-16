@@ -21,6 +21,7 @@ internal sealed class BlobProtocolClient : IAsyncDisposable
     private readonly IDuplexConnection _connection;
     private readonly ProtocolFrameReader _reader;
     private readonly ProtocolFrameWriter _writer;
+    internal IReadOnlyList<ProtocolDiagnostic> Diagnostics { get; private set; } = [];
 
     internal BlobProtocolClient(IDuplexConnection connection)
     {
@@ -56,6 +57,12 @@ internal sealed class BlobProtocolClient : IAsyncDisposable
     public async Task<ProtocolFrame> ExpectAsync(ProtocolMessageType type)
     {
         ProtocolFrame? frame = await ReadAsync();
+        Diagnostics = [];
+        if (type == ProtocolMessageType.Error && frame is { Type: ProtocolMessageType.Diagnostics } diagnostics)
+        {
+            Diagnostics = ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries;
+            frame = await ReadAsync();
+        }
 
         frame.ShouldNotBeNull();
         frame.Value.Type.ShouldBe(type);
@@ -65,21 +72,14 @@ internal sealed class BlobProtocolClient : IAsyncDisposable
     /// <summary>
     /// Runs the startup → authenticate → ready handshake to completion.
     /// </summary>
-    public async Task HandshakeAsync(string database = BlobServerHarness.DatabaseName, string principal = "tester",
-        bool containerListing = false, bool containerStatistics = false)
+    public async Task HandshakeAsync(string database = BlobServerHarness.DatabaseName, string principal = "tester")
     {
-        var capabilities = new List<string>();
-        if (containerListing) { capabilities.Add("blob.container-list"); }
-        if (containerStatistics) { capabilities.Add("blob.container-statistics"); }
-        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, principal)
-        {
-            Capabilities = capabilities,
-        };
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, principal);
         await SendAsync(ProtocolMessageType.Startup, startup.Encode());
         await ExpectAsync(ProtocolMessageType.Authenticate);
         await SendAsync(ProtocolMessageType.AuthenticateResponse);
         var ready = await ExpectAsync(ProtocolMessageType.Ready);
-        ProtocolReadyMessage.Decode(ready.Payload.Span).Capabilities.ShouldBe(capabilities);
+        ProtocolReadyMessage.Decode(ready.Payload.Span).Capabilities.ShouldBeEmpty();
     }
 
     public async ValueTask DisposeAsync()

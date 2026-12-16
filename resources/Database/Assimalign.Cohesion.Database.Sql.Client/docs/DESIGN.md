@@ -248,8 +248,7 @@ parameters and explicit transactions; failed writes preserve rows. No protocol c
 
 Execution, conversion, persisted-expression and DDL failures also retain structured diagnostics
 (#1653): CS02046–066, existing CS02022/024 and definition CS03302/003. The engine
-discards persisted-expression offsets before attaching the statement span; the wire composes the code prefix
-once. Both transports cover execution and DDL refusals; engine-owned wire regressions also
+discards persisted-expression offsets before attaching the statement span; the server sends the code in Diagnostics. Both transports cover execution and DDL refusals; engine-owned wire regressions also
 include a damaged stored DEFAULT and a default-conversion wrapper, preserving the carrier,
 ExecutionFailure and a reusable connection. SQLSTATE mappings
 remain documented in the SQL dialect; no client API or protocol format changes.
@@ -258,9 +257,8 @@ SqlConnection preserves the existing ExecutionFailure category and exposes the s
 constraint diagnostic through SqlClientException.Diagnostics: CS03037 (23505) for
 uniqueness, CS03038 (23514) for CHECK/domain checks, CS03039 (23503) for foreign
 keys; NOT NULL stays CS03024 (23502). Read Diagnostics[0].Code for the engine code;
-SqlClientException.Code remains the protocol error category. Negotiated diagnostics retain
-the statement span and message. Without diagnostics negotiation, the composed message
-still starts with the engine code. The connection and explicit transaction remain usable.
+SqlClientException.Code remains the protocol error category. Diagnostics retain
+the statement span and message. The connection and explicit transaction remain usable.
 Both-transport tests assert rollback of earlier rows in multi-row INSERT, INSERT SELECT and
 upsert failures. There is no API or wire-format change.
 
@@ -435,7 +433,7 @@ the same operation as `ExecuteAsync` on a rented `DatabaseConnection` bound to S
 exact family instance. It stays an extension because the connection lives in
 Database.Client, which references no model package.
 `DatabaseClientResult` and `DatabaseClientColumn` moved to this package's
-namespace. Typed SQL APIs and protocol 2.0 wire behavior are unchanged.
+namespace.
 
 `Database.Sql.Protocol` supplies codecs without parsing SQL or inspecting plans.
 Both engine and client consume that contract assembly independently; the client's
@@ -506,24 +504,21 @@ rolls it back through the pool's ordinary reset. Callers must reconcile
 an uncertain outcome through application state before deciding whether to retry;
 the client provides no automatic replay or reconciliation operation.
 
-**Pool reset (#1540):** negotiated server status certifies a clean session. Return rolls back
-an unfinished transaction before pooling; reset failure or legacy status support discards the
+**Pool reset (#1540):** server status certifies a clean session. Return rolls back
+an unfinished transaction before pooling; reset failure or invalid status discards the
 connector. `DisposeAsync_WithExplicitTransaction_ShouldRollbackBeforeNextRental` is enabled. A disposed core lease rejects SQL extension calls permanently,
 even when its authenticated session is rented again.
 
 In-process sessions carry engine codes in `DatabaseException.Diagnostics` (#1103).
-The SQL server preserves the existing `CODE: message` Error text. On a negotiated 2.1 diagnostics session, client exceptions also retain the complete structured carrier. Cancellation tests that execute sessions directly
+SQL Error carries plain message text. Client exceptions retain the complete structured carrier. Cancellation tests that execute sessions directly
 assert structured codes, while their wire counterparts keep their original text assertions.
 CAST value failures follow the same contract: invalid text carries CS02022 (PostgreSQL
 22P02), numeric overflow CS02002 (22003), and division by zero CS02001 (22012).
-Protocol 2.0 clients retain the composed code prefix and ExecutionFailure category; a value
-failure keeps the connection usable. In-process regression tests assert code and source span.
+A value failure receives ExecutionFailure and keeps the connection usable. In-process regression tests assert code and source span.
 
-Negative and fractional LIMIT/OFFSET counts retain CS02018 in the composed wire text.
-The Int64 row-window tests (#1100) assert that prefix alongside ExecutionFailure and connection
-reuse, aligning their expected text with the carrier convention added by #1103.
+Negative and fractional LIMIT/OFFSET counts carry CS02018 in Diagnostics and ExecutionFailure in Error. The connection remains usable.
 
-NOT NULL failures retain CS03024 (SQLSTATE 23502) in the composed wire message,
+NOT NULL failures retain CS03024 (SQLSTATE 23502) in the structured diagnostics,
 with the unchanged column-specific missing-default or explicit-NULL detail. DEFAULT
 VALUES, DEFAULT items and UPDATE DEFAULT use that same contract. SqlInsertValuesWireTests
 covers success, syntax rejection and constraint rejection over InMemory and loopback TCP,
@@ -628,10 +623,10 @@ observers override the hooks as `protected internal`, which the project's test-o
 
 ## COPY stream consumer (#1724)
 
-SqlConnection.CopyToAsync copies a negotiated table or query export to a caller-owned Stream and returns
+SqlConnection.CopyToAsync copies a table or query export to a caller-owned Stream and returns
 the verified data-row count. The API accepts a destination, so DatabaseProtocolExchange owns
 one admitted transfer and hands it bounded frames directly, without an independent download
-queue. The client requires `sql.outbound-window` and reads the positive frame window W from
+queue. The client reads the positive frame window W from
 CopyStart. After every W successful destination writes it flushes one CopyAcknowledged with
 the cumulative frame count for this export. A blocked write returns no credit. The server
 advertises eight frames of at most 16 KiB each. If it waits at a full window for 30 seconds
@@ -650,8 +645,7 @@ malformed/incomplete responses and destination failures abort and join the renta
 delivery wrapper preserves the original destination exception outside transport-I/O translation;
 the caller receives that original exception after teardown. The destination stays open and must
 honor cancellation and avoid reentering the same connection from its write callbacks. Destination
-exceptions retain their original type and instance, including exceptions other than IOException. Missing
-capability is CS05096 before any new frame, preserving older peers. Existing command events and
+exceptions retain their original type and instance, including exceptions other than IOException. Existing command events and
 observer hooks cover COPY. There is no new public interface, reflection, generic virtual member,
 SQL parsing dependency, or shared-client boundary expansion.
 
@@ -759,23 +753,14 @@ Float64. Invalid FLOAT precision remains CS00005. INTERVAL field/range qualifier
 SECOND(p), likewise report CK00001 at every declaration site and CAST, naming the complete
 qualifier; no-precision forms are also unsupported. Neither path changes the wire format.
 
-## Negotiated statement diagnostics (#1105)
+## Statement diagnostics
 
-The shared protocol is 2.1. Startup optionally appends the client's capability names;
-Ready returns the agreed version and the two-sided intersection. A negotiated 2.0
-session retains empty Ready and the existing model and Error bytes. An empty Ready
-from an older endpoint means 2.0 with no capabilities. Different majors are refused.
-Capability names are ordinal and append-only; model names are scoped with the
-lowercase endpoint family followed by a dot. The core owns `diagnostics` and frame 14.
+If a statement has warnings or errors, the server sends one bounded Diagnostics frame
+immediately before Error, ResultComplete or CopyComplete. Error carries the protocol
+category and plain detail. The client preserves codes, severity, messages and source
+locations in the diagnostic collection. Ready carries the resulting transaction status.
 
-SQL and Graph register `ProtocolCapability.Diagnostics`. When agreed, one Diagnostics
-frame carries the complete Warning/Error list immediately before Error on failure,
-or immediately before ResultComplete (PathsComplete for graph paths) on success.
-Information, including CS00009, is never sent. Error and result payloads are unchanged.
-Statement failures leave the server session ready. Model clients validate diagnostic
-ordering and preserve every code, severity, message, nullable offset and source line.
-
-DatabaseClientResult.Diagnostics and SqlResultSet.Diagnostics expose negotiated ProtocolDiagnostic values. SqlClientException retains the shared core exception and copies its existing diagnostics carrier.
+DatabaseClientResult.Diagnostics and SqlResultSet.Diagnostics expose ProtocolDiagnostic values. SqlClientException retains the shared core exception and copies its existing diagnostics carrier.
 
 Set-operation type mismatches reuse CS02003 (42804), retaining the one-based output
 position and both types. INSERT set-source width/type errors use the same exchange and
@@ -826,7 +811,7 @@ Reference consulted: RavenDB test/StressTests/Voron/InvalidReleasesOfScratchPage
 ## Transaction isolation text (#1012)
 
 Outside a transaction block, SET TRANSACTION succeeds with Warning CS04071 through the existing
-negotiated diagnostic frame; QueryAsync exposes the warning and leaves Ready idle. InMemory/TCP
+diagnostic frame; QueryAsync exposes the warning and leaves Ready idle. InMemory/TCP
 conformance verifies the warning and continued usability. No client API or wire format changes.
 
 BEGIN/START isolation modes and early SET TRANSACTION use existing Execute, diagnostic and Ready
@@ -839,18 +824,13 @@ No client API, capability bit or wire identifier changes.
 
 ## Server-reported transaction reset (#1540)
 
-SQL/Graph transaction-status negotiation adds an existing Ready I/T/E frame after Execute
-completion or a statement error. The shared client drains it before returning, rolls back open
-or failed transactions on pool return, and only reuses an Idle session. Cleanup runs outside the
-pool lock. Rollback reply and Ready drain each have a five-second internal bound (up to ten
-seconds total). Missing/invalid state or legacy transaction-capable peers
-are discarded. SQL's formerly skipped pool-rollback regression is enabled. No new wire identifier,
-public interface, protocol version or persistent format is introduced.
+The shared client drains statement status before returning to the caller. Cleanup runs
+outside the pool lock. The rollback reply and its Ready drain each have a five-second
+bound. A missing or invalid status discards the connector.
 
 An idle open wire transaction holds the database writer lock once it has acquired it, until
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
-short: an idle writer blocks other writers. New clients discard sessions against pre-#1540 servers
-that cannot negotiate transaction-status, so those servers are not pooled.
+short: an idle writer blocks other writers.
 
 ## Sql diagnostic conventions (#1470)
 

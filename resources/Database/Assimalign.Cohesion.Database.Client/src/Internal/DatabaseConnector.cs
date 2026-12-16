@@ -116,10 +116,10 @@ internal sealed class DatabaseConnector
 
             ProtocolFrame challenge = await ExpectFrameAsync(cancellationToken).ConfigureAwait(false);
 
-            if (challenge.Type == ProtocolMessageType.Error)
+            if (challenge.Type is ProtocolMessageType.Error or ProtocolMessageType.Diagnostics)
             {
                 // Startup rejections: unsupported version, unknown database, capacity.
-                throw FromErrorFrame(challenge);
+                throw await FromErrorFrameAsync(challenge, cancellationToken).ConfigureAwait(false);
             }
 
             if (challenge.Type != ProtocolMessageType.Authenticate)
@@ -134,10 +134,10 @@ internal sealed class DatabaseConnector
 
             ProtocolFrame ready = await ExpectFrameAsync(cancellationToken).ConfigureAwait(false);
 
-            if (ready.Type == ProtocolMessageType.Error)
+            if (ready.Type is ProtocolMessageType.Error or ProtocolMessageType.Diagnostics)
             {
                 // Authentication rejection.
-                throw FromErrorFrame(ready);
+                throw await FromErrorFrameAsync(ready, cancellationToken).ConfigureAwait(false);
             }
 
             if (ready.Type != ProtocolMessageType.Ready)
@@ -150,12 +150,19 @@ internal sealed class DatabaseConnector
                 channel.SetAgreement(agreement);
                 ServerVersion = agreement.Version;
                 Capabilities = channel.Capabilities;
-                if (Capabilities.Contains(ProtocolCapability.TransactionStatus.Name))
-                { _transactionStatus = ProtocolTransactionStatus.Idle; }
+                _transactionStatus = ProtocolTransactionStatus.Idle;
             }
             catch (ProtocolException exception)
             {
-                throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, exception.Message, exception));
+                var code = ProtocolErrorCode.ProtocolViolation;
+                if (ready.Payload.Length >= 2 * sizeof(ushort))
+                {
+                    int position = 0;
+                    var version = new ProtocolVersion(ProtocolPayload.ReadUInt16(ready.Payload.Span, ref position),
+                        ProtocolPayload.ReadUInt16(ready.Payload.Span, ref position));
+                    if (!ProtocolVersion.TryNegotiate(version, out _)) { code = ProtocolErrorCode.UnsupportedVersion; }
+                }
+                throw MarkBroken(new DatabaseClientException(code, exception.Message, exception));
             }
         }
         catch (DatabaseClientException exception) when (CaptureOpenFailure(exception, out openFailure))
@@ -270,12 +277,12 @@ internal sealed class DatabaseConnector
                 {
                     throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ConnectionNotOpen));
                 }
-                if (terminal.Value.Type != ProtocolMessageType.Error)
+                if (terminal.Value.Type is not (ProtocolMessageType.Error or ProtocolMessageType.Diagnostics))
                 {
                     throw MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation,
                         string.Format(CultureInfo.CurrentCulture, ErrorMessages.TerminalFrameUnexpected, terminal.Value.Type)));
                 }
-                throw FromErrorFrame(terminal.Value);
+                throw await FromErrorFrameAsync(terminal.Value, cancellationToken).ConfigureAwait(false);
             }
             TResult result;
             _exchangeWriter!.BeginExchange();
@@ -283,14 +290,14 @@ internal sealed class DatabaseConnector
             {
                 result = await exchange.ExecuteAsync(_reader!, _exchangeWriter, cancellationToken).ConfigureAwait(false);
             }
-            catch when (exchange.IsResponseComplete && (_exchangeWriter.RequiresTransactionStatus || exchange.ExpectsTransactionStatus) && Capabilities.Contains(ProtocolCapability.TransactionStatus.Name))
+            catch when (exchange.IsResponseComplete && (_exchangeWriter.RequiresTransactionStatus || exchange.ExpectsTransactionStatus))
             {
                 // Preserve the original statement exception, even if its trailing status is broken.
                 try { await ReadTransactionStatusAsync().ConfigureAwait(false); }
                 catch { _isOpen = false; }
                 throw;
             }
-            if ((_exchangeWriter.RequiresTransactionStatus || exchange.ExpectsTransactionStatus) && Capabilities.Contains(ProtocolCapability.TransactionStatus.Name))
+            if (_exchangeWriter.RequiresTransactionStatus || exchange.ExpectsTransactionStatus)
             { await ReadTransactionStatusAsync().ConfigureAwait(false); }
             return result;
         }
@@ -356,11 +363,9 @@ internal sealed class DatabaseConnector
     }
 
     // Return owns the connector exclusively, after the lease joined its last exchange. No pool lock
-    // is held across this I/O. Legacy transaction-capable peers cannot certify a clean session.
+    // is held across this I/O.
     internal async ValueTask<bool> ResetAsync()
     {
-        if (!Family.Capabilities.Contains(ProtocolCapability.TransactionStatus)) { return true; }
-        if (!Capabilities.Contains(ProtocolCapability.TransactionStatus.Name)) { return false; }
         if (_transactionStatus is null) { return false; }
         if (_transactionStatus == ProtocolTransactionStatus.Idle && !_hasRetainedState) { return true; }
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -398,13 +403,10 @@ internal sealed class DatabaseConnector
         protected override async ValueTask<bool> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer,
             CancellationToken cancellationToken)
         {
-            // Select the existing envelope by family identifiers, without referencing model
-            // assemblies or inferring transaction state from statement text. SQL/Graph use 5/8;
-            // Documents has no Execute 5 and uses 64/66 with two zero completion counts.
-            bool documents = Family.Capabilities.Contains(ProtocolCapability.TransactionStatus) &&
-                !Family.Supports((ProtocolMessageType)5) && Family.Supports((ProtocolMessageType)69);
-            byte execute = documents ? (byte)64 : (byte)5;
-            byte complete = documents ? (byte)66 : (byte)8;
+            // The Execute identifier is shared. Documents uses JSON parameters and two completion counts.
+            bool documents = Family.Name == "Documents";
+            const byte execute = 64;
+            byte complete = documents ? (byte)66 : (byte)67;
             if (!Family.Supports((ProtocolMessageType)execute) || !Family.Supports((ProtocolMessageType)complete))
             { throw new ProtocolException(ErrorMessages.TransactionResetInvalid); }
             var payload = new List<byte>();
@@ -589,12 +591,21 @@ internal sealed class DatabaseConnector
     /// <see cref="ProtocolErrorCode.ConnectionFailure"/> code no conforming server sends, is a
     /// <see cref="ProtocolErrorCode.ProtocolViolation"/>, so the code keeps meaning a failed dial.
     /// </remarks>
-    private DatabaseClientException FromErrorFrame(ProtocolFrame frame)
+    private async ValueTask<DatabaseClientException> FromErrorFrameAsync(ProtocolFrame frame, CancellationToken cancellationToken)
     {
         ProtocolErrorMessage error;
-
+        IReadOnlyList<ProtocolDiagnostic> diagnostics = [];
         try
         {
+            if (frame.Type == ProtocolMessageType.Diagnostics)
+            {
+                diagnostics = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries;
+                frame = await ExpectFrameAsync(cancellationToken).ConfigureAwait(false);
+                if (frame.Type != ProtocolMessageType.Error)
+                {
+                    throw new ProtocolException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.TerminalFrameUnexpected, frame.Type));
+                }
+            }
             error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         }
         catch (ProtocolException exception)
@@ -607,7 +618,7 @@ internal sealed class DatabaseConnector
             return MarkBroken(new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConnectorExecuteAsyncDatabaseClient, nameof(ProtocolErrorCode.ConnectionFailure), error.Message)));
         }
 
-        return MarkBroken(new DatabaseClientException(error.Code, error.Message));
+        return MarkBroken(new DatabaseClientException(error.Code, error.Message, diagnostics, null));
     }
 
     private sealed class DebugView

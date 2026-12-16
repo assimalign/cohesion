@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
@@ -33,11 +32,6 @@ public sealed class BlobConnection : IAsyncDisposable
     private const string listOperation = "List";
     private const string listContainersOperation = "ListContainers";
     private const string getContainerStatisticsOperation = "GetContainerStatistics";
-
-    private static readonly string _containerListCapability = BlobProtocol.Family.Capabilities
-        .Single(capability => capability.MessageTypes.Contains((byte)BlobProtocolMessageType.ListContainers)).Name;
-    private static readonly string _containerStatisticsCapability = BlobProtocol.Family.Capabilities
-        .Single(capability => capability.MessageTypes.Contains((byte)BlobProtocolMessageType.GetContainerStatistics)).Name;
 
     private readonly DatabaseConnection _connection;
     // Diagnostics finish after a failed stream has returned its shared lease.
@@ -245,9 +239,7 @@ public sealed class BlobConnection : IAsyncDisposable
     /// <exception cref="InvalidOperationException">Another exchange is active.</exception>
     /// <exception cref="ObjectDisposedException">The connection is disposed or unusable.</exception>
     /// <remarks>
-    /// Early disposal aborts an unfinished exchange and closes its connection. If the server lacks
-    /// the listing capability, the call fails locally with <see cref="BlobClientException.IsCapabilityMissing"/>
-    /// set to true and the connection stays usable.
+    /// Early disposal aborts an unfinished exchange and closes its connection.
     /// </remarks>
     public IAsyncEnumerable<BlobContainerProperties> GetContainersAsync(CancellationToken cancellationToken = default)
         => ListAsync(listContainersOperation, string.Empty,
@@ -261,13 +253,12 @@ public sealed class BlobConnection : IAsyncDisposable
     /// <param name="container">The ordinal, case-sensitive container name within this connection's database.</param>
     /// <param name="cancellationToken">Cancellation token for the exchange.</param>
     /// <returns>The blob count, total content bytes, and latest modification time of the visible blobs.</returns>
-    /// <exception cref="BlobClientException">The server lacks support, rejects the operation, or the exchange fails.</exception>
+    /// <exception cref="BlobClientException">The server rejects the operation, or the exchange fails.</exception>
     /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
     /// <exception cref="InvalidOperationException">Another exchange is active.</exception>
     /// <exception cref="ObjectDisposedException">The connection is disposed or unusable.</exception>
     /// <remarks>
-    /// The request walks catalog metadata. If the server lacks the capability, the client refuses
-    /// locally with <see cref="BlobClientException.IsCapabilityMissing"/> set to true and the connection stays usable.
+    /// The request walks catalog metadata.
     /// </remarks>
     public ValueTask<BlobContainerStatistics> GetContainerStatisticsAsync(string container, CancellationToken cancellationToken = default)
         => ExecuteAsync<BlobContainerStatistics>(getContainerStatisticsOperation, container, async (reader, writer, token) =>
@@ -400,20 +391,6 @@ public sealed class BlobConnection : IAsyncDisposable
         Exception? failure = null;
         try
         {
-            string? capabilityError = operation switch
-            {
-                listContainersOperation when !_connection.Capabilities.Contains(_containerListCapability)
-                    => ErrorMessages.ContainerListingCapabilityRequired,
-                getContainerStatisticsOperation when !_connection.Capabilities.Contains(_containerStatisticsCapability)
-                    => ErrorMessages.ContainerStatisticsCapabilityRequired,
-                _ => null,
-            };
-            if (capabilityError is not null)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                throw new BlobClientException(ProtocolErrorCode.ExecutionFailure, capabilityError) { IsCapabilityMissing = true };
-            }
-
             try
             {
                 TResult result = await _connection.ExecuteAsync(new BlobExchange<TResult>(action), cancellationToken).ConfigureAwait(false);
@@ -557,12 +534,19 @@ public sealed class BlobConnection : IAsyncDisposable
                 throw new DatabaseClientException(ProtocolErrorCode.Internal,
                     ErrorMessages.ReadFrameCoreAsyncDatabaseClient, exception);
             }
+            IReadOnlyList<ProtocolDiagnostic> diagnostics = [];
+            if (frame is { Type: ProtocolMessageType.Diagnostics } diagnosticFrame)
+            {
+                diagnostics = ProtocolDiagnosticsMessage.Decode(diagnosticFrame.Payload.Span).Entries;
+                frame = await _reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false);
+                if (frame is not { Type: ProtocolMessageType.Error }) { throw new ProtocolException(ErrorMessages.DiagnosticErrorExpected); }
+            }
             if (frame is { Type: ProtocolMessageType.Error } errorFrame)
             {
                 ProtocolErrorMessage error = ProtocolErrorMessage.Decode(errorFrame.Payload.Span);
                 // BlobProtocolTransfer otherwise flattens shared errors into ProtocolException.
                 // Preserve diagnostics; shared exchange completion alone determines pool health.
-                throw new DatabaseClientException(error.Code, error.Message);
+                throw new DatabaseClientException(error.Code, error.Message, diagnostics, null);
             }
             return frame;
         }

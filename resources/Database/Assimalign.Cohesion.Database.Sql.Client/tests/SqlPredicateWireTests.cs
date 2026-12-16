@@ -104,7 +104,8 @@ public sealed class SqlPredicateWireTests
         var error = await Should.ThrowAsync<SqlClientException>(async () => await connection.ExecuteAsync(sql, cancellationToken: SqlClientTestHarness.Timeout()));
         // Assert
         error.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-        error.Message.ShouldContain(code, Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         var users = await connection.QueryAsync("SELECT id, name, score FROM users ORDER BY id", cancellationToken: SqlClientTestHarness.Timeout());
         users.Select(row => (row[0], row[1], row[2])).ShouldBe(new (object?, object?, object?)[] { (1,"ada",100L),(2,"grace",200L) });

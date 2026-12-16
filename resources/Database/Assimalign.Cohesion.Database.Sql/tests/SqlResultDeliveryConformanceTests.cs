@@ -93,7 +93,7 @@ public sealed class SqlResultDeliveryConformanceTests
 
         // Assert: no completion remained from the failed statement; this is the next header.
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith(failure == "enumeration" ? "CS06041:" : "CS05045:", Case.Sensitive);
+        peer.Diagnostics.ShouldContain(item => item.Code == (failure == "enumeration" ? "CS06041" : "CS05045"));
         if (failure is "oversized" or "binary")
         {
             error.Message.ShouldContain(failure == "binary" ? "16777219" : "16777220", Case.Sensitive);
@@ -157,7 +157,7 @@ public sealed class SqlResultDeliveryConformanceTests
 
         // Assert
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldStartWith("CS05045:", Case.Sensitive);
+        failure.Message.ShouldNotContain("CS05045:", Case.Sensitive);
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05045");
         failure.ConnectionUsable.ShouldBeTrue();
         result.Disposed.ShouldBeTrue();
@@ -196,7 +196,8 @@ public sealed class SqlResultDeliveryConformanceTests
 
         // Assert: no result frame preceded the error, and neither commit boundary was crossed.
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CS05045:", Case.Sensitive);
+        peer.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05045");
+        error.Message.ShouldNotContain("CS05045:", Case.Sensitive);
         result.Disposed.ShouldBeTrue();
         if (transaction is not null) { transaction.State.ShouldBe(TransactionState.Active); }
         await using var rows = (Assimalign.Cohesion.Database.Execution.DatabaseResultSet)await session.DatabaseSession!.ExecuteAsync(

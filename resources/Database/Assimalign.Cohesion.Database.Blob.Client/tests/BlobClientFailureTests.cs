@@ -110,7 +110,7 @@ public sealed class BlobClientFailureTests
         (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Startup);
         await WriteAsync(channel, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, token);
         (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-        await WriteAsync(channel, ProtocolMessageType.Ready, ReadOnlyMemory<byte>.Empty, token);
+        await WriteAsync(channel, ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), token);
         await exchange(channel);
     }
 

@@ -117,7 +117,7 @@ public sealed class SavepointMatrixTests
         await using var transport = factory is null ? null : await factory.ConnectAsync(listener!.EndPoint, token);
         await using var channel = transport is null ? null : new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
         var wire = channel is null ? null : new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
-            text => ProtocolExecuteMessage.Create(text).Encode(), frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
+            text => ProtocolExecuteMessage.Create(text).Encode(), frame => (ProtocolErrorMessage.Decode(frame.Payload.Span).Message, null), token);
         if (wire is not null) { await wire.StartAsync("source"); }
         ProtocolTransactionStatus expectedStatus = ProtocolTransactionStatus.Idle;
 
@@ -150,7 +150,8 @@ public sealed class SavepointMatrixTests
                 else
                 {
                     (await wire.ExecuteAsync("ROLLBACK TO target", ProtocolTransactionStatus.Failed)).ShouldBeFalse();
-                    wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CK04009:", Case.Sensitive);
+                    wire.LastCode.ShouldBe("CK04009");
+                    wire.LastFailure.ShouldNotBeNull().ShouldNotContain("CK04009:", Case.Sensitive);
                 }
             }
             else
@@ -301,7 +302,7 @@ public sealed class SavepointMatrixTests
         await using var transport = factory is null ? null : await factory.ConnectAsync(listener!.EndPoint, token);
         await using var channel = transport is null ? null : new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
         var wire = channel is null ? null : new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
-            text => ProtocolExecuteMessage.Create(text).Encode(), frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
+            text => ProtocolExecuteMessage.Create(text).Encode(), frame => (ProtocolErrorMessage.Decode(frame.Payload.Span).Message, null), token);
         if (wire is not null) { await wire.StartAsync("source"); }
         ProtocolTransactionStatus expectedStatus = ProtocolTransactionStatus.Idle;
         await Execute("CREATE TABLE items (id INT PRIMARY KEY, n INT)");

@@ -89,7 +89,7 @@ public sealed class KeyValueFunctionClientTests
             await connection.InvokeFunctionAsync(bodyFault ? "fault" : "missing", [], KeyValueClientTestHarness.Timeout()));
         error.Kind.ShouldBe(KeyValueClientErrorKind.ExecutionFailure);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith(bodyFault ? "CV05003:" : "CV01018:");
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(bodyFault ? "CV05003" : "CV01018");
         error.ConnectionUsable.ShouldBeTrue();
         connection.IsOpen.ShouldBeTrue();
         (await connection.ExistsAsync(new byte[] { 42 }, KeyValueClientTestHarness.Timeout())).ShouldBeFalse();

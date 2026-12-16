@@ -48,7 +48,8 @@ public sealed class GraphClientWireTests
         var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.ExecuteAsync(
             "INSERT (:Unwritten {k: $missing})", cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG05001", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG05001");
+        error.Message.ShouldNotContain("CG05001:", Case.Sensitive);
         (await connection.QueryAsync("MATCH (n:Person) RETURN n.name", cancellationToken: harness.Token)).Count.ShouldBe(2);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
     }
@@ -122,7 +123,8 @@ public sealed class GraphClientWireTests
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.ExecuteAsync("MATCH (n:Vertex) DELETE n", cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CG03003: ", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG03003");
+        error.Message.ShouldNotContain("CG03003:", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (n:Vertex) RETURN n.name", cancellationToken: harness.Token))
             .Select(row => (string)row[0]!).Order(StringComparer.Ordinal).ShouldBe(["A", "B", "Isolated"]);
@@ -154,7 +156,8 @@ public sealed class GraphClientWireTests
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.ExecuteAsync("CREATE (:Managed {name: 7})", cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG03003", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG03003");
+        error.Message.ShouldNotContain("CG03003:", Case.Sensitive);
         (await connection.QueryAsync("MATCH (n:Managed) RETURN n.name", cancellationToken: harness.Token)).ShouldBeEmpty();
         await connection.ExecuteAsync("CREATE (:Managed {name: 'Allowed', extra: TRUE})", cancellationToken: harness.Token);
         var keys = await connection.QueryAsync("SHOW PROPERTY KEYS", cancellationToken: harness.Token);
@@ -233,7 +236,8 @@ public sealed class GraphClientWireTests
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.QueryAsync(statement, cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldContain("CG00007: Graph catalog introspection is read-only.", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG00007");
+        error.Message.ShouldContain("Graph catalog introspection is read-only.", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("SHOW LABELS", cancellationToken: harness.Token)).ShouldBeEmpty();
     }
@@ -341,7 +345,8 @@ public sealed class GraphClientWireTests
 
             // Assert: only a failure before ResultHeader certifies completion and permits reuse.
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.Message.ShouldStartWith("CG02013: ", Case.Sensitive);
+            error.Diagnostics.ShouldContain(item => item.Code == "CG02013");
+            error.Message.ShouldNotContain("CG02013:", Case.Sensitive);
             connection.IsOpen.ShouldBeTrue();
         }
         await using var reused = await harness.Client.ConnectAsync(harness.Token);

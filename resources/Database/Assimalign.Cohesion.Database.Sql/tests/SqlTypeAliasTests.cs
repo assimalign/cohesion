@@ -117,7 +117,8 @@ public sealed class SqlTypeAliasTests
                             var error = await Should.ThrowAsync<SqlClientException>(() => ExecuteAsync(sql));
                             error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
                             error.ConnectionUsable.ShouldBeTrue();
-                            error.Message.ShouldContain("CS00005", Case.Sensitive);
+                            error.Diagnostics.ShouldContain(item => item.Code == "CS00005");
+                            error.Message.ShouldNotContain("CS00005:", Case.Sensitive);
                         }
                         else
                         {

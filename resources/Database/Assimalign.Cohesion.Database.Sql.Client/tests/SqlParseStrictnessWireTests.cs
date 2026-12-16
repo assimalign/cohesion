@@ -37,7 +37,8 @@ public sealed class SqlParseStrictnessWireTests
 
         // Assert
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain(code, Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         var users = await connection.QueryAsync("SELECT id, name, score FROM users ORDER BY id",
             cancellationToken: SqlClientTestHarness.Timeout());

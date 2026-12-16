@@ -24,10 +24,4 @@ public sealed class ProtocolCapability
 
     /// <summary>Gets the frame identifiers gated by the capability.</summary>
     public IReadOnlyList<byte> MessageTypes { get; }
-
-    /// <summary>Gets the shared structured statement diagnostics capability.</summary>
-    public static ProtocolCapability Diagnostics { get; } = new("diagnostics", (byte)ProtocolMessageType.Diagnostics);
-
-    /// <summary>Gets the shared two-byte Ready transaction/retained-state and family-declared reset contract, using existing Execute and Ready identifiers.</summary>
-    public static ProtocolCapability TransactionStatus { get; } = new("transaction-status");
 }

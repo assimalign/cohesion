@@ -74,9 +74,14 @@ public sealed class ChildRootFailureWireTests
             // Act: a content read may have sent TransferStart before its first failing chunk.
             await client.SendAsync(BlobProtocolMessageType.Read, new BlobReadMessage(BlobServerHarness.ContainerName, "one").Encode());
             ProtocolFrame frame = default;
-            for (int attempt = 0; attempt < 4; attempt++)
+            string? code = null;
+            for (int attempt = 0; attempt < 5; attempt++)
             {
                 frame = (await client.ReadAsync()).ShouldNotBeNull();
+                if (frame.Type == ProtocolMessageType.Diagnostics)
+                {
+                    code = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries.ShouldHaveSingleItem().Code;
+                }
                 if (frame.Type == ProtocolMessageType.Error) { break; }
             }
             frame.Type.ShouldBe(ProtocolMessageType.Error);
@@ -84,7 +89,7 @@ public sealed class ChildRootFailureWireTests
 
             // Assert
             failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            failure.Message.ShouldStartWith(catalog ? "CB06006: " : "CB06005: ", Case.Sensitive);
+            code.ShouldBe(catalog ? "CB06006" : "CB06005");
             (await client.ReadAsync()).ShouldBeNull();
             if (!catalog) { faults.RottenPageReads.ShouldBeGreaterThan(0); }
         }
@@ -126,7 +131,7 @@ public sealed class ChildRootFailureWireTests
         embedded.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB06005");
         embedded.InnerException.ShouldBeSameAs(cause);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldStartWith("CB06005: ", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB06005");
         (await client.ReadAsync()).ShouldBeNull();
         (await session.GetContainerAsync(BlobServerHarness.ContainerName, CancellationToken.None)).Name.ShouldBe(BlobServerHarness.ContainerName);
     }

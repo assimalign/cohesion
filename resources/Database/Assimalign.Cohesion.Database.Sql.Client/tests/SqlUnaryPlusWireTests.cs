@@ -58,7 +58,8 @@ public sealed class SqlUnaryPlusWireTests
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
-        failure.Message.ShouldStartWith(invalidOperandType + ": Invalid operand type: unary", Case.Sensitive);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(invalidOperandType);
+        failure.Message.ShouldStartWith("Invalid operand type: unary", Case.Sensitive);
         SqlResultSet scores = await connection.QueryAsync("SELECT id, score FROM users ORDER BY id",
             cancellationToken: SqlClientTestHarness.Timeout());
         scores.Select(row => (row["id"], row["score"])).ShouldBe([(1, 100L), (2, 200L)]);
@@ -79,6 +80,7 @@ public sealed class SqlUnaryPlusWireTests
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
-        failure.Message.ShouldBe(invalidOperandType + ": Invalid operand type: unary '+' requires a numeric operand, but the operand is String.");
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(invalidOperandType);
+        failure.Message.ShouldBe("Invalid operand type: unary '+' requires a numeric operand, but the operand is String.");
     }
 }

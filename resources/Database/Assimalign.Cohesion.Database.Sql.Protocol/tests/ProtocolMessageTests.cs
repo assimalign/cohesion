@@ -23,25 +23,25 @@ public class ProtocolMessageTests
     public void ResultHeader_Array_ShouldPinElementByte()
     {
         var message = new ProtocolResultHeaderMessage([("a", 21, 4, 19), ("b", 4, null, null)]);
-        byte[] bytes = [255,255,255,254, 0,0,0,2, 0,0,0,1,97,21, 0,0,0,4,19, 0,0,0,1,98,4, 255,255,255,255];
+        byte[] bytes = [0,0,0,2, 0,0,0,1,97,21, 0,0,0,4,19, 0,0,0,1,98,4, 255,255,255,255];
         message.Encode().ShouldBe(bytes);
         ProtocolResultHeaderMessage.Decode(bytes).Columns[0].ElementType.ShouldBe((byte)19);
         foreach (byte invalid in new byte[] { 0, 20, 21, 22, 23, 255 })
         {
-            bytes[18] = invalid;
+            bytes[14] = invalid;
             Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(bytes));
         }
         Should.Throw<ProtocolException>(() => new ProtocolResultHeaderMessage([("x",21,null,null)]).Encode());
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Protocol: model payloads carry versioned column metadata")]
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Protocol: model payloads carry column metadata")]
     public void Messages_EncodeDecode_ShouldRoundTrip()
     {
-        ((byte)SqlProtocolMessageType.Execute).ShouldBe((byte)5);
-        ((byte)SqlProtocolMessageType.ResultHeader).ShouldBe((byte)6);
-        ((byte)SqlProtocolMessageType.ResultRow).ShouldBe((byte)7);
-        ((byte)SqlProtocolMessageType.ResultComplete).ShouldBe((byte)8);
-        ((byte)SqlProtocolMessageType.Transaction).ShouldBe((byte)9);
+        ((byte)SqlProtocolMessageType.Execute).ShouldBe((byte)64);
+        ((byte)SqlProtocolMessageType.ResultHeader).ShouldBe((byte)65);
+        ((byte)SqlProtocolMessageType.ResultRow).ShouldBe((byte)66);
+        ((byte)SqlProtocolMessageType.ResultComplete).ShouldBe((byte)67);
+        SqlProtocol.Family.Supports((ProtocolMessageType)9).ShouldBeFalse();
 
         var execute = new ProtocolExecuteMessage("SELECT * FROM users WHERE id = @id;", new Dictionary<string, byte[]>
         {
@@ -62,7 +62,7 @@ public class ProtocolMessageTests
         ProtocolResultCompleteMessage.Decode(complete.Encode()).AffectedCount.ShouldBe(42);
         ProtocolExecuteMessage.Create("X").Encode().ShouldBe(new byte[] { 0, 0, 0, 1, 88, 0, 0, 0, 0 });
         new ProtocolResultHeaderMessage(new[] { ("id", (byte)5, (int?)null, (byte?)null) }).Encode()
-            .ShouldBe(new byte[] { 255, 255, 255, 254, 0, 0, 0, 1, 0, 0, 0, 2, 105, 100, 5, 255, 255, 255, 255 });
+            .ShouldBe(new byte[] { 0, 0, 0, 1, 0, 0, 0, 2, 105, 100, 5, 255, 255, 255, 255 });
         new ProtocolResultCompleteMessage(42).Encode().ShouldBe(new byte[] { 0, 0, 0, 0, 0, 0, 0, 42 });
         Should.Throw<ProtocolException>(() => ProtocolExecuteMessage.Decode(new byte[] { 0, 0, 0, 5, 65 }));
         Should.Throw<ProtocolException>(() => ProtocolResultCompleteMessage.Decode(new byte[] { 1, 2 }));
@@ -76,7 +76,7 @@ public class ProtocolMessageTests
         byte[] invalidLength = (byte[])valid.Clone();
         invalidLength[^1] = 0;
         // Act / Assert
-        Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(new byte[] { 0, 0, 0, 0 }));
+        Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(new byte[] { 255, 255, 255, 254, 0, 0, 0, 0 }));
         Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(valid.AsSpan(0, valid.Length - 1)));
         Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(invalidLength));
         Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode([.. valid, 0]));

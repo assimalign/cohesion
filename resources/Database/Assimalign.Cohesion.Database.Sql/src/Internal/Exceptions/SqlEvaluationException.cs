@@ -20,7 +20,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <remarks>
 /// The code is structured in <see cref="DatabaseException.Diagnostics"/>; Message is the
 /// unprefixed detail. Planning attaches the offending node's location when available.
-/// The wire server composes <c>CODE: message</c> for protocol 1.0 ExecutionFailure.
+/// The server sends the diagnostic code separately from the error detail.
 /// The codes and the ISO SQLSTATE each corresponds to are
 /// published in the dialect's diagnostics table.
 /// </remarks>
@@ -200,7 +200,7 @@ internal sealed class SqlEvaluationException : DatabaseException
         ? this : new(Code, _detail, InnerException, location, IsBooleanRequired);
 
     /// <summary>Adds assignment context while preserving the diagnostic code and original failure.</summary>
-    internal SqlEvaluationException WithContext(string context) => new(Code, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, context, _detail), this, _location, IsBooleanRequired);
+    internal SqlEvaluationException WithContext(string context) => new(Code, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ErrorWithContext, context, _detail), this, _location, IsBooleanRequired);
 
     /// <summary>Creates the failure for a character assignment that would lose non-space content.</summary>
     internal static SqlEvaluationException StringDataRightTruncation(int length)

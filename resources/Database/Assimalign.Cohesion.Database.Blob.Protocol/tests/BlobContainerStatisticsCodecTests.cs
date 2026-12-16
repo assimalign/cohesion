@@ -16,7 +16,7 @@ public sealed class BlobContainerStatisticsCodecTests
     private const string emptyPayload = "00000000000000000000000000000000";
     private const string nonemptyPayload = "0000000100000002000000020000000300000000075BCD15";
 
-    [Fact(DisplayName = "Cohesion Test [Blob.Protocol] - Container statistics: Request bytes and capability are fixed")]
+    [Fact(DisplayName = "Cohesion Test [Blob.Protocol] - Container statistics: Request bytes and family are fixed")]
     public async Task GetContainerStatistics_IndependentVector_ShouldPreserveContainerName()
     {
         const string hex = "000000064D00000002CEBB";
@@ -26,8 +26,7 @@ public sealed class BlobContainerStatisticsCodecTests
         BlobGetContainerStatisticsMessage.Decode(Convert.FromHexString(hex).AsSpan(5)).Container.ShouldBe("λ");
         BlobProtocol.Family.Supports((ProtocolMessageType)BlobProtocolMessageType.GetContainerStatistics).ShouldBeTrue();
         BlobProtocol.Family.Supports((ProtocolMessageType)BlobProtocolMessageType.ContainerStatistics).ShouldBeTrue();
-        BlobProtocol.Family.Capabilities.Single(capability => capability.Name == "blob.container-statistics")
-            .MessageTypes.ShouldBe(new byte[] { 77, 78 });
+        BlobProtocol.Family.Capabilities.ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Blob.Protocol] - Container statistics: Responses use signed 64-bit fields and UTC timestamps")]

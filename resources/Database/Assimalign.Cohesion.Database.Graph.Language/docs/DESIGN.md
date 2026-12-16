@@ -676,9 +676,8 @@ and NEXT. Ordinary list expressions and aggregates can consume them in process. 
 survives CASE, COALESCE, NULLIF, aggregates and container construction/access at the corresponding
 depth. Direct member access (`r.w`), DELETE of a group, and reuse of a name as both group and singleton are CG03003.
 Property maps inside a repeated segment cannot reference group variables (CG03003); no
-implicit choice between an iteration's singleton and the final list is made. A non-negotiated
-possible composite final projection is statically CG07016. The existing Execute prohibition
-on entity-valued results still applies to a negotiated possibly nonempty group-list projection,
+implicit choice between an iteration's singleton and the final list is made. The existing Execute prohibition
+on entity-valued results still applies to a possibly nonempty group-list projection,
 as for collect(entity), with CG05001 naming lists of nodes or relationships. A Max=0 group is
 provably empty and projects as `[]`; scalar projections after FOR/UNWIND use the existing wire codec. Named full paths use ExecutePaths.
 
@@ -1183,7 +1182,7 @@ Shape propagation substitutes the source's element shape for the lexical iterato
 projections such as `[r IN rs | r.w]` cross Execute for quantified-pattern groups and path lists,
 including through nested containers, slices and WITH/NEXT. Entity-producing results keep the
 existing static Execute refusal until #1662, even when a filter is FALSE or a source is empty.
-Composite scalar lists still require graph.composite-values under protocol 2.1.
+Composite scalar lists use GraphValueCodec.
 
 Every visited comprehension element and copied slice element consumes the same statement work
 budget (CG05004). Sources, output buffers and nested results share the retained-memory ledger
@@ -1233,8 +1232,7 @@ Malformed missing-projection forms use CG00014 or the ordinary CG00002 syntax di
 
 Lexical shape analysis binds inner node/relationship kinds and leaves outer callbacks live
 through projection, including reduce accumulator closure. Scalar projections of inner entities
-and groups cross Execute using protocol 2.1
-`graph.composite-values`; entity-valued lists retain CG05001 until #1662, including empty
+and groups cross Execute using GraphValueCodec. Entity-valued lists retain CG05001 until #1662, including empty
 or FALSE-filtered lists. In-process results can contain nodes, relationships and paths.
 No public interface, assembly reference, wire capability, format or disk version changes.
 
@@ -1421,8 +1419,7 @@ raise CG02013 before the storage encoder, and the statement rolls back rather th
 The wire Execute gate rejects entity-valued nodes/edges/relationships/startNode/endNode results
 before writer locking or mutation, even on empty input. Scalar access through those results is
 legal, and LET s=startNode(r) followed by RETURN s can use ExecutePaths when the binding is
-mandatory. List/map functions labels/keys/properties use #1146's existing composite capability;
-unnegotiated possible composites are CG07016. Scalar, CAST and temporal results use existing
+mandatory. List/map functions labels/keys/properties use GraphValueCodec. Scalar, CAST and temporal results use existing
 components. Runtime errors materialize before ResultHeader and preserve the authenticated session.
 
 Conformance lives in GqlFunctionParserTests, GqlKeywordDispositionTests, GraphFunctionTests,
@@ -1472,7 +1469,7 @@ input order and duplicates unless DISTINCT is specified; its result is an object
 | SUM | Int64 for integral inputs; Double when any retained input is floating; Decimal when any is Decimal or UInt64 (takes precedence over floating) | Int64 0 |
 | AVG | Double for integral/floating inputs, including UInt64; Decimal if any retained input is Decimal | NULL |
 | MIN, MAX | Selected input runtime type | NULL |
-| COLLECT_LIST, collect | List, requiring graph.composite-values on the wire | Empty list |
+| COLLECT_LIST, collect | List encoded with GraphValueCodec | Empty list |
 
 These numeric types implement the owner's default. Decimal arithmetic converts any mixed
 floating values to Decimal; an unrepresentable conversion fails. Integral/Decimal totals
@@ -1482,7 +1479,7 @@ largest input scale (integral inputs have scale zero); only Decimal averages rou
 to the available Decimal precision. Double averages use a bounded running mean. Invalid
 SUM/AVG operands, non-finite results and numeric overflow are CG02013, #1140's value
 error code; a non-numeric operand message names SUM or AVG. Floating inputs outside Decimal's
-range are detected before conversion, avoiding per-row overflow exceptions. Negotiated Graph
+range are detected before conversion, avoiding per-row overflow exceptions. Graph
 value encoding preserves Decimal scale through parameters and results. Nested aggregates,
 aggregates in WHERE, unequal GROUP BY lists, and ungrouped
 ORDER BY references are CG05001 before reading data, including under EXPLAIN. Parameters
@@ -1989,13 +1986,12 @@ A failed statement aborts the transaction; subsequent work is refused with CG040
 ROLLBACK. Failed COMMIT rolls back and reports failure, never silently commits. Duplicate START
 uses CG04022 and aborts the existing transaction; COMMIT/ROLLBACK without an open transaction
 uses CG04023. ExecutePaths refuses controls with CG05001 before any control takes effect.
-Disconnect and session teardown roll back. The shared negotiated transaction-status postamble
-also resets unfinished transactions before pool reuse; legacy peers are discarded on return.
+Disconnect and session teardown roll back. The client uses the Ready status
+to roll back unfinished transactions before pool reuse.
 
 An idle open wire transaction holds the database writer lock once it has acquired it, until
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
-short: an idle writer blocks other writers. New clients discard sessions against pre-#1540 servers
-that cannot negotiate transaction-status, so those servers are not pooled.
+short: an idle writer blocks other writers.
 
 The parser exposes GqlQueryExpression.TransactionCommand (GqlTransactionCommand None/Start/Commit/Rollback).
 The server owns the connection's existing transaction, following Neo4j's

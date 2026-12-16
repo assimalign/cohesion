@@ -319,7 +319,7 @@ public sealed class DatabaseClientEventSourceTests
         (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe(ProtocolMessageType.Startup);
         await WriteAsync(channel.Writer, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, cancellationToken);
         (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-        await WriteAsync(channel.Writer, ProtocolMessageType.Ready, ReadOnlyMemory<byte>.Empty, cancellationToken);
+        await WriteAsync(channel.Writer, ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), cancellationToken);
         (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.Execute);
         await WriteAsync(channel.Writer, ProtocolMessageType.Error,
             new ProtocolErrorMessage(ProtocolErrorCode.ConnectionFailure, "Spoofed dial failure.").Encode(), cancellationToken);

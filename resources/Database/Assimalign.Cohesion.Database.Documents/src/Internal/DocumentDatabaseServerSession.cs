@@ -252,9 +252,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            ProtocolStartupMessage startup = ProtocolStartupMessage.Decode(frame.Value.Payload.Span);
-
-            if (!ProtocolVersion.TryNegotiate(startup.Version, out var negotiated))
+            if (!DatabaseWire.TryReadStartup(frame.Value.Payload.Span, out var startup, out var negotiated))
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.UnsupportedVersion, string.Format(ErrorMessages.ProtocolVersionUnsupported, startup.Version.Major, ProtocolVersion.Current), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -313,7 +311,8 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             {
                 // The database went offline after a failed durable flush (#1243): every session is
                 // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, $"{exception.Code}: {exception.Message}", startup.Database, startup.Principal).ConfigureAwait(false);
+                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal,
+                    DatabaseWire.PrepareDiagnostics(exception.Diagnostics)).ConfigureAwait(false);
                 return false;
             }
 
@@ -377,15 +376,12 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                     // Executions run on the session lifetime token, not the soft-stop
                     // token: a drain lets in-flight statements finish.
                     await ExecuteAsync(frame.Value, _lifetimeSource.Token).ConfigureAwait(false);
-                    if (_channel!.Capabilities.Contains(ProtocolCapability.TransactionStatus.Name))
-                    {
-                        var transaction = _databaseSession!.CurrentTransaction;
-                        var status = transaction is null ? ProtocolTransactionStatus.Idle
-                            : transaction.State == Assimalign.Cohesion.Database.Transactions.TransactionState.Faulted
-                                ? ProtocolTransactionStatus.Failed : ProtocolTransactionStatus.Active;
-                        await WriteFrameAsync(ProtocolMessageType.Ready,
-                            new ProtocolTransactionStatusMessage(status, false).Encode(), _lifetimeSource.Token).ConfigureAwait(false);
-                    }
+                    var transaction = _databaseSession!.CurrentTransaction;
+                    var status = transaction is null ? ProtocolTransactionStatus.Idle
+                        : transaction.State == Assimalign.Cohesion.Database.Transactions.TransactionState.Faulted
+                            ? ProtocolTransactionStatus.Failed : ProtocolTransactionStatus.Active;
+                    await WriteFrameAsync(ProtocolMessageType.Ready,
+                        new ProtocolTransactionStatusMessage(status, false).Encode(), _lifetimeSource.Token).ConfigureAwait(false);
                     break;
 
                 case ProtocolMessageType.Ping:
@@ -414,25 +410,13 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             if (execute is not null)
             {
                 var statement = (OqlQueryStatement)new OqlQueryParser(allowUnregisteredFunctions: true).Parse(execute.Statement);
-                if (statement.OqlExpression is OqlTransactionExpression &&
-                    !_channel!.Capabilities.Contains(ProtocolCapability.TransactionStatus.Name))
-                {
-                    // Refuse before statement admission or failure cleanup can touch a transaction.
-                    // Capability-free drivers cannot certify a clean session on pool return.
-                    var diagnostic = new Diagnostic { Code = "CD07002", Message = ErrorMessages.TextTransactionStatusRequired, Severity = DiagnosticSeverity.Error };
-                    string message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                        ErrorMessages.ServerSessionExecuteAsyncFailure, diagnostic.Code, diagnostic.Message);
-                    await WriteFrameAsync((ProtocolMessageType)DocumentProtocolMessageType.Failure,
-                        CreateFailure(ProtocolErrorCode.ExecutionFailure, message, [diagnostic]).Encode(), cancellationToken).ConfigureAwait(false);
-                    return;
-                }
                 using var parametersJson = JsonDocument.Parse(execute.Parameters, new JsonDocumentOptions { MaxDepth = 256 });
                 var result = await _databaseSession!.ExecuteStatementAsync(() =>
                 {
                     var diagnostics = statement.Diagnostics.ToArray();
                     if (string.IsNullOrWhiteSpace(execute.Statement) || diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
                     {
-                        string detail = string.Join("; ", diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => $"{d.Code}: {d.Message}"));
+                        string detail = string.Join("; ", diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Message));
                         var error = new DatabaseParseException(detail.Length == 0 ? ErrorMessages.StatementInvalid : detail, diagnostics);
                         DocumentDatabaseEventSource.Log.StatementParseFailed(this, _databaseSession!.Database.Name, error);
                         throw error;
@@ -478,11 +462,8 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             {
                 diagnostics = [new Diagnostic { Code = DocumentDatabase.OfflineCode, Message = exception.Message, Severity = DiagnosticSeverity.Error }];
             }
-            var diagnostic = diagnostics.FirstOrDefault(item => item.Severity == DiagnosticSeverity.Error);
-            string errorText = diagnostic?.Code is { } diagnosticCode && !exception.Message.Contains(diagnosticCode + ":", StringComparison.Ordinal)
-                ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncFailure, diagnosticCode, exception.Message) : exception.Message;
             await WriteFrameAsync((ProtocolMessageType)DocumentProtocolMessageType.Failure,
-                CreateFailure(code, errorText, diagnostics).Encode(), cancellationToken).ConfigureAwait(false);
+                CreateFailure(code, exception.Message, diagnostics).Encode(), cancellationToken).ConfigureAwait(false);
             return;
         }
     }
@@ -693,7 +674,7 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
     /// </summary>
-    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message)
+    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
     {
         try
         {
@@ -705,6 +686,10 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                 _terminalDrainSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, _terminalDeadlineSource.Token);
                 _terminalDrainRegistration = _terminalDeadlineSource.Token.Register(static state => ((DocumentDatabaseServerSession)state!).OnTerminalDrainDeadline(), this);
                 _terminalDeadlineSource.CancelAfter(_options.ShutdownDrainTimeout);
+            }
+            if (diagnostics is not null)
+            {
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token).ConfigureAwait(false);
             }
             await WriteErrorAsync(code, message, _terminalDrainSource.Token).ConfigureAwait(false);
             _terminalResponseWritten = true;
@@ -718,11 +703,11 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
     /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
     /// event, and sends the coded error frame (best effort).
     /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
+    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal, byte[]? diagnostics = null)
     {
         _closeReason = DocumentDatabaseEventSource.CloseReason.HandshakeRefused;
         DocumentDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail);
+        return TryWriteErrorAsync(code, detail, diagnostics);
     }
 
     /// <summary>

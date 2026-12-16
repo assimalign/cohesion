@@ -92,19 +92,13 @@ ordered `DatabaseType` parameters, return type and whether the registration call
 body on NULL input. No registrations yield an empty list. Both catalog methods return the
 same materialized collection shape as `ScanAsync`. See [COMMANDS.md](../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md#function-discovery).
 
-Function listing requires `keyvaluepair.function-list` in the Startup/Ready agreement.
-Without it, the client raises `KeyValueClientException` with kind `UnsupportedCapability`
-and code `ExecutionFailure` before admitting an exchange. The connection stays usable,
-including for `GetKeySpacesAsync`.
+The client sends an empty ListFunctions request (68) for the connected database.
 
 ## Database statistics
 
-`GetStatisticsAsync` returns one `KeyValueClientStatistics` value. Startup offers
-`keyvaluepair.statistics` independently of function listing. Without agreement,
-the connection refuses locally with `UnsupportedCapability`. With agreement it
-sends an empty `Statistics` request for the connected database. After ResultComplete
+`GetStatisticsAsync` returns one `KeyValueClientStatistics` value. It sends an empty `Statistics` request for the connected database. After ResultComplete
 the client checks affected count `-1`, the two ordered Int64 columns, one row
-and two nonnegative Int64 values. Invalid shapes raise `MalformedResult`. Both
+and two nonnegative Int64 values. Invalid shapes raise `MalformedResult`. These
 refusals leave the connection usable.
 
 The [engine counter](../../Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#database-statistics)
@@ -261,10 +255,14 @@ framing, handshake and model messages are unchanged.
 
 ## Coded command failures (#1105)
 
-The shared core negotiates protocol 2.1 and offers `keyvaluepair.function-list` and `keyvaluepair.statistics`.
-Empty command text is sent to the server for coded ParseFailure (CV00001), as other
-command grammar refusals are. The client retains the coded statement Error text and
-its existing terminal-response reuse policy.
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication.
+A coded command error arrives as Diagnostics followed by Error. The client exposes
+the model code through KeyValueClientException.Diagnostics and the protocol category
+through KeyValueClientException.Code. ListFunctions (68) and Statistics (69) are
+available on every connection.
+Empty command text receives ParseFailure and diagnostic CV00001. A statement failure leaves the session ready.
 
 ## KeyValuePair diagnostic conventions (#1470)
 

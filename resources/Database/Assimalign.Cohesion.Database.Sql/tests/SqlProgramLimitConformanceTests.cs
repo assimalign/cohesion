@@ -81,7 +81,7 @@ public sealed class SqlProgramLimitConformanceTests
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
-        failure.Message.ShouldStartWith("CS05042: ");
+        failure.Message.ShouldNotContain("CS05042: ");
         CheckFailure(failure.Diagnostics.ShouldHaveSingleItem().Message!, failure.Diagnostics, name);
         var after = await connection.QueryAsync(Query(name), cancellationToken: TestTimeout.Token());
         after.Count.ShouldBe(before.Count);

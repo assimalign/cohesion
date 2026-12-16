@@ -8,7 +8,7 @@ order and search work; legality barriers and zero additional retained execution 
 both paths (#1629).
 
 SqlDatabaseSession.CopyToAsync exports a physical table or query result as snapshot-consistent
-UTF-8 text or CSV. Remote clients negotiate `sql.outbound-window` for bounded delivery.
+UTF-8 text or CSV. Remote clients use CopyTo for bounded delivery.
 
 Typed migrations containing TYPE rewrites prepare the entire target unpublished and publish
 it in one catalog commit. Failed preparation leaves the old schema online and available to
@@ -422,7 +422,7 @@ factory methods (`Create`/`Open`) the engine's storage strategies call.
 
 Offline refusals and unconfirmed commits expose their existing model code through Diagnostics,
 with unprefixed exception detail and the original cause. Failure tracing reads that carrier;
-legacy wire error text keeps its existing code prefix. See DESIGN, structured failure codes (#1350).
+the server sends codes in structured diagnostic fields. See DESIGN, structured failure codes (#1350).
 
 ## Dedicated test actors (#1285)
 
@@ -493,7 +493,7 @@ NULL. Correlated child work accumulates on its own nodes and is excluded from th
 statement-wide totals include all invocations. No standalone ANALYZE, persisted statistics,
 format change or new wire message is added.
 
-Pool return now rolls back unfinished SQL/Graph transactions using negotiated server status before reusing a session; uncertified sessions are discarded (#1540).
+Pool return now rolls back unfinished SQL/Graph transactions using server status before reusing a session; uncertified sessions are discarded (#1540).
 
 All five server-options leaves inherit DatabaseServerOptions. Database.Tcp provides generic
 Listen(Uri), retaining the concrete options type, and is public in App.Database (#1391, D7 B).

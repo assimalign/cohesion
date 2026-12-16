@@ -82,13 +82,14 @@ public sealed class GraphEngineFailureWireTests
         // Assert
         visits.ShouldBe(1);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldStartWith(code + ":", Case.Sensitive);
+        client.Diagnostics.ShouldContain(item => item.Code == code);
         if (explicitTransaction)
         {
             await client.SendAsync(GraphProtocolMessageType.Execute, GraphProtocolExecuteMessage.Create("INSERT (:Refused)").Encode());
             var refused = await client.ExpectAsync(ProtocolMessageType.Error);
             var refusal = ProtocolErrorMessage.Decode(refused.Payload.Span);
-            refusal.Message.ShouldStartWith("CG04007:", Case.Sensitive);
+            refusal.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            client.Diagnostics.ShouldContain(item => item.Code == "CG04007");
             await transaction!.RollbackAsync(timeout.Token);
         }
         await client.SendAsync(ProtocolMessageType.Ping);
@@ -116,7 +117,7 @@ public sealed class GraphEngineFailureWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CG09019:", Case.Sensitive);
+        client.Diagnostics.ShouldContain(item => item.Code == "CG09019");
         await client.SendAsync(ProtocolMessageType.Ping);
         await client.ExpectAsync(ProtocolMessageType.Pong);
         harness.Server.Sessions.ShouldHaveSingleItem();

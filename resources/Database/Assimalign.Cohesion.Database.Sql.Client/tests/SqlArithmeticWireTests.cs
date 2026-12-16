@@ -52,7 +52,8 @@ public sealed class SqlArithmeticWireTests
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
-        failure.Message.ShouldStartWith(code + ":", Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == code);
+        failure.Message.ShouldNotContain(code + ":", Case.Sensitive);
         SqlResultSet scores = await connection.QueryAsync("SELECT id, score FROM users ORDER BY id",
             cancellationToken: SqlClientTestHarness.Timeout());
         scores.Select(row => (row["id"], row["score"])).ShouldBe([(1, 100L), (2, 200L)]);
@@ -75,7 +76,8 @@ public sealed class SqlArithmeticWireTests
             SqlClientException failure = await Should.ThrowAsync<SqlClientException>(async () =>
                 await connection.QueryAsync($"SELECT score {op} @divisor FROM users", parameters, SqlClientTestHarness.Timeout()));
             failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-            failure.Message.ShouldStartWith(divisionByZero + ":", Case.Sensitive);
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(divisionByZero);
+            failure.Message.ShouldNotContain(divisionByZero + ":", Case.Sensitive);
         }
 
         (await connection.QueryAsync("SELECT COUNT(*) AS total FROM users", cancellationToken: SqlClientTestHarness.Timeout()))
@@ -100,7 +102,8 @@ public sealed class SqlArithmeticWireTests
                 await connection.QueryAsync($"SELECT score {op} @divisor FROM users", parameters, SqlClientTestHarness.Timeout()));
             failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
             failure.ConnectionUsable.ShouldBeTrue();
-            failure.Message.ShouldStartWith(outOfRange + ":", Case.Sensitive);
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(outOfRange);
+            failure.Message.ShouldNotContain(outOfRange + ":", Case.Sensitive);
             failure.Message.ShouldContain("underflows DECIMAL", Case.Sensitive);
         }
 
@@ -134,7 +137,7 @@ public sealed class SqlArithmeticWireTests
             // Assert
             failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
             failure.ConnectionUsable.ShouldBeTrue();
-            failure.Message.ShouldStartWith(code + ": ", Case.Sensitive);
+            failure.Message.ShouldNotContain(code + ":", Case.Sensitive);
             if (code == "CS02055") { failure.Message.ShouldContain("Cannot compare values of types", Case.Sensitive); }
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
             (await connection.QueryAsync("SELECT COUNT(*) AS total FROM users", cancellationToken: SqlClientTestHarness.Timeout(30)))
@@ -179,7 +182,8 @@ public sealed class SqlArithmeticWireTests
         // Act: the update faults on its second row, after the first row's value was computed.
         SqlClientException failure = await Should.ThrowAsync<SqlClientException>(async () =>
             await connection.ExecuteAsync("UPDATE users SET score = score / (id - 2)", cancellationToken: SqlClientTestHarness.Timeout()));
-        failure.Message.ShouldStartWith(divisionByZero + ":", Case.Sensitive);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(divisionByZero);
+        failure.Message.ShouldNotContain(divisionByZero + ":", Case.Sensitive);
         SqlResultSet inside = await connection.QueryAsync("SELECT id, score FROM users ORDER BY id",
             cancellationToken: SqlClientTestHarness.Timeout());
         SqlResultSet outside = await observer.QueryAsync("SELECT COUNT(*) AS total FROM users",

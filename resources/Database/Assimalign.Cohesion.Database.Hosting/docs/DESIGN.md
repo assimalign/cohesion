@@ -72,12 +72,9 @@ The Web.Hosting/Web.Health dependencies and their App.Database assemblies remain
 | --- | --- | --- |
 | CK07102 | HTTP health listener socket bind failed | DatabaseException.Diagnostics; original Web host failure and socket cause retained |
 
-The existing /healthz, /readyz and /livez routes and /cohesion/v1 aliases retain their health and
-transport-peer policies: namespaced routes admit loopback peers only; bare routes admit remote
-probes; forwarded headers never grant access. Readiness remains unavailable until the outer host
-is Started, after every model server confirmed accept. Liveness omits that readiness-only gate.
-Other /cohesion/v1 paths remain forbidden. Endpoint binding preserves existing event identities,
-wire messages and store formats. The observations below supplied the old model's instance health contributors (#1790) until #1869 removed that integration.
+The health listener serves only `/healthz`, `/readyz` and `/livez`. Other paths return 404.
+Readiness requires a started host and every model server accepting connections.
+Liveness omits the readiness gate.
 
 ## Transport-neutral health observations (#1790)
 
@@ -571,20 +568,6 @@ tiered compilation in Debug and Release so paired measurements use one JIT tier 
 CPU pressure; time-based warmup cannot ensure the background compiler has finished.
 
 The public static `CreateBuilder(name)` on each model engine provides deferred standalone composition and the bridge for hosting-aware engine factories that also need nested servers. It returns the model's sealed engine builder (`SqlDatabaseEngineBuilder`, …), whose `AddServer` and `AddWorker` factories receive the model's engine typed, since phase 4 of the concrete-types plan, and whose `Options` and `AddDatabase` are the same on every model since B3. Configuration and service reads still occur in the hosting callback, outside the model package.
-
-## Standalone admin control plane (#1431)
-
-The admin listener serves `/cohesion/v1` and every path below it only
-for transport peers at `127.0.0.1`, `::1`, or IPv4-mapped `127.0.0.1`. Other, absent, and non-IP
-remote endpoints receive 403; the status makes the development-only restriction explicit. Forwarded
-headers do not establish locality. The guard precedes Database's own namespaced health mappings.
-
-Bare `/healthz`, `/readyz`, and `/livez` remain open for orchestrators and load balancers. Loopback
-probes keep the Database health report and its server-accepting readiness gate.
-
-This is a behavioral breaking change from 10.0.0-preview.1 (owner decision 46, accepted on
-decision 15's preview terms): a reachable
-standalone admin listener previously accepted remote control-plane requests without credentials.
 
 Model server factories supply `IDuplexConnectionListener` instances to their model options. Each server owns accepted `IDuplexConnection` sessions and closes them during its drain; listener disposal does not transfer connection ownership to the hosting module.
 

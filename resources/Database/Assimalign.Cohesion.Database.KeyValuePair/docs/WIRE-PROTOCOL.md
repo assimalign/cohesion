@@ -6,9 +6,9 @@
 owns `KeyValueProtocolMessageType`, ProtocolExecuteMessage, ProtocolResultHeaderMessage,
 and ProtocolResultCompleteMessage. The frame, startup, error, and lifecycle formats
 come from [Database.Protocol](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md).
-The shared startup version is **2.1** since #1105's additive negotiation change;
-incompatible majors are refused before authentication. Key-value identifiers, payload bytes,
-order, authentication and error codes are unchanged by that bump. The model's Client package owns
+All five models use protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The built-in families agree an empty list. An incompatible
+version receives UnsupportedVersion before authentication. The model’s Client package owns
 parameter encoding and result materialization; the shared Client only runs exchanges.
 
 Use `KeyValueProtocolMessageType` for model messages and cast to
@@ -30,14 +30,17 @@ The model-owned exchange has this order.
 sequenceDiagram
     participant Client as "KeyValuePair.Client"
     participant Server as "KeyValuePair endpoint"
-    Client->>Server: Execute (5)
+    Client->>Server: Execute (64)
     opt Result set
-        Server-->>Client: ResultHeader (6)
+        Server-->>Client: ResultHeader (65)
         loop Each result
-            Server-->>Client: ResultRow (7)
+            Server-->>Client: ResultRow (66)
         end
     end
-    Server-->>Client: ResultComplete (8), or Error (10)
+    opt Diagnostics available
+        Server-->>Client: Diagnostics (14)
+    end
+    Server-->>Client: ResultComplete (67), or Error (10)
 ```
 
 ## Payload layouts
@@ -49,13 +52,12 @@ must be nonnegative. Writers emit exactly the fields below with no padding.
 
 | Byte | Direction | Payload |
 | --- | --- | --- |
-| 5 Execute | Client to server | string statement, i32 parameterCount, repeated (string name, i32 encodedLength, encoded scalar component) |
-| 6 ResultHeader | Server to client | i32 columnCount, repeated (string name, u8 DatabaseType) |
-| 7 ResultRow | Server to client | Concatenated self-describing scalar components, in column order; no count prefix |
-| 8 ResultComplete | Server to client | i64 affectedCount; -1 means not applicable |
-| 9 Transaction | Reserved model identifier | No implemented payload; send transaction commands through Execute where supported |
-| 64 ListFunctions | Client to server | Empty. Requires `keyvaluepair.function-list`. |
-| 65 Statistics | Client to server | Empty. Requires `keyvaluepair.statistics`. |
+| 64 Execute | Client to server | string statement, i32 parameterCount, repeated (string name, i32 encodedLength, encoded scalar component) |
+| 65 ResultHeader | Server to client | i32 columnCount, repeated (string name, u8 DatabaseType) |
+| 66 ResultRow | Server to client | Concatenated self-describing scalar components, in column order; no count prefix |
+| 67 ResultComplete | Server to client | i64 affectedCount; -1 means not applicable |
+| 68 ListFunctions | Client to server | Empty. |
+| 69 Statistics | Client to server | Empty. |
 
 Parameter names are unique and values contain exactly one component. Returned rows
 contain one component per header column; null carries its own type tag. PUT outcome sets preserve affectedCount 1 or 0; GET/SCAN query sets use -1. See [command grammar](COMMANDS.md) for parameter names and result columns.
@@ -109,18 +111,14 @@ Golden payload examples (hex): Execute("X", no parameters) =
 `00 00 00 00 00 00 00 2A`. The existing server tests exercise these model payloads;
 ProtocolMessageTests additionally fixes these payload bytes.
 
-## Negotiation and coded errors (#1105)
+## Coded errors
 
-All endpoints negotiate 2.1 through Startup capabilities and a Ready agreement. The
-Key-Value endpoint negotiates `keyvaluepair.function-list` and `keyvaluepair.statistics` independently. A negotiated
-2.0 session sends empty Ready. The channel rejects the Diagnostics frame. ParseFailure
-and ExecutionFailure retain their u16 category and string text with the command's code.
-COMMANDS.md lists CV00001–019. Engine-carried codes take precedence over CV04019.
+The server sends Diagnostics before a coded Error. Diagnostics carries the code and
+source span. Error carries the protocol category and plain message text.
 
 ## Catalog reads
 
-`KEYSPACES` uses Execute (5) on every supported protocol version. `ListFunctions` (64)
-requires `keyvaluepair.function-list` and carries zero payload bytes. The database is
+`KEYSPACES` uses Execute (64). `ListFunctions` (68) carries zero payload bytes. The database is
 selected by Startup. Both operations respond with ResultHeader, zero or more ResultRow
 frames, and ResultComplete with affected count `-1`. The column contracts are recorded in
 [COMMANDS.md](COMMANDS.md#key-space-discovery-c2).
@@ -128,7 +126,7 @@ frames, and ResultComplete with affected count `-1`. The column contracts are re
 
 ## Database statistics
 
-`Statistics` (65) requires `keyvaluepair.statistics`. A nonempty payload is a
+`Statistics` (69) has an empty payload. A nonempty payload is a
 protocol violation. The reply consists of a ResultHeader with `entry_count`
 and `approximate_bytes` (both Int64), one ResultRow with two nonnegative values
 and ResultComplete with affected count `-1`. See [COMMANDS.md](COMMANDS.md#database-statistics).
@@ -137,7 +135,7 @@ and ResultComplete with affected count `-1`. See [COMMANDS.md](COMMANDS.md#datab
 
 Confirmed record decoding errors keep the existing execution-failure frame and corruption code.
 Their message identifies the page and slot; the in-process nullable SlotIndex is not a new wire
-field. Existing diagnostic negotiation, protocol version and session lifetime are unchanged.
+field. The server sends diagnostic codes separately from the detail.
 
 ## KeyValuePair diagnostic conventions (#1470)
 
@@ -152,9 +150,7 @@ standard .NET argument guards retain their own contracts.
 ## Model failure producer completion
 
 Existing engine refusals now retain their [producer identities](COMMANDS.md#model-failure-producer-completion)
-in Diagnostics. ExecutionFailure still carries the same category and string payload, formatted
-as `CODE: message` once; an engine-carried identity takes precedence over `CV04019`. No
-Diagnostics frame, capability, message type or protocol version is added.
+in Diagnostics. The server sends the engine code in Diagnostics before Error. CV04019 identifies execution failures without a specific code.
 
 ## Registered scalar CALL
 

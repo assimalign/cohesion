@@ -75,7 +75,7 @@ public sealed class DatabaseStatementResponsePhaseTests
                     (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe(ProtocolMessageType.Startup);
                     await WriteAsync(channel.Writer, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, cancellationToken);
                     (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-                    await WriteAsync(channel.Writer, ProtocolMessageType.Ready, ReadOnlyMemory<byte>.Empty, cancellationToken);
+                    await WriteAsync(channel.Writer, ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), cancellationToken);
                     (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.Execute);
 
                     if (accepted == 0)
@@ -89,6 +89,10 @@ public sealed class DatabaseStatementResponsePhaseTests
                     }
                     await WriteAsync(channel.Writer, (ProtocolMessageType)SqlProtocolMessageType.ResultComplete,
                         new ProtocolResultCompleteMessage(accepted == 0 ? 999 : 0).Encode(), cancellationToken);
+                    if (accepted != 0)
+                    {
+                        await WriteAsync(channel.Writer, ProtocolMessageType.Ready, new byte[] { (byte)'I', 0 }, cancellationToken);
+                    }
                     while (await channel.Reader.ReadFrameAsync(cancellationToken) is { } frame)
                     {
                         if (frame.Type == ProtocolMessageType.Terminate)

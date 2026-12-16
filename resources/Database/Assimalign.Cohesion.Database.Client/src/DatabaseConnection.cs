@@ -26,7 +26,7 @@ namespace Assimalign.Cohesion.Database.Client;
 /// returning its session, and an overlapping exchange is rejected before it writes any frame.
 /// </para>
 /// <para>
-/// Pool return rolls back an active or failed transaction using negotiated server status. A session
+/// Pool return rolls back an active or failed transaction using server status. A session
 /// that cannot certify a clean state is closed instead of reused (#1540).
 /// </para>
 /// </remarks>

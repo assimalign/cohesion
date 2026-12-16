@@ -235,7 +235,7 @@ public sealed class SqlExecutionDiagnosticTests
         diagnostic.End.ShouldBe(sql.Length);
         local.Message.ShouldNotContain("CS03303:", Case.Sensitive);
         remote.Diagnostics.ShouldHaveSingleItem().Message.ShouldBe(local.Message);
-        remote.Message.ShouldBe("CS03303: " + local.Message);
+        remote.Message.ShouldBe(local.Message);
         remote.ConnectionUsable.ShouldBeTrue();
     }
 
@@ -292,7 +292,7 @@ public sealed class SqlExecutionDiagnosticTests
         remote.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(diagnostic.Code);
         remote.Diagnostics[0].Start.ShouldBe(diagnostic.Start);
         remote.Diagnostics[0].End.ShouldBe(diagnostic.End);
-        remote.Message.ShouldBe("CS02055: " + failure.Message);
+        remote.Message.ShouldBe(failure.Message);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Compiled ownership: a located refusal retains its concrete type and metadata (#1653)")]
@@ -332,7 +332,7 @@ public sealed class SqlExecutionDiagnosticTests
         remote.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03066");
         remote.Diagnostics[0].Start.ShouldBe(0);
         remote.Diagnostics[0].End.ShouldBe(sql.Length);
-        remote.Message.ShouldBe("CS03066: " + failure.Message);
+        remote.Message.ShouldBe(failure.Message);
         remote.ConnectionUsable.ShouldBeTrue();
     }
 

@@ -67,9 +67,7 @@
   <data name="ServerSessionExecuteAsyncProtocol" xml:space="preserve"><value>Malformed component encoding for parameter '{0}'.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
-  <data name="ServerSessionFormatErrorValueTask" xml:space="preserve"><value>{0}: {1}</value></data>
-  <data name="ServerSessionFormatErrorValueTask2" xml:space="preserve"><value>CV04019: {0}</value></data>
-  <data name="ServerSessionExecuteAsyncValueTask" xml:space="preserve"><value>CV04019: The statement completed with status {0}.</value></data>
+  <data name="ServerSessionExecuteAsyncValueTask" xml:space="preserve"><value>The statement completed with status {0}.</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
   <data name="ValueMaterializedRowGetBytesDatabase" xml:space="preserve"><value>Field {0} is not binary.</value></data>
   <data name="MaterializedRowRequireValueDatabase" xml:space="preserve"><value>Field {0} is NULL.</value></data>

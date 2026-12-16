@@ -164,23 +164,26 @@ public sealed class BlobContainerListingClientTests
         connection.IsOpen.ShouldBeFalse();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Blob.Client] - Container operations: Old peers receive only negotiated requests")]
+    [Theory(DisplayName = "Cohesion Test [Blob.Client] - Container operations: An empty capability list permits metadata exchanges")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task GetContainerMetadata_OldPeer_ShouldRefuseLocallyAndLeaveOtherExchangesUsable(bool tcp, bool listsContainers)
+    public async Task GetContainerMetadata_EmptyCapabilityList_ShouldServeMetadataAndProperties(bool tcp, bool listsContainers)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = timeout.Token;
         await using var listener = await ListenAsync(tcp, token);
         await using var client = CreateClient(listener, CreateFactory(listener));
-        var oldFamily = listsContainers
-            ? new ProtocolMessageFamily("Blob", [new ProtocolCapability("blob.container-list", 75, 76)], null,
-                64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76)
-            : new ProtocolMessageFamily("Blob", 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74);
-        Task peer = ServeAsync(listener, oldFamily, async channel =>
+        Task peer = ServeAsync(listener, BlobProtocol.Family, async channel =>
         {
+            var statistics = await ReadAsync(channel, token);
+            statistics.Type.ShouldBe((ProtocolMessageType)BlobProtocolMessageType.GetContainerStatistics);
+            BlobGetContainerStatisticsMessage.Decode(statistics.Payload.Span).Container.ShouldBe("files");
+            await WriteAsync(channel, (ProtocolMessageType)BlobProtocolMessageType.ContainerStatistics,
+                new BlobContainerStatisticsMessage(new()).Encode(), token);
+            await WriteAsync(channel, (ProtocolMessageType)BlobProtocolMessageType.OperationComplete,
+                new BlobOperationCompleteMessage(1).Encode(), token);
             if (listsContainers)
             {
                 await ExpectListingAsync(channel, token);
@@ -195,25 +198,13 @@ public sealed class BlobContainerListingClientTests
         }, token);
         await using var connection = await client.ConnectAsync(token);
 
-        var statisticsError = await Should.ThrowAsync<BlobClientException>(() => connection.GetContainerStatisticsAsync("files", token).AsTask());
-        statisticsError.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        statisticsError.IsCapabilityMissing.ShouldBeTrue();
+        await connection.GetContainerStatisticsAsync("files", token);
         connection.IsOpen.ShouldBeTrue();
 
         if (listsContainers)
         {
             await using var rows = connection.GetContainersAsync(token).GetAsyncEnumerator();
             (await rows.MoveNextAsync()).ShouldBeFalse();
-        }
-        else
-        {
-            var listingError = await Should.ThrowAsync<BlobClientException>(async () =>
-            {
-                await foreach (var _ in connection.GetContainersAsync(token)) { }
-            });
-            listingError.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            listingError.IsCapabilityMissing.ShouldBeTrue();
-            listingError.Message.ShouldStartWith("CB07001:", Case.Sensitive);
         }
 
         connection.IsOpen.ShouldBeTrue();
@@ -266,7 +257,6 @@ public sealed class BlobContainerListingClientTests
             {
                 var error = await Should.ThrowAsync<BlobClientException>(() => pending);
                 error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
-                error.IsCapabilityMissing.ShouldBeFalse();
             }
             connection.IsOpen.ShouldBeFalse();
         }
@@ -291,7 +281,8 @@ public sealed class BlobContainerListingClientTests
         });
 
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CB01001:", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CB01001");
+        error.Message.ShouldNotContain("CB01001:", Case.Sensitive);
         connection.IsOpen.ShouldBeFalse();
     }
 
@@ -377,8 +368,7 @@ public sealed class BlobContainerListingClientTests
         var request = await ReadAsync(channel, token);
         request.Type.ShouldBe(ProtocolMessageType.Startup);
         var startup = ProtocolStartupMessage.Decode(request.Payload.Span);
-        startup.Capabilities.ShouldContain("blob.container-list");
-        startup.Capabilities.ShouldContain("blob.container-statistics");
+        startup.Capabilities.ShouldBeEmpty();
         await WriteAsync(channel, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, token);
         (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
         var ready = channel.Negotiate(ProtocolVersion.Current, startup.Capabilities);

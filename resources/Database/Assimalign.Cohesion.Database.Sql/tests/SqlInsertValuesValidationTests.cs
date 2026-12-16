@@ -307,7 +307,8 @@ public sealed class SqlInsertValuesValidationTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ShouldStartWithMessage($"{columnReferenceNotAllowed}: Column reference '", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(columnReferenceNotAllowed);
+        error.Message.ShouldStartWith("Column reference '", Case.Sensitive);
         error.Message.ShouldEndWith(" is not allowed in INSERT ... VALUES, which has no columns in scope. " +
             "Use literals, parameters and expressions over them, or INSERT ... SELECT to read values from a table.", Case.Sensitive);
         harness.Server.Sessions.Count.ShouldBe(1);
