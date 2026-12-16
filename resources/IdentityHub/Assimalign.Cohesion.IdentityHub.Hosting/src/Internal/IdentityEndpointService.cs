@@ -267,7 +267,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
         {
             form = await context.ReadFormAsync(context.RequestCancelled).ConfigureAwait(false);
         }
-        catch (InvalidDataException)
+        catch (Exception exception) when (exception is HttpFormLimitExceededException or InvalidDataException)
         {
             await WriteOAuthErrorAsync(context, "invalid_request").ConfigureAwait(false);
             return;
@@ -353,7 +353,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
         {
             form = await context.ReadFormAsync(context.RequestCancelled).ConfigureAwait(false);
         }
-        catch (InvalidDataException)
+        catch (Exception exception) when (exception is HttpFormLimitExceededException or InvalidDataException)
         {
             await WriteOAuthErrorAsync(context, "invalid_request").ConfigureAwait(false);
             return;
@@ -454,7 +454,7 @@ internal sealed class IdentityEndpointService : IHostService, IDisposable
         {
             form = await context.ReadFormAsync(context.RequestCancelled).ConfigureAwait(false);
         }
-        catch (InvalidDataException)
+        catch (Exception exception) when (exception is HttpFormLimitExceededException or InvalidDataException)
         {
             await WriteOAuthErrorAsync(context, "invalid_request").ConfigureAwait(false);
             return;

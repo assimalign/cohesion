@@ -634,9 +634,10 @@ public class EndpointBindingGeneratorTests
         // Act
         string generated = Run("""app.MapPost("/uploads", (IHttpFormFile upload) => "ok");""");
 
-        // Assert — the limit is recognized by the cause the parse records, not by its message.
-        generated.ShouldContain("catch (global::System.IO.InvalidDataException __formError) when (__formError.InnerException is global::Assimalign.Cohesion.Http.HttpFormLimitExceededException)", Case.Sensitive);
+        // Assert
+        generated.ShouldContain("catch (global::Assimalign.Cohesion.Http.HttpFormLimitExceededException)", Case.Sensitive);
         generated.ShouldContain("global::Assimalign.Cohesion.Http.HttpStatusCode.RequestEntityTooLarge", Case.Sensitive);
+        generated.ShouldContain("catch (global::System.IO.InvalidDataException)", Case.Sensitive);
         generated.ShouldContain("[\"$form\"] = new string[] { \"The request form could not be read.\" }", Case.Sensitive);
         generated.IndexOf("RequestEntityTooLarge", StringComparison.Ordinal)
             .ShouldBeLessThan(generated.IndexOf("\"$form\"", StringComparison.Ordinal));

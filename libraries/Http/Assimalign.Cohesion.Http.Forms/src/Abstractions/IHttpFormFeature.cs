@@ -44,6 +44,12 @@ public interface IHttpFormFeature : IHttpFeature
     /// </summary>
     /// <param name="cancellationToken">A token to observe while waiting.</param>
     /// <returns>The parsed form collection.</returns>
+    /// <exception cref="HttpFormLimitExceededException">
+    /// The form exceeds a configured <see cref="HttpFormOptions"/> limit.
+    /// </exception>
+    /// <exception cref="System.IO.InvalidDataException">
+    /// The form body is malformed for its declared media type.
+    /// </exception>
     /// <exception cref="System.OperationCanceledException">
     /// <paramref name="cancellationToken"/> was cancelled.
     /// </exception>

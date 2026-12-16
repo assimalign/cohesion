@@ -38,7 +38,7 @@ internal sealed class HttpMultipartFormReaderStream : Stream
 
     /// <summary>
     /// Optional cap on the number of body bytes a single section may yield.
-    /// Reads past the limit throw <see cref="InvalidDataException"/>. Null
+    /// Reads past the limit throw <see cref="HttpFormLimitExceededException"/>. Null
     /// disables the cap.
     /// </summary>
     public long? LengthLimit { get; set; }
@@ -133,7 +133,7 @@ internal sealed class HttpMultipartFormReaderStream : Stream
         if (LengthLimit is long cap && _observedLength > cap)
         {
             string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.MultipartSectionBodyTooLarge, cap);
-            throw new InvalidDataException(message, new HttpFormLimitExceededException(HttpFormLimit.MultipartBodyLength, message));
+            throw new HttpFormLimitExceededException(HttpFormLimit.MultipartBodyLength, message);
         }
 
         return take;
