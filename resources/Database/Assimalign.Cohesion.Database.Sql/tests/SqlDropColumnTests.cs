@@ -570,8 +570,8 @@ public sealed class SqlDropColumnTests : IDisposable
         await ExecuteAsync(client, "INSERT INTO orders VALUES (2, 3.25, 'second', 10)");
 
         // Assert: the wire header names and types the live columns in their order.
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT * FROM orders ORDER BY id").Encode());
-        var header = ProtocolResultHeaderMessage.Decode((await client.ExpectAsync(ProtocolMessageType.ResultHeader)).Payload.Span);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT * FROM orders ORDER BY id").Encode());
+        var header = ProtocolResultHeaderMessage.Decode((await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader)).Payload.Span);
         header.Columns.Select(column => column.Item1).ShouldBe(["id", "amount", "note", "legacy"]);
         header.Columns.Select(column => column.Item2).ShouldBe(
             [(byte)DatabaseType.Int32, (byte)DatabaseType.Decimal, (byte)DatabaseType.String, (byte)DatabaseType.Int64]);
@@ -958,14 +958,14 @@ public sealed class SqlDropColumnTests : IDisposable
 
     private static async Task ExecuteAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
     private static async Task<List<object?[]>> QueryWireAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
         return await ReadWireRowsAsync(client);
     }
 
@@ -976,12 +976,12 @@ public sealed class SqlDropColumnTests : IDisposable
         {
             var frame = await client.ReadAsync();
             frame.ShouldNotBeNull();
-            if (frame.Value.Type == ProtocolMessageType.ResultComplete)
+            if (frame.Value.Type == (ProtocolMessageType)SqlProtocolMessageType.ResultComplete)
             {
                 return rows;
             }
 
-            frame.Value.Type.ShouldBe(ProtocolMessageType.ResultRow);
+            frame.Value.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
             var values = new List<object?>();
             var reader = new DatabaseKeyReader(frame.Value.Payload.Span);
             while (!reader.IsAtEnd)

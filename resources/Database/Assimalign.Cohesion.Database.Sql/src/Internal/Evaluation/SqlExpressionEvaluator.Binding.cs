@@ -246,7 +246,7 @@ internal sealed partial class SqlExpressionEvaluator
         // A query selects the search signature in either position. Its other
         // operand must be a query or an unknown literal that can become one.
         if (binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryPhrase ||
-            binary.Operator is SqlBinaryOperator.DoubleAmpersand or SqlBinaryOperator.Concat && (IsQuery(left) || IsQuery(right)) ||
+            binary.Operator is SqlBinaryOperator.DoubleAmpersand or SqlBinaryOperator.DoublePipe && (IsQuery(left) || IsQuery(right)) ||
             binary.Operator == SqlBinaryOperator.DoubleAmpersand && (IsVector(left) || IsVector(right)))
         {
             collation = default;
@@ -288,7 +288,7 @@ internal sealed partial class SqlExpressionEvaluator
             or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo && _functions.Types.HasEnums &&
             (EnumType(binary.Left) is not null || EnumType(binary.Right) is not null))
         { throw SqlEnumOperations.Mismatch().At(binary.Location); }
-        if (binary.Operator == SqlBinaryOperator.Concat)
+        if (binary.Operator == SqlBinaryOperator.DoublePipe)
         {
             if (StaticTypeOf(binary.Left) == DatabaseType.Array || StaticTypeOf(binary.Right) == DatabaseType.Array)
             {
@@ -481,7 +481,7 @@ internal sealed partial class SqlExpressionEvaluator
         {
             case SqlBoundConstant constant: value = constant.Value; return true;
             case SqlBoundParameter parameter: value = parameter.Value; return true;
-            case SqlBoundBinary { Operator: SqlBinaryOperator.Concat } concat
+            case SqlBoundBinary { Operator: SqlBinaryOperator.DoublePipe } concat
                 when TryLikeConstant(concat.Left, out var left) && TryLikeConstant(concat.Right, out var right):
                 value = left is null || right is null ? null : SqlCastText.Format(left) + SqlCastText.Format(right);
                 return true;

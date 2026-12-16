@@ -523,7 +523,7 @@ public sealed class SqlArithmeticFaultTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
 
         // Assert: the statement failed; the session did not terminate and runs the next one.
@@ -545,7 +545,7 @@ public sealed class SqlArithmeticFaultTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(
             "SELECT id FROM users ORDER BY mixed_sort_key(id, NULL)").Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
 
@@ -571,7 +571,7 @@ public sealed class SqlArithmeticFaultTests
         await ExecuteAsync(writer, "INSERT INTO users VALUES (3, 'lin')");
 
         // Act
-        await writer.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("UPDATE users SET id = id / (id - 2)").Encode());
+        await writer.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("UPDATE users SET id = id / (id - 2)").Encode());
         var error = ProtocolErrorMessage.Decode((await writer.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
 
         // Assert
@@ -638,18 +638,18 @@ public sealed class SqlArithmeticFaultTests
 
     private static async Task ExecuteAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
     private static async Task<long> CountAsync(ProtocolTestClient client, string? predicate = null)
     {
         string sql = "SELECT COUNT(*) FROM users" + (predicate is null ? "" : $" WHERE {predicate}");
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        var row = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        var row = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         long count = (long)DatabaseValueCodec.DecodeComponent(row.Payload.Span)!;
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         return count;
     }
 }

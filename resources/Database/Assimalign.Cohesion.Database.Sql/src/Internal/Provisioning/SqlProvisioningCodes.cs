@@ -26,8 +26,6 @@ internal static class SqlProvisioningCodes
     /// </summary>
     internal const string Drift = "CS03103";
 
-    // CS03104 retired: per-step publication and compensation were removed (#1778).
-
     /// <summary>Unpublished joint preparation failed; the old applied schema remains usable.</summary>
     internal const string JointFailed = "CS03402";
 

@@ -10,6 +10,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 
 using Shouldly;
 using Xunit;
@@ -278,7 +279,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         }
 
         // Assert
-        var failed = Event(recorder, 15, "AdminEndpointFailed", "endpoint", "operation", "exceptionType", "exceptionMessage");
+        var failed = Event(recorder, 13, "AdminEndpointFailed", "endpoint", "operation", "exceptionType", "exceptionMessage");
         failed.Payload![0].ShouldBe(endpoint.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped));
         failed.Payload[1].ShouldBe("Start");
         failed.Payload[2].ShouldBeOfType<string>().ShouldNotBeNullOrEmpty();
@@ -357,6 +358,12 @@ public sealed partial class DatabaseHostingEventSourceTests
         // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldContain("Assimalign.Cohesion.Database.Hosting", Case.Sensitive);
+        var ids = XDocument.Parse(manifest).Descendants()
+            .Where(element => element.Name.LocalName == "event")
+            .Select(element => (int)element.Attribute("value")!)
+            .Where(id => id != 0)
+            .Order().ToArray();
+        ids.ShouldBe(Enumerable.Range(1, ids.Length));
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - DatabaseHostingEventSource: Should report the finding, each reopen attempt and each outcome once")]

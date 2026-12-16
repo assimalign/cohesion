@@ -60,8 +60,8 @@ public sealed partial class DatabaseHostingEventSourceTests
         await application.Context.CheckAsync(guard.Token);
 
         // Assert
-        var degraded = Event(recorder, 16, "HealthDegraded", _healthPayload);
-        var restored = Event(recorder, 17, "HealthRestored", _healthPayload);
+        var degraded = Event(recorder, 14, "HealthDegraded", _healthPayload);
+        var restored = Event(recorder, 15, "HealthRestored", _healthPayload);
         degraded.Payload![1].ShouldBe(engine.Name);
         degraded.Payload[2].ShouldBe("stored");
         degraded.Payload[3].ShouldBe("Open failed");
@@ -115,7 +115,7 @@ public sealed partial class DatabaseHostingEventSourceTests
                     // A synchronous listener may reenter without blocking behind the observer.
                     OnWritten = entry =>
                     {
-                        if (entry.EventId == 16)
+                        if (entry.EventId == 14)
                         {
                             application.Context.CheckAsync(timeout.Token).AsTask().GetAwaiter().GetResult();
                         }
@@ -138,7 +138,7 @@ public sealed partial class DatabaseHostingEventSourceTests
 
                 // Assert: one degraded event, with the actual worker's progress.
                 polls.ShouldBeGreaterThanOrEqualTo(32);
-                var degraded = Event(recorder, 16, "HealthDegraded", _healthPayload);
+                var degraded = Event(recorder, 14, "HealthDegraded", _healthPayload);
                 degraded.Level.ShouldBe(EventLevel.Warning);
                 degraded.Payload!.Skip(1).ShouldBe(["sql", "health", "Provisioning", "", "Joint/AddConstraint", "items", 1, 1, 1L, -1L, "", ""]);
                 var sqlEngine = (SqlDatabaseEngine)application.Context.Engines.Single();
@@ -157,7 +157,7 @@ public sealed partial class DatabaseHostingEventSourceTests
                 recorder.Events.ShouldNotContain(entry => entry.EventId == 0);
                 if (fail)
                 {
-                    recorder.Events.Count(entry => entry.EventId == 16).ShouldBe(1);
+                    recorder.Events.Count(entry => entry.EventId == 14).ShouldBe(1);
                     var health = await application.Context.CheckAsync(timeout.Token);
                     health.Data.ShouldNotBeNull()["engine.0.provisioning.0.failureCode"].ShouldBe("CS03402");
                     sqlEngine.OfflineDatabases.ShouldBeEmpty();
@@ -169,11 +169,11 @@ public sealed partial class DatabaseHostingEventSourceTests
                     int constraintCount = 0;
                     await foreach (var row in constraints.GetRowsAsync(timeout.Token)) { constraintCount++; }
                     constraintCount.ShouldBe(0);
-                    recorder.Events.ShouldNotContain(entry => entry.EventId == 17);
+                    recorder.Events.ShouldNotContain(entry => entry.EventId == 15);
                 }
                 else
                 {
-                    var restored = Event(recorder, 17, "HealthRestored", _healthPayload);
+                    var restored = Event(recorder, 15, "HealthRestored", _healthPayload);
                     restored.Level.ShouldBe(EventLevel.Informational);
                     restored.Payload![3].ShouldBe("Provisioning");
                 }
@@ -212,8 +212,8 @@ public sealed partial class DatabaseHostingEventSourceTests
         for (int poll = 0; poll < 3; poll++) { (await app.Context.CheckAsync(timeout.Token)).Status.ShouldBe(HealthStatus.Healthy); }
 
         // Assert
-        Event(recorder, 16, "HealthDegraded", _healthPayload).Payload![4].ShouldBe("CheckpointFailures");
-        Event(recorder, 17, "HealthRestored", _healthPayload).Payload![4].ShouldBe("CheckpointFailures");
+        Event(recorder, 14, "HealthDegraded", _healthPayload).Payload![4].ShouldBe("CheckpointFailures");
+        Event(recorder, 15, "HealthRestored", _healthPayload).Payload![4].ShouldBe("CheckpointFailures");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Health tracing: disabled real health retains the core allocation baseline")]

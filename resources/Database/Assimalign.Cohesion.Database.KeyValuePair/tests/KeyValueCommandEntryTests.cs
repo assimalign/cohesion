@@ -114,7 +114,7 @@ public sealed class KeyValueCommandEntryTests
         }
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage("FROB @k", parameters).Encode());
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("FROB @k", parameters).Encode());
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
 
         // Assert — all four stop before the typed NVI, so no root statement is reported.
@@ -144,7 +144,7 @@ public sealed class KeyValueCommandEntryTests
         var parameters = new Dictionary<string, byte[]> { ["k"] = DatabaseValueCodec.EncodeComponent(new byte[] { 42 }) };
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage("GET @k", parameters).Encode());
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("GET @k", parameters).Encode());
         await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
         await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
 

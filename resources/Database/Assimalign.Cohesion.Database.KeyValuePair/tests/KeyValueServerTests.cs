@@ -66,7 +66,7 @@ public class KeyValueServerTests
         session.Principal.ShouldBe("ada");
         session.DatabaseSession.ShouldNotBeNull();
         harness.Server.Engine.ShouldBeSameAs(harness.Engine);
-        harness.Server.Engine.Model.ShouldBe(EngineModel.KeyValueStore);
+        harness.Server.Engine.Model.ShouldBe(EngineModel.KeyValuePair);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Server handshake: unknown protocol major is rejected with UnsupportedVersion")]
@@ -226,12 +226,12 @@ public class KeyValueServerTests
         await client.HandshakeAsync();
 
         // Act: PUT — a one-row outcome set [applied, etag].
-        await client.SendAsync(ProtocolMessageType.Execute,
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute,
             Command("PUT @k @v", ("k", Bytes("user:1")), ("v", Bytes("ada"))).Encode());
 
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        var putRow = DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray());
-        var putComplete = await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        var putRow = DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray());
+        var putComplete = await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
 
         // Assert: applied, with the outcome set's affected count on the wire.
         putRow[0].ShouldBe(true);
@@ -239,17 +239,17 @@ public class KeyValueServerTests
         ProtocolResultCompleteMessage.Decode(putComplete.Payload.Span).AffectedCount.ShouldBe(1);
 
         // Act: GET — [key, value, etag].
-        await client.SendAsync(ProtocolMessageType.Execute, Command("GET @k", ("k", Bytes("user:1"))).Encode());
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("GET @k", ("k", Bytes("user:1"))).Encode());
 
-        var headerFrame = await client.ExpectAsync(ProtocolMessageType.ResultHeader);
+        var headerFrame = await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
         var header = ProtocolResultHeaderMessage.Decode(headerFrame.Payload.Span);
         header.Columns.Count.ShouldBe(3);
         header.Columns[0].ShouldBe(("key", (byte)DatabaseType.Binary));
         header.Columns[1].ShouldBe(("value", (byte)DatabaseType.Binary));
         header.Columns[2].ShouldBe(("etag", (byte)DatabaseType.Int64));
 
-        var getRow = DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        var getRow = DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
 
         getRow[0].ShouldBe(Bytes("user:1"));
         getRow[1].ShouldBe(Bytes("ada"));
@@ -266,24 +266,24 @@ public class KeyValueServerTests
 
         foreach (string key in new[] { "b", "a", "c" })
         {
-            await client.SendAsync(ProtocolMessageType.Execute, Command("PUT @k @v", ("k", Bytes(key)), ("v", Bytes("v-" + key))).Encode());
-            await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-            await client.ExpectAsync(ProtocolMessageType.ResultRow);
-            await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+            await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("PUT @k @v", ("k", Bytes(key)), ("v", Bytes("v-" + key))).Encode());
+            await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+            await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow);
+            await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
         }
 
         // Act: DELETE rides the plain-result path (no header — just complete).
-        await client.SendAsync(ProtocolMessageType.Execute, Command("DELETE @k", ("k", Bytes("b"))).Encode());
-        var deleteComplete = await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("DELETE @k", ("k", Bytes("b"))).Encode());
+        var deleteComplete = await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
         ProtocolResultCompleteMessage.Decode(deleteComplete.Payload.Span).AffectedCount.ShouldBe(1);
 
         // Act: SCAN streams the survivors in ascending key order.
-        await client.SendAsync(ProtocolMessageType.Execute, Command("SCAN").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("SCAN").Encode());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
 
-        DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray())[0].ShouldBe(Bytes("a"));
-        DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray())[0].ShouldBe(Bytes("c"));
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray())[0].ShouldBe(Bytes("a"));
+        DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray())[0].ShouldBe(Bytes("c"));
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Server execute: grammar violations report ParseFailure and keep the session alive")]
@@ -295,16 +295,16 @@ public class KeyValueServerTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, Command("FETCH @k", ("k", Bytes("k"))).Encode());
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("FETCH @k", ("k", Bytes("k"))).Encode());
 
         // Assert: parse failure, then the session still executes.
         var errorFrame = await client.ExpectAsync(ProtocolMessageType.Error);
         ProtocolErrorMessage.Decode(errorFrame.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ParseFailure);
 
-        await client.SendAsync(ProtocolMessageType.Execute, Command("EXISTS @k", ("k", Bytes("k"))).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray())[0].ShouldBe(false);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("EXISTS @k", ("k", Bytes("k"))).Encode());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray())[0].ShouldBe(false);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Server execute: a conditional miss is a first-class outcome on the wire, not an error")]
@@ -315,21 +315,21 @@ public class KeyValueServerTests
         await using var client = await harness.DialAsync();
         await client.HandshakeAsync();
 
-        await client.SendAsync(ProtocolMessageType.Execute, Command("PUT @k @v", ("k", Bytes("k")), ("v", Bytes("v1"))).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        long etag = (long)DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray())[1]!;
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, Command("PUT @k @v", ("k", Bytes("k")), ("v", Bytes("v1"))).Encode());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        long etag = (long)DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray())[1]!;
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
 
         // Act: a stale compare-and-swap.
-        await client.SendAsync(ProtocolMessageType.Execute,
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute,
             Command("PUT @k @v IF @etag", ("k", Bytes("k")), ("v", Bytes("v2")), ("etag", etag + 1000)).Encode());
 
         // Assert: applied=false with the current etag — an outcome row, no Error frame.
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        var row = DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        var row = DecodeRow((await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow)).Payload.ToArray());
         row[0].ShouldBe(false);
         row[1].ShouldBe(etag);
-        var complete = await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        var complete = await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
         ProtocolResultCompleteMessage.Decode(complete.Payload.Span).AffectedCount.ShouldBe(0);
     }
 }

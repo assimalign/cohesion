@@ -110,7 +110,7 @@ internal sealed partial class SqlPlanExecutor
             bool ReadsSpelling(SqlExpression expression)
             {
                 RuntimeHelpers.EnsureSufficientExecutionStack();
-                if (expression is SqlFunctionCallExpression or SqlLikeExpression or SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } ||
+                if (expression is SqlFunctionCallExpression or SqlLikeExpression or SqlBinaryExpression { Operator: SqlBinaryOperator.DoublePipe } ||
                     expression is SqlCastExpression cast && SqlTypeRules.TrySplit(cast.TargetType, out string name, out _, out _) &&
                     !related.Contains(SqlDefinitionBinder.DomainKey(name))) { return true; }
                 foreach (var child in SqlPlanner.Children(expression))

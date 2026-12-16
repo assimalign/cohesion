@@ -17,7 +17,7 @@ public class EmbeddedDatabaseTests
     public void Create_WithEngines_ShouldExposeEnginesInRegistrationOrder()
     {
         // Arrange
-        var first = new TestDatabaseEngine("kv", EngineModel.KeyValueStore);
+        var first = new TestDatabaseEngine("kv", EngineModel.KeyValuePair);
         var second = new TestDatabaseEngine("docs", EngineModel.Document);
 
         // Act
@@ -32,7 +32,7 @@ public class EmbeddedDatabaseTests
         embedded.Engines[0].ShouldBeSameAs(first);
         embedded.TryGetEngine("DOCS", out var byName).ShouldBeTrue();
         byName.ShouldBeSameAs(second);
-        embedded.TryGetEngine(EngineModel.KeyValueStore, out var byModel).ShouldBeTrue();
+        embedded.TryGetEngine(EngineModel.KeyValuePair, out var byModel).ShouldBeTrue();
         byModel.ShouldBeSameAs(first);
     }
 
@@ -49,7 +49,7 @@ public class EmbeddedDatabaseTests
         // Act & Assert
         Should.Throw<DatabaseException>(() => EmbeddedDatabase.Create(options =>
         {
-            options.Engines.Add(new TestDatabaseEngine("kv", EngineModel.KeyValueStore));
+            options.Engines.Add(new TestDatabaseEngine("kv", EngineModel.KeyValuePair));
             options.Engines.Add(new TestDatabaseEngine("kv", EngineModel.Document));
         }));
     }
@@ -59,7 +59,7 @@ public class EmbeddedDatabaseTests
     {
         // Arrange
         var disposalOrder = new List<string>();
-        var first = new TestDatabaseEngine("first", EngineModel.KeyValueStore, disposalOrder);
+        var first = new TestDatabaseEngine("first", EngineModel.KeyValuePair, disposalOrder);
         var second = new TestDatabaseEngine("second", EngineModel.Document, disposalOrder);
         var embedded = EmbeddedDatabase.Create(options =>
         {

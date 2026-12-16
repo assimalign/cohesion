@@ -122,7 +122,7 @@ internal static class SqlPartialIndexPredicate
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
             mayUseArrayOrJsonbOperators |= SqlPlanner.MayUseArraySyntax(node) || node is SqlBinaryExpression binary &&
-                (SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) || binary.Operator == SqlBinaryOperator.Concat &&
+                (SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) || binary.Operator == SqlBinaryOperator.DoublePipe &&
                     scope.StaticTypeOf(binary) == DatabaseType.Array);
             if (node is SqlColumnReferenceExpression column) { columns.Add(table.Columns[scope.ResolveColumn(column)].Name); }
             foreach (var child in SqlPlanner.Children(node)) { Collect(child); }

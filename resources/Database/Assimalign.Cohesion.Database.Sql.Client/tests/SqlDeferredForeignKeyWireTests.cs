@@ -32,7 +32,7 @@ public sealed class SqlDeferredForeignKeyWireTests
         IDuplexConnectionFactory factory = tcp ? new TcpConnectionFactory() : ((InMemoryConnectionListener)harness.Listener).CreateFactory();
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        var wire = new SavepointWireControl(channel, ProtocolMessageType.Execute, ProtocolMessageType.Error,
+        var wire = new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
             sql => ProtocolExecuteMessage.Create(sql).Encode(), frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
         await wire.StartAsync(SqlClientTestHarness.DatabaseName);
         (await wire.ExecuteAsync(createParentKey, ProtocolTransactionStatus.Idle)).ShouldBeTrue();

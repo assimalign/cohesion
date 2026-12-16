@@ -51,7 +51,7 @@ public sealed class SqlDmlSourceReviewTests
         string row = File.ReadLines(registry).Single(line => line.Contains("| CS05068 |", StringComparison.Ordinal));
 
         // Assert
-        row.Split('|')[3].Trim().ShouldStartWith("Execution/budgets — ", Case.Sensitive);
+        row.ShouldStartWith("| CS05068 | Execution/budgets — ", Case.Sensitive);
     }
 
     private static string DatabaseDirectory([CallerFilePath] string source = "")

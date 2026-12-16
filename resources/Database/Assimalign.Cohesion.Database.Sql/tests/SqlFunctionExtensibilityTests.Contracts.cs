@@ -166,7 +166,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     /// naming the function, whether it is called by a statement or directly.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: a result is checked against the declaration")]
-    public async Task ExecuteAsync_ResultOfAnotherType_ShouldBeConvertedOrFailAsCohsqle007()
+    public async Task ExecuteAsync_ResultOfAnotherType_ShouldBeConvertedOrFailAsCS05007()
     {
         // Arrange
         await using var engine = await BuildAsync(functions => functions

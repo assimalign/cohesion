@@ -204,6 +204,8 @@ public sealed class SqlEnumCatalogTests
             }
         }
 
+        yield return new("SELECT {0} AND {1} FROM t", "TRUE", "TRUE");
+        yield return new("SELECT {0} OR {1} FROM t", "FALSE", "FALSE");
         foreach (var op in Enum.GetValues<SqlBinaryOperator>()) { yield return Binary(op); }
         foreach (var op in Enum.GetValues<SqlUnaryOperator>())
         {
@@ -337,9 +339,7 @@ public sealed class SqlEnumCatalogTests
             SqlBinaryOperator.GreaterThan => Pair(">", "'sad'", "'ok'"),
             SqlBinaryOperator.LessOrEqual => Pair("<=", "'sad'", "'ok'"),
             SqlBinaryOperator.GreaterOrEqual => Pair(">=", "'sad'", "'ok'"),
-            SqlBinaryOperator.And => Pair("AND", "TRUE", "TRUE"),
-            SqlBinaryOperator.Or => Pair("OR", "FALSE", "FALSE"),
-            SqlBinaryOperator.Concat => Pair("||", "'a'", "'b'"),
+            SqlBinaryOperator.DoublePipe => Pair("||", "'a'", "'b'"),
             SqlBinaryOperator.RegexMatch => Pair("~", "'sad'", "'s'"),
             SqlBinaryOperator.RegexMatchInsensitive => Pair("~*", "'sad'", "'S'"),
             SqlBinaryOperator.RegexNotMatch => Pair("!~", "'sad'", "'s'"),

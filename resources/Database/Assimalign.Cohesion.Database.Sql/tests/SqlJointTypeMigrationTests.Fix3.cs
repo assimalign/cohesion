@@ -52,8 +52,8 @@ public sealed partial class SqlJointTypeMigrationTests
         else { await database.ApplySchemaAsync(Declare(mode == "rewrite"), guard.Token); }
 
         // Assert.
-        var began = events.Events.Where(item => item.EventId == 28).ShouldHaveSingleItem();
-        var ended = events.Events.Where(item => item.EventId == 29).ShouldHaveSingleItem();
+        var began = events.Events.Where(item => item.EventId == 27).ShouldHaveSingleItem();
+        var ended = events.Events.Where(item => item.EventId == 28).ShouldHaveSingleItem();
         began.Opcode.ShouldBe(EventOpcode.Info);
         ended.Opcode.ShouldBe(EventOpcode.Info);
         began.PayloadNames.ShouldBe(["engineName", "database", "objectId"]);

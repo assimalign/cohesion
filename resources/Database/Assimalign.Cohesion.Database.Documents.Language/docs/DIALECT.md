@@ -309,7 +309,6 @@ UNNEST may infer its alias from the final named path step. AS is optional for ex
 JOIN/NEST and UNNEST aliases; existing expression FROM rules still apply. All explicit and implicit
 names are ordinal and unique within the SELECT (CD00010; CD01023 for direct ASTs).
 FROM items JOIN items ON ... and FROM items UNNEST tags items therefore repeat items.
-CD00016 is retired and reserved; the former statement-wide explicit-alias restriction is removed.
 
 Keys are ordinal strings, NULL or MISSING. Other values, including arrays, give located CD02028;
 key lists are outside this scalar-key subset. INNER JOIN drops unmatched inputs; LEFT JOIN binds
