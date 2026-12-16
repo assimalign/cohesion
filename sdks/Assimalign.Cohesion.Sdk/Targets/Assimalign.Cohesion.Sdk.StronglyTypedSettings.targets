@@ -1,9 +1,9 @@
 <Project>
-    <PropertyGroup Condition="'$(CohesionAppSettingsClass)' != ''">
-        <CohesionAppSettingsNamespace Condition="'$(CohesionAppSettingsNamespace)' == ''">$(RootNamespace)</CohesionAppSettingsNamespace>
+    <PropertyGroup Condition="'$(CohesionAppConfigClass)' != ''">
+        <CohesionAppConfigNamespace Condition="'$(CohesionAppConfigNamespace)' == ''">$(RootNamespace)</CohesionAppConfigNamespace>
         <_StronglyTypedSettingsIntermediateOutputPath>$(IntermediateOutputPath)Cohesion</_StronglyTypedSettingsIntermediateOutputPath>
-        <_StronglyTypedSettingsOutput>$(_StronglyTypedSettingsIntermediateOutputPath)\$(CohesionAppSettingsClass).generated.cs</_StronglyTypedSettingsOutput>
-        <_StronglyTypedSettingsInputsCache>$(_StronglyTypedSettingsIntermediateOutputPath)\$(CohesionAppSettingsClass).generated.inputs</_StronglyTypedSettingsInputsCache>
+        <_StronglyTypedSettingsOutput>$(_StronglyTypedSettingsIntermediateOutputPath)\$(CohesionAppConfigClass).generated.cs</_StronglyTypedSettingsOutput>
+        <_StronglyTypedSettingsInputsCache>$(_StronglyTypedSettingsIntermediateOutputPath)\$(CohesionAppConfigClass).generated.inputs</_StronglyTypedSettingsInputsCache>
         <_StronglyTypedSettingsTaskAssembly>$(MSBuildThisFileDirectory)..\Tasks\Assimalign.Cohesion.Sdk.Tasks.dll</_StronglyTypedSettingsTaskAssembly>
     </PropertyGroup>
 
@@ -12,17 +12,17 @@
         target that produces it, so it is never an evaluation-time item under obj that
         Visual Studio would display.
     -->
-    <ItemGroup Condition="'$(CohesionAppSettingsClass)' != ''">
-        <_AppSettings Include="$(MSBuildProjectDirectory)\appconfig*.json" />
+    <ItemGroup Condition="'$(CohesionAppConfigClass)' != ''">
+        <_AppConfig Include="$(MSBuildProjectDirectory)\appconfig*.json" />
     </ItemGroup>
 
     <Target Name="_CollectStronglyTypedSettingsInputs"
-            Condition="'$(CohesionAppSettingsClass)' != ''">
+            Condition="'$(CohesionAppConfigClass)' != ''">
         <MakeDir Directories="$(_StronglyTypedSettingsIntermediateOutputPath)" />
         <ItemGroup>
-            <_StronglyTypedSettingsInputLine Include="Class=$(CohesionAppSettingsClass)" />
-            <_StronglyTypedSettingsInputLine Include="Namespace=$(CohesionAppSettingsNamespace)" />
-            <_StronglyTypedSettingsInputLine Include="@(_AppSettings->'File=%(FullPath)')" />
+            <_StronglyTypedSettingsInputLine Include="Class=$(CohesionAppConfigClass)" />
+            <_StronglyTypedSettingsInputLine Include="Namespace=$(CohesionAppConfigNamespace)" />
+            <_StronglyTypedSettingsInputLine Include="@(_AppConfig->'File=%(FullPath)')" />
         </ItemGroup>
         <WriteLinesToFile
             File="$(_StronglyTypedSettingsInputsCache)"
@@ -31,17 +31,17 @@
             WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="_GeneratedStronglyTypedAppSettings"
+    <Target Name="_GeneratedStronglyTypedAppConfig"
             BeforeTargets="CoreCompile"
-            Condition="'$(CohesionAppSettingsClass)' != ''"
+            Condition="'$(CohesionAppConfigClass)' != ''"
             DependsOnTargets="_CollectStronglyTypedSettingsInputs"
-            Inputs="$(_StronglyTypedSettingsInputsCache);@(_AppSettings);$(_StronglyTypedSettingsTaskAssembly)"
+            Inputs="$(_StronglyTypedSettingsInputsCache);@(_AppConfig);$(_StronglyTypedSettingsTaskAssembly)"
             Outputs="$(_StronglyTypedSettingsOutput)">
         <CreateStronglyTypedSettingsTask
-            AppSettingsClass="$(CohesionAppSettingsClass)"
-            AppSettingsNamespace="$(CohesionAppSettingsNamespace)"
-            AppSettingsFiles="@(_AppSettings)"
-            AppSettingsOutputPath="$(_StronglyTypedSettingsOutput)" />
+            AppConfigClass="$(CohesionAppConfigClass)"
+            AppConfigNamespace="$(CohesionAppConfigNamespace)"
+            AppConfigFiles="@(_AppConfig)"
+            AppConfigOutputPath="$(_StronglyTypedSettingsOutput)" />
         <ItemGroup>
             <Compile Include="$(_StronglyTypedSettingsOutput)" AutoGen="true" DesignTime="true" />
             <FileWrites Include="$(_StronglyTypedSettingsOutput);$(_StronglyTypedSettingsInputsCache)" />
@@ -53,8 +53,8 @@
         regenerates it so IntelliSense keeps the settings type between a clean and the
         next build.
     -->
-    <Target Name="_RegenerateStronglyTypedAppSettingsAfterClean"
+    <Target Name="_RegenerateStronglyTypedAppConfigAfterClean"
             AfterTargets="Clean"
-            DependsOnTargets="_GeneratedStronglyTypedAppSettings"
-            Condition="'$(CohesionAppSettingsClass)' != ''" />
+            DependsOnTargets="_GeneratedStronglyTypedAppConfig"
+            Condition="'$(CohesionAppConfigClass)' != ''" />
 </Project>

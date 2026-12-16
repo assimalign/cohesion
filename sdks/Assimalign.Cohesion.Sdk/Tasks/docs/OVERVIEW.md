@@ -35,15 +35,17 @@ Connections because every area hosting module depends on it.
 The package owns these behaviors:
 
 - strongly typed settings generation from `appconfig*.json`, enabled by
-  `CohesionAppSettingsClass`;
+  `CohesionAppConfigClass`;
 - name-only `CohesionProjectReference` resolution;
 - agreement validation for Cohesion SDK pins in the nearest `global.json`;
 - Cohesion framework registration without an implicit framework reference;
 - common language, target-framework, AOT, and build defaults.
 
-Strongly typed settings emit public, nullable-aware types and an AOT-safe
-`Bind(IConfiguration)` method made from explicit configuration reads. No source
-is generated when `CohesionAppSettingsClass` is absent.
+Set `CohesionAppConfigClass` to name the generated root class. Without it,
+the SDK generates no settings source. The generated types are public and
+nullable-aware. They use `RootNamespace` unless you set `CohesionAppConfigNamespace`.
+The root class provides an AOT-safe `Bind(IConfiguration)` method that reads
+each configuration value explicitly.
 
 ## Program images
 
