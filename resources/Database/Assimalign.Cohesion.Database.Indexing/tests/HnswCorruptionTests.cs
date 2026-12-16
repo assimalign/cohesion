@@ -188,7 +188,7 @@ public sealed class HnswCorruptionTests
             await harness.IndexManager.PruneAsync(new(21)));
 
         failure.PageId.ShouldBe(damaged);
-        graph.Search(PostingTestModel.View(), vector, 10).ToArray().ShouldBe(new[] { (2UL, 0d) });
+        graph.Search(PostingTestModel.View(), vector, 10).ToArray().ShouldBe(new VectorMatch[] { new(2, 0) });
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: recovery refuses a backward edge without its forward counterpart")]

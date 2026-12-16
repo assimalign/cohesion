@@ -97,16 +97,16 @@ public sealed class HnswGraphTests
                 {
                     int degree = pages.ReadNeighbors(address, layer, neighbors, includeChain: false);
                     degree.ShouldBeLessThanOrEqualTo(layer == 0 ? 2 * pages.M : pages.M);
-                    var order = new List<(double, ulong)>();
+                    var order = new List<VectorMatch>();
                     foreach (long target in neighbors[..degree])
                     {
                         ulong reference = pages.ReadState(target).Reference;
                         reference.ShouldNotBe(source);
                         HnswGraph.AssignLevel(reference, pages.M).ShouldBeGreaterThanOrEqualTo(layer);
-                        order.Add((VectorDistance.Measure(pages.Metric, vector, vectors[reference]), reference));
+                        order.Add(new(reference, VectorDistance.Measure(pages.Metric, vector, vectors[reference])));
                         edges.Add((source, layer, reference));
                     }
-                    order.ShouldBe(order.Distinct().Order().ToArray());
+                    order.ShouldBe(order.Distinct().OrderBy(match => match.Distance).ThenBy(match => match.EntryReference).ToArray());
                 }
             }
         }

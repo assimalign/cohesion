@@ -23,9 +23,8 @@ internal sealed class HnswScanState
         internal bool Visible;
         internal bool Pending;
         internal bool Expanded;
-        internal ulong Reference;
+        internal VectorMatch Match;
         internal ulong Writer;
-        internal double Distance;
 
         private sealed class DebugView
         {
@@ -33,6 +32,7 @@ internal sealed class HnswScanState
         }
     }
 
+    private static readonly VectorMatchComparer _order = new();
     private readonly HnswPages _pages;
     private readonly DatabaseVector _query;
     private readonly TransactionSnapshot _snapshot;
@@ -48,7 +48,7 @@ internal sealed class HnswScanState
     private int _ranked;
     private int _repairRevisits;
     private bool _needsSeed;
-    private (double Distance, ulong Reference) _last;
+    private VectorMatch _last;
 
     internal HnswScanState(HnswPages pages, TransactionSnapshot snapshot, DatabaseVector query,
         int capacity, int maxVisits, int ef)
@@ -167,7 +167,8 @@ internal sealed class HnswScanState
             row.Pending = false;
             // Within this latch hold a newly discovered edge still names the occupant
             // just measured. Older entries also need to survive physical rollback.
-            if (row.Invalidated || (candidate < retained && !_pages.MatchesScanSlot(row.Address, row.Reference, row.Writer))) { continue; }
+            if (row.Invalidated || (candidate < retained &&
+                !_pages.MatchesScanSlot(row.Address, row.Match.EntryReference, row.Writer))) { continue; }
             if (row.Expanded)
             {
                 if (!HasVisitBudget()) { StoppedAtBound = true; break; }
@@ -253,7 +254,9 @@ internal sealed class HnswScanState
         int index = _count++;
         ref var row = ref _rows[index];
         row.Address = checked((uint)address);
-        row.Distance = _pages.Measure(address, _query, _norm, out row.Reference, out row.Writer, out ulong deleter, out bool tombstone);
+        double distance = _pages.Measure(address, _query, _norm,
+            out ulong reference, out row.Writer, out ulong deleter, out bool tombstone);
+        row.Match = new(reference, distance);
         row.Visible = Visible(row.Writer, deleter, tombstone);
         _table[bucket] = index + 1;
         return index;
@@ -262,28 +265,26 @@ internal sealed class HnswScanState
     private bool Visible(ulong writer, ulong deleter, bool tombstone)
         => !tombstone && _snapshot.IsVisible(new(writer)) && (deleter == 0 || !_snapshot.IsVisible(new(deleter)));
 
-    internal ReadOnlyMemory<(ulong EntryReference, double Distance)> ReadRanked(int maxCount, CancellationToken token)
+    internal ReadOnlyMemory<VectorMatch> ReadRanked(int maxCount, CancellationToken token)
     {
         int limit = Math.Min(maxCount, Math.Min(Available, _ef));
-        var batch = new (ulong EntryReference, double Distance)[limit];
+        var batch = new VectorMatch[limit];
         int used = 0;
         for (int i = 0; i < limit; i++)
         {
             token.ThrowIfCancellationRequested();
             int candidate = Pop(_visible, ref _ranked);
             Available--;
-            ref var row = ref _rows[candidate];
-            // This heap contains only reference/distance pairs admitted under
-            // the statement snapshot. Returning a copied pair follows no edge.
-            var rank = (row.Distance, row.Reference);
-            if (Yielded != 0 && rank.CompareTo(_last) < 0)
+            // The snapshot already admitted this match. Reading it follows no edge.
+            var match = _rows[candidate].Match;
+            if (Yielded != 0 && _order.Compare(match, _last) < 0)
             {
                 LateDrops++;
                 continue;
             }
-            _last = rank;
+            _last = match;
             Yielded++;
-            batch[used++] = (row.Reference, row.Distance);
+            batch[used++] = match;
         }
         return batch.AsMemory(0, used);
     }
@@ -292,8 +293,7 @@ internal sealed class HnswScanState
     {
         ref var a = ref _rows[left];
         ref var b = ref _rows[right];
-        int order = a.Distance.CompareTo(b.Distance);
-        if (order == 0) { order = a.Reference.CompareTo(b.Reference); }
+        int order = _order.Compare(a.Match, b.Match);
         return order == 0 ? a.Address.CompareTo(b.Address) : order;
     }
 

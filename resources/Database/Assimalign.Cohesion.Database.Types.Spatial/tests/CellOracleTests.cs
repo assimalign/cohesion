@@ -92,12 +92,12 @@ public sealed class CellOracleTests
                 int k = 1 + i % 100;
                 var intersections = new List<ulong>();
                 var close = new List<ulong>();
-                var all = new (double Distance, ulong Reference)[values.Length];
+                var all = new SpatialNearestMatch[values.Length];
                 for (ulong id = 0; id < (ulong)values.Length; id++)
                 {
                     if (intersects(region, values[id])) { intersections.Add(id); }
                     if (within(target, values[id], radius)) { close.Add(id); }
-                    all[id] = (distance(point, values[id]), id);
+                    all[id] = new(id, distance(point, values[id]));
                 }
 
                 costs[i - first, 0] = await CheckAsync(cover(region, 0), id => intersects(region, values[id]), intersections, token);
@@ -107,7 +107,8 @@ public sealed class CellOracleTests
                 var nearest = await index.NearestAsync(position, index.Srid, k, int.MaxValue,
                     Scan, (id, _) => new(distance(point, values[id])), token);
                 nearest.LimitReached.ShouldBeFalse();
-                nearest.Matches.ShouldBe(all.Order().Take(k).Select(m => (m.Reference, m.Distance)).ToArray(), $"nearest {i} at {position}");
+                nearest.Matches.ShouldBe(all.OrderBy(m => m.Distance).ThenBy(m => m.EntryReference).Take(k).ToArray(),
+                    $"nearest {i} at {position}");
                 costs[i - first, 2] = new(reads, nearest.Candidates, visited.Count, k);
 
                 // Only the test collects every reference, to measure duplicate reads.

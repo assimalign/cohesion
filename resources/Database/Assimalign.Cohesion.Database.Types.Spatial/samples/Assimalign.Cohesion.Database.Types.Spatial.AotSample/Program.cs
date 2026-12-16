@@ -22,7 +22,7 @@ var query = DatabaseGeography.Parse("POINT(180 0)");
 var nearest = await index.NearestAsync(query.Geometry.Coordinates[0], query.Srid, 1, 64,
     Scan, (_, token) => new(SphericalGeography.Distance(query, seam, 1, token)!.Value));
 if (keys.Length == 0 || index.Ranges(keys).Length == 0 || keys[0].EncodeKey().Length != 8 ||
-    nearest.LimitReached || nearest.Matches.Length != 1 || nearest.Matches[0] != (7UL, 0.0) ||
+    nearest.LimitReached || nearest.Matches.Length != 1 || nearest.Matches[0] != new SpatialNearestMatch(7, 0.0) ||
     !SphericalGeography.IsValid(geography, out _) || !SphericalGeography.Within(DatabaseGeography.Parse("POINT(180 0)"), seam) ||
     Math.Abs(SphericalGeography.Length(seam, 1) - Math.PI / 90) > 1e-15 ||
     Math.Abs(Wgs84Geography.Distance(origin, antipode)!.Value - 20003931.458625354) > 1.5e-8 ||

@@ -1,5 +1,15 @@
 # Assimalign.Cohesion.Database.Documents.Language — Design
 
+## Type naming: the `Oql` prefix
+
+Every public type in this package carries the `Oql` prefix (`OqlQueryParser`, `OqlSelectStatement`,
+`OqlClauses`), and the documents call the language OQL, although the grammar follows SQL++ rather
+than ODMG OQL. The prefix is the name of the Documents query language in this product, not a claim
+of ODMG conformance, and it stays (owner decision, 2026-12-16). A rename to a SQL++-derived prefix
+was considered and rejected: the prefix reads well, matches `Sql` and `Gql` in length and shape, and
+a `+` cannot appear in a type name. New types in this package take the same prefix. The retired
+ODMG words are listed under "SQL++ reservations and retired ODMG words".
+
 ## Parser entry contract (#1264)
 
 OQL uses the shared non-virtual QueryParser.Parse template. The model supplies protected
