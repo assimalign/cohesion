@@ -106,7 +106,7 @@ public class Http1ExchangeControlClientFaultTests
         // Assert
         observed.BeforeRead.ShouldBeNull();
         observed.ReadFailure.ShouldBeAssignableTo<IOException>();
-        observed.AfterRead.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        observed.AfterRead.ShouldBe(HttpStatusCode.ContentTooLarge);
         observed.Output.ShouldStartWith("HTTP/1.1 413");
     }
 

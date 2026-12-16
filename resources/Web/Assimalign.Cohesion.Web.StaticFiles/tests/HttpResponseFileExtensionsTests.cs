@@ -280,7 +280,7 @@ public class HttpResponseFileExtensionsTests
             ctx => ctx.Request.Headers[HttpHeaderKey.Range] = "bytes=100-200");
 
         // Assert
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestedRangeNotSatisfiable);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.RangeNotSatisfiable);
         Header(context, HttpHeaderKey.ContentRange).ShouldBe("bytes */10");
         context.ReadResponseBody().ShouldBeEmpty();
     }
@@ -799,7 +799,7 @@ public class HttpResponseFileExtensionsTests
             ctx => ctx.Request.Headers[HttpHeaderKey.Range] = "bytes=10-");
 
         // Assert
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestedRangeNotSatisfiable);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.RangeNotSatisfiable);
         Header(context, HttpHeaderKey.ContentRange).ShouldBe("bytes */10");
         Header(context, HttpHeaderKey.ETag).ShouldBe("\"v1\"");
         context.ReadResponseBody().ShouldBeEmpty();

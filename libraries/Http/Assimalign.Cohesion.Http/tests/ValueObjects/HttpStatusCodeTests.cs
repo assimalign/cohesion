@@ -132,6 +132,19 @@ public class HttpStatusCodeTests
         statusCode.ToString().ShouldBe("226 IM Used");
     }
 
+    /// <summary>
+    /// Verifies that the named accessors return their RFC 9110 status codes.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http] - HttpStatusCode accessors return their RFC 9110 status codes")]
+    public void HttpStatusCode_Rfc9110Accessors_ShouldReturnAssignedCodes()
+    {
+        HttpStatusCode.TemporaryRedirect.Value.ShouldBe(307);
+        HttpStatusCode.ContentTooLarge.Value.ShouldBe(413);
+        HttpStatusCode.UriTooLong.Value.ShouldBe(414);
+        HttpStatusCode.RangeNotSatisfiable.Value.ShouldBe(416);
+        HttpStatusCode.UnprocessableContent.Value.ShouldBe(422);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Http] - HttpStatusCode.IsValid: accepts exactly the HTTP status range")]
     [InlineData(200, true)]
     [InlineData(226, true)]

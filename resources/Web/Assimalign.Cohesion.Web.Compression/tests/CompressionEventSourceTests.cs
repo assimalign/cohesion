@@ -139,7 +139,7 @@ public sealed class CompressionEventSourceTests
 
         // Assert
         observedThrows.ShouldBe(2);
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         (source.DecompressionLimitRejections - before).ShouldBe(1);
     }
 
