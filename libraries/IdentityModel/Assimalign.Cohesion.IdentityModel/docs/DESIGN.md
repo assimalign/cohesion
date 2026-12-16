@@ -954,7 +954,9 @@ The family's NativeAOT evidence has two complementary layers, both delivered by
   `libraries/IdentityModel/Assimalign.Cohesion.IdentityModel/samples/Assimalign.Cohesion.IdentityModel.AotSample/`
   references all seven assemblies and exercises their representative surfaces
   under the same promoted set; the IdentityModel CI workflow builds it (and all
-  seven projects) on every push.
+  seven projects) on every push. The sample uses `JsonWebTokenWriter.Create` to write an
+  ES256 token and exercises both `EcdsaJsonWebTokenSignatureVerifier.Create` and
+  `RsaJsonWebTokenSignatureVerifier.Create`.
 - **Point-in-time (publish and run).** Refreshed 2026-09-06, SDK `10.0.400`
   (`global.json` pin `10.0.300` with `latestFeature` roll-forward), Visual Studio 2026 (v18) MSVC toolchain,
   ARM64 host:
@@ -1055,12 +1057,3 @@ a decision recorded here:
 | `[L01.01.12.08]` #612 | SAML token package to assertion grade. |
 | `[L01.01.12.09]` #616 | Cross-protocol claim mapping, migration fixtures, compliance matrices, NativeAOT evidence, and the family's API reference pages in `cohesion-docs` (deferred from earlier features so the reference is written once against the settled surface). |
 | `[L01.01.12.16]` #970 | Design item 25b: compact ES256 `JsonWebTokenWriter` and reusable RSA/ECDSA verifier moved below Web into the JWT package. |
-
-## NativeAOT sample factory migration (#1465)
-
-The family NativeAOT sample now constructs asymmetric verifiers with
-`EcdsaJsonWebTokenSignatureVerifier.Create(...)` and `RsaJsonWebTokenSignatureVerifier.Create(...)`.
-Rebuild the sample against the updated JWT package; its DESIGN records the factory source and
-binary breaks against 10.0.0-preview.1 on decision 15's terms. This cleanup changes no API or
-behavior in the IdentityModel root package and preserves the sample's verification checks.
-Advisory: not applicable: API shape.

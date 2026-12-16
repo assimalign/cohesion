@@ -119,7 +119,7 @@ internal static class AotSample
         };
         descriptor.Audiences.Add("secret-store");
 
-        TokenJwt.IJsonWebTokenWriter writer = TokenJwt.JsonWebTokenWriter.CreateEs256(key, "gateway-key-1");
+        TokenJwt.IJsonWebTokenWriter writer = TokenJwt.JsonWebTokenWriter.Create(key, "gateway-key-1");
         var token = TokenJwt.JsonWebToken.Parse(writer.Write(descriptor));
         TokenJwt.IJsonWebTokenSignatureVerifier verifier =
             TokenJwt.EcdsaJsonWebTokenSignatureVerifier.Create(key, "gateway-key-1");
