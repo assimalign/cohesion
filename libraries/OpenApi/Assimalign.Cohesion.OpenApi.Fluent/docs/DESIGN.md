@@ -9,12 +9,12 @@ callbacks; the result is an ordinary `OpenApiDocument` that serializes and valid
 
 ## Shape: concrete builders, nested callbacks
 
-> **Deviation from AGENTS.md interface-first (deliberate, scoped to this library).** The builders are
+> **Deviation from the repo interface-first rule (deliberate, scoped to this library).** The builders are
 > `public sealed class`es, not interfaces. OpenAPI is a published standard, so consumers routinely bring
 > their own authoring abstractions; imposing an `IOpenApi*Builder` contract here would be over-abstraction
 > that competes with theirs. These concrete builders are a convenience *over the public model* — a caller
 > is free to ignore them and construct `OpenApiDocument` directly, or write their own builder against the
-> same model. The entry point carries a `// Deviates from AGENTS.md …` marker so the choice isn't
+> same model. The entry point carries a `// Deviates from the repo interface-first rule …` marker so the choice isn't
 > "corrected" back. This deviation is scoped to the Fluent library only; the rest of the OpenApi family
 > stays interface-first for its behavioral seams (`IOpenApiReader`, `IOpenApiValidator`, …).
 
