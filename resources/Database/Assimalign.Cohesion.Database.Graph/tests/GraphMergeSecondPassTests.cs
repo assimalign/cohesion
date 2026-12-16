@@ -41,7 +41,7 @@ public sealed class GraphMergeSecondPassTests
         await schema.CreateIndexAsync("Person", "by_id", "id", token);
         await schema.SaveRelationshipTypeAsync(new(Guid.NewGuid(), "R"), token);
         // With a nonempty label, the empty relationship type used to displace the seek too.
-        if (relationship) { await session.ExecuteAsync("CREATE (:Person {id:-1})", cancellationToken: token); }
+        if (relationship) { await session.ExecuteAsync("INSERT (:Person {id:-1})", cancellationToken: token); }
         await using var transaction = await session.BeginTransactionAsync(isolation, token);
         var parameters = Rows(10_000);
         string pattern = relationship ? "(n:Person {id:r.id})-[:R]->()" : "(n:Person {id:r.id})";
@@ -67,7 +67,7 @@ public sealed class GraphMergeSecondPassTests
         await using var engine = GraphDatabaseEngine.Create("second", new());
         var db = await engine.CreateDatabaseAsync("patterns", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
-        await session.ExecuteAsync("CREATE (:Person {id:1})", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT (:Person {id:1})", cancellationToken: CancellationToken.None);
         await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_id", "id", CancellationToken.None);
 
         // Act
@@ -87,7 +87,7 @@ public sealed class GraphMergeSecondPassTests
         await using var engine = GraphDatabaseEngine.Create("second", new());
         var db = await engine.CreateDatabaseAsync("patterns", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
-        await session.ExecuteAsync("CREATE (:Person {id:0})", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT (:Person {id:0})", cancellationToken: CancellationToken.None);
         await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_id", "id", CancellationToken.None);
 
         // Act
@@ -120,7 +120,7 @@ public sealed class GraphMergeSecondPassTests
         await using var engine = GraphDatabaseEngine.Create("second", new());
         var db = await engine.CreateDatabaseAsync("patterns", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
-        await session.ExecuteAsync("CREATE (:Person {group:1,id:-1})", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT (:Person {group:1,id:-1})", cancellationToken: CancellationToken.None);
         var schema = GraphSchema.Open(db, session);
         await schema.CreateIndexAsync("Person", "by_group", "group", CancellationToken.None);
         await schema.CreateIndexAsync("Person", "by_id", "id", CancellationToken.None);
@@ -207,7 +207,7 @@ public sealed class GraphMergeSecondPassTests
         await using var engine = GraphDatabaseEngine.Create("second", new());
         var db = await engine.CreateDatabaseAsync("patterns", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
-        await session.ExecuteAsync("CREATE (:Person {id:1})", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("INSERT (:Person {id:1})", cancellationToken: CancellationToken.None);
         await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_id", "id", CancellationToken.None);
 
         // Act: the first match moves 1 to 2; the second row must see it under a different CLR tag.
@@ -273,7 +273,7 @@ public sealed class GraphMergeSecondPassTests
         }
         finally { await db.Coordinator.RollbackAsync(checker, token); }
         await using var other = await db.CreateSessionAsync(token);
-        await other.ExecuteAsync("CREATE (:Released)", cancellationToken: token);
+        await other.ExecuteAsync("INSERT (:Released)", cancellationToken: token);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - MERGE teardown inside parent and cached-tracker windows reports ended statement (#1735)")]
@@ -333,7 +333,7 @@ public sealed class GraphMergeSecondPassTests
                 db.Coordinator.LockManager.TryAcquire(checker.Sequence, identity.Resource, LockMode.Exclusive).ShouldBeTrue();
                 db.Coordinator.LockManager.TryAcquire(checker.Sequence, LockResource.Object(ulong.MaxValue - 3), LockMode.Exclusive).ShouldBeTrue();
                 await using var other = await db.CreateSessionAsync(token);
-                await other.ExecuteAsync("CREATE (:Released)", cancellationToken: token);
+                await other.ExecuteAsync("INSERT (:Released)", cancellationToken: token);
             }
             finally { await db.Coordinator.RollbackAsync(checker, token); }
         }

@@ -71,9 +71,9 @@ internal static class GqlPathRenderer
                     break;
                 case GqlCompositeStage stage: Push("(", stage.Query, ")"); break;
                 case GqlNextStage: builder.Append("NEXT"); break;
-                case GqlInsertStage insertion when renderWrites:
+                case GqlInsertStage insertion:
                     for (int i = insertion.Paths.Count - 1; i >= 0; i--) { Push(i == 0 ? null : ", ", insertion.Paths[i]); }
-                    pending.Push(insertion.IsCreate ? "CREATE " : "INSERT ");
+                    pending.Push("INSERT ");
                     break;
                 case GqlMergeStage merge when renderWrites: builder.Append(GqlMergeRenderer.Render(merge)); break;
                 case GqlSetStage set when renderWrites: builder.Append("SET ").Append(GqlMergeRenderer.RenderSet(set.Items)); break;

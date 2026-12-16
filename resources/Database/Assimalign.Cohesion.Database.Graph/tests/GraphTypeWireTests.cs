@@ -49,7 +49,7 @@ public sealed class GraphTypeWireTests
         string canonical = (string)shown.Rows.ShouldHaveSingleItem()[2]!;
         await connection.ExecuteAsync(canonical, cancellationToken: token);
         await connection.ExecuteAsync("INSERT (:A)-[:R {p:1}]->(:B)", cancellationToken: token);
-        foreach (string text in new[] { "CREATE (:B)-[:R {p:1}]->(:A)", "MATCH (a:A) REMOVE a:A", "MERGE (:B)-[:R {p:1}]->(:A)" })
+        foreach (string text in new[] { "INSERT (:B)-[:R {p:1}]->(:A)", "MATCH (a:A) REMOVE a:A", "MERGE (:B)-[:R {p:1}]->(:A)" })
         {
             var error = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync(text, cancellationToken: token));
             error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03013");

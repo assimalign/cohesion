@@ -90,7 +90,7 @@ public sealed class GraphCatalogClientTests
     [InlineData("SHOW RELATIONSHIP TYPES SET name = 'x'")]
     [InlineData("SHOW PROPERTY KEYS REMOVE name")]
     [InlineData("SHOW INDEXES DROP INDEX by_name")]
-    [InlineData("SHOW OBJECT OWNERSHIP CREATE (n)")]
+    [InlineData("SHOW OBJECT OWNERSHIP INSERT (n)")]
     public async Task Execute_CatalogMutation_ShouldReturnReadOnlyDiagnostic(string statement)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -109,7 +109,7 @@ public sealed class GraphCatalogClientTests
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG00007");
         (await connection.ExecuteAsync("SHOW LABELS", cancellationToken: timeout.Token)).Rows.ShouldBeEmpty();
 
-        (await connection.ExecuteAsync("CREATE (n:Injected)", cancellationToken: timeout.Token)).AffectedCount.ShouldBe(1);
+        (await connection.ExecuteAsync("INSERT (n:Injected)", cancellationToken: timeout.Token)).AffectedCount.ShouldBe(1);
         (await connection.ExecuteAsync("SHOW LABELS", cancellationToken: timeout.Token)).Rows.ShouldHaveSingleItem()[2].ShouldBe("Injected");
     }
 

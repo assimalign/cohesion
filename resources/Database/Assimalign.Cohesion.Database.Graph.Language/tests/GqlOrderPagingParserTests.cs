@@ -70,7 +70,7 @@ public sealed class GqlOrderPagingParserTests
     [InlineData("LIMIT 1", "CK00001", "LIMIT", 5)]
     [InlineData("INSERT (a:Person) ORDER BY a.age RETURN a", "CK00001", "ORDER", 5)]
     [InlineData("INSERT (a:Person) LIMIT 1 RETURN a", "CK00001", "LIMIT", 5)]
-    [InlineData("CREATE (a:Person) SKIP 1 RETURN a", "CK00001", "SKIP", 4)]
+    [InlineData("INSERT (a:Person) SKIP 1 RETURN a", "CK00001", "SKIP", 4)]
     [InlineData("MATCH (a) DELETE a OFFSET 1", "CK00001", "OFFSET", 6)]
     [InlineData("MATCH (a) DETACH DELETE a ORDER BY a.age", "CK00001", "ORDER", 5)]
     [InlineData("RETURN 1 LIMIT :rows", "CG00002", ":rows", 5)]

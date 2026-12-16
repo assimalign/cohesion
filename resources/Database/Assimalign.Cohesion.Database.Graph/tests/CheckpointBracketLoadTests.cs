@@ -39,7 +39,7 @@ public sealed class CheckpointBracketLoadTests
             await CheckpointLoad.RunAsync(database.DataStorage, database.Coordinator.Checkpoint, async (writer, next, token) =>
             {
                 var session = sessions[writer];
-                var result = await session.ExecuteAsync("CREATE (:Item {value: 'payload'})", cancellationToken: token);
+                var result = await session.ExecuteAsync("INSERT (:Item {value: 'payload'})", cancellationToken: token);
                 result.Diagnostics.ShouldBeEmpty();
             }, _output.WriteLine, admissionPause, releaseModelGrantsWhilePaused: true);
         }

@@ -5,11 +5,13 @@ namespace Assimalign.Cohesion.Database.Graph.Language;
 
 public sealed partial class GqlQueryParser
 {
-    private bool IsSchemaStart() => Is("ALTER") && IsWordAt(_position + 1, "CURRENT") && IsWordAt(_position + 2, "GRAPH") && IsWordAt(_position + 3, "TYPE") || (Is("CREATE") || Is("DROP")) &&
-        (IsWordAt(_position + 1, "INDEX") || Is("CREATE") && IsWordAt(_position + 1, "TEXT") || IsWordAt(_position + 1, "CONSTRAINT") ||
-         IsWordAt(_position + 1, "LABEL") || IsWordAt(_position + 1, "RELATIONSHIP") ||
-         IsWordAt(_position + 1, "UNIQUE") || IsWordAt(_position + 1, "CLOSED") ||
-         IsWordAt(_position + 1, "GRAPH") && IsWordAt(_position + 2, "TYPE"));
+    private bool IsSchemaStartAt(int index) =>
+        IsWordAt(index, "ALTER") && IsWordAt(index + 1, "CURRENT") && IsWordAt(index + 2, "GRAPH") && IsWordAt(index + 3, "TYPE") ||
+        (IsWordAt(index, GqlClauses.Create) || IsWordAt(index, "DROP")) &&
+        (IsWordAt(index + 1, "INDEX") || IsWordAt(index, GqlClauses.Create) && IsWordAt(index + 1, "TEXT") || IsWordAt(index + 1, "CONSTRAINT") ||
+         IsWordAt(index + 1, "LABEL") || IsWordAt(index + 1, "RELATIONSHIP") ||
+         IsWordAt(index + 1, "UNIQUE") || IsWordAt(index + 1, "CLOSED") ||
+         IsWordAt(index + 1, "GRAPH") && IsWordAt(index + 2, "TYPE"));
 
     private GqlQueryExpression ParseSchema()
     {

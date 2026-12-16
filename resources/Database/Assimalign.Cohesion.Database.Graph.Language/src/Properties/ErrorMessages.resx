@@ -9,7 +9,8 @@
   <data name="GqlQueryParserParseCoreVoid2" xml:space="preserve"><value>Unterminated quoted text.</value></data>
   <data name="GqlQueryParserParseCoreVoid3" xml:space="preserve"><value>Unexpected character {0}; it is not part of GQL.</value></data>
   <data name="GqlQueryParserParseCoreVoid4" xml:space="preserve"><value>Query text is empty.</value></data>
-  <data name="GqlQueryParserParseCoreVoid5" xml:space="preserve"><value>Expected MATCH, INSERT, CREATE, RETURN, LET, FILTER, FOR, UNWIND, or WITH before this clause.</value></data>
+  <data name="InsertPatternExpected" xml:space="preserve"><value>Use INSERT to add nodes and relationships.</value></data>
+  <data name="GqlQueryParserParseCoreVoid5" xml:space="preserve"><value>Expected MATCH, INSERT, RETURN, LET, FILTER, FOR, UNWIND, or WITH before this clause.</value></data>
   <data name="GqlQueryParserParseCoreVoid6" xml:space="preserve"><value>Unexpected token; exactly one statement is accepted.</value></data>
   <data name="GqlQueryParserParseCoreVoid7" xml:space="preserve"><value>Unexpected character '?'; it is not part of GQL.</value></data>
   <data name="GqlQueryParserFindUnsupportedVoid" xml:space="preserve"><value>Unknown function '{0}'.</value></data>
@@ -55,14 +56,14 @@
   <data name="GqlQueryParserParseQueryVoid2" xml:space="preserve"><value>RETURN * requires at least one named binding.</value></data>
   <data name="GqlQueryParserParseQueryVoid3" xml:space="preserve"><value>Expected FIRST or LAST after NULLS.</value></data>
   <data name="GqlQueryParserParseQueryVoid4" xml:space="preserve"><value>Expected OFFSET or SKIP before LIMIT, with each paging clause at most once.</value></data>
-  <data name="GqlQueryParserParseQueryVoid5" xml:space="preserve"><value>A read segment requires RETURN; a linear statement may also end with INSERT, CREATE, DELETE, SET or REMOVE.</value></data>
+  <data name="GqlQueryParserParseQueryVoid5" xml:space="preserve"><value>A read segment requires RETURN; a linear statement may also end with INSERT, DELETE, SET or REMOVE.</value></data>
   <data name="CallBodyConclusionRequired" xml:space="preserve"><value>A CALL body must end with RETURN or contain a data-modifying clause. WITH cannot conclude the body.</value></data>
   <data name="GqlQueryParserParsePageValueVoid" xml:space="preserve"><value>Expected an unsigned integer or parameter.</value></data>
-  <data name="GqlQueryParserParsePathVoid" xml:space="preserve"><value>INSERT and CREATE patterns cannot contain parenthesized paths or quantifiers.</value></data>
+  <data name="GqlQueryParserParsePathVoid" xml:space="preserve"><value>INSERT patterns cannot contain parenthesized paths or quantifiers.</value></data>
   <data name="GqlQueryParserParsePathVoid2" xml:space="preserve"><value>A quantified parenthesized path requires a relationship.</value></data>
   <data name="GqlQueryParserParsePathVoid3" xml:space="preserve"><value>Consecutive node patterns require an intervening edge or parenthesized path.</value></data>
   <data name="GqlQueryParserParsePathVoid4" xml:space="preserve"><value>A node pattern cannot be quantified.</value></data>
-  <data name="GqlQueryParserParsePathVoid5" xml:space="preserve"><value>INSERT and CREATE patterns cannot contain quantifiers.</value></data>
+  <data name="GqlQueryParserParsePathVoid5" xml:space="preserve"><value>INSERT patterns cannot contain quantifiers.</value></data>
   <data name="GqlQueryParserParsePathVoid6" xml:space="preserve"><value>The sum of path repetition bounds cannot exceed 64 relationships.</value></data>
   <data name="GqlQueryParserParsePathVoid7" xml:space="preserve"><value>Expected a node pattern.</value></data>
   <data name="GqlQueryParserParseQuantifierVoid" xml:space="preserve"><value>A quantifier requires ordered bounds and a positive upper bound.</value></data>
