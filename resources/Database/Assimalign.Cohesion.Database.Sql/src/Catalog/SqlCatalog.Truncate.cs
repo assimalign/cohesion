@@ -209,8 +209,6 @@ public sealed partial class SqlCatalog
             ValidateStorageReplacement(expectedKept ?? [], null);
             dropped ??= [];
             kept ??= [];
-            treeOwners = (treeOwners ?? []).Concat(registrations.Select(registration => IndexPageOwner?.Invoke(registration) ?? registration.ObjectId)
-                .Where(owner => _preparedTruncateOwners.Contains(owner))).Distinct().ToArray();
             foreach (var table in kept)
             {
                 var previous = _tables[(table.Schema, table.Name)].Table;
@@ -263,9 +261,9 @@ public sealed partial class SqlCatalog
             var changedIds = ids.Concat(keptIds).ToHashSet();
             var mapping = expected.Select((table, index) => (table.ObjectId, Replacement: replacements[index]))
                 .ToDictionary(pair => pair.ObjectId, pair => pair.Replacement);
-            var merged = MergePublishedRegistrations(registrations, indexes)
-                .Where(registration => !ids.Contains(registration.ObjectId) && (!keptIds.Contains(registration.ObjectId) ||
-                    indexes.Any(index => index.TableObjectId == registration.ObjectId && index.Name.Equals(registration.Definition.Name, StringComparison.OrdinalIgnoreCase)))).ToArray();
+            var published = PublishedTrees(registrations, indexes);
+            treeOwners = (treeOwners ?? []).Concat(published.Select(registration => IndexPageOwner?.Invoke(registration) ?? registration.ObjectId)
+                .Where(owner => _preparedTruncateOwners.Contains(owner))).Distinct().ToArray();
             var columns = expected.SelectMany(table => table.Columns.Select(column =>
                 (Old: SqlObjectIdentity.Column(table.ObjectId, column.Name),
                  New: SqlObjectIdentity.Column(mapping[table.ObjectId].ObjectId, column.Name))))
@@ -283,7 +281,7 @@ public sealed partial class SqlCatalog
                 if (record.Length > SlottedPage.MaxRecordSize) { throw new SqlCatalogException("CS03033", ErrorMessages.ViewRecordTooLarge); }
                 return (pair.Key, Old: pair.Value, View: replacement, Record: record);
             }).ToArray();
-            var before = new SqlCatalogSnapshot(retiring, _indexes.Values.Select(slot => slot.Index).Where(index => ids.Contains(index.TableObjectId)),
+            var before = new SqlCatalogSnapshot(retiring, ids.SelectMany(GetIndexes),
                 views: _views.Values.Select(slot => slot.Value).Where(view => view.TableDependencies.Any(ids.Contains)))
                 { Sequences = _sequences.Count == 0 ? [] : Array.AsReadOnly(_sequencesById.Values.Where(sequence => ids.Contains(sequence.OwnerTableId)).ToArray()) };
             var tableRecords = allReplacements.Select(EncodeTable).ToArray();
@@ -307,9 +305,8 @@ public sealed partial class SqlCatalog
                     _storage.InsertRow(transaction, indexRecords[ordinal]))).ToArray();
                 var viewSlots = views.Select(view => (view.Key, Slot: new DefinitionSlot<SqlCatalogView>(view.View,
                     UpsertRecord(transaction, view.Old.Location, view.Record)))).ToArray();
-                var oldIndexes = _indexes.Values.Where(slot => changedIds.Contains(slot.Index.TableObjectId)).ToArray();
-                var retireTrees = StageIndexRetirements(transaction, _registrations.Where(old => changedIds.Contains(old.ObjectId) &&
-                    !merged.Any(current => current.RootPageId == old.RootPageId)), retiring.Length, marker);
+                var oldIndexes = changedIds.SelectMany(IndexSlots).ToArray();
+                var publishRegistrations = StageRegistrations(transaction, oldIndexes, published, retiring.Length, marker);
                 foreach (var slot in oldIndexes) { _storage.DeleteRow(transaction, slot.Location.PageId, slot.Location.SlotIndex); }
                 var retired = retiring.Select(table => (table.ObjectId, Location: _storage.InsertRow(transaction, table.ObjectId,
                     SqlReclamationRecord.Encode(table.ObjectId, table.Schema, table.Name)))).ToArray();
@@ -326,7 +323,6 @@ public sealed partial class SqlCatalog
                     var location = _pendingReclamations[owner];
                     _storage.DeleteRow(transaction, location.PageId, location.SlotIndex);
                 }
-                var registrationsLocation = UpsertRecord(transaction, _registrationsLocation, EncodeRegistrations(merged));
                 var stateLocations = appliedSchema is null ? null : StageJointSchemaState(transaction, appliedSchema);
                 var publishHistory = appliedSchema is null ? null : StageSchemaHistory(transaction, appliedSchema.ContentHash, checked(_ddlGeneration + 1));
                 var appliedState = appliedSchema is null ? null : new SqlCatalogSchemaState(appliedSchema.ContentHash,
@@ -334,8 +330,10 @@ public sealed partial class SqlCatalog
                 // Allocate every publication directory/vector before the irrevocable commit.
                 // The monitor excludes readers; the post-commit section only assigns/removes
                 // preconstructed entries, including during memory pressure.
-                var planningIndexes = indexes.GroupBy(index => index.TableObjectId).Select(group =>
-                    (Id: group.Key, Indexes: group.OrderBy(index => index.Name, StringComparer.OrdinalIgnoreCase).ToArray())).ToArray();
+                // Retained names keep their order. New names follow in publication order.
+                var tableIndexes = indexes.GroupBy(index => index.TableObjectId).Select(group =>
+                    (Id: group.Key, Indexes: group.OrderBy(index =>
+                        _registrations.GetValueOrDefault((group.Key, index.Name))?.Order ?? ulong.MaxValue).ToArray())).ToArray();
                 var retirements = retired.Select(item => new SqlReclamationIntent(item.Location.PageId, item.Location.SlotIndex)).ToArray();
                 var ordered = new (ulong ObjectId, ulong ReplacementObjectId, TransactionSequence Marker)[_orderedTruncations.Length + retiring.Length];
                 _orderedTruncations.CopyTo(ordered, 0);
@@ -343,7 +341,8 @@ public sealed partial class SqlCatalog
                 { ordered[_orderedTruncations.Length + index] = (retiring[index].ObjectId, mapping.GetValueOrDefault(retiring[index].ObjectId)?.ObjectId ?? 0, marker); }
                 _tables.EnsureCapacity(_tables.Count + replacements.Count);
                 _indexes.EnsureCapacity(_indexes.Count + indexes.Count);
-                _planningIndexes.EnsureCapacity(_planningIndexes.Count + planningIndexes.Length);
+                _tableIndexes.EnsureCapacity(_tableIndexes.Count + tableIndexes.Length);
+                _tableNames.EnsureCapacity(_tableNames.Count + replacements.Count);
                 _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + retiring.Length);
                 _truncateRetirementsPublishing.EnsureCapacity(_truncateRetirementsPublishing.Count + retiring.Length);
                 _truncatedTables.EnsureCapacity(_truncatedTables.Count + retiring.Length);
@@ -358,10 +357,15 @@ public sealed partial class SqlCatalog
                 if (definitionChange) { CommitCatalogChange(transaction, publication: publication, actualObject: actualObject); }
                 else { transaction.Commit(); }
                 committed = true;
-                retireTrees();
+                publishRegistrations();
                 publishTrees?.Invoke();
                 if (receipt is not null) { _scripts[receipt.Value.Name] = receipt; }
-                foreach (var slot in tableSlots) { _tables[(slot.Table.Schema, slot.Table.Name)] = slot; }
+                foreach (var table in retiring) { _tableNames.Remove(table.ObjectId); }
+                foreach (var slot in tableSlots)
+                {
+                    _tables[(slot.Table.Schema, slot.Table.Name)] = slot;
+                    _tableNames[slot.Table.ObjectId] = (slot.Table.Schema, slot.Table.Name);
+                }
                 for (int index = 0; index < dropped.Count; index++)
                 { _tables.Remove((dropped[index].Schema, dropped[index].Name)); }
                 if (appliedSchema is not null)
@@ -372,10 +376,9 @@ public sealed partial class SqlCatalog
                     _pendingMigration = null;
                     _pendingMigrationLocations = [];
                 }
-                foreach (var slot in oldIndexes) { _indexes.Remove((slot.Index.TableObjectId, slot.Index.Name)); }
-                foreach (ulong owner in changedIds) { _planningIndexes.Remove(owner); }
+                foreach (ulong owner in changedIds) { RemoveTableIndexes(owner); }
                 foreach (var slot in indexSlots) { _indexes[(slot.Index.TableObjectId, slot.Index.Name)] = slot; }
-                foreach (var item in planningIndexes) { _planningIndexes[item.Id] = item.Indexes; }
+                foreach (var item in tableIndexes) { _tableIndexes[item.Id] = item.Indexes; }
                 foreach (var view in viewSlots) { _views[view.Key] = view.Slot; }
                 foreach (var publish in owned) { publish(); }
                 for (int index = 0; index < replacements.Count; index++)
@@ -397,8 +400,6 @@ public sealed partial class SqlCatalog
                 foreach (var table in retiring) { _truncatedTables.Add(table.ObjectId, (mapping.GetValueOrDefault(table.ObjectId)?.ObjectId ?? 0, marker, before)); }
                 foreach (var pair in retiredIndexes) { _truncatedIndexes.Add(pair.Key, pair.Value); }
                 Volatile.Write(ref _orderedTruncations, ordered);
-                _registrations = merged;
-                _registrationsLocation = registrationsLocation;
                 Volatile.Write(ref _storageBindingGeneration, bindingGeneration);
                 _snapshot = null;
             }

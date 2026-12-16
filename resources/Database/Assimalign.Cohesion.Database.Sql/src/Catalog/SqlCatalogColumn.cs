@@ -69,7 +69,7 @@ public sealed class SqlCatalogColumn
         _defaultOrGeneration = defaultLiteral;
         MissingValueLiteral = missingValueLiteral;
         Collation = collation;
-        DomainName = domainName;
+        _domain = domainName;
         DefaultFunctionCalls = Array.AsReadOnly((defaultFunctionCalls ?? []).ToArray());
         if (DefaultFunctionCalls.Any(string.IsNullOrWhiteSpace))
         {
@@ -98,7 +98,7 @@ public sealed class SqlCatalogColumn
     }
 
     internal SqlCatalogColumn WithGeneration(SqlStoredGeneration? generation)
-        => new(Name, Type, IsNullable, null, Collation, DomainName) { Generation = generation };
+        => new(Name, Type, IsNullable, null, Collation, DomainName) { Generation = generation, Enum = Enum };
 
     /// <summary>Gets the identity facet, or null for an ordinary column.</summary>
     public SqlCatalogIdentity? Identity { get; }
@@ -151,5 +151,33 @@ public sealed class SqlCatalogColumn
     /// the opening engine resolves either through its merged type environment. <see cref="Type"/>
     /// holds the base type the rows are stored as.
     /// </summary>
-    public string? DomainName { get; }
+    public string? DomainName => _domain is EnumColumn column ? column.Name : (string?)_domain;
+
+    // Share the existing slot. Transient columns for joins need no extra storage.
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+    private object? _domain;
+
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+    internal SqlEnumDefinition? Enum
+    {
+        get => (_domain as EnumColumn)?.Definition;
+        init => BindEnum(value);
+    }
+
+    internal void BindEnum(SqlEnumDefinition? definition)
+    {
+        if (definition is not null && _domain is not EnumColumn)
+        {
+            _domain = new EnumColumn(DomainName ?? definition.Name, definition);
+        }
+    }
+
+    internal SqlCatalogColumn WithEnum(SqlEnumDefinition definition)
+    {
+        var copy = (SqlCatalogColumn)MemberwiseClone();
+        copy._domain = new EnumColumn(DomainName!, definition);
+        return copy;
+    }
+
+    private sealed record EnumColumn(string Name, SqlEnumDefinition Definition);
 }

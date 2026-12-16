@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Types;
@@ -15,6 +16,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal sealed class SqlArray
 {
     internal const string InvalidCode = "CS02096";
+    internal const int MaximumCount = ArrayElements.MaximumCount;
 
     public DatabaseTypeInfo Element { get; }
     public object?[] Values { get; }
@@ -43,7 +45,8 @@ internal sealed class SqlArray
         return Create(element, array.Values, explicitCast);
     }
 
-    internal static SqlArray Create(DatabaseTypeInfo element, IList input, bool explicitCast = false)
+    internal static SqlArray Create(DatabaseTypeInfo element, IList input, bool explicitCast = false,
+        SqlBoundCast? conversion = null, CancellationToken cancellationToken = default)
     {
         CheckCount(input.Count);
         long size = 96 + 8L * input.Count;
@@ -59,7 +62,12 @@ internal sealed class SqlArray
             {
                 SqlJsonPathExecution.CheckArraySize(size + 32 + 2L * length);
             }
-            if (value is string text)
+            if (conversion is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                value = SqlCastConverter.Convert(value, conversion, cancellationToken);
+            }
+            else if (value is string text)
             {
                 value = element.Type switch
                 {
@@ -119,7 +127,7 @@ internal sealed class SqlArray
 
     internal static void CheckCount(int count)
     {
-        if (count > ArrayElements.MaximumCount) { throw new SqlExecutionException("CK02007", ErrorMessages.ArrayCount); }
+        if (count > MaximumCount) { throw new SqlExecutionException("CK02007", ErrorMessages.ArrayCount); }
     }
 
     internal static SqlExecutionException Invalid() => new(InvalidCode, ErrorMessages.InvalidArray);
@@ -212,16 +220,7 @@ internal sealed class SqlArray
         {
             if (i > 0) { result.Append(','); }
             if (Values[i] is not { } value) { result.Append("NULL"); continue; }
-            string text = value switch
-            {
-                bool flag => flag ? "t" : "f",
-                SqlCharacter character => character.Value,
-                SqlJsonbValue json => Encoding.UTF8.GetString(json.Text),
-                DateTimeOffset instant => SqlCastText.Format(instant.UtcDateTime) + "+00",
-                float or double => FormatFloat(value),
-                decimal number when Element.Scale is int scale => number.ToString("F" + scale, CultureInfo.InvariantCulture),
-                _ => SqlCastText.Format(value),
-            };
+            string text = FormatElement(value);
             bool quote = text.Length == 0 || text.Equals("NULL", StringComparison.OrdinalIgnoreCase)
                 || text.AsSpan().ContainsAny("{},\"\\ \t\r\n\v\f");
             if (quote) { result.Append('"'); }
@@ -234,6 +233,22 @@ internal sealed class SqlArray
         }
         return result.Append('}').ToString();
     }
+
+    internal string FormatElement(object value) => value switch
+    {
+        bool flag => flag ? "t" : "f",
+        SqlCharacter character => character.Value,
+        SqlJsonbValue json => Encoding.UTF8.GetString(json.Text),
+        DateTimeOffset instant => SqlCastText.Format(instant.UtcDateTime) + "+00",
+        float or double => FormatFloat(value),
+        decimal number when Element.Scale is int scale => number.ToString("F" + scale, CultureInfo.InvariantCulture),
+        _ => SqlCastText.Format(value),
+    };
+
+    // Operands already hold row values. Reusing their immutable elements avoids
+    // a second payload allocation. Delivery takes the usual binary snapshots.
+    internal static SqlArray FromResult(DatabaseTypeInfo element, object?[] values, long size)
+        => new(element, values, size);
 
     private static string FormatFloat(object value)
     {
@@ -250,6 +265,9 @@ internal sealed class SqlArray
         return text[..start] + mantissa + "e+" + exponent.ToString("D2", CultureInfo.InvariantCulture);
     }
 
+    internal static int CompareElements(object left, object right, Collation? collation)
+        => IsNaN(left) ? IsNaN(right) ? 0 : 1 : IsNaN(right) ? -1 : SqlValueComparer.Compare(left, right, collation);
+
     private static bool IsNaN(object value) => value is double.NaN or float.NaN;
 
     internal int Compare(SqlArray other, Collation? collation)
@@ -260,9 +278,7 @@ internal sealed class SqlArray
             object? left = Values[i], right = other.Values[i];
             int comparison = left is null ? right is null ? 0 : 1
                 : right is null ? -1
-                : IsNaN(left) ? IsNaN(right) ? 0 : 1
-                : IsNaN(right) ? -1
-                : SqlValueComparer.Compare(left, right, collation);
+                : CompareElements(left, right, collation);
             if (comparison != 0) { return comparison; }
         }
         return Values.Length.CompareTo(other.Values.Length);

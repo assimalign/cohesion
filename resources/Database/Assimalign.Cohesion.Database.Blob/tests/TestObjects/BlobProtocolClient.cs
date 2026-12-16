@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -65,21 +66,20 @@ internal sealed class BlobProtocolClient : IAsyncDisposable
     /// Runs the startup → authenticate → ready handshake to completion.
     /// </summary>
     public async Task HandshakeAsync(string database = BlobServerHarness.DatabaseName, string principal = "tester",
-        bool containerListing = false)
+        bool containerListing = false, bool containerStatistics = false)
     {
-        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, principal);
-        if (containerListing)
+        var capabilities = new List<string>();
+        if (containerListing) { capabilities.Add("blob.container-list"); }
+        if (containerStatistics) { capabilities.Add("blob.container-statistics"); }
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, principal)
         {
-            startup = startup with { Capabilities = ["blob.container-list"] };
-        }
+            Capabilities = capabilities,
+        };
         await SendAsync(ProtocolMessageType.Startup, startup.Encode());
         await ExpectAsync(ProtocolMessageType.Authenticate);
         await SendAsync(ProtocolMessageType.AuthenticateResponse);
         var ready = await ExpectAsync(ProtocolMessageType.Ready);
-        if (containerListing)
-        {
-            ProtocolReadyMessage.Decode(ready.Payload.Span).Capabilities.ShouldBe(["blob.container-list"]);
-        }
+        ProtocolReadyMessage.Decode(ready.Payload.Span).Capabilities.ShouldBe(capabilities);
     }
 
     public async ValueTask DisposeAsync()

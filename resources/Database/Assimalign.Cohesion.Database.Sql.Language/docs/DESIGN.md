@@ -107,7 +107,7 @@ covers default ORDER BY against default indexes on primary keys and filtered nul
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
-The current record-space format is 44; index predicates are persisted by Sql, independently
+The current record-space format is 46. Sql persists index predicates independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -243,7 +243,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 44's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 46's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -736,10 +736,12 @@ The query-operand grammar and SOME alias follow PostgreSQL
 src/backend/parser/gram.y:15677-15688,17022-17024.
 Rendering and tree dumps retain the whole body, including set operations.
 SqlClauses.QuantifiedComparison adds one measured profile clause beside Subquery.
-ANY/SOME remain contextual words in the recognized vocabulary for array refusals;
-their existing canonical identifier quoting stays stable. Row values retain the
-existing syntax refusal. Quantified operands in scalar-only assignment, INSERT VALUES and count positions retain CK00001. DIALECT.md
-specifies truth tables, comparison rules and materialization. No format changes.
+ANY and SOME remain contextual words and keep their canonical identifier quoting.
+SqlQuantifiedArrayComparisonExpression retains an expression operand in place of a query.
+SqlArraySubscriptExpression records an element access or a slice with optional bounds.
+Row values retain the existing syntax refusal. Quantified subqueries in scalar-only
+assignment, INSERT VALUES and count positions retain CK00001. DIALECT.md specifies
+truth tables, comparison rules and materialization.
 
 ## Derived relation AST (#1113, part b)
 
@@ -1558,7 +1560,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 44 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 46 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries

@@ -70,6 +70,7 @@ public sealed class SavepointMatrixTests
         if (recovery != 2) { await transaction.CommitAsync(token); }
         await using var observer = await database.CreateSessionAsync(token);
         (await database.GetAsync(observer, new byte[] { 1 }, cancellationToken: token))!.Value.Value.ToArray().ShouldBe(new byte[] { expected });
+        await KeyValueStatisticsTests.AssertMatchesScanAsync(observer, token);
         await using var next = await session.BeginTransactionAsync(cancellationToken: token);
         await Write(9);
         await next.CommitAsync(token);
@@ -122,6 +123,7 @@ public sealed class SavepointMatrixTests
         var image = await engine.OpenDatabaseAsync("image", token);
         await using var observer = await image.CreateSessionAsync(token);
         (await image.GetAsync(observer, new byte[] { 1 }, cancellationToken: token))!.Value.Value.ToArray().ShouldBe(new byte[] { 0 });
+        await KeyValueStatisticsTests.AssertMatchesScanAsync(observer, token);
 
         async Task Write(byte value)
         {

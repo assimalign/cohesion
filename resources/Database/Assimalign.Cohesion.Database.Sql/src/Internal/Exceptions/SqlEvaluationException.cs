@@ -122,6 +122,10 @@ internal sealed class SqlEvaluationException : DatabaseException
     /// <summary>A CAST input has invalid text representation (PostgreSQL SQLSTATE 22P02).</summary>
     internal const string InvalidTextRepresentationCode = "CS02022";
 
+    internal static SqlEvaluationException InvalidEnumLabel(string name, string label)
+        => new(InvalidTextRepresentationCode, string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.EnumLabelUnknown, name, label), null);
+
     /// <summary>A column that disallows NULL received it (SQLSTATE 23502, not_null_violation).</summary>
     internal const string NotNullViolationCode = "CS03024";
 
@@ -247,6 +251,8 @@ internal sealed class SqlEvaluationException : DatabaseException
     /// <returns>The coded failure (<c>CS02011</c>).</returns>
     internal static SqlEvaluationException CannotCast(string source, SqlType target)
         => new(CannotCastCode,
+            source == "ARRAY" && target.Storage.Type is DatabaseType.Json or DatabaseType.JsonBinary ? ErrorMessages.ArrayJsonCast :
+            source is "JSON" or "JSONB" && target.Storage.Type == DatabaseType.Array ? ErrorMessages.JsonArrayCast :
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExceptionCannotCastSqlEvaluation, source, target.Name, source, target.Name, (target.IsDomain ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DomainCastAlternative, target.BaseType!.Name) : string.Empty)),
             null);
 

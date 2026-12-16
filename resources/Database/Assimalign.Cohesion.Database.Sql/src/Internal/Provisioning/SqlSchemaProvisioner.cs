@@ -187,6 +187,7 @@ internal sealed partial class SqlSchemaProvisioner
             SqlMigrationScript script;
             try
             {
+                ValidateAdhocIndexDependencies(plan);
                 script = SqlMigrationScriptGenerator.Generate(renderedPlan, current);
             }
             catch (DatabaseException refusal) { throw PlanningRefusal(schema, renderedPlan.Operations.Count, refusal); }
@@ -392,6 +393,7 @@ internal sealed partial class SqlSchemaProvisioner
                 : SqlEvaluationException.UnknownType(declared, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnSubject, column.Name));
         }
 
+        if (type.Enum is not null) { throw new SqlPlanningException("CS05057", ErrorMessages.EnumColumnUnsupported); }
         if (type.Storage.Type != column.Type &&
             !(type.Storage.Type == DatabaseType.Character && column.Type == DatabaseType.String))
         {

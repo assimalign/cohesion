@@ -10,8 +10,12 @@ public static class BlobProtocol
 
     /// <summary>The immutable family selected when accepting or opening a Blob connection.</summary>
     public static ProtocolMessageFamily Family { get; } = new("Blob",
-        [new ProtocolCapability("blob.container-list", (byte)BlobProtocolMessageType.ListContainers,
-            (byte)BlobProtocolMessageType.ContainerProperties)], null,
+        [
+            new ProtocolCapability("blob.container-list", (byte)BlobProtocolMessageType.ListContainers,
+                (byte)BlobProtocolMessageType.ContainerProperties),
+            new ProtocolCapability("blob.container-statistics", (byte)BlobProtocolMessageType.GetContainerStatistics,
+                (byte)BlobProtocolMessageType.ContainerStatistics),
+        ], null,
         (byte)BlobProtocolMessageType.Read,
         (byte)BlobProtocolMessageType.Write,
         (byte)BlobProtocolMessageType.TransferStart,
@@ -24,5 +28,7 @@ public static class BlobProtocol
         (byte)BlobProtocolMessageType.Properties,
         (byte)BlobProtocolMessageType.OperationComplete,
         (byte)BlobProtocolMessageType.ListContainers,
-        (byte)BlobProtocolMessageType.ContainerProperties);
+        (byte)BlobProtocolMessageType.ContainerProperties,
+        (byte)BlobProtocolMessageType.GetContainerStatistics,
+        (byte)BlobProtocolMessageType.ContainerStatistics);
 }

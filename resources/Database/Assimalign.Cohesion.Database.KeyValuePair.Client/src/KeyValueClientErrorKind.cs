@@ -35,4 +35,9 @@ public enum KeyValueClientErrorKind
 
     /// <summary>The server returned a result whose shape the client could not decode (client-local).</summary>
     MalformedResult,
+
+    /// <summary>
+    /// The operation requires a capability that the connection did not negotiate (client-local).
+    /// </summary>
+    UnsupportedCapability,
 }

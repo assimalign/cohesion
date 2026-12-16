@@ -346,6 +346,7 @@ public sealed class KeyValueTransactionFailureTests
         StorageOfflineException.Find(lost).ShouldNotBeNull();
         refused.InnerException.ShouldNotBeNull();
         (await Keys(recovered, observer)).ShouldBe(["keep"]);
+        await KeyValueStatisticsTests.AssertMatchesScanAsync(observer, TestTimeout.Token());
     }
 
     /// <summary>
@@ -388,6 +389,7 @@ public sealed class KeyValueTransactionFailureTests
         transaction.State.ShouldBe(TransactionState.RolledBack);
         session.CurrentTransaction.ShouldBeNull();
         (await Keys(recovered, observer)).ShouldBe(["keep"]);
+        await KeyValueStatisticsTests.AssertMatchesScanAsync(observer, TestTimeout.Token());
     }
 
     /// <summary>
@@ -432,6 +434,7 @@ public sealed class KeyValueTransactionFailureTests
         stateAfterCommit.ShouldBe(TransactionState.Committed);
         session.CurrentTransaction.ShouldBeNull();
         (await Keys(recovered, observer)).ShouldBeEmpty();
+        await KeyValueStatisticsTests.AssertMatchesScanAsync(observer, TestTimeout.Token());
     }
 
     [Fact(DisplayName = "Cohesion Test [KeyValuePair] - Commit: a full-buffer drain before the commit append aborts and takes storage offline")]
@@ -480,6 +483,7 @@ public sealed class KeyValueTransactionFailureTests
         stateAfterCommit.ShouldBe(TransactionState.Faulted);
         session.CurrentTransaction.ShouldBeNull();
         (await Keys(recovered, observer)).ShouldBeEmpty();
+        await KeyValueStatisticsTests.AssertMatchesScanAsync(observer, TestTimeout.Token());
     }
 
 

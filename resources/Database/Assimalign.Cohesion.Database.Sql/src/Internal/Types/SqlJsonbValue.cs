@@ -34,7 +34,9 @@ internal sealed class SqlJsonbValue
     // JSONB value, can use this entry. The caller transfers ownership of the bytes.
     internal static SqlJsonbValue FromCanonical(byte[] canonical) => new(canonical);
 
-    internal static SqlJsonbValue Normalize(object input)
+    internal static SqlJsonbValue Normalize(object input) => Normalize(input, null, default);
+
+    internal static SqlJsonbValue Normalize(object input, SqlJsonPathExecution? statement, CancellationToken token)
     {
         if (input is SqlJsonbValue cell) { return cell; }
         if (input is SqlCharacter character) { input = character.Text; }
@@ -50,9 +52,11 @@ internal sealed class SqlJsonbValue
         // A separate per-cell ledger also bounds admissions outside query evaluation.
         try
         {
-            using var work = new SqlJsonPathExecution();
+            using var work = new SqlJsonPathExecution(cancellationToken: token, constructorStatement: statement);
+            work.CheckCancellation();
             work.Reserve(64L * length + 256);
             using var document = SqlJsonAccess.ReadExtraction(input);
+            if (statement is not null) { SqlJsonSerialization.ValidateInput(input, document.RootElement, work); }
             string canonical = SqlJsonSerialization.Render([document.RootElement], false, work);
             int byteCount = Encoding.UTF8.GetByteCount(canonical);
             // The emitted spelling must fit the same admission ceiling on a round trip.

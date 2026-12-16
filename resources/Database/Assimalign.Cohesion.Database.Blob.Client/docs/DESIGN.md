@@ -222,15 +222,25 @@ metadata protocol has no per-item acknowledgement; this client bounds its own qu
 transport without backpressure may buffer an entire listing. Blob content retains its explicit
 one-chunk acknowledgement window regardless of transport behavior.
 
+`GetContainerStatisticsAsync(container, cancellationToken)` sends `GetContainerStatistics` and
+validates one `ContainerStatistics` response followed by completion with count one. It returns the
+count and total content bytes of the blobs visible to the server session, along with their latest
+modification time. An empty container has zero count, zero bytes and a null timestamp. This
+separate exchange reads container and blob catalog metadata under one snapshot. Work grows with
+the names and retained versions the server must examine, and the response has a fixed upper size.
+The caller's cancellation token covers the entire exchange.
+
 Every server error closes the connection. An operation on a missing container returns
 `ExecutionFailure` and closes its connection. Rent another connection to continue. Missing blob
 properties and deletion misses are normal null/false results; downloading a missing blob is an error. Local malformed frames,
 ordering mistakes, and truncation map to `ProtocolViolation`; transport failures map to `Internal`.
 Deadline behavior comes from supplied cancellation tokens and server lifecycle options.
 
-Container listing requires `blob.container-list` in the startup agreement. When an older
-server omits it, the client reports `BlobClientException` with `ExecutionFailure` and message
-code `CB07001` before sending a request. The connection remains available for baseline operations.
+Container listing requires `blob.container-list` in the startup agreement. Statistics require
+`blob.container-statistics`. If the relevant capability is absent, the client reports
+`BlobClientException` with `IsCapabilityMissing` set to true before sending the request. Both
+refusals carry `ExecutionFailure` and message code `CB07001`. The connection remains available
+for supported operations.
 The engine handles container creation through the builder or a session and container drop through a session.
 
 A failed dial is the one transport failure with its own code. It reaches `ConnectAsync` as the
@@ -247,7 +257,7 @@ Start and stop carry the `Transfers` keyword (`0x1`).
 
 | Id | Event | Level | Keyword | Payload |
 | --- | --- | --- | --- | --- |
-| 1 | `TransferStart` | Verbose | `Transfers` | `database`, `operation` (`Upload`, `Download`, `Delete`, `GetProperties`, `List` or `ListContainers`), `container` (empty for `ListContainers`) |
+| 1 | `TransferStart` | Verbose | `Transfers` | `database`, `operation` (`Upload`, `Download`, `Delete`, `GetProperties`, `List`, `ListContainers` or `GetContainerStatistics`), `container` (empty for `ListContainers`) |
 | 2 | `TransferStop` | Verbose | `Transfers` | `database`, `operation`, `container`, `status` (`Success`, `Error` or `Cancelled`), `bytes` (the content an upload sent or a download received; zero otherwise and for a transfer that did not complete), `durationMilliseconds` |
 | 3 | `TransferFailed` | Error | — | `database`, `operation`, `container`, `code` (the wire code; empty for an uncoded failure), `exceptionType`, `durationMilliseconds` |
 | 4 | `ListCleanupFailed` | Warning | — | `database`, `container`, `code`, `exceptionType` |

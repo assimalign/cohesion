@@ -18,13 +18,11 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 /// <summary>
 /// One server-side session pump: drives the protocol state machine
 /// (connected → startup → authenticating → ready ⇄ executing → terminated)
-/// over a single connection and delegates command execution to the bound
-/// engine session's internal command entry
-/// (<see cref="KeyValueDatabaseSession.ExecuteCommandTextAsync"/>): the
-/// command grammar (<c>docs/COMMANDS.md</c>), the wire encoding of the typed
-/// requests, riding the protocol's existing Execute message. A command that fails
-/// to parse never reaches the session's typed member, so the server writes
-/// <c>StatementParseFailed</c> for it.
+/// over a single connection and delegates requests to the bound engine session.
+/// The existing Execute message carries the command grammar (<c>docs/COMMANDS.md</c>)
+/// to <see cref="KeyValueDatabaseSession.ExecuteCommandTextAsync"/>. Dedicated request
+/// messages use the typed session entry directly. The server writes <c>StatementParseFailed</c>
+/// for grammar failures before they reach the typed entry.
 /// </summary>
 /// <remarks>
 /// An internal sealed leaf of the root <see cref="DatabaseServerSession"/> (concrete-types plan,
@@ -372,6 +370,8 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
             switch (frame.Value.Type)
             {
                 case (ProtocolMessageType)KeyValueProtocolMessageType.Execute:
+                case (ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions:
+                case (ProtocolMessageType)KeyValueProtocolMessageType.Statistics:
                     // Executions run on the session lifetime token, not the soft-stop
                     // token: a drain lets in-flight statements finish.
                     await ExecuteAsync(frame.Value, rowWriter, _lifetimeSource.Token).ConfigureAwait(false);
@@ -394,41 +394,24 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
 
     private async Task ExecuteAsync(ProtocolFrame frame, DatabaseKeyWriter rowWriter, CancellationToken cancellationToken)
     {
-        ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(frame.Payload.Span);
-        Dictionary<string, object?>? parameters = null;
-        bool containsArray = false;
-
-        if (message.Parameters.Count > 0)
-        {
-            parameters = new Dictionary<string, object?>(message.Parameters.Count);
-
-            foreach ((string name, byte[] encoded) in message.Parameters)
-            {
-                try
-                {
-                    parameters[name] = DatabaseValueCodec.DecodeComponent(encoded);
-                    containsArray |= encoded[0] == (byte)DatabaseType.Array;
-                }
-                catch (DatabaseTypeException exception)
-                {
-                    // A malformed parameter component is a wire violation, not a
-                    // statement failure.
-                    throw new ProtocolException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncProtocol, name), exception);
-                }
-            }
-        }
-
         DatabaseResult result;
 
         try
         {
-            // The wire type is forbidden even when the command never binds this name.
-            if (containsArray) { throw DatabaseException.CreateKeyValueVectorFailure(); }
-            // The wire reports empty text as a coded statement parse failure. The internal text
-            // entry retains its existing argument-validation and cancellation precedence.
-            result = string.IsNullOrWhiteSpace(message.Statement)
-                ? await _databaseSession!.ExecuteAsync(KeyValueCommandParser.Parse(message.Statement, parameters), cancellationToken).ConfigureAwait(false)
-                : await _databaseSession!.ExecuteCommandTextAsync(message.Statement, parameters, cancellationToken).ConfigureAwait(false);
+            if (frame.Type == (ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions)
+            {
+                KeyValueListFunctionsMessage.Decode(frame.Payload.Span);
+                result = await _databaseSession!.ExecuteAsync(new KeyValueFunctionsRequest(), cancellationToken).ConfigureAwait(false);
+            }
+            else if (frame.Type == (ProtocolMessageType)KeyValueProtocolMessageType.Statistics)
+            {
+                KeyValueStatisticsMessage.Decode(frame.Payload.Span);
+                result = await _databaseSession!.ExecuteAsync(new KeyValueStatisticsRequest(), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                result = await ExecuteCommandTextAsync(frame.Payload, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (DatabaseParseException exception)
         {
@@ -501,6 +484,39 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
         }
 
         await WriteFrameAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete, new ProtocolResultCompleteMessage(result.AffectedCount).Encode(), cancellationToken).ConfigureAwait(false);
+    }
+
+    private ValueTask<DatabaseResult> ExecuteCommandTextAsync(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    {
+        ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(payload.Span);
+        Dictionary<string, object?>? parameters = null;
+        bool containsArray = false;
+
+        if (message.Parameters.Count > 0)
+        {
+            parameters = new Dictionary<string, object?>(message.Parameters.Count);
+
+            foreach ((string name, byte[] encoded) in message.Parameters)
+            {
+                try
+                {
+                    parameters[name] = DatabaseValueCodec.DecodeComponent(encoded);
+                    containsArray |= encoded[0] == (byte)DatabaseType.Array;
+                }
+                catch (DatabaseTypeException exception)
+                {
+                    throw new ProtocolException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncProtocol, name), exception);
+                }
+            }
+        }
+
+        // The wire type is forbidden even when the command never binds this name.
+        if (containsArray) { throw DatabaseException.CreateKeyValueVectorFailure(); }
+
+        // Blank text gets the command parser's coded statement failure.
+        return string.IsNullOrWhiteSpace(message.Statement)
+            ? _databaseSession!.ExecuteAsync(KeyValueCommandParser.Parse(message.Statement, parameters), cancellationToken)
+            : _databaseSession!.ExecuteCommandTextAsync(message.Statement, parameters, cancellationToken);
     }
 
     /// <summary>

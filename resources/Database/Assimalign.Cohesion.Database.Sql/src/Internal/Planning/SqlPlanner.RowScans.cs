@@ -67,6 +67,7 @@ internal sealed partial class SqlPlanner
         {
             var type = DatabaseType.Null;
             DatabaseTypeInfo? facets = null;
+            SqlEnumDefinition? enumType = null;
             string? domain = null;
             for (int i = 0; i < rows.Length; i++)
             {
@@ -74,6 +75,7 @@ internal sealed partial class SqlPlanner
                 type = evaluator.CombineRowType(type, cell);
                 var info = evaluator.OutputTypeInfo(cell);
                 var name = evaluator.OutputDomainName(cell);
+                if (name is not null && _functions.Types.HasEnums) { enumType ??= _functions.Types.Find(name)?.Enum; }
                 if (i == 0) { facets = info; domain = name; }
                 else
                 {
@@ -83,7 +85,7 @@ internal sealed partial class SqlPlanner
                             info.ElementType.Type != facets.ElementType.Type) { throw SqlArray.Invalid(); }
                         if (facets?.ElementType is null) { facets = info; }
                     }
-                    else if (!Equals(facets, info)) { facets = null; }
+                    else if (!SqlExpressionEvaluator.SameOutputTypeInfo(facets, info)) { facets = null; }
                     if (!string.Equals(domain, name, StringComparison.OrdinalIgnoreCase)) { domain = null; facets = null; }
                 }
             }
@@ -92,6 +94,11 @@ internal sealed partial class SqlPlanner
             for (int i = 0; i < rows.Length; i++)
             {
                 rows[i][column] = evaluator.BindRowValue(source.Rows[i][column], type, out var candidate);
+                if (enumType is not null)
+                {
+                    rows[i][column] = evaluator.BindEnum(source.Rows[i][column], rows[i][column], enumType);
+                    domain ??= enumType.Name;
+                }
                 if ((facets?.ElementType?.Type ?? type) is DatabaseType.Character or DatabaseType.String) { collation = SqlCollationCandidate.Fold(collation, candidate); }
             }
             columns[column] = new SqlCatalogColumn("column" + (column + 1).ToString(CultureInfo.InvariantCulture),
@@ -106,13 +113,31 @@ internal sealed partial class SqlPlanner
         IReadOnlyList<SqlSubqueryBinding> queries)
     {
         string name = source.Call.FunctionName;
+        if (source.JsonTable is { } root)
+        {
+            var outputs = new List<SqlCatalogColumn>();
+            var table = BindJsonTable(root, evaluator, outputs, nested: false);
+            // JsonTableInitOpaque evaluates PASSING before the document expression.
+            var inputs = new SqlBoundExpression[table.Query.Passing.Length + 1];
+            for (int i = 0; i < inputs.Length - 1; i++) { inputs[i] = table.Query.Passing[i].Value; }
+            inputs[^1] = table.Query.Context;
+            return new SqlRowScanPlan(name, Output(outputs.ToArray()), [inputs], queries, false)
+            { JsonTable = table, ContainsJsonPath = true };
+        }
         if (SqlTableFunctions.TryBind(source.Call, evaluator, out var builtin))
         {
             if (source.Definitions.Count > 0)
             { throw new SqlPlanningException("CS01093", ErrorMessages.TableFunctionDefinitionList, source.Call.Location); }
-            var result = new SqlCatalogColumn(source.Alias ?? name.ToLowerInvariant(), new DatabaseTypeInfo(builtin.Type), false);
-            return new SqlRowScanPlan(name, Output([result]), [builtin.Arguments], queries, source.WithOrdinality)
-            { Builtin = builtin, Strict = true };
+            int width = builtin.Outputs.Length;
+            var results = new SqlCatalogColumn[width];
+            for (int i = 0; i < width; i++)
+            {
+                string column = width == 1 && source.Alias is not null ? source.Alias : name.ToLowerInvariant();
+                var output = builtin.Outputs[i];
+                results[i] = new SqlCatalogColumn(column, output.Type, output.IsNullable, collation: output.Collation);
+            }
+            return new SqlRowScanPlan(name, Output(results), [builtin.Arguments], queries, source.WithOrdinality)
+            { Builtin = builtin, Strict = width == 1 };
         }
 
         var (body, columns, arguments, function, conversions) = BindTableFunction(source, evaluator);
@@ -134,6 +159,44 @@ internal sealed partial class SqlPlanner
             RenameColumns(declared, source.Columns, source.Alias ?? name);
             return declared;
         }
+    }
+
+    private SqlJsonTableScan BindJsonTable(SqlJsonTablePath path, SqlExpressionEvaluator evaluator,
+        List<SqlCatalogColumn> outputs, bool nested)
+    {
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+        int offset = outputs.Count;
+        CheckTargetList(offset, path.Columns.Count, path.Query.Location);
+        var query = (SqlBoundJsonFunction)evaluator.Bind(path.Query);
+        var columns = new SqlBoundJsonFunction?[path.Columns.Count];
+        for (int i = 0; i < columns.Length; i++)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            var (name, expression) = path.Columns[i];
+            if (expression is null)
+            {
+                outputs.Add(new SqlCatalogColumn(name, new DatabaseTypeInfo(DatabaseType.Int32), nested));
+                continue;
+            }
+            var column = (SqlBoundJsonFunction)evaluator.Bind(expression);
+            columns[i] = column;
+            var type = column.Conversion.Target;
+            if (expression.Kind == SqlJsonFunctionKind.Value && type.Storage.Type is not (DatabaseType.Json or DatabaseType.JsonBinary) &&
+                (expression.OnEmpty is SqlJsonBehavior.EmptyArray or SqlJsonBehavior.EmptyObject ||
+                 expression.OnError is SqlJsonBehavior.EmptyArray or SqlJsonBehavior.EmptyObject))
+            { throw new SqlPlanningException("CS01069", ErrorMessages.JsonFunctionSignature, expression.Location); }
+            outputs.Add(new SqlCatalogColumn(name, type.Storage,
+                collation: type.Storage.Type is DatabaseType.String or DatabaseType.Character ? _catalog.DefaultCollation : null,
+                domainName: type.IsDomain ? type.Name : null));
+        }
+        var children = new SqlJsonTableScan[path.Nested.Count];
+        int depth = 1;
+        for (int i = 0; i < children.Length; i++)
+        {
+            children[i] = BindJsonTable(path.Nested[i], evaluator, outputs, nested: true);
+            depth = Math.Max(depth, children[i].Depth + 1);
+        }
+        return new SqlJsonTableScan(query, offset, columns, children, depth);
     }
 
     private static void RenameColumns(SqlCatalogColumn[] columns, IReadOnlyList<string> names, string relation)

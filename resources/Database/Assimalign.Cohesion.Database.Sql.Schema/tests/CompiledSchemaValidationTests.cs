@@ -11,6 +11,33 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Tests;
 
 public class CompiledSchemaValidationTests
 {
+    private enum Mood { Blue, Red }
+    private sealed record EnumRow(int Id, Mood Value);
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Typed schemas defer named CLR enum column resolution to the catalog")]
+    public void Compile_NamedEnumColumn_ShouldPreserveTypeName()
+    {
+        var typed = SqlSchema.Compile("app", database =>
+            database.Table<EnumRow>("items", table =>
+            {
+                table.Key(row => row.Id);
+                table.Column(row => row.Value, "mood");
+            }));
+        var column = typed.Tables.Single().Columns.Single(item => item.Name == "Value");
+        column.Type.ShouldBe(DatabaseType.Int32);
+        column.CustomType.ShouldBe("mood");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Compiled schemas refuse inline SQL enum declarations")]
+    public void Compile_InlineEnumColumn_ShouldReportUnsupportedType()
+    {
+        var table = new CompiledSchemaTable("items", "Row",
+            [new CompiledSchemaColumn("v", DatabaseType.String, true, CustomType: "ENUM ('blue','red')")], null, [], []);
+        var compiled = Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(
+            SqlCompiledSchema.CurrentFormat, "items", false, [], [table], []));
+        compiled.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType);
+    }
+
     private sealed record ArrayRow(int Id, int?[] Values);
 
     [Fact(DisplayName = "Cohesion Test [Database] - Code-first array columns retain the unsupported type diagnostic")]

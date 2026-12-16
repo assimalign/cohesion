@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
@@ -101,13 +102,11 @@ internal sealed partial class SqlPlanExecutor
                     foreach (var column in index.Dependencies)
                     {
                         if (table.FindColumn(column) is null)
-                        { throw new SqlCatalogException("CS03056", string.Format(CultureInfo.CurrentCulture,
-                            ErrorMessages.CatalogDropColumnCoreAsyncSqlCatalog3, column, index.Name, old.Schema, old.Name)); }
-                        if (index.PredicateColumns.Contains(column, StringComparer.OrdinalIgnoreCase) &&
-                            old.FindColumn(column)!.Type.Type != table.FindColumn(column)!.Type.Type)
-                        { throw new SqlPlanningException("CS03083", string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateTypeChange, column, index.Name)); }
+                        { throw SqlCatalogException.IndexBlocksColumnDrop(old, index, column); }
                     }
-                    indexes.Add(index);
+                    string? retyped = index.PredicateColumns.FirstOrDefault(column =>
+                        old.FindColumn(column)!.Type.Type != table.FindColumn(column)!.Type.Type);
+                    indexes.Add(retyped is null ? index : RebindJointPredicate(table, index, retyped, cancellationToken));
                 }
             }
         }
@@ -158,8 +157,8 @@ internal sealed partial class SqlPlanExecutor
             var tableIndexes = indexes.Where(index => index.TableObjectId == table.ObjectId).ToArray();
             if (old is not null)
             {
-                // GetIndexes follows the durable registration vector, including after
-                // Load; physical catalog slots and declared/preserved lists need not.
+                // GetIndexes follows the durable registration order after reopen.
+                // Physical catalog slots can appear in a different order.
                 // Preserve surviving names' relative order, then append additions in
                 // plan order. Selection and declared/drop precedence remain unchanged.
                 var order = _catalog.GetIndexes(old.ObjectId).Select((index, ordinal) => (index.Name, ordinal))
@@ -271,7 +270,27 @@ internal sealed partial class SqlPlanExecutor
                 { throw new SqlExecutionException(SqlExecutionException.InvalidForeignKeyCode, string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyUniqueRequired, reference.Name)); }
             }
         }
-        return new SqlJointMigrationPlan(result.ToArray(), dropped, touched.Values.OrderBy(table => table.ObjectId).ToArray());
+        var droppedIndexes = dropped.ToDictionary(table => table.Name, table => _catalog.GetIndexes(table.ObjectId), StringComparer.OrdinalIgnoreCase);
+        return new SqlJointMigrationPlan(result.ToArray(), dropped, droppedIndexes, touched.Values.OrderBy(table => table.ObjectId).ToArray());
+    }
+
+    private SqlCatalogIndex RebindJointPredicate(SqlCatalogTable table, SqlCatalogIndex index, string column,
+        CancellationToken cancellationToken)
+    {
+        string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateTypeChange, column, index.Name);
+        if (index.Owner != DatabaseObjectOwner.Adhoc) { throw new SqlPlanningException("CS03083", message); }
+        try
+        {
+            // The base type change replaces the heap and every index tree. Bind now
+            // so the copy uses the target types and persists their overload identities.
+            return SqlPartialIndexPredicate.Rebind(table, index, _catalog.DefaultCollation, _definitions.Functions, cancellationToken);
+        }
+        catch (DatabaseException failure) when (!DatabaseFailure.IsCorruption(failure) &&
+            !failure.Diagnostics.Any(diagnostic => diagnostic.Code is { } code &&
+                (code.StartsWith("CS06", StringComparison.Ordinal) || code.StartsWith("CK06", StringComparison.Ordinal))))
+        {
+            throw new SqlPlanningException("CS03083", message, innerException: failure);
+        }
     }
 
     internal async Task ExecuteJointMigrationAsync(SqlJointMigrationPlan plan, SqlCompiledSchema schema,
@@ -284,8 +303,10 @@ internal sealed partial class SqlPlanExecutor
         var created = new List<SqlCatalogIndex>();
         var reservedTrees = new List<ulong>(keeping.Sum(item => item.Indexes.Length));
         var retiring = previous.Concat(plan.Dropped).ToArray();
-        var oldIndexes = retiring.SelectMany(table => _catalog.GetIndexes(table.ObjectId)).Concat(keeping.SelectMany(item =>
-            _catalog.GetIndexes(item.Previous!.ObjectId).Where(index => !item.Indexes.Any(current => current.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase))))).ToArray();
+        var oldIndexes = previous.SelectMany(table => _catalog.GetIndexes(table.ObjectId))
+            .Concat(plan.Dropped.SelectMany(table => plan.DroppedIndexes[table.Name]))
+            .Concat(keeping.SelectMany(item => _catalog.GetIndexes(item.Previous!.ObjectId)
+                .Where(index => !item.Indexes.Any(current => current.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase))))).ToArray();
         var retiredIndexes = new Dictionary<SqlCatalogIndex, BTreeIndex>(ReferenceEqualityComparer.Instance);
         foreach (var index in oldIndexes.Where(index => retiring.Any(table => table.ObjectId == index.TableObjectId)))
         { if (_indexManager.TryGetIndex(index.TableObjectId, index.Name, out var tree)) { retiredIndexes.Add(index, tree); } }

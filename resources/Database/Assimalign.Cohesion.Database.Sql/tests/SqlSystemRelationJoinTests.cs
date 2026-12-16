@@ -34,6 +34,7 @@ public sealed class SqlSystemRelationJoinTests
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(cancellationToken: CancellationToken.None);
         await SeedAsync(session);
+        await session.ExecuteAsync("CREATE TABLE collections(a INT[], b TEXT[])", cancellationToken: CancellationToken.None);
         var source = await RowsAsync(session, $"SELECT {key} FROM {schema}.{name}");
         source.ShouldNotBeEmpty();
         var keys = source.Select(row => (string)row[0]!).Distinct().OrderBy(value => value, StringComparer.Ordinal).ToArray();
@@ -314,6 +315,7 @@ public sealed class SqlSystemRelationJoinTests
         await session.ExecuteAsync("CREATE TABLE parent (a INT, b INT, CONSTRAINT pk_parent PRIMARY KEY(b,a))", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE child (id INT, parent_a INT, parent_b INT, quantity INT, CONSTRAINT pk_child PRIMARY KEY(id), " +
             "CONSTRAINT fk_parent FOREIGN KEY(parent_b,parent_a) REFERENCES parent(b,a), CONSTRAINT ck_quantity CHECK(quantity > 0))", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE TYPE mood AS ENUM ('blue','red')", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE DOMAIN positive AS INT CHECK (VALUE > 0)", cancellationToken: CancellationToken.None);
     }
 

@@ -89,6 +89,22 @@ internal sealed partial class SqlSchemaProvisioner
         return false;
     }
 
+    private void ValidateAdhocIndexDependencies(SqlSchemaMigrationPlan plan)
+    {
+        // A required replacement column can fail to render before the joint planner
+        // sees the dropped column and the ad hoc index that reads it.
+        foreach (var operation in plan.Operations)
+        {
+            if (operation.Kind != SqlSchemaMigrationOperationKind.DropColumn ||
+                !_catalog.TryGetTable(SqlPlanner.DefaultSchema, operation.ParentName!, out var table))
+            { continue; }
+
+            var index = _catalog.GetIndexes(table.ObjectId).FirstOrDefault(index => index.Owner == DatabaseObjectOwner.Adhoc &&
+                index.Dependencies.Contains(operation.ObjectName, StringComparer.OrdinalIgnoreCase));
+            if (index is not null) { throw SqlCatalogException.IndexBlocksColumnDrop(table, index, operation.ObjectName); }
+        }
+    }
+
     private async ValueTask<SqlDeferredMigration> PrepareJointMigrationAsync(SqlCompiledSchema schema,
         SqlMigrationScript script, CancellationToken cancellationToken, bool deferredBuild, bool deferredSteps)
     {
@@ -115,6 +131,7 @@ internal sealed partial class SqlSchemaProvisioner
                     plan = executor.PlanJointMigration(schema, script, cancellationToken, ForceJointRewrite);
                 }
             }
+            script = SqlMigrationScriptGenerator.RenderTableDropIndexes(script, plan);
         }
         catch (Exception refusal)
         {

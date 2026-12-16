@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -118,11 +119,95 @@ public sealed class SqlSecondaryIndexTests : IDisposable
         return writer.ToArray();
     }
 
+    private async Task CreateIndex_ThousandsOfTables_ShouldPreserveSeeksAcrossChurnAsync()
+    {
+        const int count = 2000;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var token = timeout.Token;
+        var options = new SqlDatabaseEngineOptions { RootPath = _rootPath };
+        int[] original = [1, 148, 149, 1000, 1001, 1657, 2000];
+        int[] changed = [1001, 1657, 2000, 2001, 2499, 3000];
+
+        async Task CreateAsync(SqlDatabaseSession session, int start, int end, int[] sample)
+        {
+            // Create all primary keys first so the first 149 statements exercise
+            // the original single-record boundary with the same generated names.
+            for (int i = start; i <= end; i++)
+            {
+                (await session.ExecuteAsync($"CREATE TABLE q{i} (id INT PRIMARY KEY, v INT)", cancellationToken: token))
+                    .Diagnostics.ShouldBeEmpty($"q{i}");
+            }
+            foreach (int i in sample.Where(i => i >= start))
+            {
+                (await session.ExecuteAsync($"INSERT INTO q{i} VALUES ({i}, {-i})", cancellationToken: token)).Diagnostics.ShouldBeEmpty();
+            }
+            for (int i = start; i <= end; i++)
+            {
+                (await session.ExecuteAsync($"CREATE INDEX ix ON q{i}(v)", cancellationToken: token)).Diagnostics.ShouldBeEmpty($"ix on q{i}");
+            }
+        }
+
+        async Task VerifyAsync(SqlDatabase database, SqlDatabaseSession session, int[] sample)
+        {
+            database.Catalog.Tables.Count.ShouldBe(count);
+            database.Catalog.GetIndexRegistrations().Count.ShouldBe(2 * count);
+            foreach (int i in sample)
+            {
+                string table = $"q{i}";
+                var indexes = database.Catalog.GetIndexes(ObjectIdOf(database, table));
+                indexes.Count.ShouldBe(2);
+                indexes[0].IsPrimaryKey.ShouldBeTrue();
+                (await Rows(session, $"SELECT v FROM {table} WHERE id = {i}")).Single()[0].ShouldBe(-i);
+                session.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe($"seek:{indexes[0].Name}");
+                (await Rows(session, $"SELECT id FROM {table} WHERE v = {-i}")).Single()[0].ShouldBe(i);
+                session.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe("seek:ix");
+            }
+        }
+
+        await using (var engine = SqlDatabaseEngine.Create("scale", options))
+        {
+            var database = await engine.CreateDatabaseAsync("many", token);
+            await using var session = await database.CreateSessionAsync(token);
+            await CreateAsync(session, 1, count, original);
+            await VerifyAsync(database, session, original);
+            database.Coordinator.Checkpoint(token);
+            database.CatalogStorage.Checkpoint();
+        }
+
+        IReadOnlyList<BTreeIndexRegistration> expected;
+        await using (var engine = SqlDatabaseEngine.Create("scale", options))
+        {
+            var database = await engine.OpenDatabaseAsync("many", token);
+            await using var session = await database.CreateSessionAsync(token);
+            await VerifyAsync(database, session, original);
+            var before = database.Catalog.GetIndexRegistrations();
+            for (int i = 1; i <= count / 2; i++)
+            {
+                (await session.ExecuteAsync($"DROP TABLE q{i}", cancellationToken: token)).Diagnostics.ShouldBeEmpty();
+            }
+            before.Count.ShouldBe(2 * count);
+            database.Catalog.GetIndexRegistrations().Count.ShouldBe(count);
+            await CreateAsync(session, count + 1, count + count / 2, changed);
+            expected = database.Catalog.GetIndexRegistrations();
+        }
+
+        await using (var engine = SqlDatabaseEngine.Create("scale", options))
+        {
+            var database = await engine.OpenDatabaseAsync("many", token);
+            database.Catalog.GetIndexRegistrations().ShouldBe(expected);
+            database.Catalog.TryGetTable("dbo", "q1", out _).ShouldBeFalse();
+            await using var session = await database.CreateSessionAsync(token);
+            await VerifyAsync(database, session, changed);
+        }
+    }
+
     // ── DDL + build ────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Indexes: CREATE INDEX builds over existing rows and persists across restart")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Indexes on existing rows survive restart and churn across 2,000 tables")]
     public async Task CreateIndex_OverExistingRows_ShouldBuildAndPersist()
     {
+        await CreateIndex_ThousandsOfTables_ShouldPreserveSeeksAcrossChurnAsync();
+
         // Arrange: rows first, index second (the DDL-blocking build path).
         var engine = SqlDatabaseEngine.Create("ix-build", new SqlDatabaseEngineOptions { RootPath = _rootPath });
         var database = await engine.CreateDatabaseAsync("build-db");

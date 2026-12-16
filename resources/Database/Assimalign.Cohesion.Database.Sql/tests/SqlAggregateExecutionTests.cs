@@ -604,6 +604,8 @@ public sealed partial class SqlAggregateExecutionTests
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Aggregates: incompatible alternative operand types fail clearly")]
     [InlineData("CASE WHEN id = 1 THEN amount ELSE category END")]
     [InlineData("COALESCE(amount, category)")]
+    [InlineData("GREATEST(amount, category)")]
+    [InlineData("LEAST(amount, category)")]
     public async Task Aggregates_IncompatibleAlternativeTypes_ShouldRejectDuringPlanning(string expression)
     {
         // Arrange

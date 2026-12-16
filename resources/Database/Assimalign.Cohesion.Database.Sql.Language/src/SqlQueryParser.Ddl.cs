@@ -55,6 +55,7 @@ public sealed partial class SqlQueryParser
         {
             return ParseCreateFunction(ref lexer, pos, orReplace: false);
         }
+        if (IsWord(ref lexer, "TYPE")) { return ParseCreateType(ref lexer, pos); }
         if (IsKeyword(ref lexer, "DOMAIN"))
         {
             return ParseCreateDomain(ref lexer, pos);
@@ -160,7 +161,7 @@ public sealed partial class SqlQueryParser
         {
             RequireSchemaClause(ref lexer, SqlClauses.PartialIndex);
             Advance(ref lexer);
-            predicate = ParseExpression(ref lexer);
+            predicate = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.IndexPredicate);
         }
 
         return new SqlCreateIndexExpression(indexName, table, columns, keyOrders, includedColumns, isUnique, ifNotExists, predicate, null,
@@ -503,6 +504,7 @@ public sealed partial class SqlQueryParser
         var pos = lexer.Current.Position;
         Advance(ref lexer); // consume ALTER
         if (IsWord(ref lexer, "SEQUENCE")) { return ParseSequence(ref lexer, pos, alter: true); }
+        if (IsWord(ref lexer, "TYPE")) { return ParseAlterType(ref lexer, pos); }
 
         // TABLE is required: ALTER INDEX ix RENAME TO iy used to report IX as the
         // unsupported ALTER TABLE action.
@@ -616,7 +618,7 @@ public sealed partial class SqlQueryParser
             Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
-    private enum DeclarationExpressionKind : byte { None, Check, ColumnDefault, DomainDefault, Generation }
+    private enum DeclarationExpressionKind : byte { None, Check, ColumnDefault, DomainDefault, Generation, IndexPredicate, Function, FunctionQuery }
 
     private DeclarationExpressionKind _declarationExpression;
     private bool _columnDefault;
@@ -626,12 +628,19 @@ public sealed partial class SqlQueryParser
         _declarationExpression = kind;
         try
         {
-            return kind switch
+            var expression = kind switch
             {
-                DeclarationExpressionKind.Check or DeclarationExpressionKind.Generation => ParseExpression(ref lexer),
+                DeclarationExpressionKind.Check or DeclarationExpressionKind.Generation or
+                    DeclarationExpressionKind.IndexPredicate or DeclarationExpressionKind.Function => ParseExpression(ref lexer),
                 DeclarationExpressionKind.DomainDefault => ParseUnary(ref lexer),
                 _ => ParseColumnDefault(ref lexer),
             };
+            if (_declarationExpression != DeclarationExpressionKind.FunctionQuery) { return expression; }
+            // SQL functions with relational operands already support a SELECT
+            // body. Give the enclosing scalar expression that query scope.
+            var select = new SqlSelectExpression([new(expression, null)], [], null, [], null, [],
+                null, null, false, null, expression.Location);
+            return new SqlSubqueryExpression(select, expression.Location);
         }
         finally { _declarationExpression = DeclarationExpressionKind.None; }
     }
@@ -847,6 +856,7 @@ public sealed partial class SqlQueryParser
         {
             return ParseDropFunction(ref lexer, pos);
         }
+        if (IsWord(ref lexer, "TYPE")) { return ParseDropType(ref lexer, pos); }
         if (IsKeyword(ref lexer, "DOMAIN"))
         {
             return ParseDropDomain(ref lexer, pos);
