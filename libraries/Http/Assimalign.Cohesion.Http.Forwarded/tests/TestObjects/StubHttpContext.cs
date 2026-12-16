@@ -53,6 +53,8 @@ internal sealed class StubHttpContext : IHttpContext
         public HttpScheme Scheme { get; }
         public IHttpQueryCollection Query => null!;
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext => _context;
         public Stream Body => Stream.Null;
     }

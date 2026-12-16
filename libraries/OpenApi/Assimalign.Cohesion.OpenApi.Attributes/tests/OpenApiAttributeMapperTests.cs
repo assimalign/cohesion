@@ -8,8 +8,26 @@ using Xunit;
 
 namespace Assimalign.Cohesion.OpenApi.Attributes.Tests;
 
+/// <summary>
+/// Verifies how the mapper converts OpenApi attributes to metadata and reports invalid combinations.
+/// </summary>
 public class OpenApiAttributeMapperTests
 {
+    /// <summary>
+    /// Verifies the attribute diagnostic codes, leaving COHOAPI0006 to provider composition.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [OpenApi.Attributes] - Diagnostic codes: attribute rules use their assigned OpenApi ids")]
+    public void DiagnosticCodes_AttributeRules_UseAssignedOpenApiIds()
+    {
+        OpenApiMetadataDiagnosticCodes.MissingPath.ShouldBe("COHOAPI0001");
+        OpenApiMetadataDiagnosticCodes.AmbiguousSchema.ShouldBe("COHOAPI0002");
+        OpenApiMetadataDiagnosticCodes.PathParameterRequired.ShouldBe("COHOAPI0003");
+        OpenApiMetadataDiagnosticCodes.AmbiguousExample.ShouldBe("COHOAPI0004");
+        OpenApiMetadataDiagnosticCodes.IncompleteApiKey.ShouldBe("COHOAPI0005");
+        OpenApiMetadataDiagnosticCodes.EmptyExample.ShouldBe("COHOAPI0007");
+        OpenApiMetadataDiagnosticCodes.DuplicateOperation.ShouldBe("COHOAPI0008");
+    }
+
     [Fact(DisplayName = "Cohesion Test [OpenApi.Attributes] - Map: an annotated endpoint produces stable operation metadata")]
     public void Map_AnnotatedEndpoint_ProducesMetadata()
     {

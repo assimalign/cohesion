@@ -91,6 +91,7 @@ public class HttpResponseInterceptorAllocationTests
         });
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         await using IHttpConnection connection = await listener.AcceptAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await connection.OpenAsync(CancellationToken.None);
         await using IAsyncEnumerator<IHttpContext> exchanges = connectionContext.ReceiveAsync(CancellationToken.None).GetAsyncEnumerator();
@@ -130,10 +131,13 @@ public class HttpResponseInterceptorAllocationTests
             Path = HttpPath.Root,
             Scheme = HttpScheme.Http,
             Host = new HttpHost("api.test"),
+            CanHaveBody = true,
             Headers = new HttpHeaderCollection().AsReadOnly(),
             Features = new HttpFeatureCollection(),
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = null,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         };
 
         long beforeAdd = GC.GetAllocatedBytesForCurrentThread();

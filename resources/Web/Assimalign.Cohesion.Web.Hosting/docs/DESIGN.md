@@ -1003,10 +1003,9 @@ other server-published features in `Web.Server`, whose readers are feature libra
 that may not reference this module (COHRES001). The transport reports the fault on
 its exchange control rather than through a core feature contract (core Http DESIGN,
 "The client-fault report"), and the control exists only in the response phase, so an
-interceptor is the one place the server can reach it. A zero-cost alternative, an
-`Http.Connections` extension read by the server like `HasResponseStarted`, was not
-taken: decision 28 routes the fault through the control, so a package outside this
-module can wrap it the same way.
+interceptor is the one place the server can reach it. Every control implements
+`ClientFaultStatusCode`, so other packages can read the same report through
+their response interceptors without depending on `Http.Connections`.
 
 ### Non-goals
 

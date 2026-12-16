@@ -11,6 +11,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.Authorization;
 using Assimalign.Cohesion.Web.Routing;
@@ -267,7 +268,7 @@ public sealed class JwtBearerEventSourceTests
     private static JwtBearerOptions Options()
     {
         JwtBearerOptions options = new() { TimeProvider = new FixedTimeProvider(_now) };
-        options.SigningKeys.Add(HmacJwtSignatureVerifier.Create(_key, "current"));
+        options.SigningKeys.Add(HmacJsonWebTokenSignatureVerifier.Create(_key, "current"));
         options.ValidIssuers.Add("issuer-secret");
         options.ValidAudiences.Add("audience-secret");
         return options;

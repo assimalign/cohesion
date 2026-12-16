@@ -18,8 +18,26 @@
   <data name="AudienceAlreadyDeclared" xml:space="preserve">
     <value>IdentityHub audience '{0}' is already declared.</value>
   </data>
-  <data name="ClientAlreadyRegistered" xml:space="preserve">
-    <value>IdentityHub client '{0}' is already registered.</value>
+  <data name="AppAlreadyRegistered" xml:space="preserve">
+    <value>IdentityHub app '{0}' is already registered.</value>
+  </data>
+  <data name="ClientSecretInvalid" xml:space="preserve">
+    <value>An IdentityHub client secret must not be empty or whitespace.</value>
+  </data>
+  <data name="AccessTokenLifetimeInvalid" xml:space="preserve">
+    <value>An IdentityHub access-token lifetime must be greater than zero and no more than 24 hours.</value>
+  </data>
+  <data name="AppAudienceDuplicate" xml:space="preserve">
+    <value>IdentityHub app '{0}' contains duplicate audience '{1}'.</value>
+  </data>
+  <data name="AppGrantRequired" xml:space="preserve">
+    <value>IdentityHub app '{0}' must enable client credentials or device authorization.</value>
+  </data>
+  <data name="AppAudienceRequired" xml:space="preserve">
+    <value>IdentityHub app '{0}' must allow at least one declared audience.</value>
+  </data>
+  <data name="AppAudienceUndeclared" xml:space="preserve">
+    <value>IdentityHub app '{0}' refers to undeclared audience '{1}'.</value>
   </data>
   <data name="ServiceFactoryReturnedNull" xml:space="preserve">
     <value>The identity hub application service factory returned null.</value>

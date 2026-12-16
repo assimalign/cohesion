@@ -73,13 +73,13 @@ internal abstract class InMemoryFileSystemInfo : InMemoryFileSystemLockHandle, I
     {
         if (directory.HasParent<InMemoryFileSystemDirectory>(out var parent))
         {
-            return FileSystemPath.Merge(GetPath((InMemoryFileSystemDirectory)parent), directory.Name);
+            return GetPath((InMemoryFileSystemDirectory)parent).Merge(directory.Name);
         }
 
         return directory.Name;
     }
     private FileSystemPath GetPath(InMemoryFileSystemFile file)
     {
-        return FileSystemPath.Merge(GetPath(file.Directory), file.Name);
+        return GetPath(file.Directory).Merge(file.Name);
     }
 }

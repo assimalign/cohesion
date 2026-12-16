@@ -88,14 +88,17 @@ public class HttpTrailerCollectionTests
         trailers.ShouldBeAssignableTo<IHttpHeaderCollection>();
     }
 
-    [Fact]
-    public void RequestResponseDefault_ShouldBeUnsupported()
+    /// <summary>
+    /// Verifies that both base classes expose the shared unsupported collection through the interfaces.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http] - Trailers: Base messages share the unsupported collection")]
+    public void Trailers_BaseMessages_ShouldReturnUnsupportedCollection()
     {
-        // The abstract HttpRequest/HttpResponse bases default Trailers to the
-        // shared unsupported collection.
-        TestHttpContext context = new(HttpVersion.Http11);
+        // Arrange
+        IHttpContext context = new TestHttpContext(HttpVersion.Http11);
 
-        ((IHttpRequest)context.Request).Trailers.IsSupported.ShouldBeFalse();
-        ((IHttpResponse)context.Response).Trailers.IsSupported.ShouldBeFalse();
+        // Act / Assert
+        context.Request.Trailers.ShouldBeSameAs(HttpTrailerCollection.Unsupported);
+        context.Response.Trailers.ShouldBeSameAs(HttpTrailerCollection.Unsupported);
     }
 }

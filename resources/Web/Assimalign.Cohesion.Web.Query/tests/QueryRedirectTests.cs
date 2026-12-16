@@ -42,7 +42,7 @@ public class QueryRedirectTests
         context.Response.RedirectQuery("/search-v2");
 
         // Assert — 307 preserves method + content by definition (RFC 9110 §15.4.8).
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RedirectKeepVerb);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.TemporaryRedirect);
         context.Response.Headers.GetValue(HttpHeaderKey.Location).ShouldBe("/search-v2");
     }
 

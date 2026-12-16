@@ -5,6 +5,16 @@ Cohesion clients, transports, and Web features. The package depends on Core;
 feature-specific contracts live in the corresponding Http feature packages.
 See [DESIGN](DESIGN.md) for protocol semantics.
 
+## Exchange contracts
+
+Every request and response exposes `Trailers`. Check `IsSupported` to distinguish
+an empty trailer section from an exchange that cannot carry one. Read request
+trailers after the body ends and queue response trailers before completion.
+
+Every `IHttpExchangeControl` reports two independent outcomes. `ClientFaultStatusCode`
+is the request fault status or `null`. `ResponseAbortedByClient` is `true` when the
+transport ended the response because the client abandoned it or read too slowly.
+
 ## Structured fields and forwarding nodes
 
 `StructuredFieldBareItem` factories validate values before retaining them.
@@ -22,12 +32,17 @@ as `unknown:99999`. Obfuscated ports are supported.
 
 ## Status codes
 
+Use a named accessor for a standard response. For example,
+`HttpStatusCode.ContentTooLarge` has value `413` and reason phrase `Content Too Large`.
+
 Construct `new HttpStatusCode(299)` or assign `HttpStatusCode status = 299` for
-any integer from 100 through 599. `IsValid` checks that numeric range, not registry
-membership. A code absent from the reason-phrase table has an empty
-`ReasonPhrase`; `ToString()` renders `"299 "` for an HTTP/1.1 status line.
-HTTP/2 and HTTP/3 send only the digits. Out-of-range values still throw.
-See [DESIGN](DESIGN.md) for reserved-code and interim-response rules.
+any integer from 100 through 599. Outside that range `IsValid` returns false
+and construction throws. Reserved codes `306` and `418` have no named accessor.
+Like any code absent from the phrase table, they have an empty `ReasonPhrase`.
+`ToString()` preserves the HTTP/1.1 separating space, as in `"299 "`.
+HTTP/2 and HTTP/3 send only the digits.
+See [DESIGN](DESIGN.md#status-codes-and-reason-phrases-rfc-9110-15) for the
+reserved-code and interim-response rules.
 
 ## Query values
 
@@ -66,6 +81,17 @@ tokens throw `ArgumentException` immediately. `HttpContentTypes.CreateMap` accep
 bare or dotted single extensions such as `css` and `.css`; empty keys, extra dots
 and path separators throw during map creation.
 
-`HttpExchangeInterceptorRequestContext.Protocol` accepts null for absence or an
-RFC 9110 token, such as `websocket`. Invalid values throw during initialization;
-transport validation rejects malformed peer protocol names before creating the context.
+## Exchange interceptors
+
+The transport calls `IHttpExchangeInterceptor` hooks during request parsing and response
+delivery. Derive from `HttpExchangeInterceptor` to override only the hooks you need.
+
+The transport supplies `CanHaveBody` from request framing and initializes the body-size
+limit and both minimum data rates from the listener. A `null` limit disables that check.
+Only `HttpExchangeInterceptorRequestContext.Protocol` may be omitted. It defaults to
+`null` and accepts an RFC 9110 token such as `websocket` for extended CONNECT.
+Invalid values throw during initialization. The transport rejects malformed peer
+protocol names before creating the context.
+
+Every response context includes a response body sink and a non-null `Control`. Check the
+control's capability probes before requesting an interim write, takeover or tunnel.

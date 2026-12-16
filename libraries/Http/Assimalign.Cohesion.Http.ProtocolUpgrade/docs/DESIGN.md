@@ -41,10 +41,9 @@ seams (the same seams `Http.RequestLimits` and `Http.Streaming` consume):
    sharing the same feature collection. It consumes the candidate and, when the transport's **exchange control**
    (`HttpExchangeInterceptorResponseContext.Control`, the generic core `IHttpExchangeControl` surface)
    can surrender the connection (`CanTakeOver`), installs the public
-   `IHttpProtocolUpgradeFeature` wrapping an `Http1ProtocolUpgrade`. A missing control, or a
-   control whose `CanTakeOver` reads `false` (an exchange that cannot surrender its connection —
-   HTTP/2 / HTTP/3 multiplexed streams), degrades to *no feature* — `context.Upgrade` reads
-   `null` rather than surfacing an upgrade whose accept could never work.
+   `IHttpProtocolUpgradeFeature` wrapping an `Http1ProtocolUpgrade`. Every response context
+   supplies the control. If `CanTakeOver` is `false`, the interceptor leaves the feature
+   absent and `context.Upgrade` reads `null`.
 
 One stateless class (`HttpProtocolUpgradeInterceptor`) implements both hooks; per-exchange state
 crosses seams only through the feature collection, per the interceptor contract. A host enables

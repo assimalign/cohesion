@@ -38,11 +38,12 @@ flowchart LR
 ## Accept Model
 
 A `NamedPipeServerStream` instance serves exactly one client. `BindAsync` creates the initial instance
-and reserves the pipe name; it is idempotent while the listener is active. `AcceptAsync` consumes that
-reserved instance, awaits `WaitForConnectionAsync`, and returns a `NamedPipeConnection` wrapping the
-connected instance; the next `AcceptAsync` creates the next instance. A continuously-accepting consumer
-(the HTTP connection listener loops accept) therefore always has one instance waiting, so the pipe name
-stays live between connections. `MaxServerInstances` (default: unlimited) bounds how many instances may
+and reserves the pipe name. Repeated binds are idempotent while the listener is active. Before
+binding, `AcceptAsync` throws `InvalidOperationException` without creating a pipe. After binding,
+it consumes the reserved instance, awaits `WaitForConnectionAsync`, and returns a
+`NamedPipeConnection` wrapping the connected instance. The next accept creates a fresh instance.
+A consumer that keeps an accept pending, such as the HTTP listener, keeps the pipe name live
+between connections. `MaxServerInstances` (default: unlimited) bounds how many instances may
 share the name; the practical bound is the consumer's concurrency, not the transport.
 
 `MaxServerInstances` accepts `NamedPipeServerStream.MaxAllowedServerInstances` (`-1`) or `1` through

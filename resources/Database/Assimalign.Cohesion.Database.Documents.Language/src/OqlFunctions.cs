@@ -11,6 +11,8 @@ public static class OqlFunctions
 {
     private static readonly OqlFunction[] _functions =
     [
+        new("SEARCH", 2, 3, DatabaseType.Boolean),
+        new("SEARCH_SCORE", 0, 1, DatabaseType.Decimal),
         new("META", 0, 1, DatabaseType.Json),
         new("COUNT", 1, 1, DatabaseType.Int64, true),
         new("SUM", 1, 1, DatabaseType.Decimal, true),

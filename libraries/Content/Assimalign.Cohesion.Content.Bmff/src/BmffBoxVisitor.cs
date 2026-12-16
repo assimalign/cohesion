@@ -2,14 +2,23 @@
 
 namespace Assimalign.Cohesion.Content.Bmff;
 
-/// <summary>A visitor with safe defaults that traverse composites and return default.</summary>
-/// <typeparam name="T">The result type.</typeparam>
+/// <summary>
+/// Provides virtual visit methods for all public BMFF models and a fallback for other boxes.
+/// </summary>
+/// <typeparam name="T">The result of visiting a box.</typeparam>
+/// <remarks>
+/// Each overload calls <see cref="VisitDefault"/> directly. Override a typed overload to handle
+/// one model or <see cref="Visit(BmffBox)"/> for internal and profile boxes. Override
+/// <see cref="VisitDefault"/> to change the behavior shared by the inherited overloads.
+/// </remarks>
 public abstract class BmffBoxVisitor<T> : IBmffBoxVisitor<T>
 {
-    /// <summary>Visits children in order, returning the default result.</summary>
-    /// <param name="box">The current node.</param>
-    /// <returns>The default result.</returns>
-    /// <exception cref="ArgumentNullException">The box is null.</exception>
+    /// <summary>
+    /// Visits a composite's children in order and discards their results.
+    /// </summary>
+    /// <param name="box">The current leaf or composite.</param>
+    /// <returns>The default value of <typeparamref name="T"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="box"/> is null.</exception>
     protected virtual T VisitDefault(BmffBox box)
     {
         ArgumentNullException.ThrowIfNull(box);
@@ -22,9 +31,15 @@ public abstract class BmffBoxVisitor<T> : IBmffBoxVisitor<T>
         }
         return default!;
     }
-    /// <inheritdoc/>
-    /// <exception cref="System.ArgumentNullException">The box is null.</exception>
+
+    /// <summary>
+    /// Handles a profile box or an internal BMFF model using <see cref="VisitDefault"/>.
+    /// </summary>
+    /// <param name="box">The box to visit.</param>
+    /// <returns>The result of <see cref="VisitDefault"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="box"/> is null.</exception>
     public virtual T Visit(BmffBox box) => VisitDefault(box);
+
     /// <inheritdoc/>
     /// <exception cref="System.ArgumentNullException">The box is null.</exception>
     public virtual T Visit(AdditionalMetaBox box) => VisitDefault(box);

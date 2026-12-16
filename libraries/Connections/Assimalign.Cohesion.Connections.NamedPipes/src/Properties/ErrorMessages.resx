@@ -129,6 +129,9 @@
   <data name="ListenerEndpointRequired" xml:space="preserve">
     <value>A named-pipe listener requires an endpoint.</value>
   </data>
+  <data name="ListenerNotBound" xml:space="preserve">
+    <value>Call BindAsync before calling AcceptAsync on this listener.</value>
+  </data>
   <data name="ListenerHostNotLocal" xml:space="preserve">
     <value>A named-pipe listener can only bind a pipe on the local host ('.').</value>
   </data>

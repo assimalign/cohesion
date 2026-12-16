@@ -250,12 +250,14 @@ type; construction is private and the existing interfaces remain the extension c
 
 ## Family map
 
-The scheme packages reference the shared authentication model; Certificate also reads the TLS
-feature from `Http.Tls`. Arrows show dependencies.
+The scheme packages reference the shared authentication model. Bearer uses IdentityModel
+for JWT validation and signature verification. Certificate reads the TLS feature from
+`Http.Tls`. Arrows show dependencies.
 
 ```mermaid
 flowchart LR
     Bearer["Web.Authentication.Bearer"] --> Auth["Web.Authentication"]
+    Bearer --> Jwt["IdentityModel.Token.JsonWebToken"]
     Certificate["Web.Authentication.Certificate"] --> Auth
     Cookie["Web.Authentication.Cookie"] --> Auth
     Certificate --> Tls["Http.Tls"]
@@ -267,7 +269,7 @@ flowchart LR
 | Package | Role | Dependencies |
 |---------|------|---------------|
 | `Assimalign.Cohesion.Web.Authentication` | Principal feature + scheme model (handler contract, scheme registry, dispatch service, result types) + builder-time registration (the `builder.Services.AddAuthentication` component integration over `AuthenticationBuilder`, and `UseAuthentication`) | `Assimalign.Cohesion.Http`, `Assimalign.Cohesion.Web`, `Security.DataProtection` |
-| `&hellip;Web.Authentication.Bearer` | Bearer-token scheme handler (JWT validation + signature seam) + the grafted `AddJwtBearer` verb | This package, `IdentityModel.Token.JsonWebToken` |
+| `&hellip;Web.Authentication.Bearer` | JWT bearer handler using IdentityModel verifiers and the `AddJwtBearer` verb | This package, `IdentityModel.Token.JsonWebToken` |
 | `&hellip;Web.Authentication.Certificate` | Validated TLS client-certificate principal, application mapping and validation + the grafted `AddCertificate` verb | This package, `Http.Tls` |
 | `&hellip;Web.Authentication.Cookie` | Cookie-scheme handler (protected ticket, sliding expiration, login/logout) + the grafted `AddCookie` verb | This package, `Http.Cookies`, `Web.Routing`, `Security.DataProtection` |
 

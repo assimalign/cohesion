@@ -18,12 +18,14 @@ namespace Assimalign.Cohesion.Web.StaticFiles.Tests;
 /// </summary>
 internal static class StaticSite
 {
+    /// <summary>
+    /// Creates an in-memory site for static-file tests.
+    /// </summary>
+    /// <param name="files">Paths and UTF-8 text to store in the site.</param>
+    /// <returns>The populated file system, owned by the caller.</returns>
     public static InMemoryFileSystem Create(params (string Path, string Content)[] files)
     {
-        var fileSystem = new InMemoryFileSystem(new InMemoryFileSystemOptions
-        {
-            Name = "static-site",
-        });
+        var fileSystem = new InMemoryFileSystem(new InMemoryFileSystemOptions());
 
         foreach ((string path, string content) in files)
         {
@@ -172,6 +174,8 @@ internal sealed class TestHttpRequest : IHttpRequest
     public HttpScheme Scheme => HttpScheme.Http;
     public IHttpQueryCollection Query { get; } = new HttpQueryCollection();
     public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+    /// <inheritdoc />
+    public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
     public IHttpContext HttpContext { get; }
     public Stream Body => Stream.Null;
 }
@@ -189,6 +193,8 @@ internal sealed class TestHttpResponse : IHttpResponse
 
     public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.Ok;
     public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+    /// <inheritdoc />
+    public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
     public IHttpContext HttpContext { get; }
     public Stream Body { get; set; } = new MemoryStream();
 }

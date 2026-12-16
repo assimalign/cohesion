@@ -25,13 +25,13 @@ internal class HttpFormReader : IDisposable
 
     /// <summary>
     /// Gets the default value for <see cref="KeyLengthLimit"/>.
-    /// Defaults to 2,048 bytes, which is approximately 2KB.
+    /// Defaults to 2,048 characters before percent decoding.
     /// </summary>
     public const int DefaultKeyLengthLimit = 1024 * 2;
 
     /// <summary>
-    /// Gets the default value for <see cref="ValueLengthLimit" />.
-    /// Defaults to 4,194,304 bytes, which is approximately 4MB.
+    /// Gets the default value for <see cref="ValueLengthLimit"/>.
+    /// Defaults to 4,194,304 characters before percent decoding.
     /// </summary>
     public const int DefaultValueLengthLimit = 1024 * 1024 * 4;
 
@@ -249,7 +249,7 @@ internal class HttpFormReader : IDisposable
         if (_builder.Length >= limit)
         {
             string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.FormKeyOrValueLengthLimitExceeded, limit);
-            throw new InvalidDataException(message, new HttpFormLimitExceededException(limitKind, message));
+            throw new HttpFormLimitExceededException(limitKind, message);
         }
         _builder.Append(c);
         word = null;
@@ -326,7 +326,7 @@ internal class HttpFormReader : IDisposable
             if (accumulator.ValueCount > ValueCountLimit)
             {
                 string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.FormValueCountLimitExceeded, ValueCountLimit);
-                throw new InvalidDataException(message, new HttpFormLimitExceededException(HttpFormLimit.ValueCount, message));
+                throw new HttpFormLimitExceededException(HttpFormLimit.ValueCount, message);
             }
         }
     }

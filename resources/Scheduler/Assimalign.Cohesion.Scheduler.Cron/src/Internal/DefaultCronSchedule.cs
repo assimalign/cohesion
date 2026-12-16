@@ -53,7 +53,6 @@ internal sealed class DefaultCronSchedule : CronSchedule<CronScheduleContext>
         public global::System.DateTime? NextRunTime => _target.NextRunTime;
         public global::System.DateTime? LastRunTime => _target.LastRunTime;
         public global::Assimalign.Cohesion.Scheduler.ScheduleStatus Status => _target.Status;
-        public global::Assimalign.Cohesion.Scheduler.SchedulePriority Priority => _target.Priority;
         public global::Assimalign.Cohesion.Scheduler.IScheduleProvider Provider => _target.Provider;
     }
 }

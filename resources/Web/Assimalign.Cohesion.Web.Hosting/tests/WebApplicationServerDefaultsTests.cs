@@ -145,6 +145,7 @@ public class WebApplicationServerDefaultsTests
         InlineRequestProbe probe = new();
         options.Interceptors.Add(probe);
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(cancellationToken);
         await using Http3RawClient client = await Http3RawClient.ConnectAsync(transport, cancellationToken);
         await client.OpenControlStreamAsync(cancellationToken);
         await client.SendRequestAsync(method, "/inline", [], [], endStream, cancellationToken);
@@ -173,6 +174,10 @@ public class WebApplicationServerDefaultsTests
         await connection.SendAsync(context, cancellationToken);
     }
 
+    /// <summary>
+    /// Checks that the first default interceptor exposes the body cap and both rates on one feature.
+    /// </summary>
+    /// <returns>A task that completes after verifying the default registrations.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Server defaults: Should install the request-limits interceptor first")]
     public async Task Build_DefaultInterceptors_ShouldInstallRequestLimitsFirst()
     {
@@ -188,7 +193,8 @@ public class WebApplicationServerDefaultsTests
 
         // Prove slot 0 is the RequestLimits interceptor by behavior: its head hook attaches the
         // typed feature as a write-through view over the context knob.
-        HttpMinDataRate rate = new(240, TimeSpan.FromSeconds(5));
+        HttpMinDataRate requestRate = new(240, TimeSpan.FromSeconds(5));
+        HttpMinDataRate responseRate = new(512, TimeSpan.FromSeconds(3));
         HttpExchangeInterceptorRequestContext context = new()
         {
             Version = HttpVersion.Http11,
@@ -196,11 +202,13 @@ public class WebApplicationServerDefaultsTests
             Path = new HttpPath("/upload"),
             Scheme = HttpScheme.Http,
             Host = new HttpHost("api.test"),
+            CanHaveBody = true,
             Headers = new HttpHeaderCollection().AsReadOnly(),
             Features = new HttpFeatureCollection(),
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = 2048,
-            MinRequestBodyDataRate = rate,
+            MinRequestBodyDataRate = requestRate,
+            MinResponseDataRate = responseRate,
         };
 
         // Act
@@ -213,12 +221,18 @@ public class WebApplicationServerDefaultsTests
 
         // The same interceptor surfaces the per-request data rates (#1383, #1384), on the same feature object,
         // so the host's feature count does not grow.
-        IHttpMinRequestBodyDataRateFeature? rateFeature = context.Features.Get<IHttpMinRequestBodyDataRateFeature>();
-        rateFeature.ShouldBeSameAs(feature);
-        rateFeature!.MinDataRate.ShouldBeSameAs(rate);
-        context.Features.Get<IHttpMinResponseDataRateFeature>().ShouldBeSameAs(feature);
+        IHttpMinRequestBodyDataRateFeature request = context.Features.Get<IHttpMinRequestBodyDataRateFeature>().ShouldNotBeNull();
+        IHttpMinResponseDataRateFeature response = context.Features.Get<IHttpMinResponseDataRateFeature>().ShouldNotBeNull();
+        request.ShouldBeSameAs(feature);
+        response.ShouldBeSameAs(feature);
+        request.MinDataRate.ShouldBeSameAs(requestRate);
+        response.MinDataRate.ShouldBeSameAs(responseRate);
     }
 
+    /// <summary>
+    /// Checks that the second default interceptor recognizes an HTTP/1.1 WebSocket upgrade.
+    /// </summary>
+    /// <returns>A task that completes after checking the upgrade feature.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Server defaults: Should install the HTTP/1.1 protocol-upgrade interceptor after request limits")]
     public async Task Build_DefaultInterceptors_ShouldInstallProtocolUpgradeSecond()
     {
@@ -243,10 +257,13 @@ public class WebApplicationServerDefaultsTests
             Path = new HttpPath("/socket"),
             Scheme = HttpScheme.Http,
             Host = new HttpHost("api.test"),
+            CanHaveBody = false,
             Headers = requestHeaders.AsReadOnly(),
             Features = features,
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = null,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         });
         interceptors[1].BeforeResponse(new HttpExchangeInterceptorResponseContext
         {
@@ -265,6 +282,10 @@ public class WebApplicationServerDefaultsTests
         upgrade.Protocol.ShouldBe("websocket");
     }
 
+    /// <summary>
+    /// Checks that the third default interceptor binds extended CONNECT to the exchange control.
+    /// </summary>
+    /// <returns>A task that completes after accepting the test tunnel.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Server defaults: Should install the extended CONNECT interceptor after the protocol-upgrade interceptor")]
     public async Task Build_DefaultInterceptors_ShouldInstallExtendedConnectThird()
     {
@@ -287,10 +308,13 @@ public class WebApplicationServerDefaultsTests
             Scheme = HttpScheme.Https,
             Host = new HttpHost("api.test"),
             Protocol = "websocket",
+            CanHaveBody = false,
             Headers = new HttpHeaderCollection().AsReadOnly(),
             Features = features,
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = null,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         });
         interceptors[2].BeforeResponse(new HttpExchangeInterceptorResponseContext
         {
@@ -318,27 +342,6 @@ public class WebApplicationServerDefaultsTests
         "3" => HttpVersion.Http30,
         _ => HttpVersion.Http11,
     };
-
-    private static HttpExchangeInterceptorRequestContext CreateRequestContext(
-        HttpVersion version,
-        HttpHeaderCollection headers,
-        HttpFeatureCollection features,
-        bool canHaveBody = true)
-    {
-        return new HttpExchangeInterceptorRequestContext
-        {
-            Version = version,
-            Method = HttpMethod.Post,
-            Path = new HttpPath("/upload"),
-            Scheme = HttpScheme.Http,
-            Host = new HttpHost("api.test"),
-            CanHaveBody = canHaveBody,
-            Headers = headers.AsReadOnly(),
-            Features = features,
-            ConnectionInfo = HttpConnectionInfo.Empty,
-            MaxRequestBodySize = null,
-        };
-    }
 
     /// <summary>Records whether a request hook ran on the active receive call's synchronous stack.</summary>
     private sealed class InlineRequestProbe : HttpExchangeInterceptor
@@ -371,6 +374,9 @@ public class WebApplicationServerDefaultsTests
 
         public bool HasResponseStarted => false;
 
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
+
         public bool CanWriteInterimResponse => false;
 
         public ValueTask WriteInterimResponseAsync(HttpStatusCode statusCode, IHttpHeaderCollection? headers = null, CancellationToken cancellationToken = default)
@@ -390,6 +396,12 @@ public class WebApplicationServerDefaultsTests
     private sealed class TakeoverOnlyControl : IHttpExchangeControl
     {
         public bool HasResponseStarted => false;
+
+        /// <inheritdoc />
+        public HttpStatusCode? ClientFaultStatusCode => null;
+
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
 
         public bool CanWriteInterimResponse => false;
 
@@ -412,6 +424,12 @@ public class WebApplicationServerDefaultsTests
         public int AcceptCount { get; private set; }
 
         public bool HasResponseStarted => false;
+
+        /// <inheritdoc />
+        public HttpStatusCode? ClientFaultStatusCode => null;
+
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
 
         public bool CanWriteInterimResponse => false;
 

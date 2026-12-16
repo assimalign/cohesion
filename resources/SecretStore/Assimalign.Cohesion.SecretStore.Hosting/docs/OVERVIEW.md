@@ -25,8 +25,8 @@ Endpoint precedence is `--endpoint`, then
 `Local`. The host authenticates no caller and therefore may bind only to
 loopback, including when it uses HTTPS. Its `/cohesion/v1` and `/cohesion/v1/*` routes accept only
 transport peers at `127.0.0.1`, `::1`, or IPv4-mapped `127.0.0.1`; other or unknown peers receive
-`403`. Forwarded headers do not affect this check. Bare `/healthz`, `/readyz`, and `/livez` remain
-open for probes.
+`403`. Forwarded headers do not affect this check. Health probes bypass the peer check and are
+available only at `/healthz`, `/readyz`, and `/livez` relative to the configured endpoint.
 
 Builder-declared secrets seed missing durable entries. `AddCertificateAuthority` controls the
 root common name, initial certificate/key material, and self-seeding. Durable authority state takes precedence on

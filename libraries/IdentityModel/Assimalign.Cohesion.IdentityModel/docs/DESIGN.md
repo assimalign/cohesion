@@ -41,7 +41,7 @@ Three tenets shape everything in the family:
 | `Assimalign.Cohesion.IdentityModel.Protocols.OpenIdConnect` | OpenID Connect contract branch | `…IdentityModel.Protocols` |
 | `Assimalign.Cohesion.IdentityModel.Protocols.Saml` | SAML 2.0 contract branch | `…IdentityModel.Protocols` |
 | `Assimalign.Cohesion.IdentityModel.Token` | Protocol-neutral token/assertion normalization layer | `…IdentityModel` |
-| `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken` | Concrete JOSE / JWT document behavior, ES256 writing, RSA/ECDSA verification | `…IdentityModel.Token` |
+| `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken` | Concrete JOSE / JWT document behavior, ES256 writing, HMAC, RSA, and ECDSA verification | `…IdentityModel.Token` |
 | `Assimalign.Cohesion.IdentityModel.Token.Saml` | Concrete SAML assertion token behavior | `…IdentityModel.Token` |
 
 Two independent branches hang off the root anchor:
@@ -97,7 +97,7 @@ other protocols, and so each protocol is built and tested in isolation.
 - **`…Token.JsonWebToken`** owns: concrete JWT document fidelity — JOSE
   header shape, compact serialization, registered and OIDC ID-token claims,
   JWT-specific validation descriptors and negative-case behavior — plus the format-specific
-  ES256 writer and RSA/ECDSA compact-JWS verifier. Callers own keys and trust policy.
+  ES256 writer and HMAC, RSA, and ECDSA compact-JWS verifiers. Callers own keys and trust policy.
 - **`…Token.Saml`** owns: concrete SAML assertion token fidelity — typed
   NameID, conditions, subject confirmation, and encrypted-element markers,
   normalized onto the root canonical model (subject via the re-minted recipe,
@@ -139,7 +139,7 @@ A new identity protocol (say, WS-Federation or a future protocol) is a new
 
 Execution stays with the narrowest concrete owner. Format-specific, transport-free execution can
 live in a concrete token package: `…Token.JsonWebToken` writes compact ES256 JWS values and
-verifies their RSA/ECDSA signatures. Execution that needs transport or key management remains in
+verifies HMAC, RSA, and ECDSA signatures. Execution that needs transport or key management remains in
 separate descendant projects (for example `…Protocols.OpenIdConnect.Metadata` retrieving
 discovery documents over HTTP, or `…Protocols.Saml.Serialization` reading assertion XML), which
 depend on the appropriate Security/transport areas.
@@ -740,7 +740,9 @@ assertion shapes and against the JWT/SAML token packages that build on it.
 
 Feature `[L01.01.12.07]` brought `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken`
 to OIDC grade; design item 25b `[L01.01.12.16]` (#970) added compact ES256 writing and reusable
-RSA/ECDSA verification. The decisions below were stress-tested against RFC 7515/7517/7518/7519/
+RSA/ECDSA verification. On 2026-12-16 HMAC verification joined the same
+`IJsonWebTokenSignatureVerifier` contract and Bearer became a direct consumer of it.
+The decisions below were stress-tested against RFC 7515/7517/7518/7519/
 8725 and OpenID Connect Core before implementation.
 
 - **The crypto line is format execution versus key/trust management.** The JWT package
@@ -748,11 +750,11 @@ RSA/ECDSA verification. The decisions below were stress-tested against RFC 7515/
   `alg=none` rejection (RFC 8725) and the `at_hash`/`c_hash` half-SHA-2
   base64url comparison (OIDC Core §3.1.3.6/§3.3.2.11), with the digest size
   read from the JWS `alg` name and `none`/EdDSA/unknown yielding a diagnostic
-  rather than a silent pass. Item 25b adds the format-specific BCL execution needed to write
-  ES256 and verify RSA/ECDSA JWS signatures over `SigningInput` (the exact ASCII
-  `header.payload`) and decoded signature bytes. The interfaces borrow caller-owned keys; key
-  generation, storage, rotation, trust resolution, revocation, and JWKS retrieval stay outside
-  the package. This signed-off placement supersedes the earlier blanket assignment in #830 that
+  rather than a silent pass. The package uses BCL primitives to write ES256 and verify
+  JWS signatures over `SigningInput` (the exact ASCII `header.payload`) and decoded signature
+  bytes. The HMAC verifier copies the secret. The asymmetric verifiers and writer borrow
+  caller-owned keys. Key generation, storage, rotation, trust resolution, revocation,
+  and JWKS retrieval stay outside the package. This placement supersedes the earlier assignment in #830 that
   put all keyed JWT cryptography in Security. A
   successful `Validate` means "data + hash rules passed", never "signature
   verified" — callers invoke verification separately before trusting claims.
@@ -792,7 +794,8 @@ RSA/ECDSA verification. The decisions below were stress-tested against RFC 7515/
   depth. Writing uses the same reflection-free JSON primitives, then `ECDsa.SignData` with NIST
   P-256 and IEEE P1363 output. RSA/ECDSA verification uses BCL `VerifyData`, binds every `ES*`
   algorithm to its named NIST curve and fixed P1363 length, and preserves the exact received
-  signing input. JWE and the unencoded-payload (`b64:false`) variant remain out of scope; the
+  signing input. HMAC verification uses `HMACSHA*.HashData` and a fixed-time comparison.
+  JWE and the unencoded-payload (`b64:false`) variant remain out of scope. The
   compatibility matrix in the package
   `docs/DESIGN.md` records implemented-vs-deferred.
 
@@ -954,7 +957,9 @@ The family's NativeAOT evidence has two complementary layers, both delivered by
   `libraries/IdentityModel/Assimalign.Cohesion.IdentityModel/samples/Assimalign.Cohesion.IdentityModel.AotSample/`
   references all seven assemblies and exercises their representative surfaces
   under the same promoted set; the IdentityModel CI workflow builds it (and all
-  seven projects) on every push.
+  seven projects) on every push. The sample uses `JsonWebTokenWriter.Create` to write an
+  ES256 token and exercises both `EcdsaJsonWebTokenSignatureVerifier.Create` and
+  `RsaJsonWebTokenSignatureVerifier.Create`.
 - **Point-in-time (publish and run).** Refreshed 2026-09-06, SDK `10.0.400`
   (`global.json` pin `10.0.300` with `latestFeature` roll-forward), Visual Studio 2026 (v18) MSVC toolchain,
   ARM64 host:
@@ -1017,7 +1022,7 @@ work item):
   redirect handling, or endpoint hosting. Binding descriptors describe
   transports; they never execute them.
 - **Key management and non-JWT cryptographic suites.** The JWT package owns its compact ES256
-  writer and reusable RSA/ECDSA verification primitives, but it does not generate, store, rotate,
+  writer and reusable HMAC, RSA, and ECDSA verification primitives. It does not generate, store, rotate,
   resolve, revoke, or publish trust keys. HMAC writing, JWE, SAML XML-DSig/XML encryption, and
   broader algorithm-suite/key-management execution remain deferred to their concrete Security or
   format implementation packages.
@@ -1056,8 +1061,9 @@ a decision recorded here:
 | `[L01.01.12.09]` #616 | Cross-protocol claim mapping, migration fixtures, compliance matrices, NativeAOT evidence, and the family's API reference pages in `cohesion-docs` (deferred from earlier features so the reference is written once against the settled surface). |
 | `[L01.01.12.16]` #970 | Design item 25b: compact ES256 `JsonWebTokenWriter` and reusable RSA/ECDSA verifier moved below Web into the JWT package. |
 
-## NativeAOT sample (#1465)
+## NativeAOT sample verification
 
 The family NativeAOT sample constructs asymmetric verifiers with
-`EcdsaJsonWebTokenSignatureVerifier.Create(...)` and
-`RsaJsonWebTokenSignatureVerifier.Create(...)`.
+`EcdsaJsonWebTokenSignatureVerifier.Create(...)` and `RsaJsonWebTokenSignatureVerifier.Create(...)`.
+The Web AOT guard uses `HmacJsonWebTokenSignatureVerifier.Create(...)` to verify signed
+bearer tokens through the authentication pipeline.

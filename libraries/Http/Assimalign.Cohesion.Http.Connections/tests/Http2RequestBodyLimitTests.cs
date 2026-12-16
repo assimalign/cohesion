@@ -75,7 +75,7 @@ public class Http2RequestBodyLimitTests
         await peer.SyncAsync();
         peer.Output.ForStream(1).Count(frame => frame.IsHeaders).ShouldBe(1);
         peer.Output.ForStream(1).ShouldNotContain(frame => frame.IsData);
-        exchange.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        exchange.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.Connections] - Http2 Body Cap: A body crossing the cap with END_STREAM should be answered 413 and close the stream without a reset")]

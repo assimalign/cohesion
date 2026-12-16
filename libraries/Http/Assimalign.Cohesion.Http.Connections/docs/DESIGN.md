@@ -119,7 +119,7 @@ is absent.
 with shape safety enforced at the seam:
 
 ```csharp
-HttpConnectionListener listener = HttpConnectionListener.Create(options =>
+await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
 {
     options.UseHttp1(tcpListener);                 // IDuplexConnectionListener
     options.UseHttp2(tlsTcpListener, http2 =>      // IDuplexConnectionListener (TLS pre-composed)
@@ -131,6 +131,7 @@ HttpConnectionListener listener = HttpConnectionListener.Create(options =>
         http3.QPack.MaxTableCapacity = 4096;
     });
 });
+await listener.BindAsync(cancellationToken);
 ```
 
 - `UseHttp1` / `UseHttp2` accept an `IDuplexConnectionListener` (or a
@@ -196,11 +197,12 @@ releases every materialized listener and rethrows the original failure, so host 
 leave a partially bound endpoint set behind. `DisposeAsync` is the symmetric release boundary and
 is terminal for that listener instance; an in-process restart constructs a fresh host and listener.
 
-`AcceptAsync` calls `BindAsync` if needed before starting the accept loops. Hosted servers call
-`BindAsync` explicitly from their awaited `StartAsync`, so a
-resource is never reported started while its endpoint remains unbound. Alt-Svc is computed only
-after all transports bind, allowing an HTTP/3 listener configured with port zero to advertise its
-actual assigned port.
+Await `BindAsync` on the HTTP listener before calling `AcceptAsync`, even when every transport
+is already bound. An early accept throws `InvalidOperationException` without binding a transport
+or starting any loops. The first accept after a successful bind starts the loops. Hosted servers
+await binding in `StartAsync` so they report readiness only after acquiring every endpoint.
+Binding also computes Alt-Svc after all transports bind, so an HTTP/3 listener configured with
+port zero advertises its assigned port.
 
 `HttpConnectionListener` runs one accept loop per registered listener.
 The HTTP/1.1 and HTTP/2 loops do `IDuplexConnection connection = await
@@ -477,7 +479,7 @@ any version:
 
 ```csharp
 HttpConnectionListenerOptions options = new();
-options.Interceptors.Add(new HttpMaxRequestBodySizeInterceptor());
+options.Interceptors.Add(new HttpRequestLimitsInterceptor());
 options.Interceptors.Add(new RequestDigestInterceptor(/* parse-time hashing */));
 ```
 
@@ -488,10 +490,11 @@ request's lifecycle hooks in order:
 
 1. Parses the head (request line + headers) under the configured limits, then
    derives host/scheme.
-2. Builds one `HttpExchangeInterceptorRequestContext` — head data, a **read-only**
-   header view (`HttpHeaderCollection.AsReadOnly()`), a fresh feature
-   collection, and the body-size knob seeded from the registration's
-   `Http1Limits.MaxRequestBodySize` — and runs every `AfterRequestHead` hook in
+2. Builds one `HttpExchangeInterceptorRequestContext` with the parsed head, the framing
+   decision (`CanHaveBody`), a **read-only** header view (`HttpHeaderCollection.AsReadOnly()`),
+   a fresh feature collection and the connection metadata. It sets `MaxRequestBodySize`,
+   `MinRequestBodyDataRate` and `MinResponseDataRate` from the listener limits, including
+   explicit `null` values for disabled limits, then runs every `AfterRequestHead` hook in
    registration order.
 3. Runs every `BeforeRequestBody` hook in registration order — the body is about
    to be surfaced (HTTP/1.1 and HTTP/3: as the lazy streamed body, no octet
@@ -704,11 +707,11 @@ the collection to grow as before. The parse-time collection becomes the
 exchange's own, so it is sized for every feature the exchange will carry, not
 only the hooks'.
 
-The seam is generic on purpose (owner decisions 20 and 36): the transport
-learns a number, not which features a host installs. A host that stamps the
-same features onto every exchange sets it; Web.Hosting does, from its
-application features plus the four it always installs. Without it, a
-host stamping eight features onto a collection that grows from three slots
+The transport needs only the count (owner decisions 20 and 36). Web.Hosting
+counts the application features and Web.Server adds its five slots. One of
+those slots holds `Assimalign.Cohesion.Http.RequestLimits`, the single feature
+`HttpRequestLimitsInterceptor` registers for the body-size cap and both data rates.
+Without a capacity hint, a host stamping eight features onto a collection that grows from three slots
 pays for the 3-, 7- and 17-slot dictionaries on every exchange. With it, the
 collection allocates one dictionary of the right size.
 
@@ -942,12 +945,12 @@ class default is the recipient's responsibility.
 - **Informational codes** remain 100–199. Unregistered values such as `104`
   and `199` can be emitted through the interim-response seam; every protocol
   continues to reject them as final responses. `101` remains exclusive to the
-  HTTP/1.1 protocol-upgrade path. Accepting a numeric value does not recommend
-  emitting a reserved status: `306` retains its legacy `(Unused)` phrase and
-  obsolete accessor; `418` has an empty phrase.
+  HTTP/1.1 protocol-upgrade path.
+- **Reserved codes** `306` and `418` are valid numeric values with empty reason
+  phrases. Applications should avoid sending either code.
 
 `HttpUnregisteredStatusCodeTests` exercises real buffered exchanges carrying
-`299`, `418` and `599` on all three protocols, each protocol's streamed `299`
+`299`, `306`, `418` and `599` on all three protocols, each protocol's streamed `299`
 head, all interim writers with `104` and `199`, and the existing numeric final
 response guard. Invalid values below 100 or above 599 are rejected by the core
 value type before reaching a writer.
@@ -1107,10 +1110,10 @@ writes and flushes. Requests still execute sequentially in response order.
   is where the header-commit timing and the wire framing live.
 - **`IHttpExchangeInterceptor`** (core Http) + `HttpConnectionListenerOptions.Interceptors`
   — the symmetric counterpart to the request-interceptor seam, now a **lifecycle-hook
-  set** rather than a single invocation point. At context setup, when any response
-  interceptor is registered, the transport creates the per-protocol sink and exchange
-  control, builds a `HttpExchangeInterceptorResponseContext` exposing them as `ResponseBody` /
-  `Control`, retains that context for the exchange's lifetime, and runs the
+  set** rather than a single invocation point. When the exchange has response
+  interceptors, the transport creates the per-protocol sink and exchange
+  control, supplies both as required members of `HttpExchangeInterceptorResponseContext`
+  (`ResponseBody` and `Control`), retains that context for the exchange's lifetime, and runs the
   `BeforeResponse` hooks. The same context is re-presented to the later hooks:
   `BeforeResponseHeadAsync` fires exactly once immediately before the final head is
   committed (buffered send or streaming first-commit, whichever happens first —
@@ -1124,11 +1127,9 @@ writes and flushes. Requests still execute sequentially in response order.
   frame pump) and must be CPU-only; the two async hooks run on the exchange's send
   path where awaiting is safe.
 
-The response-scoped partition of the single interceptor list is threaded to all
-three protocol connections. **Zero response-scoped interceptors is a true fast
-path**: no sink or control is created, no interception context is retained, the
-later hook invokers are no-ops, and the buffered response path runs exactly as
-before — even when request-scoped interceptors are registered.
+All three protocols combine the listener's response interceptors with any that request
+hooks add to the exchange. If the resulting list is empty, the transport skips the
+response context, sink and control and uses the buffered response path.
 
 ### The `SendAsync` inversion
 
@@ -1632,7 +1633,7 @@ That is the contract of `AcceptAsync` on both listener shapes: a
 listener contains each connection's failure, so whatever escapes it is
 the listener's own. The accept loops rely on it:
 
-- **An exception from `AcceptAsync` is fatal to the `HttpConnectionListener`.**
+- **An exception from a bound transport's `AcceptAsync` is fatal to the `HttpConnectionListener`.**
   The accept loop completes the backlog channel with the listener's
   exception *before* cancelling the internal dispose token (the ordering
   is load-bearing: a pending `AcceptAsync` must observe the
@@ -2229,10 +2230,9 @@ logged it at `Error`, ran the application's fault observer and staged a `500` th
 the transport then replaced. Any client could cause that at will.
 
 `Http1ExchangeControl.ClientFaultStatusCode` reports the latched status, the same
-`Http1Context.RequestBodyRejectedStatusCode` that `SendAsync` answers with. It is
-the core report-don't-throw member `IHttpExchangeControl.ClientFaultStatusCode`
-(owner decision 28, after decision 20's seam rule), so a feature package reads it
-from the control its response interceptor captures, as it reads the other probes.
+`Http1Context.RequestBodyRejectedStatusCode` that `SendAsync` answers with.
+Every protocol implements `IHttpExchangeControl.ClientFaultStatusCode`, so a
+feature package reads it from the control its response interceptor captures.
 Malformed-body and limit exception types are unchanged: the body is a `Stream`, and a reader that
 catches `InvalidDataException` or `IOException` keeps working.
 
@@ -2839,9 +2839,9 @@ A slow reader can trigger rate enforcement (#1384), and a peer can reset the str
 HTTP/3 `STOP_SENDING` during a response. Middleware can wrap the resulting exception, so its
 type and token alone cannot reliably distinguish cancellation from an application fault.
 
-Every protocol's exchange control implements `IHttpExchangeControl.ResponseAbortedByClient`.
-The member defaults to `false` for other control implementations and latches `true` for this exchange
-when the transport abandons its response on the client's account. It is separate from the request's
+Every exchange control must implement `IHttpExchangeControl.ResponseAbortedByClient`.
+Each protocol reports `false` until the transport abandons the response on the client's account,
+then `true` for the rest of the exchange. This report is separate from the request's
 `ClientFaultStatusCode`, implies no status, and remains readable after the response write fails.
 `TransportHttpContext` owns the common latch and cancellation helpers. A transport-initiated slow-read
 abort latches before resetting the stream or connection, so the cancellation it fires cannot wake a
@@ -2876,14 +2876,14 @@ so a fully received request can still be answered when output remains usable. Re
 to use `ClientFaultStatusCode`; losing a request connection mid-body remains the cancellation behavior
 of #1430 and #1439.
 
-### Projection into Web
+### How Web.Server reports the abort
 
-The transport uses the generic exchange-control contract (decision 20) without a Web reference.
-Web.Hosting projects the control through `IWebResponseClientFaultFeature`
-in Web.Server, implemented by its existing response-starting feature, so bodiless streamed requests
-are covered without a new feature allocation or response interceptor. Web.ErrorHandling reads that
-projection before its application-fault boundary, including when middleware wraps the transport's
-exception, and ends the exchange as `request_canceled` without an Error log or `OnException`.
+Both outcomes belong on the exchange control under owner decision 20. The transport has no Web
+dependency. Web.Server exposes the abort through `IWebResponseClientFaultFeature` on its
+response-starting feature. This covers streamed responses to bodyless requests without another
+feature allocation or response interceptor. Web.ErrorHandling checks the report even when
+middleware wraps the transport exception and ends the exchange as `request_canceled` without
+an Error log or `OnException`.
 
 HTTP/3 extended CONNECT classifies HEADERS and DATA failures the same way as ordinary responses.
 Tunnels retain their own rate policy.
@@ -3212,7 +3212,8 @@ body can fault, which an HTTP/2 or HTTP/3 request need not declare:
   readonly field and the one-shot completion callback in a separate mutable field, following
   the same constructor convention as production code.
 
-`CanHaveBody` defaults to `true` for a context created outside the transport. On HTTP/2,
+Every protocol sets the required `HttpExchangeInterceptorRequestContext.CanHaveBody` property
+from the framing it observes (see "The body signal for a host's gate"). On HTTP/2,
 `Http2RequestBodyStream` holds its `Http2Stream` directly, avoiding a per-request trailer
 delegate. `Http2Stream.ReceiveData` claims and reports the `413`.
 

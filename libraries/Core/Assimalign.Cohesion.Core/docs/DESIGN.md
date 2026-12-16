@@ -164,20 +164,23 @@ contract test, which reads `public const string` declarations, still sees exactl
 variables. `Variables.Configuration(key)` builds the bridge variable of a whole colon-separated key
 (`Orders:Url` becomes `…CONFIG__Orders__Url`).
 
-## `FileSystemPath.Merge` navigates; it does not confine
+## Path navigation with `FileSystemPath.Merge`
 
-`FileSystemPath` (namespace `System.IO`) is the path type of the FileSystem family. Its `Merge`
-joins a relative path onto a base, returns a path that already lies under the base, and applies
-leading `..` segments, which may climb above the base. It is not a containment check, and the
-FileSystem providers do not use it as one: each resolves incoming paths and refuses anything
-outside its root itself (`libraries/FileSystem/Assimalign.Cohesion.FileSystem/docs/DESIGN.md`,
-"Root containment", which records why the check is not a `FileSystemPath` API).
+`FileSystemPath` (namespace `System.IO`) is the path type of the FileSystem family.
+`basePath.Merge(other)` joins a relative path to the base and returns `other` unchanged when
+it already equals the base or lies beneath it. The prefix must end at a segment boundary, so
+`/srv/public2` falls outside `/srv/public`.
 
-Its rules since #1180: the prefix match is ordinal (ignore-case when asked) and needs a segment
-boundary, so `/srv/public2` is not under `/srv/public`; only an exact `..` segment is a parent
-reference; `..` stops at the base's root — the drive, leading `/`, or UNC share — and throws
-there instead of producing a relative or `//`-prefixed result; and the `CultureInfo` parameter no
-longer takes part in the match, because a culture-aware match cannot decide a segment boundary.
+The prefix comparison uses `StringComparison.Ordinal` by default.
+`basePath.Merge(other, ignoreCase: true)` uses `StringComparison.OrdinalIgnoreCase` and
+preserves the spelling of `other`. Ordinal comparison keeps the boundary at the prefix's
+exact length. A linguistic comparison can skip characters such as soft hyphens.
+
+Each leading `..` segment climbs one directory, even above the base. A name such as
+`..config` stays intact. Navigation preserves the drive, leading `/`, or UNC share and throws
+`ArgumentException` if a parent segment would cross that root. Each provider is responsible
+for checking the resolved path against its own root, as described in
+[Root containment](../../../FileSystem/Assimalign.Cohesion.FileSystem/docs/DESIGN.md#root-containment) (#1180).
 
 ## FileSystemPath and Win32 device paths
 

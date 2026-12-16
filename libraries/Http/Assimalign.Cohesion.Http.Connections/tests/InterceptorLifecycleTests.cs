@@ -37,6 +37,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -69,6 +70,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -92,6 +94,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(new RejectingBeforeBodyInterceptor());
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();
@@ -119,6 +122,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -150,6 +154,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -183,6 +188,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -217,6 +223,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -247,6 +254,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -272,6 +280,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -308,6 +317,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -340,6 +350,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -375,6 +386,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         await using IAsyncEnumerator<IHttpContext> enumerator = connectionContext.ReceiveAsync().GetAsyncEnumerator();
@@ -412,6 +424,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -443,6 +456,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -466,6 +480,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -498,6 +513,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(recorder);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -529,6 +545,7 @@ public class InterceptorLifecycleTests
         options.Interceptors.Add(responseScoped);
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -560,6 +577,7 @@ public class InterceptorLifecycleTests
             options.Interceptors.Add(recorder);
 
             await using HttpConnectionListener listener = new(options);
+            await listener.BindAsync(CancellationToken.None);
             IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
             IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -587,6 +605,7 @@ public class InterceptorLifecycleTests
             options.Interceptors.Add(recorder);
 
             await using HttpConnectionListener listener = new(options);
+            await listener.BindAsync(CancellationToken.None);
             IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
             IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -606,6 +625,7 @@ public class InterceptorLifecycleTests
             options.Interceptors.Add(recorder);
 
             await using HttpConnectionListener listener = new(options);
+            await listener.BindAsync(CancellationToken.None);
             IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
             IHttpContext context = await ReadSingleContextAsync(connectionContext);
 

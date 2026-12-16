@@ -9,37 +9,37 @@ the `IAuthenticationHandler` implementation of the scheme model in
 request re-validates the caller-supplied token, so the handler is *not* an
 `IAuthenticationSignInHandler` (there is no session to establish).
 
-## Why it consumes IdentityModel rather than owning JWT crypto
+## Signature verification
 
-The document-level validation &mdash; issuer, audience, lifetime,
-algorithm allow-list, `none`-rejection, `crit`/`b64` header rules &mdash;
-is delegated to `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken`'s
-`JsonWebToken.Parse` + `Validate(JsonWebTokenValidationOptions)` (the #610
-contracts). The bearer handler does not re-implement any of it. This keeps
-one JWT/JOSE implementation in the repo and lets the handler stay a thin
-policy layer.
+On 2026-12-16 the owner reversed the decision in design item 25b (#970) to keep a
+separate Bearer verifier contract. Web and headless callers now share
+`IJsonWebTokenSignatureVerifier` from `Assimalign.Cohesion.IdentityModel.Token.JsonWebToken`.
+IdentityModel owns the cryptography. Bearer selects trusted keys, applies scheme policy,
+and maps the authenticated claims.
 
-`JsonWebToken.Validate` deliberately remains document-only and does *not* check the signature.
-Design item 25b (`#970`) moved the reusable RSA/ECDSA verifier behind that raw
-`SigningInput`/`Parts` seam into IdentityModel's JWT package so headless resources do not acquire
-a Web dependency. Bearer keeps the orchestration and its public compatibility seam.
+`AddJwtBearer` exposes `JwtBearerOptions.SigningKeys` as an ordered list of
+`IJsonWebTokenSignatureVerifier` instances. The handler calls `CanVerify(alg, kid)` on
+each verifier. For each match it calls `Verify(alg, signingInput, signature)` with the
+original ASCII `header.payload` and the decoded signature, stopping at the first success.
+The built-in verifiers match a configured `kid` ordinally. An unspecified key identifier
+accepts any `kid`, including an absent one.
 
-## The signature-verification seam
+The handler and all three built-in verifiers depend on the same IdentityModel contract.
 
-`IJwtSignatureVerifier` is Bearer's stable keyed seam: `CanVerify(alg, kid)` +
-`Verify(alg, signingInput, signature)`. Its factories provide:
+```mermaid
+flowchart LR
+    Handler["JwtBearerHandler"] --> Options["JwtBearerOptions.SigningKeys"]
+    Options --> Contract["IJsonWebTokenSignatureVerifier"]
+    Hmac["HmacJsonWebTokenSignatureVerifier"] --> Contract
+    Rsa["RsaJsonWebTokenSignatureVerifier"] --> Contract
+    Ecdsa["EcdsaJsonWebTokenSignatureVerifier"] --> Contract
+```
 
-- **HMAC** (`HS256/384/512`) &mdash; `HMACSHA*.HashData`, compared in fixed
-  time via `CryptographicOperations.FixedTimeEquals`.
-- **RSA** (`RS*` PKCS#1 and `PS*` PSS) &mdash; a thin adapter over
-  `RsaJsonWebTokenSignatureVerifier.Create` in IdentityModel.
-- **ECDSA** (`ES256/384/512`) &mdash; a thin adapter over
-  `EcdsaJsonWebTokenSignatureVerifier.Create`, including named-curve and P1363-length binding.
-
-`HmacJwtSignatureVerifier.Create`, `RsaJwtSignatureVerifier.Create` and
-`EcdsaJwtSignatureVerifier.Create` return their public sealed implementations. The RSA and
-ECDSA adapters are separate types; each delegates to the corresponding IdentityModel verifier
-and borrows the caller's key. Their constructors are private.
+`HmacJsonWebTokenSignatureVerifier.Create` copies the secret for `HS256/384/512`.
+`RsaJsonWebTokenSignatureVerifier.Create` (`RS*` and `PS*`) and
+`EcdsaJsonWebTokenSignatureVerifier.Create` (`ES*`) borrow public keys, so the
+caller keeps those keys alive for the scheme's lifetime. Custom verifiers implement
+the same interface.
 
 **Algorithm-confusion defense is structural.** Because a verifier is bound
 to concrete key material, its accepted algorithms are bounded by its key
@@ -54,20 +54,19 @@ set further, and `none` is always rejected.
 1. Parse the `Authorization` header; a missing or non-`Bearer` header is
    `NoResult` (not this scheme's credential), not a failure.
 2. `JsonWebToken.TryParse` &mdash; malformed &rarr; `Fail`.
-3. **Signature** &mdash; decode the base64url signature, verify over the
-   ASCII `header.payload` signing input against each configured key until
-   one accepts. No acceptance &rarr; `Fail`. (`none` and missing compact
-   form &rarr; `Fail`.)
-4. **Document rules** via `JsonWebToken.Validate` (temporal + algorithm +
+3. **Signature** &mdash; when `RequireSignedTokens` is enabled (the default),
+   reject a missing compact form, `none`, an invalid base64url signature, or
+   a signature that no eligible verifier accepts.
+4. **Document rules** via `JsonWebToken.Validate` (temporal, algorithm, and
    header constraints), with an injectable `TimeProvider` and configurable
-   `ClockSkew`.
+   `ClockSkew`. This check does not verify signatures.
 5. **Issuer / audience** &mdash; validated here (not through the single-value
    document options) so multiple valid issuers/audiences are accepted
    any-of.
 6. Map claims onto a `ClaimsPrincipal`.
 
-Signature is checked before the claims are trusted; issuer/audience after
-the token is proven authentic and in-window.
+With the default settings, the handler verifies the signature and lifetime before
+applying issuer and audience policy.
 
 ## Fail-closed defaults (#1046)
 
@@ -129,10 +128,9 @@ other challenges on 403.
 
 ## AOT posture
 
-`<IsAotCompatible>true</IsAotCompatible>` is inherited. No reflection: JSON
-parsing and asymmetric signature verification live in IdentityModel's reflection-free JWT
-implementation, Web-local HMAC verification uses BCL one-shot APIs, and base64url is
-`System.Buffers.Text.Base64Url`.
+`<IsAotCompatible>true</IsAotCompatible>` is inherited. IdentityModel handles JWT
+parsing and signature verification without reflection. Bearer decodes the signature
+with `System.Buffers.Text.Base64Url`.
 
 ## Non-goals
 
@@ -140,9 +138,8 @@ implementation, Web-local HMAC verification uses BCL one-shot APIs, and base64ur
   *validates* a presented token; obtaining one (authorization code, client
   credentials, refresh) is a follow-up behind the IdentityModel protocol
   packages.
-- **JWKS / metadata discovery.** Keys are supplied directly as
-  `IJwtSignatureVerifier`s; fetching and caching a signer's JWKS endpoint is
-  a later addition on the same seam.
+- **JWKS / metadata discovery.** The application supplies verifiers directly.
+  Bearer does not fetch or cache a signer's JWKS.
 - **Token encryption (JWE).** Only signed (JWS) compact tokens are handled.
 
 ## Diagnostics
@@ -174,15 +171,6 @@ with #1403's explicit no-claim-value acceptance criterion. Attacker-selected alg
 key id are untrusted text, truncated only when the event is enabled.
 
 ## Handler and verifier construction (#1465)
-
-`JwtBearerHandler` and the three signature verifiers are public sealed types with private
-constructors. Each creation method returns its own type. The handler and verifier interfaces
-provide the extension points.
-
-- `JwtBearerHandler.Create(options)`
-- `HmacJwtSignatureVerifier.Create(key, keyId)`
-- `RsaJwtSignatureVerifier.Create(publicKey, keyId)`
-- `EcdsaJwtSignatureVerifier.Create(publicKey, keyId)`
 
 ## Exception messages (#1467, #1471)
 

@@ -510,8 +510,6 @@ Component-integration factories whose required value arguments cannot be express
 remain governed by [component-integration.md](component-integration.md).
 
 Database adoption is tracked by [#1470](https://github.com/assimalign/cohesion/issues/1470).
-The Web.Health `HealthChecks.CreateBuilder()` conversion is deferred because Database.Hosting calls it;
-`JsonWebTokenWriter.CreateEs256` keeps its existing spelling.
 
 ### `InternalsVisibleTo` is for tests
 

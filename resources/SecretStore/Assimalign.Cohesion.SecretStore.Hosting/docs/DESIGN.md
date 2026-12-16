@@ -31,8 +31,7 @@ The host implements these routes over a real HTTP/1 listener:
 
 | Route | Methods | Behavior |
 | --- | --- | --- |
-| `/healthz`, `/readyz`, `/livez` | `GET`, `HEAD` | Compatibility health routes. Readiness additionally requires a started host. |
-| `/cohesion/v1/healthz`, `/readyz`, `/livez` | `GET`, `HEAD` | Namespaced health reports. |
+| `/healthz`, `/readyz`, `/livez` | `GET`, `HEAD` | Report health, readiness, and liveness. `/readyz` returns `503` unless the host is in the `Started` state. |
 | `/cohesion/v1/endpoints` | `GET`, `HEAD` | Returns the `api` endpoint string. |
 | `/cohesion/v1/secrets?path=<path>` | `GET`, `HEAD` | Reads protected secret bytes. |
 | `/cohesion/v1/certificates?name=<name>` | `GET`, `HEAD` | Returns the root (`ca/root`) or a durable leaf bundle (`certs/<one-segment-name>`). |
@@ -54,8 +53,8 @@ not require bearer authentication and therefore may bind only to loopback. Each
 endpoint to be `127.0.0.1`, `::1`, or IPv4-mapped `127.0.0.1`. Every other peer, including an absent
 or non-IP endpoint, receives `403 Forbidden` before any route executes. The explicit `403` makes
 the development-only access boundary clear. Forwarded headers never establish loopback identity.
-Bare `/healthz`, `/readyz`, and `/livez` remain open for orchestrator and load-balancer probes;
-their namespaced forms are restricted. The endpoint URI's path prefix applies to these rules.
+The host serves probes only at the three bare health paths. Orchestrators and load balancers
+can use them without the peer check. The endpoint URI's path prefix applies to all routes.
 
 Plaintext HTTP is allowed only on loopback in `Local`.
 

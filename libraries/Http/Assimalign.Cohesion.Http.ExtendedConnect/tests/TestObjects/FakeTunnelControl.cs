@@ -31,6 +31,12 @@ internal sealed class FakeTunnelControl : IHttpExchangeControl
 
     public bool HasResponseStarted => false;
 
+    /// <inheritdoc />
+    public HttpStatusCode? ClientFaultStatusCode => null;
+
+    /// <inheritdoc />
+    public bool ResponseAbortedByClient => false;
+
     public bool CanWriteInterimResponse => false;
 
     public ValueTask WriteInterimResponseAsync(

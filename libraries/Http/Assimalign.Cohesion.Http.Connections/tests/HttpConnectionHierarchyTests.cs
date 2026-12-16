@@ -55,6 +55,7 @@ public class HttpConnectionHierarchyTests
         }
         await using IConnection ownedPeer = peer;
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(timeout.Token);
         await using IHttpConnection connection = await listener.AcceptAsync(timeout.Token);
         CancellationToken closed = connection.ConnectionClosed;
         TaskCompletionSource signaled = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -105,6 +106,7 @@ public class HttpConnectionHierarchyTests
         };
         await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
             options.UseHttp2(new TestConnectionListener(transport)));
+        await listener.BindAsync(timeout.Token);
         await using IHttpConnection connection = await listener.AcceptAsync(timeout.Token);
         CancellationToken closed = connection.ConnectionClosed;
         connection.Open();
@@ -128,6 +130,7 @@ public class HttpConnectionHierarchyTests
         TestMultiplexedConnection transport = new();
         await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
             options.UseHttp3(new TestMultiplexedConnectionListener(transport)));
+        await listener.BindAsync(timeout.Token);
         await using IHttpConnection connection = await listener.AcceptAsync(timeout.Token);
         CancellationToken closed = connection.ConnectionClosed;
         IHttpConnectionContext context = connection.Open();
@@ -158,6 +161,7 @@ public class HttpConnectionHierarchyTests
         TestTlsConnection transport = new([], SslApplicationProtocol.Http11);
         await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
             options.UseHttp1(new TestConnectionListener(TestTlsConnection.TlsCapabilities, transport)));
+        await listener.BindAsync(CancellationToken.None);
 
         // Act
         await using IHttpConnection connection = await listener.AcceptAsync(CancellationToken.None);
@@ -175,6 +179,7 @@ public class HttpConnectionHierarchyTests
         TestConnection second = new(completeInput: false);
         await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
             options.UseHttp1(new TestConnectionListener(first, second)));
+        await listener.BindAsync(CancellationToken.None);
         IConnectionListener root = listener;
         IConnectionListener<IHttpConnection> typed = listener;
 

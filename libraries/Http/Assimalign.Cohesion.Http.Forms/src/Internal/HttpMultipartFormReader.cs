@@ -152,8 +152,7 @@ internal sealed class HttpMultipartFormReader
             {
                 // Defensive: a peer that just emits non-boundary lines forever
                 // should not be allowed to drain the buffer indefinitely.
-                string message = ErrorMessages.MultipartPreambleTooLarge;
-                throw new InvalidDataException(message, new HttpFormLimitExceededException(HttpFormLimit.MultipartHeadersLength, message));
+                throw new HttpFormLimitExceededException(HttpFormLimit.MultipartHeadersLength, ErrorMessages.MultipartPreambleTooLarge);
             }
 
             if (line.Length == 0)
@@ -221,7 +220,7 @@ internal sealed class HttpMultipartFormReader
             if (headers.Count >= HeadersCountLimit)
             {
                 string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.MultipartSectionHeaderCountExceeded, HeadersCountLimit);
-                throw new InvalidDataException(message, new HttpFormLimitExceededException(HttpFormLimit.MultipartHeadersCount, message));
+                throw new HttpFormLimitExceededException(HttpFormLimit.MultipartHeadersCount, message);
             }
 
             string name = line[..colon].Trim();

@@ -78,10 +78,10 @@ Web session middleware installs over the configured store.
 on `IHttpSessionStore`. It validates the id and positive idle timeout, then returns
 an unloaded `IHttpStoredSession` without performing store I/O. The implementation
 remains internal; callers use the existing `IHttpSession` lifecycle and value
-operations. `IHttpStoredSession.ReassignId` is the additional capability for
-preserving buffered state under a replacement identifier. It marks the session
-modified but performs no I/O: the hosting pipeline removes the old store entry
-and delivers the new identifier to the client.
+operations. `IHttpStoredSession.ReassignId` preserves buffered state under a
+replacement identifier and marks the session modified without performing I/O.
+The hosting pipeline removes the old store entry and delivers the new identifier
+to the client.
 
 This contract is public because middleware and other HTTP hosts legitimately
 compose store-backed sessions without owning their framing or buffering logic.
@@ -112,9 +112,14 @@ unconditional overwrite), chosen because it is what distributed stores can
 implement cheaply and uniformly. Compare-and-swap / ETag concurrency is
 deliberately *not* part of this contract; a backend that offers it may expose
 stronger guarantees through a separate adapter, but the session pipeline relies
-only on last-commit-wins. `HttpSessionStoreSession.CommitAsync` writes only when
-the session was modified; an accessed-but-unmodified session instead slides the
-store's idle window.
+only on last-commit-wins.
+
+Every stored session implements `IHttpStoredSession.IsModified` to report whether
+the next commit requires a payload write. `HttpSessionStoreSession` sets its flag
+when the caller sets a value, removes an existing key, clears a nonempty session
+or reassigns the identifier. A successful load or payload write clears the flag.
+A failed write leaves it set. An unchanged loaded session refreshes its idle
+window without writing the payload.
 
 ### Sliding expiration
 
@@ -202,12 +207,6 @@ serialized frame is written.
 Http.Sessions owns these reports so bare HTTP hosts receive them too. Web.Sessions does
 not report the same failures again. A custom replacement session that does not use
 `CreateSession` owns its own store operations and diagnostics.
-
-## Session persistence (#1436)
-
-`IHttpStoredSession.IsModified` defaults to `true`. The built-in store-backed session reports
-its mutation flag. An unchanged session skips the payload write and refreshes its idle window.
-Failure events and counters record store failures, and exceptions propagate to the caller.
 
 ## Exception message resources (#1467)
 

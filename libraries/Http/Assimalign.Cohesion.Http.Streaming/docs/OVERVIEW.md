@@ -45,11 +45,10 @@ the transport refused the head before writing bytes. `HasStarted` stays false. R
 fields, then retry `StartAsync` or `CompleteAsync`, or write a buffered replacement. Completion
 becomes final only after its flush succeeds.
 
-When the transport supplies exchange control, `HasStarted` follows its existing commitment state;
-a later I/O failure after commitment still reports true and cannot be answered with another head.
-Hand-built interceptor contexts without control use a fallback that advances only after a sink
-call succeeds. Response-starting callbacks remain once per exchange even when a refused head is
-retried. See [DESIGN.md](DESIGN.md) for the limitations of the fallback.
+`HasStarted` reads the exchange control's `HasResponseStarted`. If an I/O failure occurs
+after the transport commits the head, `HasStarted` stays true and the handler cannot send
+another head. Response-starting callbacks run once per exchange even when a refused head
+is retried.
 
 ## Layering
 

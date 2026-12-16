@@ -336,10 +336,13 @@ public class HttpContentDigestInterceptorTests
             Path = new HttpPath("/upload"),
             Scheme = HttpScheme.Http,
             Host = new HttpHost("api.test"),
+            CanHaveBody = true,
             Headers = headers.AsReadOnly(),
             Features = new HttpFeatureCollection(),
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = null,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         };
     }
 

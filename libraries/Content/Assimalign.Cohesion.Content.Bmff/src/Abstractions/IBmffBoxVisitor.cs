@@ -1,11 +1,20 @@
 ﻿namespace Assimalign.Cohesion.Content.Bmff;
 
-/// <summary>Visits each box type in the composite model.</summary>
+/// <summary>
+/// Performs an operation on a box with a distinct overload for each public BMFF model.
+/// </summary>
+/// <remarks>
+/// Call <see cref="BmffBox.Accept(IBmffBoxVisitor)"/> to select the overload for the concrete model.
+/// The visitor decides whether to visit the children of a composite.
+/// </remarks>
 public interface IBmffBoxVisitor
 {
-    /// <summary>Visits a BmffBox.</summary>
-    /// <param name="box">The box to visit.</param>
+    /// <summary>
+    /// Visits a profile box or an internal BMFF model through the common box contract.
+    /// </summary>
+    /// <param name="box">The box passed by the base implementation of <see cref="BmffBox.Accept(IBmffBoxVisitor)"/>.</param>
     void Visit(BmffBox box);
+
     /// <summary>Visits a AdditionalMetaBox.</summary>
     /// <param name="box">The box to visit.</param>
     void Visit(AdditionalMetaBox box);

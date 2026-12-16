@@ -161,17 +161,13 @@ cached, when either ran. A repeated scalar `[FromForm]` field binds its first su
 including an empty string, for both multipart and urlencoded bodies (#1211, owner decision 31).
 The parsed form collection retains every occurrence; generated scalar binding reads its `.Value`.
 
-The read honors the Http.Forms limits (`HttpFormOptions`) of the exchange's
-`IHttpFormFeature`: the defaults (a 128 MB multipart section, 4 MB values, 1,024 entries), or the limits
-an application sets by installing `new HttpFormFeature(context.Request, options)` ahead of the
-endpoint. A form over a limit is answered `413 Content Too Large` (RFC 9110 §15.5.14), recognized by
-the `HttpFormLimitExceededException` the parse records as its `InvalidDataException`'s cause, not by its
-message; any other unreadable form is a `400` (`errors` keyed `$form`). Before #1061 both reached the
-exception boundary as a `500`. A body over the transport's own cap is answered `413` by the transport,
-and an over-limit decompressed body by `Web.Compression`; the thunk does not catch either. `UseForms()`
-parses every request eagerly, ahead of the endpoint, so a form it cannot read never reaches the thunk:
-the middleware answers it with the same `413` or `400` payload and the endpoint does not run (#1210,
-Web.Forms DESIGN).
+The read honors the `HttpFormOptions` of the exchange's `IHttpFormFeature`. Applications can
+override the defaults by installing `new HttpFormFeature(context.Request, options)` ahead of the
+endpoint. The generated binding catches `HttpFormLimitExceededException` and answers
+`413 Content Too Large` (RFC 9110 §15.5.14). It catches `InvalidDataException` for a malformed
+form and answers `400` with `errors` keyed `$form`. The transport and `Web.Compression` handle
+their own body limits. When `UseForms()` parses the form first, it returns the same `413` or
+`400` payload and stops the pipeline before the endpoint runs (#1210, Web.Forms DESIGN).
 
 ## Return Values (#1059)
 
@@ -190,7 +186,7 @@ The thunk's path from binding to the written response:
 
 ```mermaid
 flowchart TD
-    Bind["Bind parameters"] -->|"binding failure"| Problem["400 or 415 problem+json"]
+    Bind["Bind parameters"] -->|"binding failure"| Problem["400, 413 or 415 problem+json"]
     Bind -->|"body: no registry or no contract"| Fault
     Bind --> Invoke["Invoke the handler, awaiting Task or ValueTask"]
     Invoke -->|"void, Task, ValueTask"| Done["The handler wrote the response"]
@@ -256,8 +252,8 @@ Binding failures are outcomes the thunk writes imperatively as RFC 9457 `applica
 | --- | --- | --- |
 | Unparseable/missing-required route, query, header, or form scalar | 400 | `errors` extension keyed by the parameter |
 | A required `IHttpFormFile` is missing | 400 | `errors` extension keyed by the field name |
-| The form exceeds an Http.Forms limit (`HttpFormLimitExceededException` as the parse's cause) | 413 | problem+json |
-| The form is otherwise unreadable (a malformed multipart or urlencoded body) | 400 | `errors` extension keyed `$form` |
+| The form exceeds a configured limit (`HttpFormLimitExceededException`) | 413 | problem+json |
+| The form is malformed (`InvalidDataException`) | 400 | `errors` extension keyed `$form` |
 | The request carries no parseable Content-Type, or the registry has no reader for it (an empty registry included) | 415 | problem+json |
 | `System.Text.Json.JsonException` while deserializing the body | 400 | `errors` extension keyed `$body` |
 | `InvalidDataException` while reading the body: a malformed message framing, which the HTTP/1.1 transport also answers `400` (#1340) | 400 | `errors` extension keyed `$body` |

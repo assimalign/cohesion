@@ -18,8 +18,8 @@ space through `System.IO.DriveInfo` for the partition that holds the root.
 | Type | Role |
 |------|------|
 | `PhysicalFileSystem` | The provider. Wraps a single root `DirectoryInfo`. |
-| `PhysicalFileSystemOptions` | `Root` (required), `Name`, `IsReadOnly`, `IgnoreAttributes`. |
-| `FileSystemFactoryBuilder.AddPhysicalFileSystem` | Factory-builder extension. |
+| `PhysicalFileSystemOptions` | `Root` (defaults to `C:/` on Windows and `/` elsewhere), `IsReadOnly`, `IgnoreAttributes`. |
+| `FileSystemFactoryBuilder.AddPhysicalFileSystem(name, configure)` | Registers a physical file system under the required name. Omit `configure` for the default options. |
 
 Directory / file / info / change-token wrappers live under `src/Internal/`
 and are not surfaced through the public API.

@@ -280,123 +280,42 @@ public readonly struct FileSystemPath : IEquatable<FileSystemPath>
     }
 
     /// <summary>
-    /// Merges <paramref name="other"/> onto the current path by navigation. See
-    /// <see cref="Merge(FileSystemPath, FileSystemPath, CultureInfo, bool)"/> for the rules; the
-    /// prefix match is case-sensitive.
+    /// Resolves <paramref name="other"/> relative to the current path.
     /// </summary>
     /// <param name="other">The path to merge onto the current path.</param>
-    /// <returns>The merged path.</returns>
+    /// <param name="ignoreCase">
+    /// <see langword="true"/> to ignore case in the ordinal prefix comparison.
+    /// The default is <see langword="false"/>.
+    /// </param>
+    /// <returns>
+    /// <paramref name="other"/> unchanged if it equals the current path or lies beneath it,
+    /// or the path formed by applying leading <c>..</c> segments and joining the remaining segments.
+    /// </returns>
     /// <exception cref="ArgumentException">
     /// <paramref name="other"/> is rooted and does not lie under the current path, or its leading
     /// <c>..</c> segments climb above the current path's root.
     /// </exception>
-    public FileSystemPath Merge(FileSystemPath other)
-    {
-        return Merge(this, other, CultureInfo.InvariantCulture, false);
-    }
-
-    /// <summary>
-    /// Merges <paramref name="other"/> onto the current path by navigation. See
-    /// <see cref="Merge(FileSystemPath, FileSystemPath, CultureInfo, bool)"/> for the rules; the
-    /// prefix match is case-sensitive.
-    /// </summary>
-    /// <param name="other">The path to merge onto the current path.</param>
-    /// <param name="cultureInfo">Retained for source compatibility; the prefix match is ordinal.</param>
-    /// <returns>The merged path.</returns>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="other"/> is rooted and does not lie under the current path, or its leading
-    /// <c>..</c> segments climb above the current path's root.
-    /// </exception>
-    public FileSystemPath Merge(FileSystemPath other, CultureInfo cultureInfo)
-    {
-        return Merge(this, other, cultureInfo, false);
-    }
-
-    /// <summary>
-    /// Merges <paramref name="other"/> onto the current path by navigation. See
-    /// <see cref="Merge(FileSystemPath, FileSystemPath, CultureInfo, bool)"/> for the rules.
-    /// </summary>
-    /// <param name="other">The path to merge onto the current path.</param>
-    /// <param name="cultureInfo">Retained for source compatibility; the prefix match is ordinal.</param>
-    /// <param name="ignoreCase"><see langword="true"/> to match the prefix ignoring case.</param>
-    /// <returns>The merged path.</returns>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="other"/> is rooted and does not lie under the current path, or its leading
-    /// <c>..</c> segments climb above the current path's root.
-    /// </exception>
-    public FileSystemPath Merge(FileSystemPath other, CultureInfo cultureInfo, bool ignoreCase)
-    {
-        return Merge(this, other, cultureInfo, ignoreCase);
-    }
-
-    /// <summary>
-    /// Merges <paramref name="right"/> onto <paramref name="left"/> by navigation. See
-    /// <see cref="Merge(FileSystemPath, FileSystemPath, CultureInfo, bool)"/> for the rules; the
-    /// prefix match is case-sensitive.
-    /// </summary>
-    /// <param name="left">The base path.</param>
-    /// <param name="right">The path to merge onto <paramref name="left"/>.</param>
-    /// <returns>The merged path.</returns>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="right"/> is rooted and does not lie under <paramref name="left"/>, or its
-    /// leading <c>..</c> segments climb above the root of <paramref name="left"/>.
-    /// </exception>
-    public static FileSystemPath Merge(FileSystemPath left, FileSystemPath right)
-    {
-        return Merge(left, right, CultureInfo.InvariantCulture, false);
-    }
-
-    /// <summary>
-    /// Merges <paramref name="right"/> onto <paramref name="left"/> by navigation: a path that
-    /// already lies under <paramref name="left"/> on a segment boundary is returned as is, leading
-    /// <c>..</c> segments climb from <paramref name="left"/> toward its root, and any other
-    /// relative path is joined onto <paramref name="left"/>.
-    /// </summary>
     /// <remarks>
     /// <para>
-    /// <c>Merge</c> navigates; it does not confine. A <c>..</c> segment may climb above
-    /// <paramref name="left"/> — <c>Merge("/srv/public", "../secret.txt")</c> is
-    /// <c>/srv/secret.txt</c> — and stops only at the root of <paramref name="left"/> (its drive,
-    /// leading separator, or UNC share), where it throws. Code that must keep a path inside a
-    /// directory resolves it and checks the result itself: every Cohesion file-system provider
-    /// does, and refuses a path outside its root with <c>FileSystemErrorCode.PathOutsideRoot</c>.
+    /// The prefix must end at a segment boundary, so <c>/srv/public2</c> does not lie under
+    /// <c>/srv/public</c>. Only an exact <c>..</c> segment refers to a parent directory.
+    /// A name such as <c>..config</c> is an ordinary segment.
     /// </para>
     /// <para>
-    /// The prefix match is ordinal, or ordinal ignore-case when <paramref name="ignoreCase"/> is
-    /// <see langword="true"/>, and requires a segment boundary: <c>/srv/public2</c> does not lie
-    /// under <c>/srv/public</c>. <paramref name="cultureInfo"/> does not take part in the match. A
-    /// culture-aware prefix match can succeed across ignorable characters with a matched length that
-    /// does not line up with a separator, so it cannot decide a segment boundary; the parameter is
-    /// kept for source compatibility.
-    /// </para>
-    /// <para>
-    /// Only an exact <c>..</c> segment is a parent reference; a name such as <c>..config</c> is an
-    /// ordinary segment. A merged path keeps the root of <paramref name="left"/> exactly, so
-    /// climbing from <c>/srv/public</c> never produces a <c>//srv</c> (UNC-shaped) path.
+    /// Navigation preserves the drive, leading separator, or UNC share but can leave the current
+    /// directory. For example, <c>FileSystemPath.Parse("/srv/public").Merge("../secret.txt")</c>
+    /// returns <c>/srv/secret.txt</c>. Callers that require containment must check the resolved path.
     /// </para>
     /// </remarks>
-    /// <param name="left">The base path.</param>
-    /// <param name="right">The path to merge onto <paramref name="left"/>.</param>
-    /// <param name="cultureInfo">Retained for source compatibility; the prefix match is ordinal.</param>
-    /// <param name="ignoreCase"><see langword="true"/> to match the prefix ignoring case.</param>
-    /// <returns>The merged path.</returns>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="right"/> is rooted and does not lie under <paramref name="left"/>, or its
-    /// leading <c>..</c> segments climb above the root of <paramref name="left"/>.
-    /// </exception>
-    public static FileSystemPath Merge(FileSystemPath left, FileSystemPath right, CultureInfo cultureInfo, bool ignoreCase)
+    public FileSystemPath Merge(FileSystemPath other, bool ignoreCase = false)
     {
-        if (StartsWithParentSegment(right.AsSpan()))
+        ReadOnlySpan<char> path = other.AsSpan();
+        if (StartsWithParentSegment(path))
         {
-            return Navigate(left.AsSpan(), right.AsSpan());
+            return Navigate(AsSpan(), path);
         }
 
-        if (IsUnder(right.AsSpan(), left.AsSpan(), ignoreCase))
-        {
-            return right;
-        }
-
-        return Join(left, right);
+        return IsUnder(path, AsSpan(), ignoreCase) ? other : Join(other);
     }
 
     /// <summary>

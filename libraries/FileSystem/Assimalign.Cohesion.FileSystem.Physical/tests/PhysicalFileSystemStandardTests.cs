@@ -19,16 +19,14 @@ public class PhysicalFileSystemStandardTests : FileSystemStandardTests, IDisposa
         Directory.CreateDirectory(_root);
     }
 
+    /// <inheritdoc />
     public override IFileSystem GetFileSystem()
     {
         var factory = new FileSystemFactoryBuilder()
-            .AddPhysicalFileSystem(options =>
-            {
-                options.Root = _root;
-            })
+            .AddPhysicalFileSystem("contract", options => options.Root = _root)
             .Build();
 
-        return factory.Create("PhysicalFileSystem");
+        return factory.Create("contract");
     }
 
     public void Dispose()

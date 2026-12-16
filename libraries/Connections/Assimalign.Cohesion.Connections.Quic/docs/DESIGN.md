@@ -21,7 +21,7 @@ correct for the protocols that run over it.
 
 | Type | Visibility | Role |
 | --- | --- | --- |
-| `QuicConnectionListener` | `public sealed` | Constructed unbound from options; async `BindAsync` acquires the endpoint and `AcceptAsync` yields server-side connections. `CreateAsync` remains the construct-and-bind convenience. |
+| `QuicConnectionListener` | `public sealed` | Constructed unbound from options. Await `BindAsync` to acquire the endpoint before accepting server-side connections. |
 | `QuicConnectionFactory` | `public sealed` | Dials outbound connections; `ConnectAsync` yields client-side connections. |
 | `QuicConnectionListenerOptions` / `QuicConnectionFactoryOptions` | `public sealed` | Endpoint, TLS/ALPN, stream limits, pipe buffer sizes, default error codes, and the bound on disposal's wait for stream delivery (`CloseDeliveryTimeout`, see "Lifecycle and teardown"). The listener also exposes `HandshakeTimeout`. Both default ALPN to HTTP/3 (see "Error model"). |
 | `QuicMultiplexedConnection` | `public sealed` | One QUIC connection; `AcceptStreamAsync` / `OpenStreamAsync` surface streams as `MultiplexedConnectionStream`s and track them for teardown. Registers `Tls` and `StreamLimits` feature objects (see below), and implements the root coded connection close (see "Application error codes"). |
@@ -176,12 +176,12 @@ disposes the peer certificate after it has disposed the QUIC connection.
 
 ## Lifecycle and teardown
 
-Connections are live when produced; there is no separate open step.
-Teardown has two paths:
+Constructing a listener captures configuration without opening a socket. `BindAsync` checks platform
+support and server authentication settings, then acquires the endpoint. Repeated binds are idempotent
+while active. `AcceptAsync` throws `InvalidOperationException` until binding succeeds. `DisposeAsync`
+releases the endpoint permanently for that instance. Restart creates a new listener.
 
-The listener itself has an explicit lifecycle: construction captures configuration without opening a
-socket, `BindAsync` asynchronously acquires the endpoint and is idempotent while active, and
-`DisposeAsync` releases the endpoint terminally. Restart creates a new listener.
+Connections are live when produced. Teardown has two paths.
 
 - **`DisposeAsync` (graceful)** — wire-visible ordering is load-bearing:
   1. **Bidirectional streams complete first.** Their write halves carry
@@ -277,9 +277,9 @@ is routine for streams released after their owning connection closed.
   connection-options callback), while the listener stays usable and the failed connection is already
   disposed. `QuicConnectionListener.AcceptAsync` treats every such exception as that one connection's:
   it reports `HandshakeFailed` (see "Diagnostics") and accepts the next connection, as the contracts'
-  `AcceptAsync` requires. Only `ObjectDisposedException` (the listener's disposal, which every later
-  accept would report again) and the caller's own cancellation leave `AcceptAsync`. Before #1304 the
-  exception left `AcceptAsync`, so a single client without a required certificate stopped the HTTP/3
+  `AcceptAsync` requires. Once bound, only disposal (`ObjectDisposedException`) and the caller's
+  own cancellation interrupt that accept loop. Before #1304 the exception left `AcceptAsync`,
+  so a single client without a required certificate stopped the HTTP/3
   endpoint and, through the HTTP listener's fatal accept handling, every other endpoint of the server.
   Kestrel's QUIC transport makes the same call.
 - **Pending handshakes are bounded by `Backlog`.** It becomes `QuicListenerOptions.ListenBacklog`,

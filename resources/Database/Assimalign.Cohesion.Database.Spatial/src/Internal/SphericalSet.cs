@@ -30,17 +30,17 @@ internal sealed class SphericalSet
         if (shape.IsEmpty) { return; }
         switch (shape.Kind)
         {
-            case GeometryKind.Point:
+            case DatabaseGeometryKind.Point:
                 Points.Add(Ray.From(shape.Coordinates[0]));
                 break;
-            case GeometryKind.LineString:
+            case DatabaseGeometryKind.LineString:
                 var path = Path(shape, Token);
                 if (path.Length == 0) { Points.Add(Ray.From(shape.Coordinates[0])); break; }
                 Toggle(path[0].A);
                 Toggle(path[^1].B);
                 Lines.AddRange(path);
                 break;
-            case GeometryKind.Polygon:
+            case DatabaseGeometryKind.Polygon:
                 var rings = Rings(shape, Token);
                 Polygons.Add(rings);
                 foreach (var ring in rings) { Boundaries.AddRange(ring.Edges); }

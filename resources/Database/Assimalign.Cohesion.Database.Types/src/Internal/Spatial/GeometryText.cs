@@ -7,15 +7,15 @@ namespace Assimalign.Cohesion.Database.Types.Internal;
 
 internal static class GeometryText
 {
-    internal static string Name(GeometryKind kind) => kind switch
+    internal static string Name(DatabaseGeometryKind kind) => kind switch
     {
-        GeometryKind.Point => "Point",
-        GeometryKind.LineString => "LineString",
-        GeometryKind.Polygon => "Polygon",
-        GeometryKind.MultiPoint => "MultiPoint",
-        GeometryKind.MultiLineString => "MultiLineString",
-        GeometryKind.MultiPolygon => "MultiPolygon",
-        GeometryKind.GeometryCollection => "GeometryCollection",
+        DatabaseGeometryKind.Point => "Point",
+        DatabaseGeometryKind.LineString => "LineString",
+        DatabaseGeometryKind.Polygon => "Polygon",
+        DatabaseGeometryKind.MultiPoint => "MultiPoint",
+        DatabaseGeometryKind.MultiLineString => "MultiLineString",
+        DatabaseGeometryKind.MultiPolygon => "MultiPolygon",
+        DatabaseGeometryKind.GeometryCollection => "GeometryCollection",
         _ => throw new DatabaseTypeException(ErrorMessages.SpatialInvalid),
     };
 
@@ -40,11 +40,11 @@ internal static class GeometryText
     }
 
     private static DatabaseGeometry ReadShape(ref ReadOnlySpan<char> text, ref SpatialBudget budget,
-        int depth, int srid, GeometryKind? parent)
+        int depth, int srid, DatabaseGeometryKind? parent)
     {
         budget.Enter(depth);
-        bool ring = parent == GeometryKind.Polygon;
-        GeometryKind kind = parent is null or GeometryKind.GeometryCollection
+        bool ring = parent == DatabaseGeometryKind.Polygon;
+        DatabaseGeometryKind kind = parent is null or DatabaseGeometryKind.GeometryCollection
             ? ReadKind(ref text) : DatabaseGeometry.ChildKind(parent.Value);
 
         if (!ring && text.StartsWith("EMPTY", StringComparison.OrdinalIgnoreCase))
@@ -54,15 +54,15 @@ internal static class GeometryText
         }
 
         // Both MULTIPOINT(1 2,3 4) and MULTIPOINT((1 2),(3 4)) occur in WKT.
-        bool bare = parent == GeometryKind.MultiPoint && !text.StartsWith("(");
+        bool bare = parent == DatabaseGeometryKind.MultiPoint && !text.StartsWith("(");
         if (!bare) { Require(ref text, '('); }
         DatabaseGeometry result;
-        if (kind == GeometryKind.Point)
+        if (kind == DatabaseGeometryKind.Point)
         {
             budget.AddPoints(1);
             result = new(kind, [Position(ref text)], [], srid);
         }
-        else if (kind == GeometryKind.LineString)
+        else if (kind == DatabaseGeometryKind.LineString)
         {
             var path = new List<DatabaseCoordinate>();
             do
@@ -86,9 +86,9 @@ internal static class GeometryText
         return result;
     }
 
-    private static GeometryKind ReadKind(ref ReadOnlySpan<char> text)
+    private static DatabaseGeometryKind ReadKind(ref ReadOnlySpan<char> text)
     {
-        for (var kind = GeometryKind.Point; kind <= GeometryKind.GeometryCollection; kind++)
+        for (var kind = DatabaseGeometryKind.Point; kind <= DatabaseGeometryKind.GeometryCollection; kind++)
         {
             string name = Name(kind);
             if (!text.StartsWith(name, StringComparison.OrdinalIgnoreCase)) { continue; }
@@ -168,7 +168,7 @@ internal static class GeometryText
         for (int i = 0; i < geometry.Parts.Length; i++)
         {
             if (i > 0) { builder.Append(','); }
-            WriteShape(builder, geometry.Parts[i], geometry.Kind == GeometryKind.GeometryCollection);
+            WriteShape(builder, geometry.Parts[i], geometry.Kind == DatabaseGeometryKind.GeometryCollection);
         }
         builder.Append(')');
     }

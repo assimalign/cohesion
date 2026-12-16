@@ -10,10 +10,98 @@ using Xunit;
 namespace Assimalign.Cohesion.IdentityModel.Token.JsonWebToken.Tests;
 
 /// <summary>
-/// Verifies the reusable RSA and ECDSA JSON Web Token signature-verification primitives.
+/// Tests key selection and signature verification for HMAC, RSA, and ECDSA tokens.
 /// </summary>
 public sealed class JsonWebTokenSignatureVerifierTests
 {
+    /// <summary>
+    /// Checks that each concrete verifier restricts the algorithms and key identifiers it accepts.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [IdentityModel.Token.JsonWebToken] - CanVerify: Each verifier selects by algorithm and key identifier")]
+    public void CanVerify_WithDifferentKeyFamilies_ShouldMatchAlgorithmAndKeyId()
+    {
+        // Arrange
+        using RSA rsa = RSA.Create(2048);
+        using ECDsa ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+        // Act
+        IJsonWebTokenSignatureVerifier hmacVerifier = HmacJsonWebTokenSignatureVerifier.Create(new byte[32], "hmac");
+        IJsonWebTokenSignatureVerifier rsaVerifier = RsaJsonWebTokenSignatureVerifier.Create(rsa, "rsa");
+        IJsonWebTokenSignatureVerifier ecdsaVerifier = EcdsaJsonWebTokenSignatureVerifier.Create(ecdsa, "ec");
+
+        // Assert
+        hmacVerifier.CanVerify(JoseAlgorithms.HS256, "hmac").ShouldBeTrue();
+        hmacVerifier.CanVerify(JoseAlgorithms.HS256, "HMAC").ShouldBeFalse();
+        hmacVerifier.CanVerify(JoseAlgorithms.HS256, null).ShouldBeFalse();
+        rsaVerifier.CanVerify(JoseAlgorithms.RS256, "rsa").ShouldBeTrue();
+        rsaVerifier.CanVerify(JoseAlgorithms.HS256, "rsa").ShouldBeFalse();
+        ecdsaVerifier.CanVerify(JoseAlgorithms.ES256, "ec").ShouldBeTrue();
+        ecdsaVerifier.CanVerify(JoseAlgorithms.ES256, "wrong-key").ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Checks that HMAC verification uses the copied secret and the exact compact signing input.
+    /// </summary>
+    /// <param name="compact">A compact JWS signed with 64 bytes of 0x42 using Python's hmac.digest.</param>
+    [Theory(DisplayName = "Cohesion Test [IdentityModel.Token.JsonWebToken] - Verify: HMAC accepts only the original input and full signature")]
+    [InlineData("eyJhbGciOiJIUzI1NiIsImtpZCI6ImtleS0xIn0.e30.aUJlfVFgS4auHHO07yBjmV3VXhjefQfdTMph8CAp6NY")]
+    [InlineData("eyJhbGciOiJIUzM4NCIsImtpZCI6ImtleS0xIn0.e30.c9fF3QIwjl05pSVmNGXxi9N_Vbllpvy6j4ainkh5B2zc0hD0h-PTlXS5bjIDGNMz")]
+    [InlineData("eyJhbGciOiJIUzUxMiIsImtpZCI6ImtleS0xIn0.e30.vztvmHWHR3AdIpN19uoRnDC6lmF06nqmNTy4RzTY-TCyQFUOr6zsaA0dZ_bxk3pf9TiZjo2gNoMAlWPNHLSoWQ")]
+    public void Verify_WhenCallerClearsHmacKey_ShouldVerifyOnlyOriginalToken(string compact)
+    {
+        // Arrange
+        JsonWebToken token = JsonWebToken.Parse(compact);
+        string algorithm = token.Algorithm!;
+        byte[] input = Encoding.ASCII.GetBytes(token.SigningInput!);
+        byte[] signature = Base64Url.DecodeFromChars(token.Parts!.Signature);
+        byte[] key = new byte[64];
+        key.AsSpan().Fill(0x42);
+        IJsonWebTokenSignatureVerifier verifier = HmacJsonWebTokenSignatureVerifier.Create(key, "key-1");
+        CryptographicOperations.ZeroMemory(key);
+
+        // Act
+        bool verified = verifier.CanVerify(algorithm, token.Header.KeyId) && verifier.Verify(algorithm, input, signature);
+
+        // Assert
+        verified.ShouldBeTrue();
+        verifier.Verify(algorithm, input.AsSpan(1), signature).ShouldBeFalse();
+        verifier.Verify(algorithm, input, signature.AsSpan(1)).ShouldBeFalse();
+        signature[0] ^= 1;
+        verifier.Verify(algorithm, input, signature).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Checks that omitting a key identifier leaves the HMAC algorithm restriction in force.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [IdentityModel.Token.JsonWebToken] - CanVerify: HMAC without a configured kid accepts any identifier and only HS algorithms")]
+    public void CanVerify_WithoutConfiguredHmacKeyId_ShouldAllowAnyKeyIdForHmacOnly()
+    {
+        // Arrange
+        byte[] key = new byte[32];
+        byte[] signature = HMACSHA256.HashData(key, "header.payload"u8);
+
+        // Act
+        HmacJsonWebTokenSignatureVerifier verifier = HmacJsonWebTokenSignatureVerifier.Create(key);
+
+        // Assert
+        verifier.CanVerify(JoseAlgorithms.HS256, null).ShouldBeTrue();
+        verifier.CanVerify(JoseAlgorithms.HS256, "other").ShouldBeTrue();
+        verifier.CanVerify(JoseAlgorithms.RS256, null).ShouldBeFalse();
+        verifier.Verify(JoseAlgorithms.RS256, "header.payload"u8, signature).ShouldBeFalse();
+        verifier.Verify(JoseAlgorithms.None, "header.payload"u8, []).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Checks that an HMAC verifier requires a nonempty secret at creation.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [IdentityModel.Token.JsonWebToken] - Create: A null or empty HMAC key is rejected")]
+    public void Create_WithNullOrEmptyHmacKey_ShouldThrow()
+    {
+        // Act + Assert
+        Should.Throw<ArgumentNullException>(() => HmacJsonWebTokenSignatureVerifier.Create(null!)).ParamName.ShouldBe("key");
+        Should.Throw<ArgumentException>(() => HmacJsonWebTokenSignatureVerifier.Create([])).ParamName.ShouldBe("key");
+    }
+
     [Fact(DisplayName = "Cohesion Test [IdentityModel.Token.JsonWebToken] - Verify: RS256 signature round-trips with a public key")]
     public void Verify_WhenRs256SignatureIsValid_ShouldReturnTrue()
     {

@@ -32,6 +32,11 @@ internal sealed class MethodNotAllowedRouterEndpointFeature : IRouterEndpointFea
     /// <inheritdoc />
     public WebApplicationMiddleware Endpoint { get; }
 
+    /// <summary>
+    /// Gets <see langword="null"/> because no single route matched the request method.
+    /// </summary>
+    public string? RouteTemplate => null;
+
     private Task WriteAsync(IHttpContext context)
     {
         Router.ApplyMethodNotAllowed(context, _match);

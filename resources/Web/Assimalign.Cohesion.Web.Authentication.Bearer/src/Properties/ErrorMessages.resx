@@ -144,9 +144,6 @@
   <data name="BearerTokenValidationFailed" xml:space="preserve">
     <value>The bearer token failed validation.</value>
   </data>
-  <data name="HmacKeyRequired" xml:space="preserve">
-    <value>The HMAC key must not be empty.</value>
-  </data>
   <data name="SigningKeysRequired" xml:space="preserve">
     <value>JwtBearerOptions requires at least one signing key when RequireSignedTokens is true.</value>
   </data>

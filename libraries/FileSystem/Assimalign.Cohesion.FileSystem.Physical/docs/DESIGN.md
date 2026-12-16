@@ -7,6 +7,11 @@ The provider is intentionally a single root: pass an absolute path, get a
 file system rooted there. No virtual mounts, no glob filters at the
 provider level — for those, use the Aggregate provider.
 
+`AddPhysicalFileSystem("content")` gives the factory key and `IFileSystem.Name`
+the same value. The optional callback controls the root and access settings.
+Two names can point to different directories or expose the same directory
+with different read-only settings.
+
 ## Positional file handles and durability
 
 `IFileSystemFile.OpenHandle(FileMode, FileAccess, FileShare)` returns an owned

@@ -77,7 +77,6 @@ options.CloseDeliveryTimeout = TimeSpan.FromSeconds(2);
 await using QuicConnectionListener listener = new(options);
 await listener.BindAsync(cancellationToken);
 
-// CreateAsync(options, cancellationToken) remains available as construct-and-bind shorthand.
 IMultiplexedConnection connection = await listener.AcceptAsync(cancellationToken);
 IMultiplexedConnectionStream stream = await connection.AcceptStreamAsync(cancellationToken);
 

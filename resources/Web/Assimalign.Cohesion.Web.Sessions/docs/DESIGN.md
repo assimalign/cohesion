@@ -69,9 +69,9 @@ timeout), so a session-scoped cookie needs no periodic re-issue.
 
 ## Concurrency contract — last-commit-wins (echoed from the store seam)
 
-The store contract this package composes is **last-commit-wins**: `CommitAsync` writes the whole payload
-back unconditionally, with no read-modify-write lock and no per-key merge. Two concurrent requests for
-the same session each load a snapshot and the later commit replaces the earlier wholesale. This is the
+The store contract this package composes is **last-commit-wins**. When `CommitAsync` writes a payload,
+`SetAsync` replaces the whole entry, with no read-modify-write lock and no per-key merge. Two concurrent
+writers each load a snapshot and the later write replaces the earlier one wholesale. This is the
 semantics every `IHttpSessionStore` — including future distributed adapters — must implement, chosen
 because it is what distributed stores honor cheaply. The full contract (and the rejected compare-and-swap
 alternative) is documented on `IHttpSessionStore` and in the `Http.Sessions` `DESIGN.md`.
@@ -227,10 +227,9 @@ The HTTP source reports exception types only because store messages can contain 
 or values. It also reports failures of the idle refresh performed instead of an unchanged
 payload commit. The original exception continues to propagate to the caller.
 
-`IHttpStoredSession.IsModified` now exposes the built-in modification flag. Its default
-interface implementation returns `true`, preserving custom implementations that commit every
-time. Built-in sessions keep skipping unchanged payload writes while renewing the idle window;
-this property does not change read-only expiration behavior.
+Every `IHttpStoredSession` implements `IsModified` to report whether it needs a payload write.
+The middleware calls `CommitAsync` even when the flag is false so an unchanged loaded session
+can renew its idle window. A replacement session controls its own persistence policy.
 
 ## Diagnostics
 

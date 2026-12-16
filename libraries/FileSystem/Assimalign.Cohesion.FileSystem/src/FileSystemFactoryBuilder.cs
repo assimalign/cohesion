@@ -24,8 +24,9 @@ public sealed class FileSystemFactoryBuilder
     /// </summary>
     /// <param name="name">Case-insensitive registration name. Required, non-empty, unique.</param>
     /// <param name="fileSystem">The file system instance to register. Required.</param>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is null or empty.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="fileSystem"/> is <see langword="null"/>.</exception>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="fileSystem"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
     /// <exception cref="InvalidOperationException">A file system is already registered under <paramref name="name"/>, or the builder has already been used to <see cref="Build"/>.</exception>
     public FileSystemFactoryBuilder AddFileSystem(string name, IFileSystem fileSystem)
     {
@@ -41,10 +42,12 @@ public sealed class FileSystemFactoryBuilder
     /// Registers a deferred factory under <paramref name="name"/>. The factory is invoked lazily
     /// on first <see cref="IFileSystemFactory.Create(string)"/> access.
     /// </summary>
+    /// <typeparam name="TFileSystem">The type of file system produced by the factory.</typeparam>
     /// <param name="name">Case-insensitive registration name. Required, non-empty, unique.</param>
     /// <param name="factory">Factory delegate that returns a new file system instance.</param>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is null or empty.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="factory"/> is <see langword="null"/>.</exception>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="factory"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
     /// <exception cref="InvalidOperationException">A file system is already registered under <paramref name="name"/>, or the builder has already been used to <see cref="Build"/>.</exception>
     public FileSystemFactoryBuilder AddFileSystem<TFileSystem>(string name, Func<TFileSystem> factory)
         where TFileSystem : IFileSystem
@@ -58,22 +61,9 @@ public sealed class FileSystemFactoryBuilder
     }
 
     /// <summary>
-    /// Convenience overload that uses <c>typeof(TFileSystem).Name</c> as the registration name.
-    /// Preserves backward compatibility with provider extension methods that rely on the type
-    /// name convention.
-    /// </summary>
-    /// <exception cref="ArgumentNullException"><paramref name="factory"/> is <see langword="null"/>.</exception>
-    /// <exception cref="InvalidOperationException">A file system is already registered under the type's name, or the builder has already been used to <see cref="Build"/>.</exception>
-    public FileSystemFactoryBuilder AddFileSystem<TFileSystem>(Func<TFileSystem> factory)
-        where TFileSystem : IFileSystem
-    {
-        ArgumentNullException.ThrowIfNull(factory);
-        return AddFileSystem(typeof(TFileSystem).Name, factory);
-    }
-
-    /// <summary>
     /// Materializes the factory. The builder cannot be reused after this call.
     /// </summary>
+    /// <returns>A factory that resolves the registered file systems by name.</returns>
     /// <exception cref="InvalidOperationException">The builder has already been used to <see cref="Build"/>.</exception>
     public IFileSystemFactory Build()
     {

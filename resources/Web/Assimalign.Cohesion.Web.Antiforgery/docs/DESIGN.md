@@ -117,12 +117,10 @@ flowchart TD
   `request.Form` does not consume the body.
 - **The form is parsed once.** `context.ReadFormAsync` caches the parse on the exchange's
   `IHttpFormFeature`, so a form-bound typed endpoint binds from the same parse instead of a consumed
-  body. A malformed body the form reader rejects (`InvalidDataException`) carries no token the server
-  can verify, and is a validation failure (`400`). A body over a configured Http.Forms limit — the
-  reader's `InvalidDataException` with an `HttpFormLimitExceededException` as its cause — is answered
-  `413 Content Too Large` instead (RFC 9110 §15.5.14, #1061): the client must send less whatever its
-  token, and the endpoint's own form binding answers the same body the same way, so the status does not
-  depend on whether the token travels in the header or the form.
+  body. The middleware catches `InvalidDataException` for a malformed form and answers `400`
+  because it cannot verify the token. It catches `HttpFormLimitExceededException` for a configured
+  form limit and answers `413 Content Too Large` (RFC 9110 §15.5.14, #1061). Generated endpoint
+  bindings use the same status codes, so the result is independent of where the token travels.
 - **Transport faults keep their owner.** Both form-error catches require
   `IWebClientFaultFeature.StatusCode` to be null (or the feature to be absent).
   A latched fault, such as invalid chunk framing, propagates to transport /

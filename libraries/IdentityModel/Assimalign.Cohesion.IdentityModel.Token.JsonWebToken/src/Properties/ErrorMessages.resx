@@ -6,4 +6,5 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="CompactSegmentCount" xml:space="preserve"><value>A JSON Web Token must contain three dot-delimited segments.</value></data>
   <data name="CompactSegmentEmpty" xml:space="preserve"><value>A JSON Web Token header and payload segments must not be empty.</value></data>
+  <data name="HmacKeyRequired" xml:space="preserve"><value>The HMAC key must not be empty.</value></data>
 </root>

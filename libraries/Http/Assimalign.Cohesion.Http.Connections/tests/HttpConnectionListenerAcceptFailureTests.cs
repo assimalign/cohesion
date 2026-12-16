@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http.Connections.Tests.TestObjects;
@@ -29,6 +30,7 @@ public class HttpConnectionListenerAcceptFailureTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp1(new ThrowingConnectionListener(unrequested));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
 
         // Act — the accept that observes the fault may see the backlog channel's own cancellation; the
         // listener's recorded failure is what every later accept reports.
@@ -48,6 +50,7 @@ public class HttpConnectionListenerAcceptFailureTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp3(new ThrowingMultiplexedConnectionListener(unrequested));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
 
         // Act
         Exception? first = await Record.ExceptionAsync(() => WithinTestTimeoutAsync(listener.AcceptAsync().AsTask()));

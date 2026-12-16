@@ -519,12 +519,14 @@ accessible pipes.
 
 ## Lifecycle and Error Model
 
-- A listener is configured when constructed and acquires its endpoint through `BindAsync`. Binding is
-  idempotent while active. `DisposeAsync` releases the endpoint and is terminal for that listener
-  instance; restart constructs and binds a new listener. Guided bases provide a completed logical-bind
-  default for custom listeners that are pre-bound or own no external endpoint, while resource-owning
-  drivers override it. `AcceptAsync` remains the connection-production operation, not the endpoint-
-  acquisition signal.
+- **Bind before accepting.** A resource-owning listener acquires its endpoints in `BindAsync`.
+  Await it during startup so bind errors surface before the host reports readiness. Until binding
+  succeeds, both typed and untyped `AcceptAsync` throw `InvalidOperationException` and leave the
+  endpoints untouched. Binding is idempotent while active. `DisposeAsync` releases the endpoints
+  permanently for that instance. Restart constructs and binds a new listener.
+- The guided base supplies a completed logical bind for listeners that are already bound or own no
+  external endpoint. Both in-memory listeners are ready at construction. A layered listener forwards
+  binding to its inner listener.
 - `ConnectionClosed` fires on close, abort and peer closure, no later than `DisposeAsync` completing.
   This guarantee applies to TCP, NamedPipes, in-memory connections and streams, QUIC connections
   and streams, UDP, TLS layers, and HTTP wrappers. A clean multiplexed half-close alone does not
@@ -535,9 +537,8 @@ accessible pipes.
 - **A listener contains each connection's failure.** `AcceptAsync` (on both listener shapes)
   returns a connection that is ready to use, with any handshake already complete. A failure that
   belongs to one inbound connection, such as a handshake that fails or times out, is the listener's
-  to handle: it releases that connection and accepts the next. An exception from `AcceptAsync`
-  therefore means the listener itself can produce no more connections (it was disposed, or its
-  endpoint failed), or the caller canceled, and a consumer may treat it as fatal. The layered
+  to handle. It releases that connection and accepts the next. Once binding succeeds, an accept
+  loop can treat an unexpected failure as a listener failure. The layered
   listener below and the QUIC driver honor this (#1304). So does the TCP driver: it skips a
   connection whose client reset it before the accept, which Windows reports by failing the
   accept (#1308), and it waits and retries when the process runs out of descriptors or buffers,

@@ -105,10 +105,9 @@ Each interceptor:
   mean no registry at all or a reader with no contract for the type, a composition fault that reaches
   the exception boundary exactly as it does when a returned value is written.
 - Reads the form once (`context.ReadFormAsync`) when the handler binds form fields or files
-  (`EndpointBinding.UsesForm`), before any parameter is bound. An `InvalidDataException` whose
-  `InnerException` is Http.Forms' `HttpFormLimitExceededException` is a body over a configured limit,
-  answered `413` problem+json (emitted when the compilation can name the type,
-  `EndpointBinding.ReportsFormLimit`); any other `InvalidDataException` is a `400` with `errors` keyed
+  (`EndpointBinding.UsesForm`), before any parameter is bound. The generated code catches
+  `HttpFormLimitExceededException` for a configured limit and returns `413` problem+json.
+  It catches `InvalidDataException` for a malformed form and returns `400` with `errors` keyed
   `$form` (#1061). Files bind from that form: `__form.Files.TryGetValue(key, ...)` for an
   `IHttpFormFile` (a missing required one is a `400`), every file whose `Name` matches the key
   (case-insensitively, as the collection compares names) collected into an array for a sequence, and

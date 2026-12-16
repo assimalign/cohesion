@@ -33,17 +33,17 @@ internal sealed class PlanarSet
         if (geometry.IsEmpty) { return; }
         switch (geometry.Kind)
         {
-            case GeometryKind.Point:
+            case DatabaseGeometryKind.Point:
                 Points.Add(grid.Convert(geometry.Coordinates[0]));
                 break;
-            case GeometryKind.LineString:
+            case DatabaseGeometryKind.LineString:
                 var path = Path(geometry, grid, Token);
                 if (path.Length == 0) { Points.Add(grid.Convert(geometry.Coordinates[0])); break; }
                 Toggle(path[0].A);
                 Toggle(path[^1].B);
                 Lines.AddRange(path);
                 break;
-            case GeometryKind.Polygon:
+            case DatabaseGeometryKind.Polygon:
                 var rings = Rings(geometry, grid, Token);
                 Polygons.Add(rings);
                 foreach (var ring in rings) { Boundaries.AddRange(ring); }

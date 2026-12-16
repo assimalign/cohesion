@@ -12,6 +12,9 @@ namespace Assimalign.Cohesion.Web.Server.Tests;
 
 public class WebClientFaultInterceptorTests
 {
+    /// <summary>
+    /// Checks that a body-bearing request gets a feature that continues to read the control's status.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Web.Server] - Server defaults: The client-fault interceptor publishes the control's report on a request that can have a body")]
     public void BeforeResponse_ClientFault_ShouldPublishTheControlReport()
     {
@@ -22,7 +25,7 @@ public class WebClientFaultInterceptorTests
         HttpHeaderCollection requestHeaders = new();
         requestHeaders[HttpHeaderKey.TransferEncoding] = "chunked";
         HttpFeatureCollection features = new();
-        HttpExchangeInterceptorRequestContext request = CreateRequestContext(HttpVersion.Http11, requestHeaders, features);
+        HttpExchangeInterceptorRequestContext request = CreateRequestContext(HttpVersion.Http11, requestHeaders, features, canHaveBody: true);
         ClientFaultControl control = new() { ClientFaultStatusCode = HttpStatusCode.BadRequest };
 
         // Act — invoke the server-owned interceptor.
@@ -41,8 +44,8 @@ public class WebClientFaultInterceptorTests
         // Assert — the feature reads the control, so a status latched later is reported too.
         IWebClientFaultFeature feature = features.Get<IWebClientFaultFeature>().ShouldNotBeNull();
         feature.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        control.ClientFaultStatusCode = HttpStatusCode.RequestEntityTooLarge;
-        feature.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        control.ClientFaultStatusCode = HttpStatusCode.ContentTooLarge;
+        feature.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
     }
 
     [Theory(DisplayName = "Cohesion Test [Web.Server] - Server defaults: The client-fault interceptor should leave a request that cannot have a body on the fast path")]
@@ -91,7 +94,7 @@ public class WebClientFaultInterceptorTests
         HttpVersion version,
         HttpHeaderCollection headers,
         HttpFeatureCollection features,
-        bool canHaveBody = true)
+        bool canHaveBody)
     {
         return new HttpExchangeInterceptorRequestContext
         {
@@ -105,6 +108,8 @@ public class WebClientFaultInterceptorTests
             Features = features,
             ConnectionInfo = HttpConnectionInfo.Empty,
             MaxRequestBodySize = null,
+            MinRequestBodyDataRate = null,
+            MinResponseDataRate = null,
         };
     }
 
@@ -114,6 +119,9 @@ public class WebClientFaultInterceptorTests
         public HttpStatusCode? ClientFaultStatusCode { get; set; }
 
         public bool HasResponseStarted => false;
+
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
 
         public bool CanWriteInterimResponse => false;
 

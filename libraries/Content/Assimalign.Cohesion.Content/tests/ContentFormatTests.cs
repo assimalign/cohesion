@@ -35,11 +35,15 @@ public class ContentFormatTests
         content.Format.ShouldBeSameAs(ContentFormat.Unknown);
     }
 
+    /// <summary>
+    /// Verifies that a structural failure carries its offset and belongs to the Content exception family.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content] - Format: format exception carries the failure position")]
     public void ContentFormatException_Position_IsPreserved()
     {
-        var exception = new ContentFormatException("Unexpected token.", position: 42);
+        var exception = new ContentFormatException(string.Empty, ContentFormatErrorCode.InvalidStructure, position: 42);
 
+        exception.ErrorCode.ShouldBe(ContentFormatErrorCode.InvalidStructure);
         exception.Position.ShouldBe(42);
         exception.ShouldBeAssignableTo<ContentException>();
     }

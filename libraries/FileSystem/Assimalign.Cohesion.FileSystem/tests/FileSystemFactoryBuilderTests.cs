@@ -1,7 +1,9 @@
 using System;
 using System.IO;
-using System.Linq;
 using System.Threading.Tasks;
+
+using Shouldly;
+
 using Assimalign.Cohesion.FileSystem;
 
 namespace Assimalign.Cohesion.FileSystem.Tests;
@@ -56,27 +58,35 @@ public class FileSystemFactoryBuilderTests
         Assert.Throws<InvalidOperationException>(() => builder.AddFileSystem<StubFileSystem>("y", () => new StubFileSystem("y")));
     }
 
-    [Fact(DisplayName = "Cohesion Test [FileSystem] - Builder: typed factory uses type name")]
-    public void AddFileSystem_TypedFactory_UsesTypeName()
+    /// <summary>
+    /// Verifies that a deferred registration requires a nonempty name before the factory is built.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [FileSystem] - AddFileSystem: Rejects a missing name for a deferred factory")]
+    public void AddFileSystem_DeferredFactory_RejectsMissingName()
     {
-        using var factory = new FileSystemFactoryBuilder()
-            .AddFileSystem<StubFileSystem>(() => new StubFileSystem("stub"))
-            .Build();
+        var builder = new FileSystemFactoryBuilder();
 
-        Assert.Contains("StubFileSystem", factory.Names);
-        var resolved = factory.Create("StubFileSystem");
-        Assert.IsType<StubFileSystem>(resolved);
+        Should.Throw<ArgumentNullException>(() => builder.AddFileSystem(null!, () => new StubFileSystem("stub")));
+        Should.Throw<ArgumentException>(() => builder.AddFileSystem("", () => new StubFileSystem("stub")));
     }
 
-    [Fact(DisplayName = "Cohesion Test [FileSystem] - Builder: AddFileSystem typed with explicit name")]
-    public void AddFileSystem_TypedFactory_WithExplicitName()
+    /// <summary>
+    /// Verifies that only the caller's key resolves a deferred registration by name.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [FileSystem] - AddFileSystem: Registers only the supplied name")]
+    public void AddFileSystem_DeferredFactory_RegistersOnlySuppliedName()
     {
         using var factory = new FileSystemFactoryBuilder()
-            .AddFileSystem<StubFileSystem>("Custom", () => new StubFileSystem("stub"))
+            .AddFileSystem<StubFileSystem>("custom", () => new StubFileSystem("stub"))
             .Build();
 
-        Assert.Contains("Custom", factory.Names);
-        Assert.IsType<StubFileSystem>(factory.Create("Custom"));
+        var resolved = factory.Create("custom");
+
+        resolved.ShouldBeOfType<StubFileSystem>();
+        resolved.Name.ShouldBe("stub");
+        factory.Names.ShouldHaveSingleItem().ShouldBe("custom");
+        Should.Throw<FileSystemException>(() => factory.Create(nameof(StubFileSystem)))
+            .Code.ShouldBe(FileSystemErrorCode.NotFound);
     }
 
     [Fact(DisplayName = "Cohesion Test [FileSystem] - Factory: Create throws FileSystemException for unknown name")]
@@ -101,27 +111,33 @@ public class FileSystemFactoryBuilderTests
         Assert.Equal(FileSystemErrorCode.NotFound, exception.Code);
     }
 
+    /// <summary>
+    /// Verifies that typed lookup finds the same instance as named lookup.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [FileSystem] - Factory: Create<T> returns matching instance")]
     public void Factory_CreateT_ReturnsMatching()
     {
         using var factory = new FileSystemFactoryBuilder()
-            .AddFileSystem<StubFileSystem>(() => new StubFileSystem("a"))
+            .AddFileSystem<StubFileSystem>("primary", () => new StubFileSystem("a"))
             .Build();
 
         var resolved = factory.Create<StubFileSystem>();
-        Assert.IsType<StubFileSystem>(resolved);
+        resolved.ShouldBeSameAs(factory.Create("primary"));
     }
 
+    /// <summary>
+    /// Verifies that the cache uses the same case-insensitive comparison as registration.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [FileSystem] - Factory: Create returns same instance on repeat calls")]
     public void Factory_Create_ReturnsSameInstance()
     {
         using var factory = new FileSystemFactoryBuilder()
-            .AddFileSystem<StubFileSystem>(() => new StubFileSystem("once"))
+            .AddFileSystem<StubFileSystem>("once", () => new StubFileSystem("once"))
             .Build();
 
-        var first = factory.Create("StubFileSystem");
-        var second = factory.Create("StubFileSystem");
-        Assert.Same(first, second);
+        var first = factory.Create("once");
+        var second = factory.Create("ONCE");
+        second.ShouldBeSameAs(first);
     }
 
     [Fact(DisplayName = "Cohesion Test [FileSystem] - Factory: name lookup is case-insensitive")]
@@ -196,25 +212,28 @@ public class FileSystemFactoryBuilderTests
         Assert.True(a.IsDisposed);
     }
 
+    /// <summary>
+    /// Verifies that a named delegate runs exactly once, on first use.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [FileSystem] - Factory: lazy factory does not invoke until first Create")]
     public void Factory_LazyFactory_DefersInvocation()
     {
         int invocations = 0;
 
         using var factory = new FileSystemFactoryBuilder()
-            .AddFileSystem<StubFileSystem>(() =>
+            .AddFileSystem<StubFileSystem>("lazy", () =>
             {
                 invocations++;
                 return new StubFileSystem("lazy");
             })
             .Build();
 
-        Assert.Equal(0, invocations);
+        invocations.ShouldBe(0);
 
-        _ = factory.Create("StubFileSystem");
-        _ = factory.Create("StubFileSystem");
+        _ = factory.Create("lazy");
+        _ = factory.Create("lazy");
 
-        Assert.Equal(1, invocations);
+        invocations.ShouldBe(1);
     }
 
     [Fact(DisplayName = "Cohesion Test [FileSystem] - Factory: Names returns registered names")]

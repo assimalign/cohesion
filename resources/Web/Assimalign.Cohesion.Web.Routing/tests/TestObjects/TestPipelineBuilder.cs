@@ -82,4 +82,9 @@ internal sealed class TestEndpointFeature : IRouterEndpointFeature
     public string Name => nameof(IRouterEndpointFeature);
 
     public WebApplicationMiddleware Endpoint { get; }
+
+    /// <summary>
+    /// Gets <see langword="null"/> because the test publishes a delegate without a route.
+    /// </summary>
+    public string? RouteTemplate => null;
 }

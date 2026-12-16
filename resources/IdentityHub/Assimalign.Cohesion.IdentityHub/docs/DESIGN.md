@@ -14,8 +14,8 @@ of the hub reads:
 - **The store seam.** `IIdentityHubStore` is the one contract between the hub and the data layer
   that keeps its state. The hub reads and writes every durable fact through it and depends on no
   concrete store, so the same hub runs on memory, on an embedded database, or on a managed service.
-- **App registrations.** `IdentityClient` is an application the hub knows, as a client, as an
-  API, or as both, and `IIdentityClientRegistry` serves them: the ones defined in code, which are
+- **App registrations.** `IdentityApp` is an application the hub knows, as a client, as an
+  API, or as both, and `IIdentityAppRegistry` serves them: the ones defined in code, which are
   locked, over the ones kept in the store. Every later identity object follows the same rule
   (*Code-first objects are locked*).
 - **The directory.** `IdentityUser` and `IdentityGroup` are the accounts and the groups the hub
@@ -99,7 +99,7 @@ public interface IIdentityHubStore
 
 Three shapes were considered.
 
-1. **One typed interface** with a member per entity (`FindClientAsync`, `AddUserAsync`,
+1. **One typed interface** with a member per entity (`FindAppAsync`, `AddUserAsync`,
    `RedeemDeviceCodeAsync`). Rejected: the root would absorb every feature's model, which the area
    rules forbid ("the root does not absorb feature abstractions"), and every new entity would
    change a contract that every store package implements.
@@ -179,7 +179,7 @@ store answers `true` to exactly one, and only that request issues a token. The o
 
 | Rule | Write |
 | --- | --- |
-| Create once (a client id, a signing key id) | `TryAddAsync`; `KeyConflict` means it exists |
+| Create once (an app ID, a signing key ID) | `TryAddAsync`; `KeyConflict` means it exists |
 | Claim a unique name (a user name, a user code) | a unique index entry; `IndexConflict` names the index |
 | Redeem once (a device code, an authorization code, a refresh token) | `TryRemoveAsync` at the version that was read |
 | Move a state forward (pending to approved, rotate a secret) | `TryReplaceAsync` at the version that was read; on `VersionConflict` read again and decide again |
@@ -335,12 +335,15 @@ root does not already have.
 
 ## App registrations
 
+On 2026-12-16 the app registration family was renamed from `IdentityClient` to `IdentityApp`
+because its name clashed with `IdentityHub.Client`, the library for calling a hub.
+
 ### What a registration is
 
 An app registration is the hub's first identity object: one application the hub knows, and
-everything the hub needs to issue a token to it or for it. `IdentityClient` is the registration,
+everything the hub needs to issue a token to it or for it. `IdentityApp` is the registration,
 a concrete type with no interface beside it (*Why a registration is a concrete type*), and
-`IIdentityClientRegistry` is what serves and changes registrations.
+`IIdentityAppRegistry` is what serves and changes registrations.
 
 The shape follows the app registration of Microsoft Entra: one object is a client, an API, or
 both. It is that one feature and not a copy of Entra (see *What it leaves out*).
@@ -362,37 +365,37 @@ both. It is that one feature and not a copy of Entra (see *What it leaves out*).
 A registration is defined with one object initializer and is immutable from then on:
 
 ```csharp
-IdentityClient api = IdentityClient.Create(new()
+IdentityApp api = IdentityApp.Create(new()
 {
-    Id = IdentityClientId.FromName("orders-api"),
+    Id = IdentityAppId.FromName("orders-api"),
     DisplayName = "Orders API",
     Audiences = { "api://orders" },
-    Scopes = { IdentityClientScope.Create("orders.read", "Read orders") },
-    Roles = { IdentityClientRole.Create("orders.process", IdentityClientRoleMembers.Applications) },
+    Scopes = { IdentityAppScope.Create("orders.read", "Read orders") },
+    Roles = { IdentityAppRole.Create("orders.process", IdentityAppRoleMembers.Applications) },
 });
 
-IdentityClient web = IdentityClient.Create(new()
+IdentityApp web = IdentityApp.Create(new()
 {
-    Id = IdentityClientId.FromName("orders-web"),
+    Id = IdentityAppId.FromName("orders-web"),
     DisplayName = "Orders web",
-    Grants = IdentityClientGrants.AuthorizationCode | IdentityClientGrants.RefreshToken,
-    Redirects = { IdentityClientRedirect.Web("https://orders.example/signin") },
-    Permissions = { IdentityClientPermission.Delegated(api.Id, "orders.read") },
+    Grants = IdentityAppGrants.AuthorizationCode | IdentityAppGrants.RefreshToken,
+    Redirects = { IdentityAppRedirect.Web("https://orders.example/signin") },
+    Permissions = { IdentityAppPermission.Delegated(api.Id, "orders.read") },
 });
 
-IdentityClient daemon = IdentityClient.Create(new()
+IdentityApp daemon = IdentityApp.Create(new()
 {
-    Id = IdentityClientId.FromName("orders-daemon"),
+    Id = IdentityAppId.FromName("orders-daemon"),
     DisplayName = "Orders daemon",
-    Grants = IdentityClientGrants.ClientCredentials,
-    Credentials = { IdentityClientCertificateCredential.Create("deploy-2026", certificate) },
-    Permissions = { IdentityClientPermission.Application(api.Id, "orders.process") },
+    Grants = IdentityAppGrants.ClientCredentials,
+    Credentials = { IdentityAppCertificateCredential.Create("deploy-2026", certificate) },
+    Permissions = { IdentityAppPermission.Application(api.Id, "orders.process") },
 });
 
-IdentityClientRegistry registry = IdentityClientRegistry.Create(store, [api, web, daemon]);
+IdentityAppRegistry registry = IdentityAppRegistry.Create(store, [api, web, daemon]);
 ```
 
-`IdentityClientDescriptor` is the only mutable type in the model. `IdentityClient.Create` copies it,
+`IdentityAppDescriptor` is the only mutable type in the model. `IdentityApp.Create` copies it,
 checks every rule in the next section, and refuses the whole descriptor with an `ArgumentException`
 that names the registration and the rule. Nothing constructs a registration any other way: a
 registration read back from a store goes through the same `Create`, so a stored record that breaks
@@ -400,9 +403,9 @@ a rule is reported as corrupt and is never served.
 
 ### Why a registration is a concrete type
 
-`IdentityClient` is a `public sealed class` with a private constructor and `Create`, and there is
-no `IIdentityClient` (owner decision, 2026-11-20). Until that day the interface was the contract
-and `IdentityClient` its one implementation.
+`IdentityApp` is a `public sealed class` with a private constructor and `Create`. The owner
+chose the concrete registration on 2026-11-20, replacing the interface introduced on
+2026-11-19 and its single implementation.
 
 - **A registration is a validated value with one behavior.** Every rule is checked once, in
   `Create`, and nothing about a registration varies by implementation. An interface promised a
@@ -411,12 +414,12 @@ and `IdentityClient` its one implementation.
   create, which could break a rule or report its own `IsLocked`. The registry therefore copied
   every foreign implementation through `Create` before it kept or stored it. With a concrete type
   that path is gone: what a registry holds is, by construction, what `Create` checked.
-- **The seam consumers swap is the registry.** `IIdentityClientRegistry` stays an interface, as
+- **The seam consumers swap is the registry.** `IIdentityAppRegistry` stays an interface, as
   does `IIdentityHubStore`. Those are the two things with more than one implementation.
 
 This departs from the repository's interface-first rule (`general-rules.md`, "Public APIs use
 interfaces"). The departure covers this one type, is marked at its declaration, and follows the
-same reasoning as `IdentityClientCredential`, which has no interface either. The cost is
+same reasoning as `IdentityAppCredential`, which has no interface either. The cost is
 accepted: a test cannot substitute a fake registration. It builds a real one with `Create`, which
 is one object initializer.
 
@@ -437,7 +440,7 @@ flowchart TD
     Code["Registrations defined in code"] -->|"checked once, in Create"| Held["Locked set, held by the registry"]
     Read["FindAsync, FindByAudienceAsync, ListAsync"] --> InCode{"Defined in code?"}
     InCode -->|"yes"| Served["Served with IsLocked = true"]
-    InCode -->|"no"| Store["clients record set in IIdentityHubStore"]
+    InCode -->|"no"| Store["apps record set in IIdentityHubStore"]
     Write["TryAddAsync, TryReplaceAsync, TryRemoveAsync"] --> Claims{"Claims what code defines?"}
     Claims -->|"its identifier"| Locked["Refused: Locked"]
     Claims -->|"one of its audiences"| Audience["Refused: AudienceConflict"]
@@ -483,7 +486,7 @@ code later, the way a database object created with plain SQL can later be declar
 the code owns (owner decision, 2026-11-20):
 
 1. An operator creates a registration through the API under the identifier
-   `IdentityClientId.FromName("orders-api")`. It is stored, and it can be replaced and removed.
+   `IdentityAppId.FromName("orders-api")`. It is stored, and it can be replaced and removed.
 2. A later deployment defines `orders-api` in code. `FromName` derives the same identifier on
    every machine, so the code definition and the stored registration have one identifier.
 3. From that deployment on the registry serves the code definition, locked. The stored record is
@@ -499,8 +502,8 @@ Three consequences are decisions and not accidents:
   stored credentials into the code definition was refused for the reason given above: "locked"
   would no longer mean that the code is the whole definition.
 - **Adoption is by identifier, not by name.** A registration created under a random identifier
-  (`IdentityClientId.New()`) is adopted by no name. Code can still adopt it by defining a
-  registration with that identifier written out (`IdentityClientId.Parse("...")`).
+  (`IdentityAppId.New()`) is adopted by no name. Code can still adopt it by defining a
+  registration with that identifier written out (`IdentityAppId.Parse("...")`).
 - **Adoption is reversible.** The stored record is left in place (#1925), so a deployment that
   drops the code definition serves the stored registration again, with the credentials it had.
 
@@ -511,7 +514,7 @@ decision (#1917).
 
 ### The rules a registration keeps
 
-`IdentityClient.Create` refuses a descriptor that breaks any of these, so no other code has to
+`IdentityApp.Create` refuses a descriptor that breaks any of these, so no other code has to
 ask whether a registration it was handed makes sense.
 
 | Rule | Why |
@@ -526,7 +529,7 @@ ask whether a registration it was handed makes sense.
 
 A permission on another registration is not checked against that registration when it is
 created, because the other one may be stored and may change. Among the registrations defined in
-code it is checked once, in `IdentityClientRegistry.Create`, so a typo in code stops the hub from
+code it is checked once, in `IdentityAppRegistry.Create`, so a typo in code stops the hub from
 starting. Everywhere else a permission is a ceiling: the hub issues at most what a registration
 holds, and only what the resource exposes at the moment of issue.
 
@@ -536,12 +539,12 @@ Each single-valued input is a value object with one rule (`general-rules.md`).
 
 | Type | Rule | Why |
 | --- | --- | --- |
-| `IdentityClientId` | A GUID. Its text is the 36-character form with hyphens, in lowercase. The empty GUID identifies no registration, and every boundary refuses it | It is the OAuth `client_id` and the record key, and it has one shape whether it was derived from a name or generated |
-| `IdentityClientName` | 1 to 128 unreserved characters of RFC 3986 section 2.3, starting and ending with a letter or digit. Compared without regard to case | It is what `IdentityClientId.FromName` derives an identifier from, and what a person types in code and in an API call |
-| `IdentityClientCredentialId` | The same characters as a name, 1 to 64 of them. Ordinal | It names one credential inside its registration and is stored as written |
-| `IdentityClientPermissionName` | A scope token of RFC 6749 section 3.3. Ordinal | It is one entry of a space-delimited `scope` parameter |
-| `IdentityClientAudience` | The StringOrURI of RFC 7519 section 2, in visible ASCII, with no fragment. Ordinal | It is compared with the `aud` claim as a string |
-| `IdentityClientRedirect` | A URI in RFC 3986 characters and a platform. `https`, or `http` to a host written as `localhost` or a loopback address; a native application may use a private scheme that holds a `.` (RFC 8252 section 7.1). No wildcard, fragment, or user information | It is where an authorization code is sent |
+| `IdentityAppId` | A GUID. Its text is the 36-character form with hyphens, in lowercase. The empty GUID identifies no registration, and every boundary refuses it | It is the OAuth `client_id` and the record key, and it has one shape whether it was derived from a name or generated |
+| `IdentityAppName` | 1 to 128 unreserved characters of RFC 3986 section 2.3, starting and ending with a letter or digit. Compared without regard to case | It is what `IdentityAppId.FromName` derives an identifier from, and what a person types in code and in an API call |
+| `IdentityAppCredentialId` | The same characters as a name, 1 to 64 of them. Ordinal | It names one credential inside its registration and is stored as written |
+| `IdentityAppPermissionName` | A scope token of RFC 6749 section 3.3. Ordinal | It is one entry of a space-delimited `scope` parameter |
+| `IdentityAppAudience` | The StringOrURI of RFC 7519 section 2, in visible ASCII, with no fragment. Ordinal | It is compared with the `aud` claim as a string |
+| `IdentityAppRedirect` | A URI in RFC 3986 characters and a platform. `https`, or `http` to a host written as `localhost` or a loopback address; a native application may use a private scheme that holds a `.` (RFC 8252 section 7.1). No wildcard, fragment, or user information | It is where an authorization code is sent |
 
 A redirect URI is kept exactly as it was written and is matched character for character, as
 OAuth 2.1 requires. Three refusals exist because a parser and a browser can read one string two
@@ -551,14 +554,14 @@ host is therefore read from the string as written, not from the parser.
 
 ### Deterministic identifiers
 
-`IdentityClientId` is a GUID (owner decision, 2026-11-20). Until then it was a string in the name
+`IdentityAppId` is a GUID (owner decision, 2026-11-20). Until then it was a string in the name
 grammar, and the name was the identifier.
 
-- **`IdentityClientId.FromName(name)` derives the identifier.** It is the RFC 9562 version 5 UUID
+- **`IdentityAppId.FromName(name)` derives the identifier.** It is the RFC 9562 version 5 UUID
   of the lowercase name, as UTF-8, in the namespace `14af0e0d-a974-4487-871d-ef1dd83f6ad3`:
   `orders-api` derives `bec0a3ee-3f3c-599e-bd0b-3b7194e035ba`. The same shape as
   `GatewayId.FromName` and `ProviderId.FromName`, on Core's `Guid.AsDeterministicGuid`.
-- **`IdentityClientId.New()` is random**, for a registration that no code will ever name.
+- **`IdentityAppId.New()` is random**, for a registration that no code will ever name.
 - **The namespace and the lowercasing are the contract.** A script in any language derives the
   same identifier, which is what lets a pipeline create a registration through the API today that
   code adopts tomorrow. Changing either one changes every derived identifier and detaches every
@@ -589,14 +592,14 @@ Keeping the name as a field of the registration and of the stored layout is an o
 
 ### Credentials
 
-`IdentityClientCredential` is an abstract base with three sealed leaves, and no interface beside
+`IdentityAppCredential` is an abstract base with three sealed leaves, and no interface beside
 it: the set of credential kinds is closed, because the hub must know how to verify each one.
 
 | Credential | Holds | Verified by |
 | --- | --- | --- |
-| `IdentityClientSecretCredential` | A salt, a PBKDF2-HMAC-SHA256 verifier, and the iteration count. Never the secret | `Verify(secret, at)`, in fixed time |
-| `IdentityClientCertificateCredential` | A public X.509 certificate and its SHA-256 thumbprint | A client assertion signed with the private key (the hub service, #1917) |
-| `IdentityClientFederatedCredential` | An issuer, a subject, and the audiences a foreign token must carry | A token another issuer signed (the hub service, #1917) |
+| `IdentityAppSecretCredential` | A salt, a PBKDF2-HMAC-SHA256 verifier, and the iteration count. Never the secret | `Verify(secret, at)`, in fixed time |
+| `IdentityAppCertificateCredential` | A public X.509 certificate and its SHA-256 thumbprint | A client assertion signed with the private key (the hub service, #1917) |
+| `IdentityAppFederatedCredential` | An issuer, a subject, and the audiences a foreign token must carry | A token another issuer signed (the hub service, #1917) |
 
 Every credential has an identifier, unique in its registration, and an optional validity window.
 
@@ -615,24 +618,26 @@ Every credential has an identifier, unique in its registration, and an optional 
 
 ### The registry
 
-`IIdentityClientRegistry` is what the rest of the hub reads registrations through.
-`IdentityClientRegistry.Create(store, clients)` makes one over a store and the registrations
+`IIdentityAppRegistry` is what the rest of the hub reads registrations through.
+`IdentityAppRegistry.Create(store, apps)` makes one over a store and the registrations
 defined in code. Its own `Locked` property lists the locked set without a call to the store.
+`ListAsync` returns an `IdentityAppPage` with the registrations in `Apps` and the next
+page's token in `Continuation`.
 
 | Call | Answers |
 | --- | --- |
 | `FindAsync(id)` | The registration, locked or stored, or nothing |
 | `FindByAudienceAsync(audience)` | The one registration that exposes the audience |
 | `ListAsync(limit, continuation)` | A page: the locked registrations first, in the order of their identifiers, then the stored ones in the store's order |
-| `TryAddAsync(client)` | `Written`, `Locked`, `IdConflict`, or `AudienceConflict` |
-| `TryReplaceAsync(client, expectedVersion)` | `Written`, `Locked`, `VersionConflict`, or `AudienceConflict` |
+| `TryAddAsync(app)` | `Written`, `Locked`, `IdConflict`, or `AudienceConflict` |
+| `TryReplaceAsync(app, expectedVersion)` | `Written`, `Locked`, `VersionConflict`, or `AudienceConflict` |
 | `TryRemoveAsync(id, expectedVersion)` | `Removed`, `Locked`, or `VersionConflict` |
 
-A refused write is an `IdentityClientWriteResult`, never an exception, on the same terms as the
+A refused write is an `IdentityAppWriteResult`, never an exception, on the same terms as the
 store seam: `Locked` and the conflicts are outcomes a caller acts on. `AudienceConflict` names the
 audience when the registry can tell which one was taken. A store failure is an
 `IdentityHubStoreException`. To change a stored registration, a caller reads it, copies it with
-`IdentityClientDescriptor.From`, edits the copy, creates the replacement, and replaces at the
+`IdentityAppDescriptor.From`, edits the copy, creates the replacement, and replaces at the
 version it read, so two concurrent edits cannot both win.
 
 A page may hold fewer registrations than the limit, or none, while a continuation remains: the
@@ -640,7 +645,7 @@ registry drops a stored registration that code shadows after the store has count
 ends when the continuation is null. The registry's continuation wraps the store's, and a token it
 did not issue is answered with `StoreContinuationInvalid`.
 
-A registry is handed only what `IdentityClient.Create` produced, because nothing else constructs
+A registry is handed only what `IdentityApp.Create` produced, because nothing else constructs
 a registration. It still never takes `IsLocked` or `Version` from its input: a registration read
 from one registry and added to another is stored for its contents, and served back with the
 state the second registry gives it.
@@ -651,7 +656,7 @@ Stored registrations are the first record set built on the store seam.
 
 | Part | Value |
 | --- | --- |
-| Record set | `clients` |
+| Record set | `apps` |
 | Key | The registration's identifier, in its one spelling: 36 lowercase characters with hyphens |
 | Index entries | One unique `audience` entry per audience, which is what keeps an audience with one registration |
 | Payload | UTF-8 JSON with a layout version, `"v": 1` |
@@ -686,26 +691,21 @@ Non-goals, each a decision and not an omission:
   type per role as in Duende IdentityServer's `Client`, `ApiResource`, and `ApiScope`, makes a
   web application that also exposes an API two objects that must be kept in agreement.
 
-### What does not use it yet
+### How the issuer uses app IDs
 
-The model, the registry, and the stored layout are in the root, and nothing calls them yet:
+`IdentityHub.Hosting` issues tokens for apps configured through
+`AddApp(string appId, Action<IdentityHubAppOptions> configure)`. The token endpoint matches
+the OAuth `client_id` against that exact string. A caller can pass the text of an
+`IdentityAppId`, for example `IdentityAppId.FromName("orders-api").ToString()`. Creating an
+`IdentityApp` in the registry alone does not configure the issuer.
 
-- `IdentityHub.Hosting` still issues tokens from `IIdentityHubApplicationBuilder.AddClient` and
-  `IdentityHubClientOptions`. A registration defined with `IdentityClient.Create` is not a client
-  the token endpoint knows until Hosting adopts the registry (#1913).
-- The builder has no verb for a code-first registration yet. The one designed for it is
-  `builder.AddClient(IdentityClientId.FromName("orders-api"), client => { ... })`, where the
-  callback fills an `IdentityClientDescriptor`. It replaces today's `AddClient(Action<IdentityHubClientOptions>)`
-  in the change that moves the token endpoint onto the registry (#1913; owner decision,
-  2026-11-20), because a verb that registers a client the token endpoint does not serve would be
-  a trap.
-- No web API manages stored registrations (#1924). Run-time creation exists below it:
-  `IIdentityClientRegistry.TryAddAsync`. The endpoint derives the identifier with `FromName` when
-  the caller gives a name, which is what makes the registration adoptable.
-- `IdentityHub.Models` holds older application DTOs with a different shape. They are untouched
-  and are reconciled with this model when the web API is designed (#1924).
-- `IdentityClient` shares the word "client" with the `IdentityHub.Client` package, which is the
-  library an application uses to call a hub. The type kept the name its placeholder interface had.
+The owner decided on 2026-11-20 to introduce descriptor-based declarations when the token
+endpoint reads the registry (#1913). That way the issuer can serve every app the builder
+declares. The planned callback fills an `IdentityAppDescriptor`.
+
+For now, `IIdentityAppRegistry.TryAddAsync` creates a stored registration. The management
+web API is planned in #1924, including how it maps the application DTOs in `IdentityHub.Models`.
+When given a name, the API will derive the identifier with `FromName` so code can adopt it.
 
 ## The identity object catalog
 
@@ -721,7 +721,7 @@ and does not reproduce their APIs.
 
 | # | Family | Entra | Keycloak, Auth0, Okta, Duende | Hub object and builder verb | State |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Applications | App registration and its service principal | Keycloak client; Auth0 application and API; Okta app integration; Duende `Client`, `ApiResource`, `ApiScope` | `IdentityClient`, `AddClient` | Model and registry built. The verb for it, and the token endpoint, move in #1913 |
+| 1 | Applications | App registration and its service principal | Keycloak client, Auth0 application and API, Okta app integration, Duende `Client`, `ApiResource`, `ApiScope` | `IdentityApp`, `AddApp` | Model and registry built. The builder and token endpoint will use the registry in #1913 |
 | 2 | Users | User | Keycloak, Auth0, and Okta user. Duende has none of its own | `IdentityUser`, `AddUser` | Built: served by the directory. Nothing signs a user in yet |
 | 3 | Groups | Security group | Keycloak and Okta group. Auth0 has roles and organizations in their place | `IdentityGroup`, `AddGroup` | Built: served by the directory. Membership is family 4 |
 | 4 | Roles and assignments | Directory roles, group membership, app role assignments | Keycloak realm and client roles with role mappings; Auth0 roles; Okta group and app assignments | Proposed: a membership object and an assignment object, each its own record | Planned (#1946) |
@@ -763,7 +763,7 @@ otherwise:
 
 A builder verb lands in the change that makes the hub serve what it declares, and not before. A
 verb that accepts an object the hub then ignores is a trap: the code reads as if a policy were in
-force. That is why `AddClient` in its new form waits for the token endpoint (#1913), and why
+force. That is why descriptor-based `AddApp` waits for the token endpoint (#1913), and why
 `AddConditionalAccessPolicy` waits for the sign-in pipeline that would enforce it.
 
 "Serves" is not "enforces everywhere". `AddUser` and `AddGroup` exist because the directory
@@ -814,8 +814,7 @@ below it, and the two things the goal names first, flows and conditional access,
 that reason: both act on a user signing in, and the hub today issues tokens only to applications.
 
 1. The shared directory kernel, users, groups, and the store verb. Built (#1945).
-2. Hosting on the registry: the new `AddClient`, the issuer, and Hosting's own state on the
-   store (#1913).
+2. Connect `AddApp` and the issuer to the registry and move Hosting's state to the store (#1913).
 3. Membership and assignments (#1946).
 4. Authentication methods and user sign-in: the authorization endpoint, a session, and the first
    credential (#1947, #226).
@@ -883,7 +882,7 @@ name and is issued nothing. It exists on a user and not on a registration becaus
 account is suspended and restored, while an application that should not be used is removed.
 
 Both types are concrete, with no `IIdentityUser` or `IIdentityGroup`. This is the same recorded
-departure from the interface-first rule as `IdentityClient` (*Why a registration is a concrete
+departure from the interface-first rule as `IdentityApp` (*Why a registration is a concrete
 type*), marked at each declaration. The owner decided it for registrations and said every
 identity object follows the same rule; that it extends to these two types is this design's
 reading, and is listed under *Non-goals and open decisions* for confirmation.
@@ -937,7 +936,7 @@ contract of every identity object from here on:
 | `TryRemoveAsync(id, expectedVersion)` | `Removed`, `Locked`, or `VersionConflict` |
 
 A refused write is an `IdentityObjectWriteResult` and never an exception, on the same terms as
-the store seam and the client registry. The rules of *Code-first objects are locked* hold
+the store seam and the app registry. The rules of *Code-first objects are locked* hold
 unchanged: a locked object never reaches the store, every write that names it is answered
 `Locked`, a stored object with a locked identifier is not served and is left in the store, and a
 write may not claim a name code holds. A page may hold fewer objects than its limit while a
@@ -988,7 +987,7 @@ for one name cannot both win.
 - **No tenancy.** As for registrations (#826, #1914).
 - **No web API.** Run-time creation exists below it, in the registries, as it does for
   registrations (#1924).
-- **`IdentityClientRegistry` does not use the shared set yet.** It predates the set and keeps a
+- **`IdentityAppRegistry` does not use the shared set yet.** It predates the set and keeps a
   registration unique by each of its audiences, several unique names per object, where the set
   has one. Moving it onto the set, and its result and page types onto the shared ones, is its own
   change (#1952).
@@ -1002,7 +1001,7 @@ The area root owns the public contracts composed by an IdentityHub resource. `II
 | `AddStore(store)`, `AddStore(factory)` | The store that holds what is created at run time | One store per application. An instance stays with its caller; a factory's store is owned by the application. With neither, Hosting uses an `InMemoryIdentityHubStore` of its own |
 | `AddUser(user)` | A user, served locked | `AddUser(name, configure)` and `AddUser(id, configure)` are extension members that end in it |
 | `AddGroup(group)` | A group, served locked | `AddGroup(name, configure)` and `AddGroup(id, configure)` likewise |
-| `AddAudience`, `AddClient(string, …)` | The transitional token configuration | Replaced in #1913 |
+| `AddAudience`, `AddApp(string, Action<IdentityHubAppOptions>)` | The issuer's audiences and apps | Hosting validates the grants and audiences at build time |
 
 The members that take a finished object are on the interface, so Hosting implements one shape per
 kind. The name and identifier forms are `extension(IIdentityHubApplicationBuilder)` members in the
@@ -1012,15 +1011,22 @@ duplicate identifier or name is refused by the verb that repeats it, with an
 `InvalidOperationException` that names the object. The context exposes the result as
 `IIdentityHubApplicationContext.Directory`.
 
-`AddClient` and `IdentityHubClientOptions` predate the app registration model and still drive Hosting: a non-empty `ClientSecret` enables `client_credentials`, `AllowDeviceAuthorization` enables the device grant, clients list the audiences they may request, and build fails if a client names an undeclared audience or enables no grant. They are transitional. When Hosting adopts the registry (#1913), `AddClient` becomes `AddClient(IdentityClientId id, Action<IdentityClientDescriptor> configure)`, which defines a locked registration, and `AddAudience` and `IdentityHubClientOptions` are reshaped onto that model or retired.
+`AddApp` configures `IdentityHubAppOptions` for one app. A non-empty `ClientSecret` enables
+`client_credentials` and `AllowDeviceAuthorization` enables the device grant. Each app lists the
+audiences it may request. The build fails if an app enables no grant, lists no audience, or
+names an audience that `AddAudience` did not declare.
 
 The store verb exists, and only the directory uses the store so far. `IdentityHub.Hosting` still
-keeps its device authorizations, signing key, and clients in its own internal types, and moving
+keeps its device authorizations, signing key, and apps in its own internal types, and moving
 them onto `IIdentityHubStore` is the next increment (#1913).
 
 ## Security boundary
 
-A registration never holds a client secret: `IdentityClientSecretCredential` keeps a salted PBKDF2 verifier and compares in fixed time, and no exception message, `ToString`, debugger view, or stored payload carries the secret. The transitional `IdentityHubClientOptions` carry a client secret only during composition; Hosting snapshots them and retains only a SHA-256 digest, compared in fixed time, until it adopts the registry (#1913). Access-token lifetimes are positive and capped at 24 hours. IdentityHub builds protocol tokens on the shared IdentityModel and JWT contracts instead of defining competing token, claim, subject, credential, or session primitives.
+`IdentityAppSecretCredential` keeps a salted PBKDF2 verifier and compares in fixed time.
+No exception message, `ToString`, debugger view, or stored payload carries the client secret.
+`IdentityHubAppOptions` holds the supplied secret during composition. Hosting retains only a
+SHA-256 digest and compares it in fixed time. Access-token lifetimes are positive and capped
+at 24 hours. IdentityHub builds protocol tokens on the shared IdentityModel and JWT contracts.
 
 ## Hosting isolation and AOT
 
@@ -1046,10 +1052,8 @@ task through `build/Targets/Build.ErrorMessages.targets`. The generated source s
 ## Placeholder contracts
 
 Six interfaces in `Abstractions/` are empty or nearly so and predate both seams: `IIdentityHub`,
-`IIdentityClientAdapter`, `IIdentityClientContext`, `IIdentityContext`, `IIdentityProvider`, and
-`IIdentityResult`. Nothing implements or consumes them. A seventh, `IIdentityClient`, was an
-empty placeholder for an app registration. It was defined on 2026-11-19 and removed the next day
-in favor of the concrete `IdentityClient` (*Why a registration is a concrete type*).
+`IIdentityAppAdapter`, `IIdentityAppContext`, `IIdentityContext`, `IIdentityProvider`, and
+`IIdentityResult`. Nothing implements or consumes them.
 `docs/SERVICE_LAYER_DESIGN.md` names the six as the future hub service contracts, so they are left
 untouched here. One of them is already wrong for that role: `IIdentityProvider.Authenticate`
 returns a `ClaimsPrincipal`, while the area builds on IdentityModel's subject and claim contracts.
@@ -1059,7 +1063,7 @@ Defining or retiring them is its own increment, the one in which the issuer logi
 ## Removed types
 
 Three public types were removed when the store seam was added. None had a caller in the repository.
-A fourth, the `IIdentityClient` interface, was removed on 2026-11-20 when the registration became
+A fourth, the app registration interface, was removed on 2026-11-20 when the registration became
 a concrete type (*Why a registration is a concrete type*).
 
 - `AuthorizationType`: an empty enum declared in a namespace that did not match the project.
@@ -1094,17 +1098,17 @@ under #1944:
 | Users and groups as concrete types | `IdentityUser` and `IdentityGroup` have no interface, following the owner's decision for registrations (2026-11-20) and the rule that every code-first object follows it | The owner's confirmation that the decision extends to them |
 | The identifier of a user and of a group | A GUID derived from the name with `FromName`, under a namespace per kind, so code adopts an object created at run time. The name is kept and may change; the identifier does not | The owner's confirmation. The namespaces and the lowercasing are fixed from the first release |
 | Membership | A group does not list its members; a membership is its own object | The owner's confirmation, in #1946 |
-| When a builder verb lands | With the change that makes the hub serve the kind: a fact when a registry serves it, a rule when something enforces it (*A verb exists once the hub serves the kind*) | The owner's confirmation. The alternative is to ship every verb now and enforce later, which was refused for `AddClient` on 2026-11-20 |
+| When a builder verb lands | With the change that makes the hub serve the kind: a fact when a registry serves it, a rule when something enforces it (*A verb exists once the hub serves the kind*) | The owner's confirmation. The alternative is to ship every verb now and enforce later, which was refused for `AddApp` on 2026-11-20 |
 | The order the families are built in | *The order they are built in* | The owner. It is a proposal |
 | The name of the context's directory property | `Directory` | The owner. `Objects` or `Identities` would also cover later families that are not directory objects |
-| The client registry on the shared set | `IdentityClientRegistry` keeps its own implementation and its own result and page types | #1952 |
-| Code-first clients versus stored clients | Decided 2026-11-19: both. A registration defined in code is locked and never stored; one created at run time is stored (*App registrations*) | Hosting adopting the registry (#1913) |
-| A registration as a concrete type | Decided 2026-11-20: `IdentityClient` with no interface, a recorded departure from the interface-first rule (*Why a registration is a concrete type*) | Nothing |
-| The client identifier | Decided 2026-11-20: a GUID. One defined in code is derived from a name with `FromName`, so code adopts a registration created at run time under that name (*Deterministic identifiers*) | Nothing. The namespace GUID and the lowercasing are fixed from the first release |
+| The app registry on the shared set | `IdentityAppRegistry` keeps its own implementation and its own result and page types | #1952 |
+| Code-first apps versus stored apps | Decided 2026-11-19: both. A registration defined in code is locked and never stored; one created at run time is stored (*App registrations*) | Hosting adopting the registry (#1913) |
+| A registration as a concrete type | Decided 2026-11-20: `IdentityApp` with no interface, a recorded departure from the interface-first rule (*Why a registration is a concrete type*) | Nothing |
+| The app identifier | Decided 2026-11-20: a GUID. One defined in code is derived from a name with `FromName`, so code adopts a registration created at run time under that name (*Deterministic identifiers*) | Nothing. The namespace GUID and the lowercasing are fixed from the first release |
 | What adoption does to what the stored registration held | Code wins whole: from the deployment that adopts a registration, only the code definition's redirects, permissions, and credentials are served. A secret issued through the API stops being accepted | The owner's confirmation. The alternative, merging stored credentials into a locked registration, was refused on 2026-11-19 for locked registrations in general |
 | Whether a registration keeps the name its identifier was derived from | It does not. A message names a registration by display name and identifier, and by a bare GUID when it has no display name | The owner. Keeping the name adds a field to the model and the stored layout, and leaves a registration created under a random identifier without one |
-| The builder verb for a code-first registration | Decided 2026-11-20: `AddClient(IdentityClientId, Action<IdentityClientDescriptor>)` lands in the change that moves the token endpoint onto the registry, and not before. Two alternatives were refused: moving the token endpoint in the pull request that added the registry, and shipping the verb ahead of the endpoint, where a client it adds could get no token | #1913 |
-| Where the registration model lives | In the root, because every part of the hub reads it | The owner's confirmation. `resource-areas.md` keeps feature abstractions out of an area root; the alternative is an `IdentityHub.Clients` feature package that the root's builder contract could then not name |
+| The builder verb for a code-first registration | Decided 2026-11-20: `AddApp(IdentityAppId, Action<IdentityAppDescriptor>)` lands in the change that moves the token endpoint onto the registry, and not before. Two alternatives were refused: moving the token endpoint in the pull request that added the registry, and shipping the verb ahead of the endpoint, where an app it adds could get no token | #1913 |
+| Where the registration model lives | In the root, because every part of the hub reads it | The owner's confirmation. `resource-areas.md` keeps feature abstractions out of an area root. Moving the model into an `IdentityHub.Apps` feature package would prevent the root's builder contract from naming it |
 | What "locked" covers | Decided 2026-11-19: the whole registration, credentials included. Rotating a locked registration's credentials through the API was refused (*Code-first objects are locked*) | Nothing |
 | The cost of a chosen secret | PBKDF2-HMAC-SHA256, 600,000 iterations; 1 for a generated secret | The owner's confirmation, and the rate limit on the endpoint that verifies secrets (#1913) |
 | A stored registration that code shadows | Left in the store, not served, not reported | #1925 |

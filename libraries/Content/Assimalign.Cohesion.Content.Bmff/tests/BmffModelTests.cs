@@ -34,6 +34,29 @@ public class BmffModelTests
         output.ToArray().ShouldBe(bytes);
     }
 
+    /// <summary>
+    /// Verifies the unsigned minor version and its position between the brand codes.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Content.Bmff] - ISO/IEC 14496-12 4.3 ftyp encodes the minor version as a big-endian uint")]
+    public void Save_EditedMinorVersion_PreservesSurroundingBrands()
+    {
+        // Arrange
+        using var source = new MemoryStream(BmffFixtures.Box("ftyp", [.. "isom"u8, 0x80, 0, 0, 1, .. "iso2"u8]));
+        using var document = BmffDocument.Load(source);
+        var fileType = document.First<FileTypeBox>();
+        using var output = new MemoryStream();
+
+        // Act
+        var originalVersion = fileType.MinorVersion;
+        fileType.MinorVersion = 0x200;
+        document.Save(output);
+
+        // Assert
+        originalVersion.ShouldBe(0x80000001u);
+        output.ToArray().ShouldBe(BmffFixtures.Box("ftyp", [.. "isom"u8, 0, 0, 2, 0, .. "iso2"u8]));
+        BmffTreeFormatter.Format(fileType).ShouldBe("ftyp @0x0 size=20 major=isom minor-version=512 brands=[iso2]\n");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Content.Bmff] - ISO/IEC 14496-12 8.6.1.3 v1 composition offset is signed")]
     public void Read_SignedCompositionOffset_DecodesNegativeValue()
     {

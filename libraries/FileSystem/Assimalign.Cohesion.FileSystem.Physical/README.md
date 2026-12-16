@@ -7,15 +7,15 @@ Rooted at a configurable absolute path.
 using Assimalign.Cohesion.FileSystem;
 
 using var factory = new FileSystemFactoryBuilder()
-    .AddPhysicalFileSystem(options =>
-    {
-        options.Root = "/var/cohesion";
-    })
+    .AddPhysicalFileSystem("content", options => options.Root = "/var/cohesion")
     .Build();
 
-IFileSystem fs = factory.Create("PhysicalFileSystem");
+IFileSystem fs = factory.Create("content");
 fs.CreateFile("config/app.json"); // -> /var/cohesion/config/app.json
 ```
+
+`AddPhysicalFileSystem("content")` uses the default root. Set `Root` to
+limit the provider to a particular directory.
 
 - Auto-creates intermediate parent directories on `CreateFile` and the
   destination side of `CopyFile` / `Move`.

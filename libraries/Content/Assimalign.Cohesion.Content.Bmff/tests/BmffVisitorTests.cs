@@ -7,154 +7,176 @@ using Assimalign.Cohesion.Content.Binary;
 
 namespace Assimalign.Cohesion.Content.Bmff.Tests;
 
+/// <summary>
+/// Checks both visitor entry points on public, internal and profile boxes.
+/// </summary>
 public class BmffVisitorTests
 {
-    public static TheoryData<string> TypedBoxes => new()
+    /// <summary>
+    /// Gets every default registration, including models whose payload parsers are deferred.
+    /// </summary>
+    public static TheoryData<string> RegisteredBoxes
     {
-        nameof(TrackReferenceTypeBox),
-        nameof(TrackFragmentDecodeTimeBox),
-        nameof(DataEntryUrlBox),
-        nameof(DataEntryUrnBox),
-        nameof(ItemInfoEntryBox),
-    };
+        get
+        {
+            var cases = new TheoryData<string>();
+            foreach (var type in BmffBoxRegistry.CreateBuilder().Factories.Keys)
+            {
+                cases.Add(type.ToFourCC().ToString());
+            }
+            return cases;
+        }
+    }
 
-    [Theory(DisplayName = "Cohesion Test [Content.Bmff] - Visitors: every box dispatches to its own typed overload")]
-    [MemberData(nameof(TypedBoxes))]
-    public void Accept_BoxWithTypedOverload_DispatchesToThatOverload(string boxName)
+    /// <summary>
+    /// Checks that only the internal relocation models use the fallback among registered boxes.
+    /// </summary>
+    /// <param name="fourCC">The registered box code.</param>
+    [Theory(DisplayName = "Cohesion Test [Content.Bmff] - Accept dispatches every public registered model to its typed overload")]
+    [MemberData(nameof(RegisteredBoxes))]
+    public void Accept_RegisteredBox_UsesTypedOverloadUnlessInternal(string fourCC)
+    {
+        // Construct the model directly so deferred parsers do not substitute UnknownBox.
+        var header = BmffBoxHeader.Create(FourCC.Parse(fourCC).ToBmffBoxType(), 0);
+        var box = BmffBoxRegistry.Default.Create(header).ShouldNotBeNull();
+
+        CheckDispatch(box, typed: fourCC is not ("sidx" or "saio"));
+    }
+
+    /// <summary>
+    /// Checks the two public models selected by context or preservation outside the registry.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Content.Bmff] - Accept dispatches track references and preserved boxes by model")]
+    public void Accept_ContextualAndPreservedBoxes_UsesTypedOverloads()
+    {
+        var reference = TrackReferenceTypeBox.Create(FourCC.Parse("hint"));
+        var preserved = BmffModelFixtures.Opaque("sidx", []);
+
+        CheckDispatch(reference, typed: true);
+        CheckDispatch(preserved, typed: true);
+    }
+
+    /// <summary>
+    /// Checks profile dispatch even when a profile replaces a built-in registration.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Content.Bmff] - Accept uses the fallback for profile boxes with built-in codes")]
+    public void Accept_ProfileBoxes_UsesFallback()
+    {
+        var container = new ProfileContainer(BmffBoxHeader.Create(BmffBoxType.Movie, 0));
+        var full = new ProfileBox(BmffBoxHeader.Create(BmffBoxType.MovieHeader, 4));
+        var lazy = new LazyProfileBox();
+
+        CheckDispatch(container, typed: false);
+        CheckDispatch(full, typed: false);
+        CheckDispatch(lazy, typed: false);
+    }
+
+    private static void CheckDispatch(BmffBox box, bool typed)
     {
         // Arrange
-        var box = Create(boxName);
-        var generic = new NamingVisitor();
-        var nongeneric = new RecordingVisitor();
+        var returning = new ResultVisitor();
+        var recording = new RecordingVisitor();
 
         // Act
-        var visited = box.Accept(generic);
-        box.Accept(nongeneric);
+        var result = box.Accept(returning);
+        box.Accept(recording);
 
         // Assert
-        visited.ShouldBe(boxName);
-        nongeneric.Visited.ShouldBe(new[] { boxName });
+        result.ShouldBe((box, typed));
+        recording.Visits.ShouldBe(new[] { (box, typed) });
     }
 
-    private static BmffBox Create(string boxName) => boxName switch
+    private sealed class ResultVisitor : BmffBoxVisitor<(BmffBox Box, bool Typed)>
     {
-        nameof(TrackReferenceTypeBox) => TrackReferenceTypeBox.Create(FourCC.Parse("hint")),
-        nameof(TrackFragmentDecodeTimeBox) => new TrackFragmentDecodeTimeBox(),
-        nameof(DataEntryUrlBox) => new DataEntryUrlBox(),
-        nameof(DataEntryUrnBox) => new DataEntryUrnBox(),
-        _ => new ItemInfoEntryBox(),
-    };
-
-    // Returns the overload's box type name; the generic fallback returns "fallback".
-    private sealed class NamingVisitor : BmffBoxVisitor<string>
-    {
-        protected override string VisitDefault(BmffBox box) => "fallback";
-
-        public override string Visit(TrackReferenceTypeBox box) => nameof(TrackReferenceTypeBox);
-
-        public override string Visit(TrackFragmentDecodeTimeBox box) => nameof(TrackFragmentDecodeTimeBox);
-
-        public override string Visit(DataEntryUrlBox box) => nameof(DataEntryUrlBox);
-
-        public override string Visit(DataEntryUrnBox box) => nameof(DataEntryUrnBox);
-
-        public override string Visit(ItemInfoEntryBox box) => nameof(ItemInfoEntryBox);
+        // Intercept the fallback before it reaches the default shared by the typed overloads.
+        public override (BmffBox, bool) Visit(BmffBox box) => (box, false);
+        protected override (BmffBox, bool) VisitDefault(BmffBox box) => (box, true);
     }
 
-    // Wraps the generic visitor so the nongeneric IBmffBoxVisitor entry point is exercised too.
     private sealed class RecordingVisitor : IBmffBoxVisitor
     {
-        private readonly NamingVisitor _inner = new();
+        public List<(BmffBox Box, bool Typed)> Visits { get; } = new();
 
-        public List<string> Visited { get; } = new();
-
-        public void Visit(BmffBox box) => Visited.Add(box.Accept(_inner));
-
-        public void Visit(TrackReferenceTypeBox box) => Visited.Add(_inner.Visit(box));
-
-        public void Visit(TrackFragmentDecodeTimeBox box) => Visited.Add(_inner.Visit(box));
-
-        public void Visit(DataEntryUrlBox box) => Visited.Add(_inner.Visit(box));
-
-        public void Visit(DataEntryUrnBox box) => Visited.Add(_inner.Visit(box));
-
-        public void Visit(ItemInfoEntryBox box) => Visited.Add(_inner.Visit(box));
-
-        // The remaining overloads are not under test; they record the fallback.
-        public void Visit(AdditionalMetaBox box) => Visited.Add("fallback");
-        public void Visit(BinaryXmlBox box) => Visited.Add("fallback");
-        public void Visit(ChunkOffsetBox box) => Visited.Add("fallback");
-        public void Visit(ChunkOffset64BitBox box) => Visited.Add("fallback");
-        public void Visit(CopyrightBox box) => Visited.Add("fallback");
-        public void Visit(DataInfoBox box) => Visited.Add("fallback");
-        public void Visit(DataReferenceBox box) => Visited.Add("fallback");
-        public void Visit(DisposableSampleBox box) => Visited.Add("fallback");
-        public void Visit(EditBox box) => Visited.Add("fallback");
-        public void Visit(EditListBox box) => Visited.Add("fallback");
-        public void Visit(FecReservoirBox box) => Visited.Add("fallback");
-        public void Visit(FileDeliveryItemInfoBox box) => Visited.Add("fallback");
-        public void Visit(FileDeliverySessionGroupBox box) => Visited.Add("fallback");
-        public void Visit(FilePartitionBox box) => Visited.Add("fallback");
-        public void Visit(FileTypeBox box) => Visited.Add("fallback");
-        public void Visit(FreeSpaceBox box) => Visited.Add("fallback");
-        public void Visit(GroupIdToNameBox box) => Visited.Add("fallback");
-        public void Visit(HandlerBox box) => Visited.Add("fallback");
-        public void Visit(HintMediaHeaderBox box) => Visited.Add("fallback");
-        public void Visit(IpmpControlBox box) => Visited.Add("fallback");
-        public void Visit(IpmpInfoBox box) => Visited.Add("fallback");
-        public void Visit(ItemInfoBox box) => Visited.Add("fallback");
-        public void Visit(ItemLocationBox box) => Visited.Add("fallback");
-        public void Visit(ItemProtectionBox box) => Visited.Add("fallback");
-        public void Visit(MediaBox box) => Visited.Add("fallback");
-        public void Visit(MediaDataBox box) => Visited.Add("fallback");
-        public void Visit(MediaHeaderBox box) => Visited.Add("fallback");
-        public void Visit(MediaInfoBox box) => Visited.Add("fallback");
-        public void Visit(MetaRelationshipBox box) => Visited.Add("fallback");
-        public void Visit(MetaBox box) => Visited.Add("fallback");
-        public void Visit(MovieBox box) => Visited.Add("fallback");
-        public void Visit(MovieExtensionBox box) => Visited.Add("fallback");
-        public void Visit(MovieExtensionHeaderBox box) => Visited.Add("fallback");
-        public void Visit(MovieFragmentBox box) => Visited.Add("fallback");
-        public void Visit(MovieFragmentHeaderBox box) => Visited.Add("fallback");
-        public void Visit(MovieFragmentRandomAccessBox box) => Visited.Add("fallback");
-        public void Visit(MovieFragmentRandomAccessOffsetBox box) => Visited.Add("fallback");
-        public void Visit(MovieHeaderBox box) => Visited.Add("fallback");
-        public void Visit(NullMediaHeaderBox box) => Visited.Add("fallback");
-        public void Visit(OriginalFormatBox box) => Visited.Add("fallback");
-        public void Visit(PartitionEntryBox box) => Visited.Add("fallback");
-        public void Visit(PrimaryItemReferenceBox box) => Visited.Add("fallback");
-        public void Visit(ProgressiveDownloadInfoBox box) => Visited.Add("fallback");
-        public void Visit(ProtectionSchemeInfoBox box) => Visited.Add("fallback");
-        public void Visit(SampleCompositionTimeBox box) => Visited.Add("fallback");
-        public void Visit(SampleDecodingTimeBox box) => Visited.Add("fallback");
-        public void Visit(SampleDegradationPriorityBox box) => Visited.Add("fallback");
-        public void Visit(SampleDescriptionBox box) => Visited.Add("fallback");
-        public void Visit(SampleGroupDescriptionBox box) => Visited.Add("fallback");
-        public void Visit(SamplePaddingBitsBox box) => Visited.Add("fallback");
-        public void Visit(SampleSizeBox box) => Visited.Add("fallback");
-        public void Visit(CompactSampleSizeBox box) => Visited.Add("fallback");
-        public void Visit(SampleSubInfoBox box) => Visited.Add("fallback");
-        public void Visit(SampleTableBox box) => Visited.Add("fallback");
-        public void Visit(SampleToChunkBox box) => Visited.Add("fallback");
-        public void Visit(SampleToGroupBox box) => Visited.Add("fallback");
-        public void Visit(SchemeInformationBox box) => Visited.Add("fallback");
-        public void Visit(SchemeTypeBox box) => Visited.Add("fallback");
-        public void Visit(ShadowSyncSampleTableBox box) => Visited.Add("fallback");
-        public void Visit(SkipBox box) => Visited.Add("fallback");
-        public void Visit(SoundMediaHeaderBox box) => Visited.Add("fallback");
-        public void Visit(SyncSampleTableBox box) => Visited.Add("fallback");
-        public void Visit(TrackBox box) => Visited.Add("fallback");
-        public void Visit(TrackExtensionBox box) => Visited.Add("fallback");
-        public void Visit(TrackFragmentBox box) => Visited.Add("fallback");
-        public void Visit(TrackFragmentHeaderBox box) => Visited.Add("fallback");
-        public void Visit(TrackFragmentRandomAccessBox box) => Visited.Add("fallback");
-        public void Visit(TrackFragmentRunBox box) => Visited.Add("fallback");
-        public void Visit(TrackHeaderBox box) => Visited.Add("fallback");
-        public void Visit(TrackReferenceBox box) => Visited.Add("fallback");
-        public void Visit(TrackSelectionBox box) => Visited.Add("fallback");
-        public void Visit(UserDataBox box) => Visited.Add("fallback");
-        public void Visit(VideoMediaHeaderBox box) => Visited.Add("fallback");
-        public void Visit(XmlBox box) => Visited.Add("fallback");
-        public void Visit(UnknownBox box) => Visited.Add("fallback");
+        public void Visit(BmffBox box) => Visits.Add((box, false));
+        public void Visit(AdditionalMetaBox box) => Visits.Add((box, true));
+        public void Visit(BinaryXmlBox box) => Visits.Add((box, true));
+        public void Visit(ChunkOffset64BitBox box) => Visits.Add((box, true));
+        public void Visit(ChunkOffsetBox box) => Visits.Add((box, true));
+        public void Visit(CompactSampleSizeBox box) => Visits.Add((box, true));
+        public void Visit(CopyrightBox box) => Visits.Add((box, true));
+        public void Visit(DataEntryUrlBox box) => Visits.Add((box, true));
+        public void Visit(DataEntryUrnBox box) => Visits.Add((box, true));
+        public void Visit(DataInfoBox box) => Visits.Add((box, true));
+        public void Visit(DataReferenceBox box) => Visits.Add((box, true));
+        public void Visit(DisposableSampleBox box) => Visits.Add((box, true));
+        public void Visit(EditBox box) => Visits.Add((box, true));
+        public void Visit(EditListBox box) => Visits.Add((box, true));
+        public void Visit(FecReservoirBox box) => Visits.Add((box, true));
+        public void Visit(FileDeliveryItemInfoBox box) => Visits.Add((box, true));
+        public void Visit(FileDeliverySessionGroupBox box) => Visits.Add((box, true));
+        public void Visit(FilePartitionBox box) => Visits.Add((box, true));
+        public void Visit(FileTypeBox box) => Visits.Add((box, true));
+        public void Visit(FreeSpaceBox box) => Visits.Add((box, true));
+        public void Visit(GroupIdToNameBox box) => Visits.Add((box, true));
+        public void Visit(HandlerBox box) => Visits.Add((box, true));
+        public void Visit(HintMediaHeaderBox box) => Visits.Add((box, true));
+        public void Visit(IpmpControlBox box) => Visits.Add((box, true));
+        public void Visit(IpmpInfoBox box) => Visits.Add((box, true));
+        public void Visit(ItemInfoBox box) => Visits.Add((box, true));
+        public void Visit(ItemInfoEntryBox box) => Visits.Add((box, true));
+        public void Visit(ItemLocationBox box) => Visits.Add((box, true));
+        public void Visit(ItemProtectionBox box) => Visits.Add((box, true));
+        public void Visit(MediaBox box) => Visits.Add((box, true));
+        public void Visit(MediaDataBox box) => Visits.Add((box, true));
+        public void Visit(MediaHeaderBox box) => Visits.Add((box, true));
+        public void Visit(MediaInfoBox box) => Visits.Add((box, true));
+        public void Visit(MetaBox box) => Visits.Add((box, true));
+        public void Visit(MetaRelationshipBox box) => Visits.Add((box, true));
+        public void Visit(MovieBox box) => Visits.Add((box, true));
+        public void Visit(MovieExtensionBox box) => Visits.Add((box, true));
+        public void Visit(MovieExtensionHeaderBox box) => Visits.Add((box, true));
+        public void Visit(MovieFragmentBox box) => Visits.Add((box, true));
+        public void Visit(MovieFragmentHeaderBox box) => Visits.Add((box, true));
+        public void Visit(MovieFragmentRandomAccessBox box) => Visits.Add((box, true));
+        public void Visit(MovieFragmentRandomAccessOffsetBox box) => Visits.Add((box, true));
+        public void Visit(MovieHeaderBox box) => Visits.Add((box, true));
+        public void Visit(NullMediaHeaderBox box) => Visits.Add((box, true));
+        public void Visit(OriginalFormatBox box) => Visits.Add((box, true));
+        public void Visit(PartitionEntryBox box) => Visits.Add((box, true));
+        public void Visit(PrimaryItemReferenceBox box) => Visits.Add((box, true));
+        public void Visit(ProgressiveDownloadInfoBox box) => Visits.Add((box, true));
+        public void Visit(ProtectionSchemeInfoBox box) => Visits.Add((box, true));
+        public void Visit(SampleCompositionTimeBox box) => Visits.Add((box, true));
+        public void Visit(SampleDecodingTimeBox box) => Visits.Add((box, true));
+        public void Visit(SampleDegradationPriorityBox box) => Visits.Add((box, true));
+        public void Visit(SampleDescriptionBox box) => Visits.Add((box, true));
+        public void Visit(SampleGroupDescriptionBox box) => Visits.Add((box, true));
+        public void Visit(SamplePaddingBitsBox box) => Visits.Add((box, true));
+        public void Visit(SampleSizeBox box) => Visits.Add((box, true));
+        public void Visit(SampleSubInfoBox box) => Visits.Add((box, true));
+        public void Visit(SampleTableBox box) => Visits.Add((box, true));
+        public void Visit(SampleToChunkBox box) => Visits.Add((box, true));
+        public void Visit(SampleToGroupBox box) => Visits.Add((box, true));
+        public void Visit(SchemeInformationBox box) => Visits.Add((box, true));
+        public void Visit(SchemeTypeBox box) => Visits.Add((box, true));
+        public void Visit(ShadowSyncSampleTableBox box) => Visits.Add((box, true));
+        public void Visit(SkipBox box) => Visits.Add((box, true));
+        public void Visit(SoundMediaHeaderBox box) => Visits.Add((box, true));
+        public void Visit(SyncSampleTableBox box) => Visits.Add((box, true));
+        public void Visit(TrackBox box) => Visits.Add((box, true));
+        public void Visit(TrackExtensionBox box) => Visits.Add((box, true));
+        public void Visit(TrackFragmentBox box) => Visits.Add((box, true));
+        public void Visit(TrackFragmentDecodeTimeBox box) => Visits.Add((box, true));
+        public void Visit(TrackFragmentHeaderBox box) => Visits.Add((box, true));
+        public void Visit(TrackFragmentRandomAccessBox box) => Visits.Add((box, true));
+        public void Visit(TrackFragmentRunBox box) => Visits.Add((box, true));
+        public void Visit(TrackHeaderBox box) => Visits.Add((box, true));
+        public void Visit(TrackReferenceBox box) => Visits.Add((box, true));
+        public void Visit(TrackReferenceTypeBox box) => Visits.Add((box, true));
+        public void Visit(TrackSelectionBox box) => Visits.Add((box, true));
+        public void Visit(UnknownBox box) => Visits.Add((box, true));
+        public void Visit(UserDataBox box) => Visits.Add((box, true));
+        public void Visit(VideoMediaHeaderBox box) => Visits.Add((box, true));
+        public void Visit(XmlBox box) => Visits.Add((box, true));
     }
 }

@@ -37,13 +37,13 @@
 						   ObjectHasImplicitOperators="true"
 						   ObjectHasIsValidMethod="true"
 						   ObjectComparison="Ordinal" />
-		<!-- The app registration vocabulary. A client identifier is a GUID, so it has no grammar of its own: the rule lives in the name it may be derived from. A client name compares case-insensitively, so two spellings of one name derive one identifier. -->
-		<CohesionValueType Include="ValueObjects\IdentityClientId.cs"
+		<!-- The app registration vocabulary. An app identifier is a GUID, so it has no grammar of its own: the rule lives in the name it may be derived from. An app name compares case-insensitively, so two spellings of one name derive one identifier. -->
+		<CohesionValueType Include="ValueObjects\IdentityAppId.cs"
 						   ObjectRuntimeType="Guid"
 						   ObjectNamespace="Assimalign.Cohesion.IdentityHub"
 						   ObjectAccessModifier="public"
 						   ObjectHasImplicitOperators="true" />
-		<CohesionValueType Include="ValueObjects\IdentityClientName.cs"
+		<CohesionValueType Include="ValueObjects\IdentityAppName.cs"
 						   ObjectRuntimeType="String"
 						   ObjectNamespace="Assimalign.Cohesion.IdentityHub"
 						   ObjectAccessModifier="public"
@@ -51,21 +51,21 @@
 						   ObjectHasIsValidMethod="true"
 						   ObjectComparison="OrdinalIgnoreCase" />
 		<!-- The rest compares ordinally: RFC 6749 treats a scope token as an exact string, and RFC 7519 compares an audience the same way. -->
-		<CohesionValueType Include="ValueObjects\IdentityClientCredentialId.cs"
+		<CohesionValueType Include="ValueObjects\IdentityAppCredentialId.cs"
 						   ObjectRuntimeType="String"
 						   ObjectNamespace="Assimalign.Cohesion.IdentityHub"
 						   ObjectAccessModifier="public"
 						   ObjectHasImplicitOperators="true"
 						   ObjectHasIsValidMethod="true"
 						   ObjectComparison="Ordinal" />
-		<CohesionValueType Include="ValueObjects\IdentityClientPermissionName.cs"
+		<CohesionValueType Include="ValueObjects\IdentityAppPermissionName.cs"
 						   ObjectRuntimeType="String"
 						   ObjectNamespace="Assimalign.Cohesion.IdentityHub"
 						   ObjectAccessModifier="public"
 						   ObjectHasImplicitOperators="true"
 						   ObjectHasIsValidMethod="true"
 						   ObjectComparison="Ordinal" />
-		<CohesionValueType Include="ValueObjects\IdentityClientAudience.cs"
+		<CohesionValueType Include="ValueObjects\IdentityAppAudience.cs"
 						   ObjectRuntimeType="String"
 						   ObjectNamespace="Assimalign.Cohesion.IdentityHub"
 						   ObjectAccessModifier="public"

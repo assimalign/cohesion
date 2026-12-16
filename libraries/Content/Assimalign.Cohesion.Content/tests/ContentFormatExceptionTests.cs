@@ -22,22 +22,34 @@ public class ContentFormatExceptionTests
         error.InnerException.ShouldBeSameAs(cause);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Content] - Legacy format errors remain unspecified")]
-    public void Constructor_LegacyOverloads_KeepUnspecifiedCode()
+    /// <summary>
+    /// Verifies that an unsupported operation can be classified without a source offset.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Content] - Constructor preserves the code when no source position exists")]
+    public void Constructor_WithoutPosition_PreservesCode()
     {
-        // Arrange
-        var cause = new InvalidOperationException();
-
         // Act
-        ContentFormatException[] errors = [new("test"), new("test", 12L), new("test", cause)];
+        var error = new ContentFormatException(string.Empty, ContentFormatErrorCode.Unsupported);
 
         // Assert
-        foreach (var error in errors)
-        {
-            error.ErrorCode.ShouldBe(ContentFormatErrorCode.Unspecified);
-        }
-        errors[0].Position.ShouldBeNull();
-        errors[1].Position.ShouldBe(12);
-        errors[2].InnerException.ShouldBeSameAs(cause);
+        error.ErrorCode.ShouldBe(ContentFormatErrorCode.Unsupported);
+        error.Position.ShouldBeNull();
+    }
+
+    /// <summary>
+    /// Verifies that neither the enum default nor an arbitrary integer can stand in for a code.
+    /// </summary>
+    /// <param name="value">An integer outside the defined error codes.</param>
+    [Theory(DisplayName = "Cohesion Test [Content] - Constructor rejects undefined format error codes")]
+    [InlineData(0)]
+    [InlineData(int.MaxValue)]
+    public void Constructor_UndefinedCode_RejectsArgument(int value)
+    {
+        // Act
+        var error = Should.Throw<ArgumentOutOfRangeException>(() =>
+            new ContentFormatException(string.Empty, (ContentFormatErrorCode)value));
+
+        // Assert
+        error.ParamName.ShouldBe("errorCode");
     }
 }

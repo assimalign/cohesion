@@ -165,32 +165,23 @@ is out of scope (see non-goals).
 
 ## Error model
 
-Every parse failure surfaces as `System.IO.InvalidDataException` mid-parse — the same type the
-underlying readers throw — so callers catch one thing regardless of what went wrong. When the failure
-is a limit violation, that exception's `InnerException` is an `HttpFormLimitExceededException` (an
-`HttpException` with `Code = ReadingError`) carrying the same message; a malformed body has no inner
-exception. That is the one distinction a caller answering the request needs, made by type rather than by
-message: a body over a limit is content the server is unwilling to process, `413 Content Too Large`
-(RFC 9110 §15.5.14), and a malformed body is a `400`. The source-generated typed-endpoint binding and
-`UseAntiforgery` answer exactly that way (#1061). `InvalidDataException` is sealed, so the limit cannot
-be a subtype of it; the inner exception keeps the established contract — existing
-`catch (InvalidDataException)` sites, such as IdentityHub's token endpoint, are unaffected — while
-making the cause explicit.
+`ReadFormAsync` exposes two distinct parsing failures. Each caller can select
+its response by catching the exception directly.
 
-`HttpFormLimitExceededException.Limit` identifies the exceeded limit as a fixed
-`HttpFormLimit` enum value (#1435). Every limit throw supplies its category
-directly; the urlencoded reader passes distinct key/value categories from its
-parsing state even when both configured lengths are equal. Diagnostics and
-response mapping can use `Limit` without parsing or logging message text.
-Malformed-header messages can contain request input; the enum contains none.
-This supplies the planned Web.Forms event source's limit payload.
+| Failure | Exception | `UseForms`, `UseAntiforgery` and generated form bindings |
+| --- | --- | --- |
+| A configured limit is exceeded | `HttpFormLimitExceededException` | `413 Content Too Large` (RFC 9110 §15.5.14) |
+| Malformed data, such as an invalid multipart header or line ending | `System.IO.InvalidDataException` | `400 Bad Request` |
 
-The existing `HttpFormLimitExceededException(string message)` constructor stays
-available and reports `HttpFormLimit.Unspecified`; its arbitrary message cannot
-reliably identify a category. Callers that construct an exception with known
-limit metadata use `(HttpFormLimit limit, string message)`. The framework never
-throws `Unspecified`. Neither the outer `InvalidDataException`, its inner
-exception type, nor `HttpErrorCode.ReadingError` changes.
+IdentityHub's token, device authorization and device verification endpoints
+answer both failures with the OAuth error `invalid_request` and status `400`.
+
+`HttpFormLimitExceededException` derives from `HttpException` and sets
+`Code` to `HttpErrorCode.ReadingError`. Each throw supplies a fixed
+`HttpFormLimit` category and a diagnostic message. The urlencoded reader
+uses its parsing state to distinguish keys from values even when both
+length limits are equal. Web.Forms uses the `Limit` property for diagnostics
+without interpreting or recording the message.
 
 | `HttpFormLimit` | Limit (`HttpFormOptions`) | Guards against | Thrown by |
 |----------------|---------------------------|----------------|-----------|
@@ -208,8 +199,8 @@ The preamble uses the headers-length budget for each line and twice that budget
 for the total preamble. Both overflows report `MultipartHeadersLength`, as does
 an overlong section header block.
 
-**Multipart section count.** `ValueCountLimit` defaults to
-1024 and counts occurrences, not distinct names. The multipart loop checks the
+**Multipart section count.** `ValueCountLimit` defaults to 1024 and counts
+each occurrence, including repeated names. The multipart loop checks the
 current count against the limit before incrementing, so the count cannot wrap.
 The first section beyond the limit fails before its body is consumed, even if
 it has no name and would otherwise be discarded. Exactly the configured number
@@ -313,10 +304,9 @@ use MSBuild strongly typed resource generation to produce an internal `ErrorMess
 in this assembly's `RootNamespace`, under the intermediate output directory. No designer source
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
-The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.
 
-Malformed multipart-header messages may still contain request input. Consumers continue the
-EventSource type-only carve-out for these exceptions; moving the text does not broaden diagnostic
-payloads or change the `HttpFormLimit` classification of a rejected form.
+Http.Forms has no event source. A malformed multipart header can appear in the
+`InvalidDataException` message, and a custom form feature can include request data in a
+limit message. [Web.Forms diagnostics](../../../../resources/Web/Assimalign.Cohesion.Web.Forms/docs/DESIGN.md#diagnostics)
+record only the exception type for malformed data and the enum name for limit failures.

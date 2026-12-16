@@ -97,7 +97,7 @@ public class UseFormsMiddlewareTests
         await pipeline.ExecuteAsync(context);
 
         // Assert — RFC 9110 §15.5.14: the client must send less.
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         context.Response.Headers[HttpHeaderKey.ContentType].Value.ShouldBe(problemJson);
         downstream.ShouldBe(0);
 
@@ -120,7 +120,7 @@ public class UseFormsMiddlewareTests
         await pipeline.ExecuteAsync(context);
 
         // Assert
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         context.Response.Headers[HttpHeaderKey.ContentType].Value.ShouldBe(problemJson);
         downstream.ShouldBe(0);
     }
@@ -237,7 +237,7 @@ public class UseFormsMiddlewareTests
         await pipeline.ExecuteAsync(context, CancellationToken.None);
 
         // Assert
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         downstream.ShouldBe(0);
         using JsonDocument problem = context.ReadProblem();
         problem.RootElement.GetProperty("status").GetInt32().ShouldBe(413);
@@ -398,6 +398,8 @@ public class UseFormsMiddlewareTests
         public HttpScheme Scheme => HttpScheme.Http;
         public IHttpQueryCollection Query { get; } = new HttpQueryCollection();
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext { get; }
         public Stream Body { get; }
     }
@@ -413,6 +415,8 @@ public class UseFormsMiddlewareTests
         public MemoryStream Captured { get; } = new();
         public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.Ok;
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext { get; }
         public Stream Body { get; set; }
     }

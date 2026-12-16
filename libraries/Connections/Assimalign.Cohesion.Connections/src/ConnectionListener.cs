@@ -41,9 +41,18 @@ public abstract class ConnectionListener<TConnection> : IConnectionListener<TCon
         return connection;
     }
 
-    /// <summary>Accepts the next connection from the listener's queue without tracking it.</summary>
+    /// <summary>
+    /// Accepts the next connection from the listener's queue without tracking it.
+    /// </summary>
+    /// <remarks>
+    /// A listener that acquires endpoints in <see cref="BindAsync"/> must check that binding succeeded
+    /// before accepting a connection.
+    /// </remarks>
     /// <param name="cancellationToken">A token that cancels this accept operation.</param>
     /// <returns>The connection whose ownership is transferred to the accepting caller.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when a required bind has not succeeded.</exception>
+    /// <exception cref="OperationCanceledException">Thrown when the accept operation is canceled.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the listener reports disposal.</exception>
     protected abstract ValueTask<TConnection> AcceptCoreAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Releases the listener and unaccepted connections, leaving handed-out connections with their owners.</summary>

@@ -2,7 +2,7 @@ using System;
 
 namespace Assimalign.Cohesion.Content.Bmff.Internal;
 
-// ISO/IEC 14496-12 8.7.9. Uses the existing generic visitor fallback.
+// ISO/IEC 14496-12 8.7.9. Relocation resolves these offsets against the enclosing fragment or file.
 [global::System.Diagnostics.DebuggerDisplay("{DebuggerDisplay,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class BmffAuxiliaryOffsetsBox : BmffFullBox

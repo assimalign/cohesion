@@ -110,20 +110,20 @@ public sealed class SpatialCodecTests
     public void Create_CallerStorage_ShouldBeImmutableAndValidated()
     {
         DatabaseCoordinate[] points = [new(-0.0, 2)];
-        var p = DatabaseGeometry.Create(GeometryKind.Point, points);
+        var p = DatabaseGeometry.Create(DatabaseGeometryKind.Point, points);
         DatabaseGeometry[] children = [p];
-        var multi = DatabaseGeometry.Create(GeometryKind.MultiPoint, parts: children);
+        var multi = DatabaseGeometry.Create(DatabaseGeometryKind.MultiPoint, parts: children);
         points[0] = new(3, 4);
         children[0] = multi;
         multi.ToWkt().ShouldBe("MULTIPOINT((0 2))");
         Should.Throw<DatabaseTypeException>(() => new DatabaseCoordinate(double.NaN, 1));
         Should.Throw<DatabaseTypeException>(() => new DatabaseCoordinate(0, double.NegativeInfinity));
-        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(GeometryKind.Point, [new(0, 0), new(1, 1)]));
-        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create((GeometryKind)0));
-        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(GeometryKind.Polygon, parts: [p]));
-        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(GeometryKind.MultiPoint, parts: [p], srid: 1));
-        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(GeometryKind.Point, srid: -1));
-        var incomplete = DatabaseGeometry.Create(GeometryKind.LineString, [new(1, 2)]);
+        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(DatabaseGeometryKind.Point, [new(0, 0), new(1, 1)]));
+        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create((DatabaseGeometryKind)0));
+        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(DatabaseGeometryKind.Polygon, parts: [p]));
+        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(DatabaseGeometryKind.MultiPoint, parts: [p], srid: 1));
+        Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(DatabaseGeometryKind.Point, srid: -1));
+        var incomplete = DatabaseGeometry.Create(DatabaseGeometryKind.LineString, [new(1, 2)]);
         var writer = new DatabaseKeyWriter().AppendNull();
         Should.Throw<DatabaseTypeException>(() => writer.AppendGeometry(incomplete));
         writer.Length.ShouldBe(1);
@@ -228,8 +228,8 @@ public sealed class SpatialCodecTests
         DatabaseGeometry.FromGeoJson(bytes).ShouldBe(polygon);
         var canonical = DatabaseGeometry.Parse("POLYGON((0 0,4 0,4 4,0 4,0 0),(1 1,2 2,2 1,1 1))");
         Encoding.UTF8.GetString(canonical.ToGeoJson()).ShouldBe($$"""{"type":"Polygon","coordinates":{{coordinates}}}""");
-        var multi = DatabaseGeometry.Create(GeometryKind.MultiPolygon, parts: [canonical, polygon]);
-        var collection = DatabaseGeometry.Create(GeometryKind.GeometryCollection, parts: [multi, polygon]);
+        var multi = DatabaseGeometry.Create(DatabaseGeometryKind.MultiPolygon, parts: [canonical, polygon]);
+        var collection = DatabaseGeometry.Create(DatabaseGeometryKind.GeometryCollection, parts: [multi, polygon]);
         Encoding.UTF8.GetString(collection.ToGeoJson()).ShouldContain("\"cohesion:reversedRings\":[2,3]");
         DatabaseGeometry.FromGeoJson(collection.ToGeoJson()).ShouldBe(collection);
 
@@ -269,17 +269,17 @@ public sealed class SpatialCodecTests
     public void Read_AtAndOverLimits_ShouldApplyTheSameBudget()
     {
         DatabaseGeometry.FromGeoJson("""{"coordinates":[1,2],"extra":{},"type":"Point"}"""u8).ToWkt().ShouldBe("POINT(1 2)");
-        var line = DatabaseGeometry.Create(GeometryKind.LineString, new DatabaseCoordinate[65536]);
-        var members = DatabaseGeometry.Create(GeometryKind.MultiPoint,
+        var line = DatabaseGeometry.Create(DatabaseGeometryKind.LineString, new DatabaseCoordinate[65536]);
+        var members = DatabaseGeometry.Create(DatabaseGeometryKind.MultiPoint,
             parts: Enumerable.Repeat(DatabaseGeometry.Parse("POINT EMPTY"), 4096).ToArray());
         var nested = DatabaseGeometry.Parse("POINT(0 0)");
-        for (int i = 1; i < 32; i++) { nested = DatabaseGeometry.Create(GeometryKind.GeometryCollection, parts: [nested]); }
+        for (int i = 1; i < 32; i++) { nested = DatabaseGeometry.Create(DatabaseGeometryKind.GeometryCollection, parts: [nested]); }
         foreach (var limit in new[] { line, members, nested })
         {
             DatabaseGeometry.Parse(limit.ToString()).ShouldBe(limit);
             DatabaseGeometry.FromWkb(limit.ToWkb()).ShouldBe(limit);
             DatabaseGeometry.FromGeoJson(limit.ToGeoJson()).ShouldBe(limit);
-            Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(GeometryKind.GeometryCollection,
+            Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Create(DatabaseGeometryKind.GeometryCollection,
                 parts: [limit, DatabaseGeometry.Parse("POINT(1 2)")])).Message.ShouldStartWith("CK02011");
             Should.Throw<DatabaseTypeException>(() => DatabaseGeometry.Parse($"GEOMETRYCOLLECTION({limit},POINT(1 2))"))
                 .Message.ShouldStartWith("CK02011");

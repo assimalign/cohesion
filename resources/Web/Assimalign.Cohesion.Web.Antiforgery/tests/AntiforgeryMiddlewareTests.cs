@@ -190,17 +190,19 @@ public class AntiforgeryMiddlewareTests
         context.Features.Get<IHttpFormFeature>().ShouldBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Web.Antiforgery] - InvokeAsync: A form the reader rejects should be rejected as an antiforgery failure")]
-    public async Task InvokeAsync_UnreadableForm_ShouldReject()
+    [Theory(DisplayName = "Cohesion Test [Web.Antiforgery] - InvokeAsync: an overlong boundary returns 413 and a malformed body returns 400")]
+    [InlineData(HttpFormOptions.DefaultMultipartBoundaryLengthLimit + 1, 413)]
+    [InlineData(HttpFormOptions.DefaultMultipartBoundaryLengthLimit, 400)]
+    public async Task InvokeAsync_UnreadableForm_ShouldRejectByFailureType(int boundaryLength, int expectedStatus)
     {
-        // Arrange — a multipart boundary over the 70-character limit (RFC 2046) makes the form reader throw.
+        // Arrange — only a boundary within the limit lets the parser reach the unterminated line.
         int endpointInvocations = 0;
         IWebApplicationPipeline pipeline = BuildPipeline(Counting(() => endpointInvocations++), out IHttpAntiforgery antiforgery);
         HttpAntiforgeryTokenSet tokens = antiforgery.GetAndStoreTokens(new AntiforgeryTestContext(HttpMethod.Get));
 
         await using AntiforgeryTestContext context = new AntiforgeryTestContext(HttpMethod.Post, Encoding.UTF8.GetBytes("ignored"))
             .WithCookie(cookieName, tokens.CookieToken!)
-            .WithHeader("Content-Type", "multipart/form-data; boundary=" + new string('b', 120));
+            .WithHeader("Content-Type", "multipart/form-data; boundary=" + new string('b', boundaryLength));
         Publish(context, AntiforgeryMetadata.Required);
 
         // Act
@@ -208,7 +210,8 @@ public class AntiforgeryMiddlewareTests
 
         // Assert
         endpointInvocations.ShouldBe(0);
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        context.Response.StatusCode.Value.ShouldBe(expectedStatus);
+        context.RequestBody.Position.ShouldBe(expectedStatus == 413 ? 0 : context.RequestBody.Length);
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.Antiforgery] - InvokeAsync: A token bound to another cookie should be rejected")]

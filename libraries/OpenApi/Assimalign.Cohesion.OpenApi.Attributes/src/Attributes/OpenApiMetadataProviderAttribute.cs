@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.OpenApi.Attributes;
 /// <see cref="ProviderType"/> must be declared in the assembly that carries the attribute and must be a
 /// public, non-abstract class that is not an open generic type, implements
 /// <see cref="IOpenApiMetadataProvider"/>, and has a public parameterless constructor. The generator skips
-/// a provider that does not qualify and reports warning <c>OPENAPIGEN0001</c>.
+/// a provider that does not qualify and reports warning <c>COHOAPI0006</c>.
 /// </para>
 /// </remarks>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true, Inherited = false)]

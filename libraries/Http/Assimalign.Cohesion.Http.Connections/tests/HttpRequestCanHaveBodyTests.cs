@@ -46,6 +46,7 @@ public class HttpRequestCanHaveBodyTests
 
         // Act
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connection = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> exchanges = connection.ReceiveAsync().GetAsyncEnumerator();
         (await exchanges.MoveNextAsync().AsTask().WaitAsync(_timeout)).ShouldBeTrue();
