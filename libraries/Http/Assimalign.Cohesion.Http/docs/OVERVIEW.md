@@ -23,6 +23,9 @@ earlier validation and stricter IP-node parsing changes from preview.1.
 
 ## Status codes
 
+Use a named accessor for a standard response. For example,
+`HttpStatusCode.ContentTooLarge` has value `413` and reason phrase `Content Too Large`.
+
 Construct `new HttpStatusCode(299)` or assign `HttpStatusCode status = 299` for
 any integer from 100 through 599. `IsValid` checks that numeric range, not registry
 membership. A code absent from the reason-phrase table has an empty

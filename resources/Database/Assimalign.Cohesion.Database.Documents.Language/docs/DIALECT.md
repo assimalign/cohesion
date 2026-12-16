@@ -1299,7 +1299,124 @@ carry structured diagnostics. OQL index DDL is autocommit-only; an explicit tran
 it with CD04105 before catalog access. After a failed autocommit statement the next can run immediately.
 PATHS in COHESION_SCHEMA.INDEXES is the ordered array, PATH is its first entry, and IS_UNIQUE is real.
 
-CREATE INDEX uses durable brackets of at most 64 postings and one final definition publication (#1808). Beyond resident catalog state, it retains an exact-size snapshot of existing name references, a bounded source/posting chunk and one document's extracted keys. UNIQUE validation walks adjacent built keys and retains no collection-wide key set. All build reservations share StatementMemoryBudget and CD05018; a failed build abandons its owner. DROP INDEX retains old trees for pinned snapshots and reclaims their exact owners after the safe horizon.
+### Full-text indexes and search
+
+```sql
+CREATE INDEX [IF NOT EXISTS] name ON collection (path [, path ...])
+    USING FTS [WITH { "analyzer": "<name>" }]
+
+CREATE INDEX articles_text ON articles (title, body, tags)
+    USING FTS WITH { "analyzer": "english" }
+
+SELECT META(a).id AS id, SEARCH_SCORE(a) AS score
+FROM articles a
+WHERE SEARCH(a, 'title:"red apple" +fruit -pear OR tags:citr*', {"index":"articles_text"})
+ORDER BY SEARCH_SCORE() DESC LIMIT 10
+
+SELECT a.title FROM articles a WHERE SEARCH(a.title, @q)
+DROP INDEX articles_text ON articles
+```
+
+`USING` and `FTS` are contextual. Both remain available as collection, field and alias names.
+Use 1 to 32 distinct document-relative paths, with the same member and array subscripts as
+ordinary index paths. A string contributes its analyzed terms. An array contributes each
+direct string element in order. Objects, nested arrays, numbers, booleans, NULL and MISSING
+contribute nothing. Independent strings leave one unused position between them. An ordinary
+adjacent phrase cannot bridge that gap. Each indexed path has its own term namespace.
+
+The case-sensitive analyzer names are `simple` (default) and `english`. Both use the core's
+Unicode word analysis with accents preserved. English removes stop words and stems terms.
+The analyzer processes both indexed values and query terms, including prefixes.
+`COHESION_SCHEMA.INDEXES` adds `INDEX_KIND` (`FTS` or `BTREE`) and `ANALYZER` (the analyzer
+name or NULL for a B-tree). `PATH` is still the first rendered path, `PATHS` the ordered array.
+Both flags are false for FTS. Normal ownership, conditional DDL, DROP and autocommit rules apply.
+
+`SEARCH(alias[.path], query [, {"index":"name"}])` is a boolean predicate in SELECT, UPDATE
+and DELETE filters. The first argument names a collection source in this block, using its
+alias when supplied. The second is a string literal or a string parameter. Each option
+object has exactly the one quoted key shown and a quoted string value. The JSON-style
+double quotes are local to these objects. OQL single-quoted strings work there too.
+
+A field qualifier overrides the receiver path for that clause. A bare alias searches all
+indexed paths. Unqualified clauses can match different paths, while every phrase stays on
+one path. Among snapshot-visible full-text indexes covering all the effective restrictions,
+the first in ordinal index-name order wins. The `index` option restricts this choice to
+that name. A failed lookup is an error even under OR or NOT. EXPLAIN shows `FullTextSearch`
+and the selected index. AND evaluates the remaining filter on candidates. OR and NOT test
+membership against the visible source, including documents with no postings.
+
+#### Query string
+
+```text
+query       = branch { space "OR" space branch }
+branch      = clause { space clause }
+clause      = [ "+" | "-" ] [ path ":" ] ( word [ "*" ] | phrase )
+phrase      = '"' nonempty-text-without-double-quotes '"'
+space       = one or more whitespace characters
+```
+
+Outer whitespace is ignored. Standalone uppercase `OR` separates alternatives. Adjacent
+positive clauses are all required, so `+` makes the default explicit. A leading `-` excludes
+matches in its own alternative. Every branch needs a positive clause. Analyzed empty clauses
+drop out, and a branch with no remaining positive terms produces no matches. Phrase positions
+include gaps left by stop words. A bare word producing several terms requires all of them in
+one path. A prefix must produce a single operand. A field qualifier is a document path in
+catalog spelling. Bracket-quoted members can contain spaces or query delimiters. Inside an
+OQL string double each apostrophe, as in `SEARCH(d, '[''part-name'']:red')`.
+
+A word is nonempty and ends at whitespace. The characters `" + - : = & ^ | > < ! ? ( ) { } [ ] \ / ~` are reserved within words. A single `*` is allowed only at the end of a word.
+There is no query-string escape syntax. Apply OQL's own string escaping first.
+
+`SEARCH_SCORE([alias])` is numeric in SELECT projections and ORDER BY. Omit the alias only
+for exactly one SEARCH in the block. For several predicates on the same alias the explicit
+form returns the highest matching score. It returns NULL for a row admitted only through
+another alternative. Each subquery has its own bindings. Ranking uses the shared frequency
+and proximity calculation with default weights and no normalization. Scores depend on
+positions in the matching document. For a single search ordered solely by descending
+score, the ranked access path breaks ties by ascending unsigned posting reference. Add
+a second sort key such as META().id to choose a portable tie order. See [Documents design](../../Assimalign.Cohesion.Database.Documents/docs/DESIGN.md#full-text-indexes)
+for the formula and the bounded top-k case.
+
+#### Limits and diagnostics
+
+| Condition | Diagnostic or behavior |
+| --- | --- |
+| Invalid, empty or duplicate path, or more than 32 paths | CD00002 for invalid syntax or duplicates, CD00009 at path 33, CD03022 for an out-of-range constructed tree |
+| UNIQUE, DISTINCT ARRAY, INCLUDE MISSING or a trailing WHERE with USING FTS | CD03029 |
+| Unknown analyzer, including different case | CD03030 |
+| Encoded definition over 8,092 bytes | CD03026 before allocating index pages |
+| Wrong function arity or an aggregate quantifier on a search function | CD00006 for arity, CD00011 for ALL or DISTINCT |
+| Unbound query parameter | CD01005 |
+| Row-dependent or non-string query, malformed option, extra option or wrong value type | CD02029 |
+| Missing, misnamed or non-covering full-text index | CD01058 |
+| Invalid source alias or use of SEARCH outside a supported filter | CD01059 |
+| Missing, ambiguous or out-of-scope score binding, or invalid score context | CD01060 |
+| Bad query syntax | CD02030 with a one-based character position in the decoded string and a source location in the literal or at the parameter |
+| More than 128 populated terms or 1,024 dictionary visits per prefix expansion | CD02030 |
+| Query operand over 2,046 UTF-8 bytes, operand start offset at least 1,048,575 bytes including prior terminators, nesting over 4,096 or phrase distance over 16,384 | CD02030 |
+| Indexed term beyond 1,024 UTF-8 bytes including the one-byte field tag for multiple paths | CD02026. One path permits 1,024 bytes, several permit 1,023. The analyzer skips raw words of 2,047 bytes or more |
+| Analyzed vector over 1,048,575 bytes per document per index | CD02031. The payload counts tagged UTF-8 terms, alignment to an even boundary, a two-byte count and two bytes per position. It constrains distinct terms before the posting limit of 355,626 |
+| Position and occurrence limits | Positions saturate at 16,383. Analysis retains up to 255 positions per term per string and the merged vector up to 256 per tagged term |
+| Build, query, hit set or ranking workspace exceeds the statement grant, or a scan reaches its visit bound | CD05018 with no partial results |
+
+The bulk build reserves 192 KiB for core workspace in addition to the name snapshot,
+sorted inputs and one document extraction. It does not spill. Search charges query and
+result storage plus scan and ranking workspace. The core scan visit bound is 2,147,483,647.
+An analyzed query operand longer than the dictionary key limit cannot match any entry.
+
+The [Couchbase SQL++ functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/searchfun.html)
+also support Search request objects, additional options and a score metadata identifier.
+OQL uses a local transactional index, an explicit source alias and an optional index name.
+Paths can include fixed array subscripts. The predicate belongs in a source filter, with
+no JOIN ON form. OQL has no remote Search service, fallback index creation, metadata output,
+mapping selector or service-specific scoring. The [Couchbase query-string reference](https://docs.couchbase.com/server/current/search/search-request-params.html)
+uses optional unsigned terms. OQL requires them within each branch and defines uppercase OR
+and a trailing prefix star explicitly. Boosts, comparisons, regular expressions, fuzziness,
+ranges and general wildcard patterns are outside this grammar.
+
+### Scalar and array index builds
+
+Scalar and array index builds use durable brackets of at most 64 postings and one final definition publication (#1808). Beyond resident catalog state, it retains an exact-size snapshot of existing name references, a bounded source/posting chunk and one document's extracted keys. UNIQUE validation walks adjacent built keys and retains no collection-wide key set. All build reservations share StatementMemoryBudget and CD05018; a failed build abandons its owner. DROP INDEX retains old trees for pinned snapshots and reclaims their exact owners after the safe horizon.
 
 Within one document, a build fails at the first bad value in navigation order. Raw
 `{"a":"\uD800","b":1.0000000000000000000000000000001}` under `(a,b)` raises
@@ -1332,7 +1449,7 @@ per row, so key swaps may fail. A failed explicit transaction requires RollbackA
 The wire uses ExecutionFailure (6) without a protocol change and keeps the connection usable.
 The path-count cap reports CD00009 at the 33rd key (CD03022 for a directly constructed AST). Duplicate/empty keys, expressions, wildcards, ASC/DESC, partial
 WHERE receive CD00002. ALL array keys get one CK00001 at ALL.
-The catalog uses v4 index records (#1808) and refuses v1/v2/v3 indexes before recovery writes;
+The catalog uses v5 index records and refuses v1/v2/v3/v4 indexes before recovery writes;
 there is no upgrade path or legacy reader. Composite seeks support a leading equality prefix
 and one range on the next path. Bounded snapshot-visible probes rank candidate cost first;
 ties use prefix length, range, UNIQUE, then ordinal name. Comparable complete inputs may

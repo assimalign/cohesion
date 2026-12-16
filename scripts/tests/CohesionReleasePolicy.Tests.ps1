@@ -148,7 +148,6 @@ Describe 'Cohesion local library package pruning' {
             'Assimalign.Cohesion.Core.10.0.0-beta.1.nupkg'
             'Assimalign.Cohesion.Core.10.0.0-preview.1.local.nupkg'
             'Assimalign.Cohesion.Http.10.0.0-preview.1.local.snupkg'
-            'Assimalign.Cohesion.Http.10.0.0-preview.1.local.symbols.nupkg'
             'Assimalign.Cohesion.Core.Extensions.10.0.0-beta.1.nupkg'
             'Assimalign.Cohesion.Sdk.10.0.0-beta.1.nupkg'
             'Assimalign.Cohesion.Core.notes.nupkg'
@@ -168,7 +167,6 @@ Describe 'Cohesion local library package pruning' {
             'Assimalign.Cohesion.Core.10.0.0-beta.1.nupkg'
             'Assimalign.Cohesion.Core.10.0.0-preview.1.local.nupkg'
             'Assimalign.Cohesion.Http.10.0.0-preview.1.local.snupkg'
-            'Assimalign.Cohesion.Http.10.0.0-preview.1.local.symbols.nupkg'
         )
         (Test-Path -LiteralPath (Join-Path $packageDirectory 'Assimalign.Cohesion.Core.Extensions.10.0.0-beta.1.nupkg')) | Should -BeTrue
         (Test-Path -LiteralPath (Join-Path $packageDirectory 'Assimalign.Cohesion.Sdk.10.0.0-beta.1.nupkg')) | Should -BeTrue

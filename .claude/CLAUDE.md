@@ -4,7 +4,11 @@ Code-first, multi-service application framework in C# — comparable to .NET Asp
 
 ## Coding standards
 
-The rules in `.claude/rules/` are the canonical coding standard for this repo. They load automatically as matching files are touched — do not re-derive conventions from the code. Before modifying a library, read its `docs/DESIGN.md` and the area `README.md`; area context often determines which rule variant applies. If asked to do something that contradicts a rule, follow the exception protocol in `.claude/rules/deviations.md`. (The rules lived in a root `AGENTS.md` until 2026-07; historical `Deviates from AGENTS.md` markers in code refer to these same rules.)
+The rules in `.claude/rules/` are the canonical coding standard for this repo. They load automatically as matching files are touched — do not re-derive conventions from the code. Before modifying a library, read its `docs/DESIGN.md` and the area `README.md`; area context often determines which rule variant applies. If asked to do something that contradicts a rule, follow the exception protocol in `.claude/rules/deviations.md`.
+
+## Breaking changes are free until the first public release
+
+Nothing has shipped publicly (owner, 2026-12-15), and the owner says when stability starts to matter. Until then public APIs, names, namespaces, diagnostic and event ids, error codes, file and wire formats, schemas and environment-variable names change on their merits. Do not keep an alias, an `[Obsolete]` member, a default interface member, a compatibility reader, a reserved id gap or a migration note only so that an earlier build, file or caller keeps working, and do not choose a worse design to avoid a break. Where a rule in `.claude/rules/` still promises such stability, this section wins until that rule is corrected.
 
 ## Repository structure
 

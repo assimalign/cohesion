@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 // consumers clone and charge retained values before releasing expression scratch.
 [System.Diagnostics.DebuggerDisplay("DocumentNestedExecutionContext")]
 [System.Diagnostics.DebuggerTypeProxy(typeof(DocumentNestedExecutionContext.DebugView))]
-internal sealed class DocumentNestedExecutionContext : IDisposable
+internal sealed partial class DocumentNestedExecutionContext : IDisposable
 {
     private readonly DocumentDatabase _database;
     private readonly DocumentOperation _operation;

@@ -44,11 +44,18 @@ public sealed class AggregateFileSystem : IFileSystem
     /// Initializes a new aggregate. Mounts are sorted by descending path length at construction
     /// so subsequent routing is a single forward scan.
     /// </summary>
+    /// <param name="options">The mounts and read-only setting for the aggregate.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     public AggregateFileSystem(AggregateFileSystemOptions options)
+        : this(nameof(AggregateFileSystem), options)
+    {
+    }
+
+    internal AggregateFileSystem(string name, AggregateFileSystemOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        _name = options.Name ?? nameof(AggregateFileSystem);
+        _name = name;
         _isReadOnly = options.IsReadOnly;
         _mountsSorted = AggregateRouter.SortByLongestPrefix(options.Mounts);
         _rootDirectory = BuildRootDirectory();

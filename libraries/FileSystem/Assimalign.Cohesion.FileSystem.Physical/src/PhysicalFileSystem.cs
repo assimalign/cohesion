@@ -53,16 +53,23 @@ public class PhysicalFileSystem : IFileSystem
     }
 
     /// <summary>
-    /// 
+    /// Creates a file system rooted at the configured directory on the host.
     /// </summary>
-    /// <param name="options"></param>
+    /// <param name="options">The root directory and file access settings.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The configured root is invalid.</exception>
     public PhysicalFileSystem(PhysicalFileSystemOptions options)
+        : this(nameof(PhysicalFileSystem), options)
+    {
+    }
+
+    internal PhysicalFileSystem(string name, PhysicalFileSystemOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        _driveInfo = new DriveInfo(options!.Root!);
+        _driveInfo = new DriveInfo(options.Root!);
         _isReadOnly = options.IsReadOnly;
-        _name = options.Name ?? "PhysicalFileSystem";
+        _name = name;
 
         DirectoryInfo rootDirectory = _driveInfo.RootDirectory;
 
@@ -80,6 +87,7 @@ public class PhysicalFileSystem : IFileSystem
         };
     }
 
+    /// <inheritdoc />
     public string Name => _name;
 
     public bool IsReadOnly => _isReadOnly;

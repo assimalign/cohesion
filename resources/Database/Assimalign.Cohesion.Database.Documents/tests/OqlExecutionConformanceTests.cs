@@ -12,6 +12,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Documents.Language;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Types.Text;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
@@ -571,6 +572,8 @@ public sealed class OqlExecutionConformanceTests
     private static readonly IReadOnlyDictionary<string, FunctionCase> _functionCases =
         new Dictionary<string, FunctionCase>(StringComparer.OrdinalIgnoreCase)
         {
+            ["SEARCH"] = SearchFunctionCase(score: false),
+            ["SEARCH_SCORE"] = SearchFunctionCase(score: true),
             ["META"] = new("META().id", [["a"], ["b"], ["c"], ["d"]]),
             ["ROW_NUMBER"] = new("ROW_NUMBER() OVER (ORDER BY META().id)", [[1L], [2L], [3L], [4L]]),
             ["RANK"] = ScalarCase("RANK() OVER ()", 1L),
@@ -645,11 +648,13 @@ public sealed class OqlExecutionConformanceTests
         var collection = await session.CreateCollectionAsync("items", CancellationToken.None);
         await SeedAsync(collection, session, CancellationToken.None);
 
+        await session.ExecuteAsync("CREATE INDEX words ON items(name) USING FTS", cancellationToken: CancellationToken.None);
+
         // Act / Assert
         foreach (string name in OqlLanguageProfile.Instance.Functions.ToArray())
         {
             var execution = _functionCases[name];
-            var result = await session.ExecuteAsync($"SELECT {execution.Expression} FROM items", cancellationToken: CancellationToken.None);
+            var result = await session.ExecuteAsync($"SELECT {execution.Expression} FROM items{execution.Filter}", cancellationToken: CancellationToken.None);
             await VerifyRowsAsync(result, execution.ExpectedRows, name, CancellationToken.None);
         }
     }
@@ -680,7 +685,7 @@ public sealed class OqlExecutionConformanceTests
         return json.RootElement.Clone();
     }
 
-    private sealed record FunctionCase(string Expression, object?[][] ExpectedRows);
+    private sealed record FunctionCase(string Expression, object?[][] ExpectedRows, string Filter = "");
 
     private static void VerifyCoverage(QueryLanguageProfile profile)
     {
@@ -784,17 +789,28 @@ public sealed class OqlExecutionConformanceTests
 
     private static async Task SeedAsync(DocumentCollection collection, DocumentDatabaseSession session, CancellationToken cancellationToken)
     {
-        (string Id, string Json)[] documents =
+        foreach (var (id, json) in SeedDocuments())
+        {
+            await collection.PutAsync(session, id, Encoding.UTF8.GetBytes(json), cancellationToken: cancellationToken);
+        }
+    }
+
+    private static (string Id, string Json)[] SeedDocuments() =>
         [
             ("a", """{"name":"alpha","category":"a","amount":2,"details":{"score":1},"tags":["blue"]}"""),
             ("b", """{"name":"beta","category":"a","amount":6,"details":{"score":3},"tags":["green"]}"""),
             ("c", """{"name":"gamma","category":"b","amount":4,"details":{"score":2},"tags":["blue"]}"""),
             ("d", """{"name":"delta","category":"a","amount":null,"tags":[]}"""),
         ];
-        foreach (var (id, json) in documents)
-        {
-            await collection.PutAsync(session, id, Encoding.UTF8.GetBytes(json), cancellationToken: cancellationToken);
-        }
+
+    private static FunctionCase SearchFunctionCase(bool score)
+    {
+        var oracle = new DocumentSearchOracle(TextAnalyzer.Simple, "name");
+        foreach (var (id, json) in SeedDocuments()) { oracle.Put(id, json); }
+        var match = oracle.Evaluate("alpha").Single();
+        const string filter = " WHERE SEARCH(items, 'alpha')";
+        return score ? new("SEARCH_SCORE()", [[(decimal)(float)match.Value]], filter)
+            : new("META().id", [[match.Key]], filter);
     }
 
     private static async Task VerifyRowsAsync(DatabaseResult result, object?[][] expected, string context, CancellationToken cancellationToken,

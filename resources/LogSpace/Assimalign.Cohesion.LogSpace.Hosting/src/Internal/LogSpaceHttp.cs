@@ -41,7 +41,7 @@ internal static class LogSpaceHttp
         if (!store.IsAvailable) { context.Response.StatusCode = HttpStatusCode.ServiceUnavailable; return; }
         if (long.TryParse(context.Request.Headers[HttpHeaderKey.ContentLength].ToString(), CultureInfo.InvariantCulture, out long contentLength) && contentLength > maxBodyBytes)
         {
-            context.Response.StatusCode = HttpStatusCode.RequestEntityTooLarge;
+            context.Response.StatusCode = HttpStatusCode.ContentTooLarge;
             context.Response.Headers[HttpHeaderKey.Connection] = "close";
             return;
         }
@@ -56,7 +56,7 @@ internal static class LogSpaceHttp
                 {
                     if (body.Length + read > maxBodyBytes)
                     {
-                        context.Response.StatusCode = HttpStatusCode.RequestEntityTooLarge;
+                        context.Response.StatusCode = HttpStatusCode.ContentTooLarge;
                         context.Response.Headers[HttpHeaderKey.Connection] = "close";
                         return;
                     }

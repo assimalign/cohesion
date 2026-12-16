@@ -407,7 +407,7 @@ internal sealed class WebOpenApiEndpointSource : IOpenApiEndpointSource
         if (readsForm)
         {
             // A form over an Http.Forms limit (#1061).
-            responses.TryAdd(HttpStatusCode.RequestEntityTooLarge.Value, CreateProblemResponse(HttpStatusCode.RequestEntityTooLarge));
+            responses.TryAdd(HttpStatusCode.ContentTooLarge.Value, CreateProblemResponse(HttpStatusCode.ContentTooLarge));
         }
 
         if (readsBody)
