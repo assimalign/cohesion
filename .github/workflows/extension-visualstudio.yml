@@ -1,6 +1,9 @@
 name: Cohesion Visual Studio Extension
 on:
   push:
+    # Pull requests run through pull_request. Pushes run only on main, so a pull request's branch
+    # is not checked twice and every merge is still checked.
+    branches: [main]
     paths:
       - 'extensions/VisualStudio/**'
       - 'scripts/Test-CohesionVsix.ps1'
