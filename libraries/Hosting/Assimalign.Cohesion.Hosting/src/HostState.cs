@@ -21,11 +21,6 @@ public enum HostState
     Started,
 
     /// <summary>
-    /// An alias of <see cref="Started"/>.
-    /// </summary>
-    Running = Started,
-
-    /// <summary>
     /// The host is stopping its hosted services.
     /// </summary>
     Stopping,
