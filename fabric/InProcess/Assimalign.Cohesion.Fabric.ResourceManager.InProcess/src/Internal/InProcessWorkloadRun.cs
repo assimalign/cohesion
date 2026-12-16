@@ -44,7 +44,7 @@ internal sealed class InProcessWorkloadRun
             var variables = WorkloadEnvironment.Create(address, InProcessPlatform.PlatformName, plan.Tier,
                 Ports.Select(static port => (port.Name, loopback, port.Number, (string?)port.Scheme)),
                 plan.Mounts.Select(mount => (mount.Volume.Name.Value,
-                    InProcessVolumeResourceProvider.GetPath(contentRoot, new ResourceAddress(address.Application, mount.Volume)))).Distinct(),
+                    InProcessVolumeResourceProvider.GetPath(contentRoot, new ResourceAddress(address.Scope, mount.Volume)))).Distinct(),
                 plan.Settings.Select(static setting => new KeyValuePair<string, string>(setting.Key, setting.Value)));
             var scope = AppEnvironmentScope.Create(variables, _shutdown.Token);
             // The reservation cannot be transferred through the program entry point. Hold it until that task runs.

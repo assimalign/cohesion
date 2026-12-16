@@ -55,6 +55,11 @@ A provider publishes outputs from `ReconcileAsync`. The Web provider reads the o
 planned and publishes it as the Web resource's own. That name is a convention today: no contract in
 `Fabric.Workloads` names the outputs a workload publishes.
 
+## Workload environment
+
+`WorkloadEnvironment.Create` sets `COHESION_RESOURCE` to the full address, including the tenant.
+It sets `COHESION_APPLICATION` to the application name only for an application scope (decided 2026-12-16).
+
 ## Error model
 
 | Condition | Result |

@@ -64,9 +64,9 @@ A Web resource writes three properties:
 
 `program.image` carries a published image when set. It may appear without `program.projectPath`.
 `upstreamUrl` is left out when it is not set, is a string when it is a literal URL, and is the object above when
-it refers to an output. `WebResource.ReferenceUrl` creates that reference for the `url` output of a Web
-application; the instance overload refers to the resource it is called on, and the static overload to a Web
-application by name. An unknown field in `properties` is refused when the document is read, as for every resource.
+it refers to an output. Both forms of `WebResource.ReferenceUrl` take the owning `ResourceScope`, which can be a tenant
+or an application (decided 2026-12-16). The instance form uses the current resource's ID. The static form accepts a
+Web resource name. An unknown field in `properties` is refused when the document is read, as for every resource.
 
 ## Rules are diagnostics
 
@@ -95,7 +95,7 @@ clear `upstreamUrl` by supplying an explicit null.
 | --- | --- |
 | A broken rule above | An error diagnostic from `ValidateAsync` |
 | An empty name passed to the constructor | `ArgumentException` |
-| An empty tenant, application or name passed to `ReferenceUrl` | `ArgumentException` |
+| An empty scope or resource name passed to `ReferenceUrl` | `ArgumentException` |
 | An unknown field, or a value of the wrong kind, in the document | `InvalidDataException` from the root's reader |
 
 ## AOT posture
@@ -106,8 +106,8 @@ No reflection and no serializer: the resource writes and reads its document thro
 
 - `Cors` and `UpstreamUrl` are declared, validated and stored, and nothing applies them yet: the Web provider
   plans a workload from the program and the identity only.
-- Nothing resolves an output reference to a value yet. A provider can read an output recorded in the same
-  application from its operation context; an output of another application is not available to it.
+- The Web provider reads its child's output from the operation context for the same scope. Resolving a Web
+  resource's upstream output still requires runtime support.
 
 ## Non-goals
 

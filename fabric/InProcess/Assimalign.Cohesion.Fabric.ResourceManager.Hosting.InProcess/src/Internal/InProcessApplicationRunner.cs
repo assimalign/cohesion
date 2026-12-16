@@ -23,7 +23,7 @@ internal sealed class InProcessApplicationRunner : IApplicationRunner
         await _host.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _host.Shutdown);
         await _runner.RunAsync(model, cancellation.Token).ConfigureAwait(false);
-        foreach (var (address, url) in _platform.GetUrls(model.Application))
+        foreach (var (address, url) in _platform.GetUrls(model.Scope))
         {
             Console.WriteLine($"{address} url {url}");
         }

@@ -241,7 +241,7 @@ internal sealed class InProcessWorkloadResourceProvider : WorkloadResourceProvid
                 case ResourceValue<string>.Output output:
                     code = nameof(InProcessErrorMessages.SettingOutputMissing);
                     message = string.Format(CultureInfo.CurrentCulture, InProcessErrorMessages.SettingOutputMissing,
-                        setting.Key, output.Reference.OutputName, output.Reference.Resource);
+                        setting.Key, output.Reference.OutputName, output.Reference.Address.Resource);
                     break;
                 default:
                     code = nameof(InProcessErrorMessages.SettingValueInvalid);

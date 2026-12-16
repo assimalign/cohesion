@@ -18,7 +18,7 @@ public partial struct TenantId
 {
     private const string tenantsSegment = "tenants";
 
-    private TenantId(string value)
+    internal TenantId(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
         var parts = value.Split('/');

@@ -137,7 +137,7 @@ public sealed class NetworkingSection
     {
         ResourceValue<string>.Literal literal => string.Format(CultureInfo.CurrentCulture, NetworkingErrorMessages.RouteHostLiteral, literal.Value),
         ResourceValue<string>.Output { Reference: var reference } => string.Format(CultureInfo.CurrentCulture, NetworkingErrorMessages.RouteHostOutput,
-            reference.OutputName, new ResourceAddress(new ApplicationId(new TenantId(reference.Tenant), reference.Application), reference.Resource)),
+            reference.OutputName, reference.Address),
         _ => NetworkingErrorMessages.RouteHostNone,
     };
 

@@ -175,14 +175,18 @@ public sealed class ResourceModelSerializerTests
             .ShouldBe(["cohesion.web/app/read", "cohesion.web/app/write"]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should round trip a literal and an output upstream URL")]
-    public async Task Default_WithUpstreamUrls_ShouldRoundTripBoth()
+    [Theory(DisplayName = "Cohesion Test [Fabric.Web] - ResourceModelSerializer: Should round trip a literal and an output upstream URL")]
+    [InlineData(false, "tenants/playground")]
+    [InlineData(true, "tenants/playground/applications/catalog")]
+    public async Task Default_WithUpstreamUrls_ShouldRoundTripBoth(bool applicationScoped, string upstreamPath)
     {
         // Arrange
         var literal = new WebResource("literal");
         literal.Properties.UpstreamUrl = new ResourceValue<Uri>.Literal(new Uri("https://catalog.example.test"));
         var output = new WebResource("output");
-        output.Properties.UpstreamUrl = WebResource.ReferenceUrl("playground", "catalog", "catalog-api");
+        var tenant = new TenantId("playground");
+        ResourceScope upstreamScope = applicationScoped ? new ApplicationId(tenant, "catalog") : tenant;
+        output.Properties.UpstreamUrl = WebResource.ReferenceUrl(upstreamScope, "catalog-api");
         var original = new ResourceModelBuilder(_storefront).AddResource(literal).AddResource(output).Build();
 
         // Act
@@ -192,7 +196,7 @@ public sealed class ResourceModelSerializerTests
 
         // Assert
         json.ShouldContain("\"upstreamUrl\":\"https://catalog.example.test\"");
-        json.ShouldContain("\"upstreamUrl\":{\"$ref\":\"tenants/playground/applications/catalog/providers/cohesion.web/app/resources/catalog-api\",\"output\":\"url\"}");
+        json.ShouldContain($"\"upstreamUrl\":{{\"$ref\":\"{upstreamPath}/providers/cohesion.web/app/resources/catalog-api\",\"output\":\"url\"}}", Case.Sensitive);
         var resources = read.Definitions.Select(static entry => (WebResource)entry.Resource).ToList();
         resources[0].Properties.UpstreamUrl.ShouldBe(literal.Properties.UpstreamUrl);
         resources[1].Properties.UpstreamUrl.ShouldBe(output.Properties.UpstreamUrl);

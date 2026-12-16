@@ -10,7 +10,7 @@ internal sealed class DeploymentProbe : Resource, IResourceProvider
 
     internal DeploymentProbe(ApplicationId application, ResourceId web) : base("deployment-probe", new("tests", "deploymentProbe"))
     {
-        _output = new ResourceOutputReference(application.Tenant.Name, application.Name, web, "url");
+        _output = new ResourceOutputReference(new ResourceAddress(application, web), "url");
     }
 
     public ResourceCategory Category => Id.Category;

@@ -45,7 +45,7 @@ isolation, and one process crash ends all programs.
 `Fabric.ResourceManager.Workloads` owns the public `WorkloadEnvironment.Create` mapping. Both local
 and container providers can reference that project without depending on a host. The mapping takes
 the network and mount assignments from the provider and uses `AppEnvironment.Variables` to spell
-the scope's variables.
+the scope's variables. Volume mounts use the workload's scope when looking up a local volume address.
 
 ## Release and disposal
 

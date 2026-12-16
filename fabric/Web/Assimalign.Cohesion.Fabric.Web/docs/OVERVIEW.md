@@ -25,13 +25,14 @@ and carries the project's path:
 builder.Web.AddProject<Projects.Storefront>("storefront", (context, web) =>
 {
     web.Properties.Cors.AllowedOrigins.Add("https://www.contoso.com");
-    web.Properties.UpstreamUrl = WebResource.ReferenceUrl("contoso", "catalog", "catalog-api");
+    var upstream = new ApplicationId(new TenantId("contoso"), "catalog");
+    web.Properties.UpstreamUrl = WebResource.ReferenceUrl(upstream, "catalog-api");
 });
 ```
 
 The project's path and assembly name are set on `web.Properties.Program` before the callback runs. `UpstreamUrl`
-takes a literal URL or, as here, a reference to the `url` output of a Web application, which may be in another
-application. The reference is stored in the model as a reference, not as a URL.
+takes a literal URL or, as here, a reference to the `url` output of a Web resource. Use its owning tenant or
+application as the scope. The model stores the address and output name.
 
 `web.Properties.Program.Image` can hold a published image with or without a project path. Validation reports
 `WebProjectPathMissing` if both are absent and `WebCorsOriginInvalid` for an origin that is not an absolute

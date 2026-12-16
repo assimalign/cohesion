@@ -49,7 +49,7 @@ public sealed class NetworkingResourceTests
     public async Task EgressRule_WithOutputReferences_ShouldRetainThemAndRejectInvalidPorts()
     {
         var gateway = new EgressGatewayResource("internet");
-        var reference = new ResourceValue<string>.Output(new("tenant", "catalog", _target, "dns"));
+        var reference = new ResourceValue<string>.Output(new(new ResourceAddress(new ApplicationId(new TenantId("tenant"), "catalog"), _target), "dns"));
 
         var rule = EgressRule(properties => { properties.Through = gateway; properties.Host = reference; });
 

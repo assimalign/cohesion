@@ -79,10 +79,9 @@ public sealed class WorkloadResourceModelBuilder
         foreach (var setting in resource.Properties.Settings.Values)
         {
             if (setting is ResourceValue<string>.Output { Reference: var reference } &&
-                context.Scope.IsApplication(out var application) &&
-                reference.Tenant == application.Tenant.Name && reference.Application == application.Name)
+                reference.Address.Scope.GetPath() == context.Scope.GetPath())
             {
-                context.Require(reference.Resource);
+                context.Require(reference.Address.Resource);
             }
         }
         return resource;

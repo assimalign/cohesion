@@ -40,7 +40,7 @@ draining the workload.
 
 The runner starts the parent and links the parent's shutdown token to the submission. It calls the
 runner from `ResourceManagerHost.AsRunner()` to deploy the model and report the revision and diagnostics.
-After a successful submission, it prints each available workload URL as `<workload address> url <value>`.
+After a successful submission, it prints each available workload URL in the model's scope as `<workload address> url <value>`.
 An error diagnostic causes application startup to throw. The fixture prints the error, disposes the
 parent, and returns exit code 1.
 

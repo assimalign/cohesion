@@ -58,7 +58,8 @@ public sealed class WorkloadResourceTests
             properties.Ports.Add(new WorkloadPort("http", 8080));
             properties.Ports.Add(new WorkloadPort("metrics", 9090, WorkloadPortProtocol.Udp));
             properties.Settings["Label"] = new ResourceValue<string>.Literal("jobs");
-            properties.Settings["Upstream"] = new ResourceValue<string>.Output(new("test", "catalog", _volume, "url"));
+            properties.Settings["Upstream"] = new ResourceValue<string>.Output(
+                new(new ResourceAddress(new ApplicationId(new TenantId("test"), "catalog"), _volume), "url"));
             properties.Mounts.Add(new WorkloadMount(_volume, "/data"));
             properties.Readiness = new WorkloadProbe("http", "/ready", TimeSpan.FromSeconds(10));
             properties.Identity = new ResourceId("worker", new ResourceCategory("cohesion.identity", "identity"));

@@ -18,7 +18,7 @@ public partial struct ApplicationId
 {
     private const string applicationsSegment = "applications";
 
-    private ApplicationId(string value)
+    internal ApplicationId(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
         var parts = value.Split('/');

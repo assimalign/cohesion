@@ -37,22 +37,28 @@ public sealed class WorkloadModelTests
         resource.Properties.Ports[0].Number.ShouldBe(8080);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Workloads] - Build: Should record a mount and a local output as dependencies")]
-    public void Build_ImageWorkload_ShouldRecordLocalDependencies()
+    [Theory(DisplayName = "Cohesion Test [Workloads] - Build: Should record a mount and a local output as dependencies")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Build_ImageWorkload_ShouldRecordLocalDependencies(bool applicationScoped)
     {
-        var builder = CreateBuilder();
+        var tenant = new TenantId("test");
+        var application = new ApplicationId(tenant, "reports");
+        ResourceScope scope = applicationScoped ? application : tenant;
+        ResourceScope otherScope = applicationScoped ? tenant : application;
+        var builder = new ResourceModelBuilder(scope);
         var data = new TestResource("data", new ResourceCategory("cohesion.storage", "volume"));
         var upstream = new TestResource("upstream", new ResourceCategory("Test.Workloads", "services"));
         builder.AddResource(data);
         builder.AddResource(upstream);
-        var remote = new ResourceOutputReference("test", "catalog", upstream.Id, "url");
+        var remote = new ResourceOutputReference(new ResourceAddress(otherScope, upstream.Id), "url");
 
         builder.Workloads.Add("jobs", "example.com/jobs:1", (context, workload) =>
         {
             workload.Properties.Stateful = true;
             workload.Properties.Mounts.Add(new WorkloadMount(data.Id, "/data"));
-            workload.Properties.Settings["Upstream"] = new ResourceValue<string>.Output(new ResourceOutputReference(
-                "test", "reports", upstream.Id, "url"));
+            workload.Properties.Settings["Upstream"] = new ResourceValue<string>.Output(
+                new ResourceOutputReference(new ResourceAddress(context.Scope, upstream.Id), "url"));
             workload.Properties.Settings["Catalog"] = new ResourceValue<string>.Output(remote);
             workload.Properties.Settings["Label"] = new ResourceValue<string>.Literal("jobs");
         });

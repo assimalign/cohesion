@@ -23,13 +23,14 @@ public sealed class IdentityModelTests
         var options = new ResourcePatchOptions().Add<IdentityRoleAssignmentResourceProperties>(ResourceCategory.IdentityRoleAssignment);
         var value = Encoding.UTF8.GetBytes($"\"{replacement.Id.Value}\"");
 
-        var changed = ResourcePatchDocument.ApplySerialized(definition, options, model.Application, [new("identityResourceId", value)])
+        model.Scope.IsApplication(out var application).ShouldBeTrue();
+        var changed = ResourcePatchDocument.ApplySerialized(definition, options, application, [new("identityResourceId", value)])
             .Resource.ShouldBeOfType<IdentityRoleAssignmentResource>();
         changed.Properties!.IdentityResourceId.ShouldBe(replacement.Id);
-        changed.Properties.IdentityId.ShouldBe(IdentityId.FromResource(new ResourceAddress(model.Application, replacement.Id)));
+        changed.Properties.IdentityId.ShouldBe(IdentityId.FromResource(new ResourceAddress(model.Scope, replacement.Id)));
         var original = definition.Resource.ShouldBeOfType<IdentityRoleAssignmentResource>();
         original.Properties!.IdentityResourceId.ShouldBe(current.Id);
-        original.Properties.IdentityId.ShouldBe(IdentityId.FromResource(new ResourceAddress(model.Application, current.Id)));
+        original.Properties.IdentityId.ShouldBe(IdentityId.FromResource(new ResourceAddress(model.Scope, current.Id)));
     }
 
     private static readonly ApplicationId _storefront = new(new TenantId("playground"), "storefront");

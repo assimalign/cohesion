@@ -104,34 +104,39 @@ public sealed class WebResourceExtensionsTests
         exception.ParamName.ShouldBe("configure");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ReferenceUrl: Should point at the url output of the Web resource")]
-    public void ReferenceUrl_OfAWebResource_ShouldPointAtItsUrlOutput()
+    [Theory(DisplayName = "Cohesion Test [Fabric.Web] - ReferenceUrl: Should point at the url output of the Web resource")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReferenceUrl_OfAWebResource_ShouldPointAtItsUrlOutput(bool applicationScoped)
     {
         // Arrange
         var web = new WebResource("catalog-api");
 
+        var tenant = new TenantId("contoso");
+        ResourceScope scope = applicationScoped ? new ApplicationId(tenant, "catalog") : tenant;
+
         // Act
-        var reference = web.ReferenceUrl("contoso", "catalog");
-        var byName = WebResource.ReferenceUrl("contoso", "catalog", "catalog-api");
+        var reference = web.ReferenceUrl(scope);
+        var byName = WebResource.ReferenceUrl(scope, "catalog-api");
 
         // Assert
         var output = reference.ShouldBeOfType<ResourceValue<Uri>.Output>();
-        output.Reference.ShouldBe(new ResourceOutputReference("contoso", "catalog", web.Id, "url"));
+        output.Reference.ShouldBe(new ResourceOutputReference(new ResourceAddress(scope, web.Id), "url"));
         byName.ShouldBe(reference);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ReferenceUrl: Should refuse a tenant or an application without a name")]
-    public void ReferenceUrl_WithoutTenantOrApplication_ShouldThrow()
+    [Fact(DisplayName = "Cohesion Test [Fabric.Web] - ReferenceUrl: Should refuse an empty scope or resource name")]
+    public void ReferenceUrl_WithEmptyScopeOrName_ShouldThrow()
     {
         // Arrange
         var web = new WebResource("catalog-api");
 
         // Act
-        var withoutTenant = Should.Throw<ArgumentException>(() => web.ReferenceUrl(default, "catalog"));
-        var withoutApplication = Should.Throw<ArgumentException>(() => web.ReferenceUrl("contoso", default));
+        var withoutScope = Should.Throw<ArgumentException>(() => web.ReferenceUrl(default));
+        var withoutName = Should.Throw<ArgumentException>(() => WebResource.ReferenceUrl(new TenantId("contoso"), default));
 
         // Assert
-        withoutTenant.ParamName.ShouldBe("tenant");
-        withoutApplication.ParamName.ShouldBe("application");
+        withoutScope.ParamName.ShouldBe("scope");
+        withoutName.ParamName.ShouldBe("name");
     }
 }

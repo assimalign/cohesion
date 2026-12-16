@@ -65,7 +65,7 @@ public sealed class InProcessWorkloadTests
             workload.Properties.Stateful = true;
             workload.Properties.Ports.Add(new WorkloadPort("http", 8080));
             workload.Properties.Mounts.Add(new WorkloadMount(volume.Id, "/data"));
-            var reference = new ResourceOutputReference(TestResources.Application.Tenant.Name, TestResources.Application.Name, volume.Id, "name");
+            var reference = new ResourceOutputReference(new ResourceAddress(TestResources.Application, volume.Id), "name");
             workload.Properties.Settings.Add("Literal:Key", new ResourceValue<string>.Literal("literal"));
             workload.Properties.Settings.Add("Recorded:Key", new ResourceValue<string>.Output(reference));
             var context = TestResources.Context(workload, new Dictionary<ResourceOutputReference, string> { [reference] = "recorded" });
@@ -310,8 +310,8 @@ public sealed class InProcessWorkloadTests
         if (diagnosticCode == "SettingOutputMissing")
         {
             workload.Properties.Settings.Add("Dependency", new ResourceValue<string>.Output(
-                new ResourceOutputReference(TestResources.Application.Tenant.Name, TestResources.Application.Name,
-                    ResourceId.GetWorkloadId("upstream"), "url")));
+                new ResourceOutputReference(
+                    new ResourceAddress(TestResources.Application, ResourceId.GetWorkloadId("upstream")), "url")));
         }
 
         var result = await TestResources.Workloads(platform).ReconcileAsync(TestResources.Context(workload));

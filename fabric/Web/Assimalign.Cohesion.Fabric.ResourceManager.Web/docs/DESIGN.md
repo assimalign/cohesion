@@ -46,8 +46,9 @@ differs per platform is running the workload, and that seam is `WorkloadResource
 
 ## Reconcile and release
 
-`ReconcileAsync` looks in the outputs recorded so far for the `url` output of the planned child and, when it finds
-one, publishes it as the Web resource's own `url` output. That is the output `WebResource.ReferenceUrl` refers to.
+`ReconcileAsync` looks up the planned child's `url` by its ID and the Web resource's owning tenant or application
+scope. When it finds the output, it publishes it as the Web resource's own `url` output. That is the output
+`WebResource.ReferenceUrl` refers to.
 It then reports `Ready`. It reports `Ready` without a `url` output when the workload published none.
 
 `ReleaseAsync` returns `true` and does nothing: the Web provider created nothing on the platform. The host releases

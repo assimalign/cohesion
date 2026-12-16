@@ -188,14 +188,17 @@ public sealed class WebResourceProviderTests
         Should.Throw<OperationCanceledException>(plan);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Web] - ReconcileAsync: Should publish its workload's URL as its own and report ready")]
-    public async Task ReconcileAsync_WithWorkloadUrl_ShouldPublishItAsItsOwn()
+    [Theory(DisplayName = "Cohesion Test [Fabric.ResourceManager.Web] - ReconcileAsync: Should publish its workload's URL as its own and report ready")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconcileAsync_WithWorkloadUrl_ShouldPublishItAsItsOwn(bool applicationScoped)
     {
         // Arrange
         var provider = new WebResourceProvider();
         var web = Web("storefront");
         var plan = await provider.PlanAsync(web);
-        var context = Context(web, plan, (Output(_application, plan.Children[0].Id, "url"), url));
+        ResourceScope scope = applicationScoped ? _application : _application.Tenant;
+        var context = Context(web, plan, scope, (Output(scope, plan.Children[0].Id, "url"), url));
 
         // Act
         var result = await provider.ReconcileAsync(context);
@@ -341,10 +344,14 @@ public sealed class WebResourceProviderTests
         return web;
     }
 
-    private static ResourceOutputReference Output(ApplicationId application, ResourceId resource, string name)
-        => new(application.Tenant.Name, application.Name, resource, name);
+    private static ResourceOutputReference Output(ResourceScope scope, ResourceId resource, string name)
+        => new(new ResourceAddress(scope, resource), name);
 
     private static ResourceOperationContext Context(WebResource web, ResourcePlan plan,
+        params (ResourceOutputReference Reference, string Value)[] outputs)
+        => Context(web, plan, _application, outputs);
+
+    private static ResourceOperationContext Context(WebResource web, ResourcePlan plan, ResourceScope scope,
         params (ResourceOutputReference Reference, string Value)[] outputs)
     {
         var recorded = new Dictionary<ResourceOutputReference, string>();
@@ -355,7 +362,7 @@ public sealed class WebResourceProviderTests
 
         return new ResourceOperationContext
         {
-            Address = new ResourceAddress(_application, web.Id),
+            Address = new ResourceAddress(scope, web.Id),
             Resource = web,
             Plan = plan,
             Outputs = recorded,

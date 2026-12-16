@@ -213,7 +213,7 @@ public sealed class NetworkingModelTests
         ResourceValue<string>? value = kind switch
         {
             "literal" => new ResourceValue<string>.Literal("shop.example.com"),
-            "output" => new ResourceValue<string>.Output(new("tenant", "catalog", api.Id, "dns")),
+            "output" => new ResourceValue<string>.Output(new(new ResourceAddress(new ApplicationId(new TenantId("tenant"), "catalog"), api.Id), "dns")),
             _ => null,
         };
         var builder = CreateBuilder("web");

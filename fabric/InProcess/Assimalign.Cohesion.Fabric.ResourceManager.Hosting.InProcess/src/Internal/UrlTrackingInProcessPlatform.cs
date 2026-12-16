@@ -26,8 +26,8 @@ internal sealed class UrlTrackingInProcessPlatform : IResourcePlatform
 
     public IReadOnlyList<IResourceProvider> Providers { get; }
 
-    internal IEnumerable<(ResourceAddress Address, string Url)> GetUrls(ApplicationId application)
-        => _urls.Where(entry => entry.Key.Application == application)
+    internal IEnumerable<(ResourceAddress Address, string Url)> GetUrls(ResourceScope scope)
+        => _urls.Where(entry => entry.Key.Scope.GetPath() == scope.GetPath())
             .OrderBy(static entry => entry.Key.Value, StringComparer.Ordinal)
             .Select(static entry => (entry.Key, entry.Value));
 

@@ -1,3 +1,5 @@
+using System;
+
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
@@ -25,4 +27,33 @@ public readonly record struct ResourceAddress(ResourceScope Scope, ResourceId Re
     /// </summary>
     /// <returns>The value of <see cref="Value"/>.</returns>
     public override string ToString() => Value;
+
+    internal static bool TryParse(string value, out ResourceAddress address)
+    {
+        address = default;
+        var parts = value.Split('/');
+        if (parts.Length is not (7 or 9))
+        {
+            return false;
+        }
+
+        var scopeLength = parts.Length - 5;
+        if (parts[scopeLength] != "providers" || parts[^2] != "resources")
+        {
+            return false;
+        }
+
+        try
+        {
+            var scopePath = string.Join('/', parts, 0, scopeLength);
+            ResourceScope scope = parts.Length == 9 ? new ApplicationId(scopePath) : new TenantId(scopePath);
+            var id = new ResourceId(parts[^1], new ResourceCategory(parts[scopeLength + 1], parts[scopeLength + 2]));
+            address = new ResourceAddress(scope, id);
+            return true;
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException)
+        {
+            return false;
+        }
+    }
 }

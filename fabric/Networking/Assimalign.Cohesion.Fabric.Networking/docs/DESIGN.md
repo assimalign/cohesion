@@ -40,8 +40,8 @@ IDs only: the gateway's `Id` and an optional `Application`, null for the local a
   second route on one gateway with the same host and path. A reference whose `Application` is the
   application being built is local: it resolves through the local model, and the route check treats
   it as the same gateway as a reference with no application.
-- Hosts can be literals or references to resource outputs. Only a literal host is checked. A
-  deployment adapter resolves output values.
+- Hosts can be literals or references to a named output at a tenant or application resource address. A duplicate
+  route diagnostic prints the full address and output name. A deployment adapter resolves output values.
 - A change can replace the exposure and egress rule properties with setters. The get-only
   `Listeners` and `Ports` collections are populated by full resource documents.
 

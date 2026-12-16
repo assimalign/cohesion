@@ -50,33 +50,30 @@ public sealed class WebResource : ProgramResource<WebResourceProperties>
     }
 
     /// <summary>
-    /// Creates a reference to this resource's base URL in the given application.
+    /// Creates a reference to this resource's base URL in the given scope.
     /// </summary>
-    /// <param name="tenant">The owning application's tenant.</param>
-    /// <param name="application">The owning application's name.</param>
+    /// <param name="scope">The tenant or application that owns the resource.</param>
     /// <returns>The typed output reference.</returns>
-    /// <exception cref="ArgumentException"><paramref name="tenant"/> or <paramref name="application"/> is empty or whitespace.</exception>
-    public ResourceValue<Uri> ReferenceUrl(TenantName tenant, ApplicationName application)
-        => CreateUrlReference(tenant, application, Id);
+    /// <exception cref="ArgumentException"><paramref name="scope"/> has no value.</exception>
+    public ResourceValue<Uri> ReferenceUrl(ResourceScope scope)
+        => CreateUrlReference(scope, Id);
 
     /// <summary>
-    /// Creates a reference to the base URL of a Web resource in the given application.
+    /// Creates a reference to the base URL of a Web resource in the given scope.
     /// </summary>
-    /// <param name="tenant">The owning application's tenant.</param>
-    /// <param name="application">The owning application's name.</param>
+    /// <param name="scope">The tenant or application that owns the resource.</param>
     /// <param name="name">The name of the Web resource.</param>
     /// <returns>The typed output reference.</returns>
     /// <exception cref="ArgumentException">
-    /// <paramref name="tenant"/>, <paramref name="application"/> or <paramref name="name"/> is empty or whitespace.
+    /// <paramref name="scope"/> or <paramref name="name"/> has no value.
     /// </exception>
-    public static ResourceValue<Uri> ReferenceUrl(TenantName tenant, ApplicationName application, ResourceName name)
-        => CreateUrlReference(tenant, application, ResourceId.GetWebAppId(name));
+    public static ResourceValue<Uri> ReferenceUrl(ResourceScope scope, ResourceName name)
+        => CreateUrlReference(scope, ResourceId.GetWebAppId(name));
 
-    private static ResourceValue<Uri> CreateUrlReference(TenantName tenant, ApplicationName application, ResourceId id)
+    private static ResourceValue<Uri> CreateUrlReference(ResourceScope scope, ResourceId id)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(tenant);
-        ArgumentException.ThrowIfNullOrWhiteSpace(application);
-        return new ResourceValue<Uri>.Output(new ResourceOutputReference(tenant, application, id, "url"));
+        ArgumentException.ThrowIfNullOrWhiteSpace(scope.GetPath(), nameof(scope));
+        return new ResourceValue<Uri>.Output(new ResourceOutputReference(new ResourceAddress(scope, id), "url"));
     }
 
     private static bool IsConcreteOrigin(string origin)

@@ -84,8 +84,8 @@ bound to a Web resource is applied before it.
 ID. A later declaration resolves it with `context.Require(reference)` and gets the configured resource of that build.
 
 **A value is a literal or another resource's output.** `ResourceValue<T>` is `Literal(value)` or
-`Output(ResourceOutputReference)`. An output reference names the tenant, the application, the resource and the output,
-so a resource manager resolves it at deployment and no string is interpolated.
+`Output(ResourceOutputReference)`. An output reference pairs a `ResourceAddress` with an output name. The address can
+belong to either scope (decided 2026-12-16). A resource manager resolves the named output at deployment.
 
 ## The document
 
@@ -124,6 +124,8 @@ resource document carries the target IDs. Resolving those targets requires the c
 
 The JSON reader rejects malformed envelopes, duplicate IDs, unrecognized categories and missing local references.
 Provider converters validate their own properties. The built-in converters also reject unknown property names.
+An output value carries `$ref` with the full resource address and `output` with the nonblank output name. Both `tenants/{tenant}/providers/…` and
+`tenants/{tenant}/applications/{application}/providers/…` are valid address paths.
 
 ## Error model
 

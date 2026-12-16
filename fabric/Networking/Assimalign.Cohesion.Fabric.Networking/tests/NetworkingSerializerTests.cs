@@ -109,7 +109,7 @@ public sealed class NetworkingSerializerTests
     public async Task Serializer_WithEgressRule_ShouldRoundTrip()
     {
         // Arrange
-        var host = new ResourceValue<string>.Output(new("tenant", "catalog", _target, "dns"));
+        var host = new ResourceValue<string>.Output(new(new ResourceAddress(new ApplicationId(new TenantId("tenant"), "catalog"), _target), "dns"));
         var rule = NetworkingResourceTests.EgressRule(properties => properties.Host = host);
 
         // Act

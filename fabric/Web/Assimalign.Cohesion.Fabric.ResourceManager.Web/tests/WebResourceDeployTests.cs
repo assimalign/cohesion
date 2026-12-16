@@ -98,7 +98,7 @@ public sealed class WebResourceDeployTests
 
         // Assert
         var outputs = observers.Reconciled.ShouldHaveSingleItem().Outputs;
-        var own = new ResourceOutputReference(_application.Tenant.Name, _application.Name, web.Id, "url");
+        var own = new ResourceOutputReference(new ResourceAddress(_application, web.Id), "url");
         outputs.ShouldContainKey(own);
         outputs[own].ShouldBe(url);
     }

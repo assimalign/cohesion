@@ -36,7 +36,8 @@ whose port names no declared port is not reported.
 - **Rules run at admission, not at construction** (decided 2026-12-08).
   `WorkloadResource.ValidateAsync` reports each broken rule as an error diagnostic.
   `WorkloadsModelSection` only records prerequisites: each mounted volume and each local resource
-  whose output a setting reads.
+  whose output a setting reads. A setting contributes a local prerequisite when its address uses the workload's
+  owning tenant or application scope.
 - **Resource Manager patches can replace declared properties with getters and setters.** Values use the same
   fields and formats as the resource document. A patch can clear a nullable property with an explicit `null`.
   The resource document carries the get-only `Ports`, `Settings`, and `Mounts` collections.
