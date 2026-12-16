@@ -109,12 +109,8 @@ generic field content permits those obs-text characters.
 This happens at assignment, including mutations after scheme registration. Paths
 retain their case and existing percent-encoded spelling; encode a space as `%20`.
 
-Compared with 10.0.0-preview.1, both properties change from `string` to
-`HttpFieldValue`, requiring consumers to rebuild and use `.Value` for string
-reads. String assignments remain supported. Invalid paths now fail configuration
-with `ArgumentException` instead of reaching the response writer during challenge
-or forbid. Null, empty and default paths are also refused. These are deliberate
-source/binary and behavior changes under decision 15.
+Both properties accept strings through implicit conversion. Invalid assignments throw
+`ArgumentException`. Use `.Value` to read the path as text.
 
 `CookieAuthenticationOptions.CookieName` is an `HttpCookieName`, the Cookies
 package's non-empty RFC 6265 `token` value type. An out-of-grammar string
@@ -131,13 +127,7 @@ The check in `AddCookie` runs before registering the lazy per-request handler
 factory, so `builder.Services.AddAuthentication(auth => auth.AddCookie(...))`
 registers nothing on failure. Neither error includes the supplied name.
 
-This changes the `CookieName` property from `string` in 10.0.0-preview.1 to
-`HttpCookieName`: it is binary-breaking and requires rebuilding consumers.
-String assignments still compile through implicit conversion, while reads
-return the value type (use `.Value` when a string is needed). Invalid names
-previously passed handler creation and threw during sign-in or sign-out;
-they now fail while configuring the options. Valid names and the default
-`.Cohesion.Cookies` name retain their behavior.
+The default cookie name is `.Cohesion.Cookies`. Read its text through `CookieName.Value`.
 
 The emitted cookie defaults to `HttpOnly=true`, `SameSite=Lax`, `Path=/`, and
 `IsEssential=true` (see "Under the cookie policy" below). A
@@ -225,18 +215,12 @@ URL it actually requested. Nothing in the handler reads `Request.Host`,
 by construction; an absolute return URL would have to be built from the
 effective scheme and host.
 
-## Public implementation and preview.1 compatibility (#1465)
+## Handler construction (#1465)
 
-Owner decision 59 makes `CookieAuthenticationHandler` public and sealed, with a private
-constructor and `Create(options)` returning the concrete handler.
-`IAuthenticationHandler`/`IAuthenticationSignInHandler` remain the extension contracts.
-Creation keeps the same options and validation.
-
-10.0.0-preview.1 shipped `CookieAuthentication.CreateHandler(options)`. The static
-`CookieAuthentication` class is removed: migrate to
-`CookieAuthenticationHandler.Create(options)` and rebuild. This is source- and
-binary-breaking, accepted during previews on decision 15's terms. Authentication,
-ticket protection and redirect behavior are unchanged by the conversion.
+`CookieAuthenticationHandler` is public and sealed with a private constructor.
+`CookieAuthenticationHandler.Create(options)` validates the options and returns the concrete
+handler. `IAuthenticationHandler` and `IAuthenticationSignInHandler` are the extension
+contracts.
 
 ## AOT posture
 
@@ -282,20 +266,14 @@ successful authentication do not count. The counter is maintained independently 
 
 Every allocating payload and request-id read is inside the Verbose enable check. Correlation
 uses `IWebRequestIdFeature`, never `Activity.Current`. No cookie value, plaintext, principal,
-claim, return URL or request path is written. This is additive diagnostics with no public
-API or response behavior change from 10.0.0-preview.1.
+claim, return URL or request path is written.
 
-## API endpoint marker compatibility (#1466)
+## API endpoint marker (#1466)
 
-In 10.0.0-preview.1 the handler looked up `IApiEndpointMetadata`. Owner decision 59 removes
-that empty interface from Web.Authentication and changes this handler to look up the sealed
-`ApiEndpointMetadata` marker. Existing endpoints attaching `ApiEndpointMetadata.Instance`
-retain bare 401/403 responses without a Location header or response body; unmarked endpoints
-retain their login/access-denied redirects. Tests pin both paths.
-
-Removing the preview.1 interface is source- and binary-breaking on decision 15's terms.
-Applications with a custom interface implementation must attach `ApiEndpointMetadata.Instance`
-instead and rebuild; an unrelated custom metadata object no longer suppresses a redirect.
+The handler checks for the sealed `ApiEndpointMetadata` marker. Endpoints carrying
+`ApiEndpointMetadata.Instance` receive bare 401/403 responses without a Location header or
+response body. Unmarked endpoints receive login or access-denied redirects. Tests cover both
+paths.
 
 ## Exception messages (#1467)
 
@@ -305,7 +283,6 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 The expected rejection or cancellation messages are cached in static readonly fields: `AuthenticationCookieEncodingInvalid`, `AuthenticationCookiePayloadMalformed`, `AuthenticationCookieUnprotectFailed`, `AuthenticationTicketExpired`. Their ordinary lifecycle paths perform no resource lookup per exception.

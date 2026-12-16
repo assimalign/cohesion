@@ -108,12 +108,6 @@ pending and subsequent reads/writes fail as connection loss even after cleanup. 
 is not a clean stream FIN. The optional reason exception stays local; the code is the peer-facing
 close reason, matching the existing reset-code mapping.
 
-**Compatibility and triage.** This corrects behavior shipped in 10.0.0-preview.1: parent closure
-previously left the peer token and accepts live, and failed to terminate accepted streams. Code
-relying on those pending operations surviving closure now observes immediate cancellation/loss,
-an accepted preview behavior break under decisions 15 and 56. The socketless driver has no remote
-network entry point; this is an in-process lifecycle defect, not an unauthenticated remote attack.
-
 **An end that abandons a stream signals the other end (#1329).** The two ends of a stream pair hold
 each other. An end that aborts, or whose holder completes `Output` with an error (the in-memory
 `RESET_STREAM`) or `Input` with an error (the in-memory `STOP_SENDING`), cancels the other end's
@@ -148,24 +142,19 @@ available directions before ending the lifecycle. A direction already ended reta
 Exceptions thrown by local or peer `ConnectionClosed` registrations are isolated, as in the QUIC
 driver, so abort still notifies the peer and removes the ended stream from its parent's live set.
 This also applies to no-code abort, directional abort and disposal through the shared cancellation
-path. Compared with 10.0.0-preview.1, callback exceptions no longer escape teardown; this behavior
-break is accepted under decision 15. The coded stream root itself postdates preview.1.
+path.
 `IsInputCompleted` is true when the peer completed output cleanly and this end has not aborted
 reading, aborted the stream, or completed input with an error; buffered bytes may still remain.
 Local input failure is recorded separately from directional read cancellation, so a later peer FIN
 cannot turn failed input into clean completion. A whole-stream abort records failure even when the
-holder already completed input cleanly. This corrects the unreleased root contract; input-completion
-reporting did not exist in 10.0.0-preview.1.
+holder already completed input cleanly.
 The parent root accepts coded aborts in the same 62-bit
 range as streams; the first abort or disposal decides the pair close and notifies both ends as
 described above.
 
-The stream return types change from `ValueTask<IConnection>` to `ValueTask<IMultiplexedConnectionStream>`
-(and from `ValueTask<Connection>` to `ValueTask<MultiplexedConnectionStream>` on guided bases). Together
-with the required coded connection abort, these break preview.1 binaries and external implementers,
-accepted during previews on decisions 15 and 56. Awaited streams can still be assigned to
-`IDuplexConnection`. Stream reset and completion members are new; the removed optional contracts
-postdate preview.1.
+Accepting or opening a stream returns `ValueTask<IMultiplexedConnectionStream>` on the interface
+and `ValueTask<MultiplexedConnectionStream>` on the guided base. Each stream implements
+`IDuplexConnection`.
 
 ## DuplexConnection features (#1452)
 
@@ -175,11 +164,6 @@ Byte-stream pairs and multiplexed parent connections have empty collections. Eac
 stream owns its collection; parent features never appear on the stream. A wrapper forwards the
 stream's features by overriding `InnerFeatures`, which removes the need to reimplement and forward
 every optional capability. A wrapper can replace or remove a named slot when its semantics demand it.
-
-The core `Features` additions break external implementers of the connection interfaces shipped
-in 10.0.0-preview.1, accepted under owner decisions 15 and 56; subclasses inherit the guided-base
-implementation. The directional-abort contract itself postdates preview.1, so its package move
-breaks no released API.
 
 ## Dial / Accept Model
 
@@ -224,15 +208,13 @@ compatible (`IsAotCompatible=true`).
 - **`Assimalign.Cohesion.Connections.StreamAbort`** — the optional directional-abort contract
   registered by each multiplexed stream.
 - **Transport test projects** (`Connections`, `Connections.Security`, `Http.Connections`,
-  `Amqp.Connections`) — consumers that previously each carried a private pipe-pair double and now
-  build their test connections on this driver.
+  `Amqp.Connections`) — build their test connections on this driver.
 - **Web test factory (#793)** — the downstream consumer that dials this driver's client side to run
   the full HTTP pipeline socketlessly.
 
-## Connection hierarchy compatibility
+## Connection hierarchy
 
-Decision 58 changes the hierarchy shipped in 10.0.0-preview.1 under decision 15's accepted
-preview source and binary breaks. Byte-pipe APIs use `IDuplexConnection` and `DuplexConnection`, with duplex listener/factory bases.
+Byte-pipe APIs use `IDuplexConnection` and `DuplexConnection`, with duplex listener/factory bases.
 Their public accept/connect results are interfaces. The generic listener base supplies `Id`,
 `Connections`, and the shared accept core.
 Every connection shares root lifecycle and features. Accepted connections stay in the live set
@@ -252,8 +234,7 @@ Exception text lives in `src/Properties/ErrorMessages.resx`. The shared MSBuild 
 an internal `ErrorMessages` accessor in the project's root namespace during CLI and CI builds;
 its embedded resources are available under NativeAOT. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ...)`, preserving the existing text and arguments.
-EventSource templates and payload handling keep their existing behavior. This changes no public
-API or exception text relative to 10.0.0-preview.1.
+EventSource templates and payload handling keep their existing behavior.
 
 Listener-disposal and multiplexed-accept cancellation messages are cached in `static readonly`
 fields. So are the multiplexed connection-close format and directional stream abort/reset

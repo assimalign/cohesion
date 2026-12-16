@@ -162,10 +162,6 @@ the package neither obtains a clock nor references the transport. A transport co
 generate `Date` supplies no initial field, so the transition synthesizes none. The capture and
 restoration reuse the original header value without formatting another date.
 
-Compared with `10.0.0-preview.1`, omitting an application-set `Date` from a `101` and retaining the
-transport's automatic date on a CONNECT `200` are observable header changes, accepted under the
-preview breaking-change policy. The response status and takeover ownership are unchanged.
-
 ### Why handing over the raw stream is safe
 
 The HTTP/1.1 parser reads the request line and headers byte-by-byte, skips body framing for
@@ -194,24 +190,11 @@ Pure managed code — no reflection, no dynamic code generation, no runtime type
 Detection is token scanning over parsed headers; the accept path is string and buffer work over
 the surrendered stream. Trimming- and NativeAOT-safe.
 
-## Public interceptor and breaking changes since 10.0.0-preview.1 (#1465)
+## Public interceptor (#1465)
 
-`HttpProtocolUpgradeInterceptor` is the public sealed implementation of the existing
-`IHttpExchangeInterceptor` contract through `HttpExchangeInterceptor`. Decision 59 introduced a private constructor
-and a parameterless static factory returning the concrete type.
-The interface remains the contract for listener registration and custom interceptors. Feature
-implementations remain internal. This is the factory-to-implementation convention approved by
-owner decision 59.
-Owner decision 61, 2026-10-15 amends that creation shape to a public parameterless constructor
-with no `Create()`, a source and binary break for callers of the intervening factory.
-
-The `v10.0.0-preview.1` tag shipped `HttpProtocolUpgrade.CreateInterceptor()` returning
-`IHttpExchangeInterceptor`. That static factory class is removed. Consumers must replace the call
-with `new HttpProtocolUpgradeInterceptor()` and rebuild. Removing the old type and method is a
-**source- and binary-breaking change**, accepted during previews on decision 15's terms.
-Assignments to `IHttpExchangeInterceptor` continue to work after the call is renamed. The
-interceptor's registration order, scopes, feature installation, and request/response behavior
-are unchanged.
+`HttpProtocolUpgradeInterceptor` is a public sealed `HttpExchangeInterceptor` with a public
+parameterless constructor. Listeners register it through `IHttpExchangeInterceptor`. The feature
+implementation is internal.
 
 ## Exception message resources (#1467)
 
@@ -224,5 +207,5 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.

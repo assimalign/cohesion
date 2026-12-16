@@ -15,19 +15,14 @@ contract (owner decision 33, #1379).
   inline `Use(...)` adapter, the `UseWhen(predicate, segment)` segment that rejoins the pipeline,
   and `Run(terminal)` terminal middleware (#1056).
 
-What used to live here and where it went (#1379):
+### Packages and namespaces (#1379)
 
-| Moved | New home | Namespace |
+| API | Package | Namespace |
 |---|---|---|
 | `IRouterEndpointFeature`, `WebApplicationTerminal` | `Assimalign.Cohesion.Web.Routing` | `Assimalign.Cohesion.Web.Routing` |
 | `IRouterPathBaseFeature`, `Map(path, branch)`, `MapWhen`, `GetPathBase()`, `GetEffectivePath()` | `Assimalign.Cohesion.Web.Routing` | `Assimalign.Cohesion.Web.Routing` |
-| `IWebRequestIdFeature`, `IWebResponseCompletionFeature`, `IWebServerDrainFeature` | `Assimalign.Cohesion.Web.Server` | `Assimalign.Cohesion.Web` (unchanged) |
-| `UseWhen`, `Run` (class `WebApplicationBranchingExtensions`) | this package, class `WebApplicationExtensions` | `Assimalign.Cohesion.Web` (unchanged) |
-
-Extension-form calls (`app.UseWhen(...)`, `app.Run(...)`) compile unchanged. A static-form call
-(`WebApplicationBranchingExtensions.UseWhen(app, ...)`) must name `WebApplicationExtensions`, because
-`WebApplicationBranchingExtensions` is now `Web.Routing`'s branching type, and every binary that
-used a moved member must be rebuilt.
+| `IWebRequestIdFeature`, `IWebResponseCompletionFeature`, `IWebServerDrainFeature` | `Assimalign.Cohesion.Web.Server` | `Assimalign.Cohesion.Web` |
+| `UseWhen`, `Run` | this package, class `WebApplicationExtensions` | `Assimalign.Cohesion.Web` |
 
 Feature libraries (`Assimalign.Cohesion.Web.<Feature>`) reference this root and ship their
 registration verbs as `builder.Services.Add<Feature>` component integrations (#1380) and their

@@ -66,16 +66,10 @@ synchronous rendezvous), which is surprising for a connection abstraction. The d
 non-zero so write-then-read on a single task does not deadlock; consumers that want strict flow-control
 realism can lower it.
 
-Both buffer setters accept nonnegative byte counts, including `0`, and throw
+`InputBufferSize` and `OutputBufferSize` accept nonnegative byte counts, including `0`, and throw
 `ArgumentOutOfRangeException` on a negative value without replacing the previous value. This matches
 the same BCL validation used by ordinary and Windows ACL server-pipe creation. The numeric options
 remain primitives with assignment guards (value-object adoption decision V3).
-
-**Compatibility with 10.0.0-preview.1 (#1488).** Invalid `MaxServerInstances`, `InputBufferSize`, and
-`OutputBufferSize` assignments now throw immediately. Preview.1 accepted these assignments and failed
-later during `BindAsync` or creation of a server instance for a subsequent accept. This is an
-intentional behavioral break under decision 15; public signatures, valid ranges, defaults, and the
-unlimited-instance and operating-system-buffer sentinels are unchanged.
 
 ## Access Control
 
@@ -165,10 +159,9 @@ reachable on other operating systems.
   `UseHttp1/UseHttp2(IDuplexConnectionListener)` with no HTTP-layer change (validated by the
   `HttpOverNamedPipeTests` end-to-end test).
 
-## Connection hierarchy compatibility
+## Connection hierarchy
 
-Decision 58 changes the hierarchy shipped in 10.0.0-preview.1 under decision 15's accepted
-preview source and binary breaks. Byte-pipe APIs use `IDuplexConnection` and `DuplexConnection`, with duplex listener/factory bases.
+Byte-pipe APIs use `IDuplexConnection` and `DuplexConnection`, with duplex listener/factory bases.
 Their public accept/connect results are interfaces. The generic listener base supplies `Id`,
 `Connections`, and the shared accept core.
 Every connection shares root lifecycle and features. Accepted connections stay in the live set
@@ -184,8 +177,7 @@ Exception text lives in `src/Properties/ErrorMessages.resx`. The shared MSBuild 
 an internal `ErrorMessages` accessor in the project's root namespace during CLI and CI builds;
 its embedded resources are available under NativeAOT. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ...)`, preserving the existing text and arguments.
-EventSource templates and payload handling keep their existing behavior. This changes no public
-API or exception text relative to 10.0.0-preview.1.
+EventSource templates and payload handling keep their existing behavior.
 
 The listener-disposal cancellation message is cached in a `static readonly` field because
 normal listener shutdown ends pending accepts through that exception.

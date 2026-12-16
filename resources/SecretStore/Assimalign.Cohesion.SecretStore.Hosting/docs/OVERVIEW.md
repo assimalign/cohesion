@@ -26,7 +26,7 @@ Endpoint precedence is `--endpoint`, then
 loopback, including when it uses HTTPS. Its `/cohesion/v1` and `/cohesion/v1/*` routes accept only
 transport peers at `127.0.0.1`, `::1`, or IPv4-mapped `127.0.0.1`; other or unknown peers receive
 `403`. Forwarded headers do not affect this check. Bare `/healthz`, `/readyz`, and `/livez` remain
-open for probes. This tightens standalone request authorization from 10.0.0-preview.1.
+open for probes.
 
 Builder-declared secrets seed missing durable entries. `AddCertificateAuthority` controls the
 root common name, initial certificate/key material, and self-seeding. Durable authority state takes precedence on

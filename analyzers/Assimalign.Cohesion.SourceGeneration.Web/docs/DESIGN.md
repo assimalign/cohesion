@@ -78,13 +78,9 @@ An explicit `[FromBody]` preserves body binding. The model records the element t
 the thunk reads `HttpQueryValue.Count` and its integer indexer, converts each occurrence in order,
 and creates the declared sequence without reflection. Empty strings remain elements; empty nullable
 value-type elements become null, as for nullable scalars. Missing sequences are empty and one invalid
-element rejects the whole parameter with 400. Scalar query binding continues to use `TryGetValue`
-and `.Value`, which now return the first occurrence (owner decision 31).
-
-This changes behavior relative to 10.0.0-preview.1: scalar query binding was last-wins, an inferred
-scalar sequence was a body, and an explicit query sequence failed generation. Applications that
-intend a collection body must write `[FromBody]`. The generator's scalar runtime is emitted inline;
-there is no separate runtime binder to update.
+element rejects the whole parameter with 400. Scalar query binding uses `TryGetValue` and
+`.Value`, which return the first occurrence (owner decision 31). The generator emits the scalar
+binding code inline.
 
 ## Emission
 
@@ -150,12 +146,6 @@ types need not expose a public provider-taking `TryParse` overload. Nullable val
 through the same helper using their underlying type; enum conversion remains `Enum.TryParse<T>`.
 Nullable reference declarations retain their annotation, while the helper's type argument is the
 non-nullable parsable type so that it matches `IParsable<T>` without nullable-constraint warnings.
-
-Compatibility with 10.0.0-preview.1: scalar parsing previously called a concrete public
-`TryParse` method, which failed to compile for explicit implementations. It now invokes the
-`IParsable<T>` implementation. For a custom type with different public and explicit parser behavior,
-this is a breaking change under program decision 15: binding now follows the interface contract.
-Query sequences were unsupported in preview.1; their new parser dispatch follows the same contract.
 
 Every binding key reaches the emitted code as a C# string literal produced by
 `SymbolDisplay.FormatLiteral` — the route, query, header and form reads, the `errors` key of a 400,
@@ -342,14 +332,11 @@ value. The runtime's CLR-name fallback and explicit resolver registration are do
 Web.Validation's DESIGN. A recursively expanding generic such as `Node<T>.Next: Node<List<T>>`
 records the first repeated generic definition on a traversal path but stops following its members;
 deeper constructed types require an explicit `[JsonSerializable]` root or a custom resolver. Ordinary
-self-references are visited once. This additive optional generator did not ship in `10.0.0-preview.1`;
-applications without Web.Validation keep their existing generated contexts unchanged.
+self-references are visited once. The generator leaves contexts in applications without
+Web.Validation unchanged.
 
-**Preview behavior change (#1209, HTTP/Web decision 15 terms).** Discovering attributed derived
-contracts changes their validation keys from CLR spellings such as `DisplayName` to registered JSON
-spellings such as `display_name`; clients that relied on the previous spelling must update. Neither
-this generator nor Web.Validation shipped in `10.0.0-preview.1`, so this corrects the pre-release
-implementation without changing that released package surface. Web.Validation's integration tests
+Validation keys for attributed derived contracts use registered JSON names such as
+`display_name` (#1209). Web.Validation's integration tests
 compile a base-only context with the actual System.Text.Json generator and cover renamed derived
 members, further descendants, and recursive properties.
 

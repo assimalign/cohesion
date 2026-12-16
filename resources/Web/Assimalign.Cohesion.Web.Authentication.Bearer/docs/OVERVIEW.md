@@ -15,7 +15,5 @@ options.Realm = "Example API";
 string? configuredRealm = options.Realm?.Value;
 ```
 
-The property changed from `string?` in 10.0.0-preview.1 and requires rebuilding
-consumers. Invalid configuration now fails before a request, and quoted realms
-retain their original characters. See [DESIGN.md](DESIGN.md) for the validation
-order, challenge rules and compatibility details.
+Invalid configuration fails before a request, and quoted realms retain their original
+characters. See [DESIGN.md](DESIGN.md) for the validation order and challenge rules.

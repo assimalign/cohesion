@@ -34,14 +34,13 @@ DI, configuration, and logging integration remain builder-time hosting concerns.
 The owner's rule of 2026-10-09 (HTTP/Web program plan §7.4, decision 20, extended to this root by
 decision 33) is that an area root holds base contracts and composition seams only. An
 `IHttpFeature` contract is neither: it is the per-exchange surface of whichever package publishes
-it. The root used to declare five, because when they were designed COHRES002 kept the runtime module
-off every Web library but the root, so the root was the only place both the publisher and the
-runtime could see. Decision 32 relaxed COHRES002, and the five moved to their publishers' packages:
+it. Under decision 32, COHRES002 allows the runtime module to reference the packages that
+publish these contracts.
 
-| Contract | Publisher | New home | Why there |
+| Contract | Publisher | Package | Why there |
 |---|---|---|---|
-| `IRouterEndpointFeature` | `UseRouting` | `Web.Routing` | routing selects the endpoint; the standard terminal that runs it (`WebApplicationTerminal`) moved with it |
-| `IRouterPathBaseFeature` | `Map(path)` | `Web.Routing` | the non-rejoining branches end in that terminal, so they and their path-base view moved too |
+| `IRouterEndpointFeature` | `UseRouting` | `Web.Routing` | routing selects the endpoint and supplies the terminal that runs it (`WebApplicationTerminal`) |
+| `IRouterPathBaseFeature` | `Map(path)` | `Web.Routing` | non-rejoining branches end in that terminal and provide the path-base view |
 | `IWebRequestIdFeature` | `Web.Server`'s telemetry | `Web.Server` | the server publishes it; COHRES001 rules out `Web.Hosting` itself as the home, because its readers are feature libraries |
 | `IWebResponseCompletionFeature` | `Web.Server` | `Web.Server` | as above |
 | `IWebServerDrainFeature` | `Web.Server` | `Web.Server` | as above |
@@ -67,20 +66,13 @@ references all three: it ends its pipeline in routing's terminal and installs th
 Feature libraries reference the root and, when they read one of these features, the package that
 declares it.
 
-**Namespaces.** The `Web.Server` contracts keep `Assimalign.Cohesion.Web`: the new package pins its
-`RootNamespace` to the family name, as `Web.Api`, `Web.Forms` and `Web.ProblemDetails` do, so every
-reader compiles unchanged. The `Web.Routing` types take `Assimalign.Cohesion.Web.Routing`, because
-`Web.Routing` already declares that namespace across its code and the rules require its
-`Abstractions/` and `Extensions/` types to declare its `RootNamespace` (`general-rules.md`, "Every
-project pins its `RootNamespace`"). A call site of `Map(path)`, `MapWhen`, `GetPathBase`,
-`GetEffectivePath`, `WebApplicationTerminal`, `IRouterEndpointFeature` or `IRouterPathBaseFeature` adds
-`using Assimalign.Cohesion.Web.Routing;`, which most applications already have for `UseRouting`.
-`UseWhen` and `Run` stay in this assembly and namespace, but moved from
-`WebApplicationBranchingExtensions` into `WebApplicationExtensions` (that class name now belongs to
-`Web.Routing`'s branching type, which declares neither member). Extension-form calls
-(`app.UseWhen(...)`, `app.Run(...)`) compile unchanged; a static-form call
-(`WebApplicationBranchingExtensions.UseWhen(app, ...)`) must name `WebApplicationExtensions`, and a
-binary compiled against the old class must be rebuilt.
+**Namespaces.** `Web.Server` pins its `RootNamespace` to the family name,
+`Assimalign.Cohesion.Web`, as `Web.Api`, `Web.Forms` and `Web.ProblemDetails` do. `Web.Routing`
+declares `Assimalign.Cohesion.Web.Routing` throughout, including in `Abstractions/` and
+`Extensions/`. This namespace supplies `Map(path)`, `MapWhen`, `GetPathBase`,
+`GetEffectivePath`, `WebApplicationTerminal`, `IRouterEndpointFeature` and
+`IRouterPathBaseFeature`. The root package's `WebApplicationExtensions` declares `UseWhen` and
+`Run`.
 
 ## The pipeline model (middleware-first)
 
@@ -105,12 +97,11 @@ dependency on the hosting runtime: `UseRouting` builds the application's route t
 
 The `Use` contracts document `InvalidOperationException` when middleware registration occurs after
 the pipeline is built (#1078). Register middleware before starting the application or explicitly
-building its pipeline. Web.Hosting enforces this boundary; compared with 10.0.0-preview.1, late
-registration now throws instead of accepting middleware that never executes.
+building its pipeline. Web.Hosting enforces this boundary.
 
 Disposable resources that pipeline composition creates are owned internally by Web.Hosting's
-concrete application context (owner decision 57, 2026-10-13). The former `IWebApplicationLifetime`
-seam did not ship and is removed, so the root carries no disposal contract. Existing root interfaces remain unchanged.
+concrete application context (owner decision 57, 2026-10-13). The root carries no disposal contract.
+
 ## Segments and terminal middleware (#1056)
 
 | Verb | Runs when | Rejoins the main pipeline |
@@ -234,5 +225,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

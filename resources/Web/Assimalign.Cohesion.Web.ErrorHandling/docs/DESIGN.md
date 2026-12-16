@@ -133,8 +133,7 @@ the three-layer model above. It wraps everything downstream in a `try/catch` and
   The abort trips the generic `IHttpContext.RequestCancelled` signal. Web.Hosting checks it even
   when the boundary returns normally (#1411), classifies the exchange as cancelled, skips
   response-completion callbacks and records `error.type=request_canceled`. The original fault
-  still reaches the boundary's diagnostic hook. Compared with 10.0.0-preview.1, callbacks no
-  longer run after this aborted response; no new feature or Web-root contract is required.
+  still reaches the boundary's diagnostic hook.
 - **Dispatches through the `OnError` chain.** It consults `IErrorHandlingFeature.Handlers` in
   registration order, first-`true`-wins — the same contract `HandleAsync` implements. It consumes the
   chain rather than calling `HandleAsync` blindly only so the **developer-detail toggle** can enrich
@@ -207,9 +206,7 @@ throws `OperationCanceledException` carrying that exchange token. `IWebClientFau
 remains `null`. The boundary rethrows the cancellation without invoking `OnException` or staging
 an error response, and Web.Hosting records `request_canceled` without an Error log.
 
-This changes observable behavior from 10.0.0-preview.1 under decision 15: a reader can no longer
-rely on a body cut short surfacing as `EndOfStreamException` or another transport exception.
-It also supersedes #1340's HTTP/1.1 incomplete-body `400`; malformed chunk syntax and configured
+Malformed chunk syntax and configured
 request-body limits retain their client-fault status.
 
 ### A response abandoned by its client is cancellation (#1432)
@@ -231,13 +228,6 @@ An absent or false report keeps the existing paths: an `OperationCanceledExcepti
 request token is cancellation; an ordinary application failure still reaches the fault observer and
 error handlers. Application cancellation alone does not latch a response client fault. No new
 Web-root contract, assembly reference, reflection or dependency on transport internals is needed.
-
-**Compatibility with 10.0.0-preview.1.** Peer-abandoned responses now skip the fault observer even
-when a writer wraps the failure; preview.1's boundary could recognize only the cancellation exception.
-This behavior change follows decision 15. HTTP/1.1 already enforced its configured response rate in
-preview.1; HTTP/2 and HTTP/3 response-rate reclamation arrived later in #1384.
-The new Web.Server feature is additive; the default member on `IHttpExchangeControl` is the
-public-interface addition explicitly sanctioned by #1432.
 
 `ResponseClientFaultTests` pins classification with an arbitrary exception and an explicit true or
 false feature. Web.Hosting's integration suite uses `UseErrorHandling()` around streamed GETs over
@@ -355,12 +345,10 @@ delivery to configured sinks. Request ids come from `IWebRequestIdFeature` (empt
 server omits it), never `Activity.Current`. Payload reads and formatting occur only inside the
 appropriate `IsEnabled` check. These distinct application faults are not throttled.
 
-**Compatibility with 10.0.0-preview.1 (decision 15).** A default `UseErrorHandling()` now emits
-fault diagnostics, including application exception messages, without an `OnException` registration.
-`SuppressDiagnosticsCallback` now governs event 1 as well as the hook. An application whose
-`OnException` hook logs a fault and which also enables forwarding logs that fault twice; choose
-one reporting path if a single log entry is required. The HTTP error response remains safe by
-default, and no public signature changes.
+By default, `UseErrorHandling()` emits fault diagnostics, including application exception
+messages, without an `OnException` registration. `SuppressDiagnosticsCallback` governs both
+event 1 and the hook. If the hook logs a fault and forwarding is enabled, the fault appears
+twice. Choose one reporting path for a single entry.
 
 The serial `ErrorHandlingEventSourceTests` cover strict manifest validation, payloads and request
 correlation, cancellation/client exclusions, suppression, unchanged handler propagation, peer-abort
@@ -392,7 +380,6 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 The expected rejection or cancellation messages are cached in static readonly fields: `ClientAbandonedResponse`. Their ordinary lifecycle paths perform no resource lookup per exception.

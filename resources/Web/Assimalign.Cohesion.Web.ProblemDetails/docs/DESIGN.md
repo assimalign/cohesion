@@ -73,12 +73,6 @@ the same numeric response status and JSON status. `ProblemDetails.Status` checks
 `HttpStatusCode.IsValid` range when assigned, before any serializer can observe an invalid code.
 The serializer remains a plain model writer; it does not replace the caller's `Status` or `Title`.
 
-**Breaking behavior from 10.0.0-preview.1 (decision 15):** constructing an unregistered
-`HttpStatusCode`, or writing a problem with that integer status onto a response, used to throw.
-Those operations now succeed within 100–599. Registered titles and explicit application titles
-retain their behavior; the generic fallback prevents the newly accepted codes from acquiring an
-empty default title.
-
 ### Composition validation (#1477)
 
 The mutable model preserves its `int? Status` and `string? Type` / `Instance` signatures. A non-null
@@ -96,10 +90,7 @@ port restrictions. It accepts generic registered-name characters, IPv6 and IPvFu
 ports consisting of arbitrary digits as RFC 3986 defines them. Error text comes from this
 package's generated `ErrorMessages` resources. No public type or member is added.
 
-**Breaking behavior from 10.0.0-preview.1 (decision 15):** assignments of invalid status codes or
-malformed type/instance references now throw immediately. The released model accepted all three
-unchecked; its response helper serialized an invalid status before conversion failed. Null values
-remain optional and all valid status codes and URI references retain their existing representation.
+`Status`, `Type` and `Instance` are optional.
 
 ## AOT posture
 

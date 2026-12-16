@@ -24,9 +24,8 @@ using Assimalign.Cohesion.Internal;
 /// </para>
 /// <para>
 /// The phrase table omits reserved <c>418</c> (RFC 9110 &#167; 15.5.19) and temporary registrations.
-/// Reserved <c>306</c> (RFC 9110 &#167; 15.4.7) retains <c>(Unused)</c> for compatibility with the
-/// obsolete <see cref="Unused"/> accessor shipped in 10.0.0-preview.1. Numeric validity does not
-/// imply registry assignment or recommend using a reserved code.
+/// Reserved <c>306</c> (RFC 9110 &#167; 15.4.7) has the phrase <c>(Unused)</c>. Numeric validity
+/// does not imply registry assignment or recommend using a reserved code.
 /// </para>
 /// <para>
 /// Every integer from <c>100</c> through <c>599</c> can be constructed (RFC 9110 &#167; 15).

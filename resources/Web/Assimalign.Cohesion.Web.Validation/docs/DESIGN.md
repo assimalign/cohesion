@@ -192,12 +192,10 @@ they come. Until ObjectValidation #1221, the map listed members in reverse decla
 
 A validator built with `ThrowExceptionOnFailure` throws `ValidationFailureException`. Its retained
 `Errors` (#1208) go through the same mapper, so it returns the same `400` error paths as a returned
-validation result. Previously the catch returned an empty map.
+validation result.
 
-**Preview behavior change (#1209, HTTP/Web decision 15 terms).** Collection sources now include indexes
-in ObjectValidation, where preview.1 omitted them. Web.Validation was not in 10.0.0-preview.1; its
-pre-fix wire keys change from CLR paths to JSON paths, and throwing validators now return populated
-maps. Clients keyed to the previous spelling must update. The `errors` extension remains an object of
+Collection sources include indexes (#1209) and keys use the mapped JSON paths. The `errors`
+extension is an object of
 string arrays; [RFC 9457 §3.2](https://www.rfc-editor.org/rfc/rfc9457.html#section-3.2) permits extension
 members and does not prescribe this application's key syntax.
 
@@ -242,5 +240,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

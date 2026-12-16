@@ -66,19 +66,8 @@ its captured idle timeout, and retries a stale reused connection once. Disposing
 closes its socket. External cancellation propagates; internal exchange timeouts retain the existing
 DNS timeout error behavior. Error messages in touched implementations use generated resources.
 
-## Compatibility with 10.0.0-preview.1
-
-- Later assignments to options, changes to forwarder/fallback collections, or mutations of supplied
-  IP endpoints no longer reconfigure an existing client, resolver or transport. Construct a new
-  instance to apply configuration changes.
-- UDP/TCP Endpoint no longer exposes the owned mutable IPEndPoint instance; mutating the returned
-  endpoint has no effect on future exchanges.
-- Invalid numeric limits and timeouts now throw ArgumentOutOfRangeException instead of the exact
-  ArgumentException type. The accepted numeric ranges are unchanged.
-- A null element in RootEndpoints now fails during construction while its snapshot is copied,
-  instead of failing later during resolution. Root endpoints must be real IP endpoints.
-
-No public types or members are added, and numeric options keep their existing types.
+Construct a new instance to apply configuration changes. The snapshot constructor rejects null
+entries in `RootEndpoints`.
 
 ## Verification
 

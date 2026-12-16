@@ -54,12 +54,11 @@ duplicate generated members or attributes without reflection. Runtime tests cove
 populated and default values while preserving validation, equality and source-generated JSON.
 Direct task tests cover struct/class and string/numeric generation, the unchanged omitted/false
 default, and `COHVT005` for invalid boolean metadata. The option changes diagnostic display only;
-explicit `Value` access and JSON still carry the underlying value. It is additive and opt-in
-relative to 10.0.0-preview.1, with no behavior change for existing metadata.
+explicit `Value` access and JSON still carry the underlying value.
 
 The build task remains outside the shipped Core assembly. See the
 [generator contract](../../../../docs/build/MSBUILD_COHESION_PROPS.md#value-types) for metadata,
-default-value semantics and preview compatibility changes. `GeneratedValueTypeJsonContext` is an
+default-value semantics and JSON conversion. `GeneratedValueTypeJsonContext` is an
 ordinary source-generated context outside the value-object partials. Each value object declares
 one nested `public sealed partial class XJsonConverter : JsonConverter<X>` and its
 `JsonConverter` attribute references that converter directly. The converter and its members have
@@ -70,10 +69,8 @@ pins this boundary with a model containing `HttpCookieName`: its source-generate
 trips the value as a JSON string, and SYSLIB1220 and SYSLIB1030 are errors in that test project.
 JSON null handling, invalid-value exceptions and dictionary-key conversion are unchanged.
 
-The public nested converters add public surface compared with 10.0.0-preview.1's non-public
-converters. On regeneration, handwritten converter partials that declare `internal` or `private`
-conflict with the new public declaration (CS0262). Remove redundant partial declarations, or
-omit their accessibility modifier if they supply additional members.
+A handwritten converter partial can omit its accessibility modifier. Declaring it `internal` or
+`private` conflicts with the generated public declaration (CS0262).
 
 `System.Ulid` owns validation for every string, character-span and UTF-8 `Parse` and `TryParse`
 overload, including those with a nullable format provider. Input must have exactly 26 characters
@@ -83,20 +80,15 @@ from Crockford's base32 alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, case-insens
 input is accepted, and byte values and canonical uppercase encoding are unchanged.
 
 Generated ULID JSON converters delegate to `Ulid.TryParse`, so scalar values, dictionary keys and
-direct parsing share the same rule. Compared with 10.0.0-preview.1, malformed and overflowing text
-that previously decoded silently is now rejected by `Ulid.Parse` and `Ulid.TryParse`, including
-through generated wrapper parsers. Generated JSON reads reject the same text with `JsonException`.
-Wrong-length `Ulid.Parse` input now throws `FormatException` instead of `ArgumentException`.
-This is an intentional behavioral breaking change: malformed spellings can no longer alias a
-valid identifier or overwrite a dictionary entry under that identifier.
+direct parsing share the same rule. Generated wrapper parsers reject the same invalid input.
+JSON reads throw `JsonException` so malformed text cannot alias a valid identifier or overwrite
+its dictionary entry.
 
 ## Adaptive memory-pool retention
 
 `AdaptiveMemoryPoolPressurePolicy.PeakRetentionRatio` accepts only finite doubles in `[0, 1]`.
 The setter rejects invalid input with `ArgumentOutOfRangeException` before changing the policy,
 so NaN cannot reach the peak-count multiplication, ceiling, or integer conversion.
-Zero and one remain valid. Compared with 10.0.0-preview.1, rejecting NaN on assignment is an
-intentional behavioral breaking change (#1490); the public member signatures are unchanged.
 
 ## Frozen runtime contract
 
@@ -299,14 +291,11 @@ corrected one would have rejected `srcx` while still accepting `src`. The fallba
 end, so every pattern without a brace group matches as before. This change leaves open whether
 `src*/**` should match `srcx` at all, given that `src/**` does not match `src`.
 
-Within the documented limits, a brace group now behaves as the atomic regex group `(?>md|cs)`:
-the first alternative that matches at its position is kept, and the rest of the pattern must match
-what follows it. Compared with 10.0.0-preview.1, the corrected results are an intentional
-behavioral breaking change. `IsMatch` returns `false` where it returned `true` or threw, and
-`Glob.Parse` throws `ArgumentException` instead of `InvalidOperationException`. The public member
-signatures are unchanged, and so are the limits the overview lists: alternatives are tried in
-order without backtracking, and empty alternatives and wildcards inside alternatives are not
-supported. `GlobBraceGroupingTests` pins each case.
+Within the documented limits, a brace group behaves like the atomic regex group `(?>md|cs)`.
+The first alternative that matches at its position wins, and the rest of the pattern must match
+what follows it. The matcher tries alternatives in order without backtracking. Empty
+alternatives and wildcards inside alternatives are unsupported. `GlobBraceGroupingTests` covers
+each case.
 
 ## Sum types removed (2026-12-11)
 
@@ -314,9 +303,7 @@ supported. `GlobBraceGroupingTests` pins each case.
 the `System` namespace under `src/System/SumTypes/`, were deleted. C# 15 union types replace them: a
 `union` declaration, or a struct marked `[System.Runtime.CompilerServices.Union]` when the type needs its own
 fields. The only code that used them was Resilience's `Outcome` and `Outcome<TResult>`, which became custom
-unions in the same change. The removal is source and binary breaking under the preview compatibility policy;
-replace an `Either<T1, T2>` with `union MyChoice(T1, T2);` and its `Match` and `Switch` calls with a `switch`
-over the case types.
+unions in the same change.
 
 The same change deleted the public `System.Runtime.CompilerServices.UnionAttribute` and `IUnion` that
 `src/Properties/AssemblyInfo.cs` declared before .NET 11 shipped them. Once the runtime carried its own,

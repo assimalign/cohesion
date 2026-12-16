@@ -111,8 +111,7 @@ their listeners and do not consume that aggregate. Nothing resolves per request.
 
 **The application owns the provider.** Disposing a `WebApplication` stops the host, then
 disposes the provider, which disposes every factory-created service in reverse creation
-order; a failed `Build` disposes it before rethrowing. The provider was previously never
-disposed.
+order. A failed `Build` disposes the provider before rethrowing.
 
 `AddPipeline` is the one root verb that is not a registration: it replaces the default
 pipeline with a single value, which the hosted `IWebApplicationPipeline` registered at
@@ -143,27 +142,16 @@ server phase. A server that also implements `IHostService` still goes through th
 so start and stop always dispatch through `IWebApplicationServer`, even when the server
 implements the two interfaces separately. `Servers` still contains original objects. Both
 `WebApplicationServerBuilder.UseServer<TServer>` overloads accept any
-`IWebApplicationServer`; the `IHostService` constraint is removed. The inert default placeholder
-still disappears from both snapshots when no default listener was configured.
+`IWebApplicationServer`. The default placeholder disappears from both snapshots when no default
+listener is configured.
 
 Hosting keeps configuration binding, the HTTP policy defaults (request limits, protocol upgrade
 and extended CONNECT), TCP/TLS/QUIC helper composition, and pipelines. The builder supplies the composed pipeline and listener options to the public engine.
 Application services still start before servers and stop after their drain.
 
-**Compatibility with 10.0.0-preview.1 (decision 15).** Making the engine/options public
-is additive; relaxing `UseServer` accepts more implementations. #1458 also made the wrapper
-public. Making it internal is a source and binary break for intervening code that wrapped a
-server by hand; register the server through `UseServer` or `AddServer` instead.
-
-**Breaking lifecycle behavior:** preview.1 bypassed the adapter for a server implementing
-`IHostService`, invoking that interface's start and stop methods. Every server registration now
-uses `IWebApplicationServer.StartAsync` and `StopAsync` through its own wrapper and service id.
-Custom servers with separate interface implementations must put server lifecycle behavior on
-`IWebApplicationServer`; instance/factory disposal ownership is unchanged.
-
-The server EventSource, Meter and ActivitySource now use `Assimalign.Cohesion.Web.Server`;
-none of these names shipped in preview.1. Configuration callbacks now see the hosting defaults
-and application feature count; the server adds its own hooks and capacity afterward. Clearing
+The server EventSource, Meter and ActivitySource use `Assimalign.Cohesion.Web.Server`.
+Configuration callbacks see the hosting defaults and application feature count. The server adds
+its own hooks and capacity afterward. Clearing
 that list removes HTTP policy defaults but cannot remove the engine's required features.
 
 ## Diagnostics
@@ -251,8 +239,7 @@ observe cancellation through `RequestCancelled`.
 `WebApplication.Use` / `IWebApplicationPipelineBuilder.Use` overload throws
 `InvalidOperationException` explaining that the pipeline is already built. Each public `Use`
 contract documents this exception in its XML reference. Register middleware
-before starting the application (or explicitly building its pipeline). This is a behavioral
-break from 10.0.0-preview.1, which accepted the registration but never executed it.
+before starting the application or explicitly building its pipeline.
 
 ### Sizing each exchange's feature collection (owner decision 36, #1381)
 
@@ -673,8 +660,7 @@ server builder, and a cap set through `LimitConcurrentConnections` takes precede
 `false`. Cleartext HTTP/2 now answers `:scheme https` with `421` before the Web pipeline runs
 (#1415, owner decision 44). A trusted gateway deployment can set `Http:AllowAlternateSchemes`
 to `true` to accept that forwarded scheme; `Request.Scheme` then reports the gateway's value.
-This is a behavioral break from 10.0.0-preview.1, which trusted the client's scheme on every
-HTTP/2 listener. The boolean is read on both explicit `UseConfiguration` and entry-point
+The boolean is read on both explicit `UseConfiguration` and entry-point
 default binding, before endpoint registration; an invalid value fails startup. An absent key
 preserves the listener's current setting, and a later `UseServer` callback can override it.
 
@@ -687,8 +673,7 @@ that suppresses only the automatic value. StaticFiles keeps `Last-Modified` and 
 working (#1449). A valid response `Date` remains its reference; when absent, invalid, or repeated,
 one `TimeProvider.System.GetUtcNow()` read supplies its clamp and date validation, including the
 `If-Range` strength check, without adding or replacing `Date`. Both binding paths parse the option
-as a boolean and reject an invalid value. Automatic dates change 10.0.0-preview.1's response
-header set, which contained no automatic `Date`. See `Http.Connections` DESIGN for the
+as a boolean and reject an invalid value. See `Http.Connections` DESIGN for the
 process-wide, once-per-second formatting cache.
 
 ### Why explicit, hand-rolled binding
@@ -852,18 +837,9 @@ HTTP policy defaults does not remove response starting or client-fault reporting
 `IHttpExchangeInterceptor` singleton instances in its constructor, before application code runs:
 
 `new HttpRequestLimitsInterceptor()`, `new HttpProtocolUpgradeInterceptor()`, and
-`new HttpExtendedConnectInterceptor()`, in that order. These are the public sealed
-implementations introduced with private constructors by owner decision 59.
-Owner decision 61, 2026-10-15 replaces their parameterless factories with public constructors. The server's own
-client-fault and response-starting interceptors keep their existing descriptive names and behavior.
-The defaults retain their relative order. Their registrations can now be removed or replaced
-before the application is built.
-
-The removed Http factory calls are source- and binary-breaking API changes on decision 15's preview
-terms; their package DESIGN files record exactly which calls shipped in `10.0.0-preview.1` and the
-replacement spellings. Hosted applications using only `WebApplicationServerBuilder` keep the same
-source calls. Applications constructing those Http interceptors themselves must update the calls and
-rebuild against the updated packages.
+`new HttpExtendedConnectInterceptor()`, in that order. All three are public sealed types with
+public parameterless constructors. Applications can remove or replace their registrations before
+building the application.
 
 ### What it is
 
@@ -976,8 +952,7 @@ and hidden: a bodiless request saves the client-fault registration and feature. 
 .NET 10.0.12 Debug, the warmed 16-request comparison saved 3,840 B (240 B per request);
 the test asserts a conservative minimum instead of pinning runtime object sizes. Since #1156, the
 default response-starting interceptor independently requires a response sink, control and context;
-FIN detection does not remove that response phase. Relative to 10.0.0-preview.1 this changes no
-public contract; the body gate was added after that release (core Http DESIGN, "The body signal").
+FIN detection does not remove that response phase.
 
 **Clearing the defaults removes WebSockets.** A `UseServer` callback that clears
 `HttpConnectionListenerOptions.Interceptors` removes both transition interceptors: HTTP/1.1
@@ -1245,9 +1220,6 @@ disables the timeout (see the QUIC driver's DESIGN for the .NET 10 server-path b
 configuration key is `Http:Endpoints:<name>:HandshakeTimeout` (see "Binding specifics").
 Tests capture the QUIC options when the deferred listener is materialized, without binding or
 requiring msquic, and pin the configuration-to-TLS-to-QUIC flow and TLS precedence.
-Relative to 10.0.0-preview.1, non-default TLS options and endpoint configuration now affect the
-HTTP/3 handshake timeout where they were previously ignored. This changes behavior for callers
-that supplied those values; the default remains 10 seconds.
 
 ### Async binding without sync-over-async
 
@@ -1338,9 +1310,9 @@ Sdk.Web enables EventSource support for NativeAOT when unset. An explicit
 `<EventSourceSupport>false</EventSourceSupport>` disables delivery. See the
 [SDK design](../../../../sdks/Assimalign.Cohesion.Sdk.Web/Tasks/docs/DESIGN.md) for size measurements.
 
-Compared with 10.0.0-preview.1, entry-point applications now forward these framework events into
-their existing sinks. The built application owns its logger factory and disposes its providers and
-forwarders at final teardown; a factory obtained from its service provider cannot outlive the app.
+Entry-point applications forward these framework events to their configured sinks. The
+application owns its logger factory and disposes its providers and forwarders at final teardown.
+A factory obtained from its service provider cannot outlive the application.
 
 ## Local console logging
 
@@ -1374,7 +1346,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
-
-
+existing ownership.

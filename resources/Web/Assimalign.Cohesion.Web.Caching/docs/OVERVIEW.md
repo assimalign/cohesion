@@ -119,7 +119,6 @@ Custom stores construct headers with `new OutputCacheHeader("Content-Type", ["te
 The constructor now takes `HttpFieldName` and `HttpFieldValue?[]`; `Name` and `Values` expose
 those types. Use `.Value` to read text. Null entries remain absent and empty strings remain
 valid. Field grammar is checked before replay, and the constructor snapshots the value array.
-These are source and binary changes from 10.0.0-preview.1.
 
 Capture after successful completion trims only surrounding SP/HTAB from response values before
 storing them. Internal whitespace and obs-text (including C1 characters) are preserved, null and

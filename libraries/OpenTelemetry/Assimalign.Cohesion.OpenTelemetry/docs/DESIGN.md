@@ -15,7 +15,10 @@ which accepts either hexadecimal letter case; storage retains spelling and expor
 Nullable string conversions preserve null. Null and default wrappers both mean absent at this
 optional boundary. Non-throwing producers use `TryCreate` before constructing a record; malformed
 strings throw `ArgumentException` during conversion, including record construction and `with`
-assignments, before the exporter can enqueue them.
+assignments, before the exporter can enqueue them. The constructor, identifier properties and
+generated `Deconstruct` use the same nullable types. Record equality compares identifiers
+without regard to hexadecimal letter case. The record distinguishes null and default wrappers,
+and export omits both.
 
 AnyValue has exactly one selected member: stringValue, boolValue, intValue (decimal string), doubleValue, arrayValue or kvlistValue. CLR integers, booleans, finite floating point values, arrays and string-keyed dictionaries map accordingly; unknown values use ToString, and null becomes the string "null". Nested values are bounded to depth 16 and arrays to 2048 elements. One resourceLogs entry contains process resource attributes; scopeLogs groups by Category with scope.name set to it. Requests POST application/json to the configured base plus /v1/logs.
 
@@ -51,13 +54,3 @@ No host service ships for the exporter: its owner flushes it when the host stops
 ## gRPC deferral
 
 The Cohesion HTTP server has no application/grpc framing or service dispatch. Trailers no longer stand in the way: decision 18 (docs/libraries/Http/DECISIONS.md, ADR 2) ships response trailers on HTTP/2 and HTTP/3, so a handler could stage grpc-status on IHttpResponse.Trailers there, while HTTP/1.1 keeps the unsupported collection. Request trailers are read on all three versions. Implementing gRPC still requires that separate server capability — message framing, serialization, and service dispatch — not just changing a content type; gRPC hosting stays outside the HTTP/Web program.
-
-## Compatibility with 10.0.0-preview.1
-
-The constructor, identifier properties and generated `Deconstruct` signature of `OtlpLogRecord`
-change from nullable strings to nullable value objects: a source/binary break for typed consumers.
-String inputs remain supported by implicit conversion, but malformed non-null identifiers now
-throw `ArgumentException` at construction or assignment instead of dropping a batch during export.
-Identifier equality and record equality now ignore hexadecimal letter case. The nullable/default
-representation remains observable on the record; export omits both. These are intentional preview
-compatibility changes under owner decision 15.

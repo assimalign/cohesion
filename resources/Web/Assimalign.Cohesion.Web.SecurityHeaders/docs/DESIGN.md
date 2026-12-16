@@ -82,7 +82,6 @@ callback left them unchanged. Before retaining an unchanged application field, t
 name and every value against the transport's syntax rules. An invalid value (including CR, LF, NUL
 or another disallowed control character) is omitted from replacement replay, so it cannot defeat the
 clean server 500. Valid application policy fields and the callback's protections still survive.
-This corrects the post-preview.1 starting hook; the package did not exist in that release.
 Other unchanged application fields are excluded; the replacement owns
 its status and body.
 The nonce stays the exchange's nonce. A callback failure faults the exchange before any bytes are sent;
@@ -92,18 +91,12 @@ A custom server must publish `IWebResponseStartingFeature`. If it does not, the 
 `UseSecurityHeaders` placed throws an actionable `InvalidOperationException` when it runs, instead of
 silently omitting protection.
 
-### Compatibility against 10.0.0-preview.1 (#1156)
+### Response commitment (#1156)
 
-The released tag contains no Web.SecurityHeaders package. No released
-implementation changes behavior. The integration requirements and behavior changes below apply to the
-post-tag development implementation.
-
-Header staging moves from middleware unwind and a streaming decorator to the server's starting callback.
-An outer exception boundary's response now carries the configured policy, and fields are no longer
-observable immediately after `next` returns but before the server commits the head. A nonce or endpoint
-adjustment failure at commit aborts the exchange without a response head. Custom servers must implement
-the new Web.Server feature. The package replaces its Http.Streaming dependency with Web.Server, which is
-already an App.Web member.
+The server's starting callback stages headers at commit, including on responses from an outer
+exception boundary. Returning from `next` alone does not make the fields visible. A nonce or
+endpoint adjustment failure at commit aborts the exchange without a response head. Custom
+servers must implement `IWebResponseStartingFeature`.
 
 ### What does not get the fields
 
@@ -265,9 +258,8 @@ The copy in `Build` matters beyond the pipeline's own fields, which are compiled
 built: an endpoint adjustment derives from the middleware's policy on that endpoint's first response, so
 without the copy a reference to `Options` kept after registration would reach it.
 
-*Rejected:* a configuration callback on the pipeline verb (`UseSecurityHeaders(policy => ...)`, the
-former shape). It split the policy across two call sites and kept it out of the registrations the host
-enumerates. The package is not in `10.0.0-preview.1`, so removing that overload breaks no released API.
+*Rejected:* configuring the policy on `UseSecurityHeaders` would split its settings across two
+call sites and hide them from the registrations the host enumerates.
 
 ## Ordering
 
@@ -365,12 +357,8 @@ registrations counts each exchange once; it is allocated only on the read-only f
 request id comes from `IWebRequestIdFeature`, never an ambient activity. No request path, header value,
 nonce, or exception text is emitted.
 
-### Compatibility against 10.0.0-preview.1 (#1402)
-
-The released tag has no Web.SecurityHeaders package. This change introduces diagnostics for the
-post-tag implementation and explicitly skips a `101` passed to a starting callback by a custom server.
-There is no released public API or response behavior break. No shipped dependency or framework closure
-changes; the WebSocket acceptance tests add a test-only Web.WebSockets reference.
+The starting callback skips a `101` supplied by a custom server. The WebSocket acceptance tests
+use a test-only Web.WebSockets reference.
 
 ## Non-goals
 
@@ -419,14 +407,10 @@ responses, the CORS preflight, an adjustment compiled once, and map-time validat
 Permissions Policy builder, framing and feature suites cover serialization and every grammar rule in
 isolation.
 
-## HTTP interceptor consumer compatibility (#1465)
+## Streamed-response tests (#1465)
 
-The streamed-response test hosts now register `new HttpResponseStreamingInterceptor()` in place
-of `HttpResponseStreaming.CreateInterceptor()`. Applications that register this Http.Streaming
-interceptor directly make the same replacement and rebuild for its upstream source and binary
-break against `10.0.0-preview.1`, accepted on decision 15's terms and documented in
-[Http.Streaming's design](../../../../libraries/Http/Assimalign.Cohesion.Http.Streaming/docs/DESIGN.md#public-interceptor-and-breaking-changes-since-1000-preview1-1465).
-This consumer update changes no API or response behavior owned by this package.
+Test hosts register `new HttpResponseStreamingInterceptor()`. See
+[Http.Streaming](../../../../libraries/Http/Assimalign.Cohesion.Http.Streaming/docs/DESIGN.md#public-interceptor-1465).
 
 ## Exception messages (#1467, #1471)
 
@@ -439,5 +423,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

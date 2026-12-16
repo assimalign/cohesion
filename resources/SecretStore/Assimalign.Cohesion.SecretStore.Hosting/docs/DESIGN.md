@@ -41,10 +41,8 @@ Unsupported methods return `405` with `Allow`; malformed input returns `400`; un
 routes return `404`. Secret and certificate responses are marked `no-store, no-cache`. `HEAD`
 follows `GET` validation and headers without writing a body.
 
-Compared with 10.0.0-preview.1, `POST /cohesion/v1/certificates/enroll` and
-`POST /cohesion/v1/certificates/enrollment` are removed with Platform enrollment (now `404`), and
-readiness no longer waits for an enrolled authority. Seed declarations at the formerly reserved
-`trusted-issuers.json` path are now accepted.
+Readiness does not require an enrolled authority. Seed declarations can use the path
+`trusted-issuers.json`.
 
 `SecretStore.Client` interoperates directly with the secret and certificate routes.
 
@@ -59,9 +57,7 @@ the development-only access boundary clear. Forwarded headers never establish lo
 Bare `/healthz`, `/readyz`, and `/livez` remain open for orchestrator and load-balancer probes;
 their namespaced forms are restricted. The endpoint URI's path prefix applies to these rules.
 
-This is a behavioral breaking change from 10.0.0-preview.1 (#1431, owner decision 46): the
-standalone listener was already loopback-bound, but request authorization accepted any transport
-peer reaching it. Plaintext HTTP is allowed only on loopback in `Local`.
+Plaintext HTTP is allowed only on loopback in `Local`.
 
 ## Protected persistence and certificate authority
 
@@ -134,10 +130,5 @@ are exact `ca/root` or `certs/<leaf>` with a valid leaf segment. Original spelli
 rule: nonblank; `certs/` remains permitted. The builder rejects
 `default`, and the repository validates raw seed dictionary keys with that same `IsValid`.
 
-Compared with 10.0.0-preview.1, the public builder's seed parameter changes from `string` to
-`SecretStoreSeedPath` (binary and interface-implementation source break; string calls still convert).
-Whitespace-only leaf
-segments are refused consistently. Invalid declarations and client references fail at composition
-or before sending HTTP instead of failing at delivery. Valid wire payloads and storage keys retain
-their spelling and representation. The declaration and client package designs list their signature
-changes. Existing seed refusals are compatibility coverage, not a newly discovered defect.
+Invalid declarations fail at composition. The client rejects invalid references before sending
+HTTP requests.

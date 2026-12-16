@@ -61,8 +61,7 @@ Listener options reject invalid numeric values when assigned with `ArgumentOutOf
 (`-1`, the default). `InputBufferSize` and `OutputBufferSize` accept nonnegative byte counts; `0`
 continues to select the operating-system default, and both default to 4 KiB. The ranges follow the
 [.NET 10 server-pipe API](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.IO.Pipes/src/System/IO/Pipes/NamedPipeServerStream.cs#L99-L106).
-Relative to 10.0.0-preview.1, invalid values fail during configuration rather than bind or a later
-accept, including invalid changes to retained options.
+Validation also applies to changes made through retained options.
 
 The driver participates in the common `IConnection` identity, feature, and lifecycle hierarchy.
 Listeners expose a stable `Id` and live `Connections`. Entries disappear on closure; disposing

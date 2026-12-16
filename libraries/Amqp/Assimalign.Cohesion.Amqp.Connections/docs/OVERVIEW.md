@@ -103,5 +103,5 @@ src/
 └── *.cs               AmqpConnectionListener, AmqpConnectionFactory, their options, AmqpMessageCodec
 ```
 
-The design record, including the compliance maps, the interoperability tests against AMQPNetLite
-(`tests/Interop/`) and the breaking changes from 10.0.0-preview.1, is [DESIGN.md](DESIGN.md).
+[DESIGN.md](DESIGN.md) covers the design, compliance maps and interoperability tests against
+AMQPNetLite (`tests/Interop/`).

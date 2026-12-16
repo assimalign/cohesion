@@ -325,26 +325,6 @@ The area's [middleware order](../../../../docs/resources/Web/MIDDLEWARE_ORDER.md
 | Key repository unreadable while the ring looks for a key id a token names | `400` `application/problem+json`, as for a forged token |
 | Key repository unreadable while a token is issued, or another infrastructure fault | Propagates |
 
-## Breaking behavior since 10.0.0-preview.1
-
-The #1464 API shape change makes `HttpAntiforgery` the public sealed implementation and changes
-both `Create` return types from `IHttpAntiforgery` to `HttpAntiforgery`. Web composition continues
-using the same factory call and interface contract, with unchanged registration and request behavior.
-Rebuild compiled consumers of the former static factory; the binary break against preview.1 is
-recorded on decision 15's terms in
-[Http.Antiforgery's design](../../../../libraries/Http/Assimalign.Cohesion.Http.Antiforgery/docs/DESIGN.md#breaking-changes-since-1000-preview1).
-
-The underlying `Http.Antiforgery` service in 10.0.0-preview.1 accepted an invalid `CookieName` at
-creation and failed only when a request stored a cookie token. Since #1416 it rejects that name during
-composition, so `AddAntiforgery` inherits the earlier failure. This Web package did not ship in
-10.0.0-preview.1. Defaults and other valid token names are unchanged; configurations with an invalid
-name must be corrected before the application can register antiforgery.
-
-The #1300 integration repair adds no break against 10.0.0-preview.1, which did
-not contain this package. Relative to integrated Stage 14, transport-classified
-form failures propagate instead of producing a second rejection. Transport still
-owns the client response; normal form and token rejections retain their behavior.
-
 ## Diagnostics
 
 The internal `AntiforgeryEventSource` uses the provider name
@@ -362,8 +342,6 @@ tokens; Warning reports that an already committed response forced the middleware
 configured token field already in `request.Form` is `Form`, even when a token header is also present.
 An empty or missing field falls back to the header. The middleware still reads the body only when no
 token header is present and the content type is a form; a failed form read is also classified as `Form`.
-The #1403 review correction changes only diagnostic attribution, preserves validation and streaming
-behavior, and introduces no break against `10.0.0-preview.1`, which did not contain this package.
 
 `rejected-requests` is a lazily published `PollingCounter` backed by an exact total maintained without
 listeners. An internal exchange feature marks a request after its first rejection, so re-entering the
@@ -390,8 +368,7 @@ messages; custom protector messages become empty. `innerExceptionType` is set on
 key-repository-read failure, and never includes its message. This keeps custom-provider exceptions
 from disclosing tokens or repository paths while retaining the built-in diagnosis.
 
-These diagnostics add no public API or request-processing behavior change. This package did not
-exist in `10.0.0-preview.1`. `AntiforgeryEventSourceTests` validates the strict manifest, all event
+`AntiforgeryEventSourceTests` validates the strict manifest, all event
 payloads, counter publication and exact deltas, malformed-form hygiene, custom-provider hygiene,
 disabled-listener feature reads, abort throttling, and parsed-form precedence with both tokens present
 for default and custom form-field names without additional body reads.
@@ -449,15 +426,6 @@ attached requirement: rejection without a token, binding from the parsed form, a
 opt-out, fail-closed dispatch, a group opt-out that does not reach the endpoint, and no requirement on
 endpoints that bind no form.
 
-## Data-protection example migration (#1465)
-
-The overview's composition example now uses `FileSystemKeyRepository.Create(path)` inside the
-existing `DataProtectionProvider.Create(...)` call. Applications following that example must
-rename the repository call and rebuild against the updated DataProtection package; its DESIGN
-records the source and binary breaks against 10.0.0-preview.1 on decision 15's terms. This
-cleanup changes no Web.Antiforgery API, protector selection, or request behavior.
-Advisory: not applicable: API shape.
-
 ## Exception messages (#1467)
 
 Exception text lives in `src/Properties/ErrorMessages.resx`. The shared build targets generate
@@ -466,13 +434,11 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 ## Configured header grammar (#1476)
 
-The builder's `HttpAntiforgeryOptions.HeaderName` now uses core Http's `HttpFieldName` grammar.
+The builder's `HttpAntiforgeryOptions.HeaderName` uses core Http's `HttpFieldName` grammar.
 Malformed names and `default` fail during configuration, before the feature is registered; the
 middleware unwraps the already checked name for its existing request lookup. The registration
-snapshot preserves the typed value. Against 10.0.0-preview.1 the underlying Http option changes
-from `string` to `HttpFieldName`, with no additional public Web signature change.
+snapshot preserves the typed value.

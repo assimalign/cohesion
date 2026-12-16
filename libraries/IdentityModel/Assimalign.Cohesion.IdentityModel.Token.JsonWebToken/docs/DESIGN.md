@@ -143,8 +143,7 @@ per-call key ownership. Web.Hosting also compiles it and supplies an
 owner is present. The helper still resolves the issuer, selects the trusted `kid`, enforces ES256,
 and applies the same document and profile rules before accepting a token. Its caller must bind a
 borrowed verifier to the selected trusted key and coordinate verification with disposal. The helper
-has no mutable static state, no handle ownership, and no public API. Public validators retain their
-existing contract and token acceptance relative to 10.0.0-preview.1.
+has no mutable static state, handle ownership or public API.
 
 No Cohesion-specific claim names or lifetime ceilings are defined here: a caller that needs them
 owns them and passes them into its profile.
@@ -214,22 +213,13 @@ this package does not need to answer. This package owns the
 compact JWT/JWS document and its reusable asymmetric format primitives, not the surrounding trust
 system.
 
-## Preview.1 compatibility — public implementations (#1465)
+## Public implementations (#1465)
 
-On owner decisions 59 and 15's preview terms, the factory facades shipped in
-10.0.0-preview.1 become public sealed implementations with private constructors:
+The writer, validator and signature verifiers are public sealed types with private constructors.
 
 - `JsonWebTokenWriter.CreateEs256(key, kid)` returns `JsonWebTokenWriter` and
-  `JsonWebTokenValidator.CreateEs256(profile)` returns `JsonWebTokenValidator`. These calls keep
-  their spelling and are source-compatible, including Database's unchanged writer calls.
-- `JsonWebTokenSignatureVerifier` is removed. Replace `CreateRsa` and `CreateEcdsa` calls with
-  `RsaJsonWebTokenSignatureVerifier.Create` and `EcdsaJsonWebTokenSignatureVerifier.Create`.
-- `JsonWebTokenValidator.HasAudience` is removed. Import IdentityModel.Token and use
-  `token.HasAudience(audience)`. That extension rejects null and whitespace audiences; a caller
-  that accepts them matches those inputs itself and uses the extension only for nonblank
-  values.
-
-All these conversions are binary-breaking: creation return types change and the old signature
-verifier facade and audience method disappear. Recompile consumers, applying the renamed calls
-above. Existing interface contracts, key ownership, argument validation and token acceptance are
-unchanged. No compatibility facade remains. Advisory: not applicable: API shape.
+  `JsonWebTokenValidator.CreateEs256(profile)` returns `JsonWebTokenValidator`.
+- Construct verifiers with `RsaJsonWebTokenSignatureVerifier.Create` and
+  `EcdsaJsonWebTokenSignatureVerifier.Create`.
+- Import `Assimalign.Cohesion.IdentityModel.Token` to call `token.HasAudience(audience)`. The
+  extension rejects null and whitespace audiences.

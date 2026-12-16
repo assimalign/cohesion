@@ -323,12 +323,6 @@ abort paths, request correlation, normalized origin payloads, listener-free coun
 manifest generation, and counter publication. The linked recorder is the repository's shared
 test-only `build/TestSupport/EventSourceRecorder.cs`.
 
-### Compatibility with 10.0.0-preview.1
-
-This package did not exist in the `v10.0.0-preview.1` tree. Diagnostics add no public members or
-wire behavior changes; no preview.1 compatibility break or security advisory applies to this
-package's addition under #1405.
-
 ## Non-goals
 
 - **Per-endpoint origin policies.** One policy per pipeline, like ASP.NET Core's. An endpoint that
@@ -349,5 +343,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

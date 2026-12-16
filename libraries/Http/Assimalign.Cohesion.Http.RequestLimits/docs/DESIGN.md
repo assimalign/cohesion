@@ -120,13 +120,10 @@ transport historically used, because the string is the feature collection's dict
 any name-keyed consumer would otherwise silently miss. The combined feature
 `new HttpRequestLimitsInterceptor()` attaches registers under the same name for the same reason.
 
-## Transport integration (as implemented)
+## Transport integration
 
-The migration from the original in-core placement is complete; the pieces sit as follows:
-
-1. **Contract here.** `IHttpMaxRequestBodySizeFeature` lives in this package's `src/`. Both
-   assemblies use the `Assimalign.Cohesion.Http` namespace (recorded csproj deviation), so the
-   move was source-compatible for consumers; only project references changed.
+1. **Feature contract.** `IHttpMaxRequestBodySizeFeature` lives in this package under the
+   `Assimalign.Cohesion.Http` namespace.
 2. **Transport enforces, never seeds.** `Http.Connections` carries no body-size feature of its
    own: `HttpConnectionListenerOptions.Interceptors` is snapshotted to an array when the
    listener is constructed (post-construction registrations are inert — no racing the accept
@@ -206,22 +203,10 @@ allocation per request, only when the interceptor is registered.
   policy on the per-version listener limits with no per-request story; they gain typed features here only if
   a real per-request consumer appears.
 - **Client-side limits.** This is a server-side surface.
-## Public interceptors and breaking changes since 10.0.0-preview.1 (#1465)
+
+## Public interceptors (#1465)
 
 `HttpRequestLimitsInterceptor` and `HttpMaxRequestBodySizeInterceptor` are public sealed
-implementations of the existing `IHttpExchangeInterceptor` contract through
-`HttpExchangeInterceptor`. Decision 59 introduced a private constructor and a parameterless
-static factory returning the concrete type for each. The interface remains the listener registration contract; the per-exchange feature
-implementations remain internal. This is the factory-to-implementation convention approved by
-owner decision 59. Register one interceptor or the other, first in the listener's list.
-Owner decision 61, 2026-10-15 amends that creation shape to public parameterless constructors
-with no `Create()`, a source and binary break for callers of the intervening factories.
-
-The `v10.0.0-preview.1` tag shipped `HttpRequestLimits.CreateMaxRequestBodySizeInterceptor()`;
-consumers replace it with `new HttpMaxRequestBodySizeInterceptor()` and rebuild. Removing the
-old static class and factory is a **source- and binary-breaking change**, accepted during previews
-on decision 15's terms. The combined `HttpRequestLimits.CreateInterceptor()` was added after that
-tag by #1383/#1384; its replacement, `new HttpRequestLimitsInterceptor()`, is likewise source-
-and binary-breaking for consumers of the intervening branch. Both constructed interceptors remain assignable
-to `IHttpExchangeInterceptor`. Their scope, registration order, limits, freeze rules, and feature
-identity are unchanged.
+subclasses of `HttpExchangeInterceptor` with public parameterless constructors. Register one of
+them first in the listener's `IHttpExchangeInterceptor` list. The feature implementations are
+internal.

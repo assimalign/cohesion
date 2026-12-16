@@ -67,11 +67,6 @@ Nothing in the issuer reads the directory yet. The token endpoint serves applica
 
 The builder's and the context's exception messages live in `src/Properties/ErrorMessages.resx`, read through the build-generated internal `ErrorMessages` class. The messages that existed before the move keep their text. `IdentityEndpointService`, `IdentityHubRegistrations`, and `IdentitySigningKey` still carry literal messages: they are rewritten when the issuer moves onto the store, and move to the resource file in that change rather than twice.
 
+## Token writer (#1465)
 
-## Factory implementation migration (#1465)
-
-Composition uses the public sealed IdentityModel implementation sanctioned by owner
-decision 59 (`JsonWebTokenWriter.CreateEs256`). Existing validation guards remain in place. This package's
-public API and behavior are unchanged from 10.0.0-preview.1. Its updated dependency creation
-signatures require rebuilding; the source and binary breaks are recorded in the JWT package
-design on decision 15's terms. Advisory: not applicable: API shape.
+The host creates the public sealed IdentityModel writer with `JsonWebTokenWriter.CreateEs256`.

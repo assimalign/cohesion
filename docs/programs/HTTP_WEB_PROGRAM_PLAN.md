@@ -1425,6 +1425,7 @@ Decisions 1–4 were adopted with the lineup on 2026-09-30: the owner approved t
     - [GHSA-r9cf-3952-rg7f](https://github.com/assimalign/cohesion/security/advisories/GHSA-r9cf-3952-rg7f) for #1304 names `Assimalign.Cohesion.Http.Connections`, `.Connections` and `.Connections.Quic`.
     - [GHSA-r66x-xgrx-gh8m](https://github.com/assimalign/cohesion/security/advisories/GHSA-r66x-xgrx-gh8m) for #1308 names `Assimalign.Cohesion.Connections.Tcp`.
 15. **`IHttpConnectionContext.BeginGracefulClose()` as a required member (raised by Stage 9, adopted 2026-10-07).** Adopted: the member stays abstract, with no default implementation, and the source break for an implementer outside this repository is accepted during the previews.
+    - **2026-12-16.** The owner reversed the guidance on migration notes under this decision. Nobody received `10.0.0-preview.1`, so current documentation omits comparisons with that build.
 16. **Server WebSockets (#765, decided 2026-10-07; [Http ADR 1](../libraries/Http/DECISIONS.md#adr-1-server-websockets)).** Adopted: WebSockets on HTTP/1.1, HTTP/2 and HTTP/3.
     - **Framing:** the BCL's RFC 6455 implementation (`WebSocket.CreateFromStream`). Cohesion writes no codec, which supersedes #765's codec criteria.
     - **Packages:** `Http.WebSockets` owns the handshakes and negotiation, and `Web.WebSockets` owns the origin policy and the drain.

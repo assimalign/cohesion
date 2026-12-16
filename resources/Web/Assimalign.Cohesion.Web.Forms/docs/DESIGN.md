@@ -58,9 +58,8 @@ still allows normal form rejection handling.
   `new HttpFormFeature(context.Request, options)` ahead of `UseForms()` gets
   its own limits answered `413` the same way. `ValueCountLimit` also bounds every
   multipart section (#1435), including files, repeated fields and unnamed parts
-  that the parser skips. Exceeding the default 1,024 sections now answers `413`;
-  this is a behavior break from 10.0.0-preview.1, which did not enforce a section
-  count. Diagnostics can read the cause's `HttpFormLimitExceededException.Limit`
+  that the parser skips. Exceeding the default 1,024 sections returns `413`. Diagnostics can
+  read the cause's `HttpFormLimitExceededException.Limit`
   enum instead of parsing or logging an exception message that may echo input.
 - **A committed head aborts instead.** The parse runs before `next`, so the head
   is normally still writable. When a middleware ahead of this one has already
@@ -153,17 +152,8 @@ activity. The primitive payloads and library implementation remain trimming-
 and NativeAOT-safe; a NativeAOT consumer needs `EventSourceSupport=true` for
 delivery.
 
-Compared with 10.0.0-preview.1, this adds operator events and attribution
-counters. This is a diagnostic behavior break under program decision 15:
-applications forwarding the Web provider prefix can receive these new entries
-in configured sinks. Public form APIs and rejection status/body behavior do
-not change.
-
-The #1300 integration repair introduces no additional breaking change against
-10.0.0-preview.1: that release's `UseForms` had neither these rejection catches
-nor these diagnostics. Relative to the integrated Stage 14 implementation,
-transport-classified form reads now propagate instead of writing a second form
-rejection; the transport remains responsible for the client response.
+Applications forwarding the Web provider prefix can receive these events in configured sinks.
+Transport-classified form failures propagate to the transport, which owns the client response.
 
 ## Non-goals
 

@@ -120,19 +120,12 @@ escaping. An absent (including a null string) or empty realm omits the parameter
 Error descriptions keep their existing sanitization. The bearer scheme never
 redirects, so it needs no endpoint-metadata check.
 
-Compared with 10.0.0-preview.1, `JwtBearerOptions.Realm` changes from `string?`
-to `HttpFieldValue?`, a source/binary change requiring consumers to rebuild;
-string assignment remains supported and reads use `Realm?.Value`. Invalid
-realms now throw `ArgumentException` at assignment instead of failing response
-encoding on a 401/403. Quoted realms now retain their quote/backslash characters
-instead of silently losing them. These are intentional preview behavior changes
-under decision 15 (#1476).
+Invalid realm assignments throw `ArgumentException`. String assignments use the implicit
+conversion. Read the configured text through `Realm?.Value`.
 
 Both paths append their challenge, preserving challenges already added by other schemes
-(RFC 9110 §11.6.1, #1450). This is a behavior change from 10.0.0-preview.1, which
-replaced earlier challenges: multi-scheme policies now advertise every alternative on
-401 and preserve other challenges on 403. Authentication decisions and public APIs
-are unchanged; this corrects challenge discovery, not an authentication bypass.
+(RFC 9110 §11.6.1, #1450). Multi-scheme policies advertise every alternative on 401 and preserve
+other challenges on 403.
 
 ## AOT posture
 
@@ -180,27 +173,16 @@ The scope table's issuer field is deliberately omitted: JWT issuer is a claim an
 with #1403's explicit no-claim-value acceptance criterion. Attacker-selected algorithm and
 key id are untrusted text, truncated only when the event is enabled.
 
-This adds diagnostics without changing public APIs or authentication decisions relative
-to 10.0.0-preview.1. The separate #1450 challenge behavior change is described above.
+## Handler and verifier construction (#1465)
 
-## Public implementations and preview.1 compatibility (#1465)
+`JwtBearerHandler` and the three signature verifiers are public sealed types with private
+constructors. Each creation method returns its own type. The handler and verifier interfaces
+provide the extension points.
 
-Owner decision 59 promotes `JwtBearerHandler` and the three signature verifiers to public sealed
-types with private constructors. Each creation method returns its own type and preserves its
-parameters and validation; the handler and verifier interfaces remain the extension contracts.
-
-10.0.0-preview.1 shipped the static `JwtBearerAuthentication` and `JwtSignatureVerifier`
-classes. Their removal and replacement are source- and binary-breaking, accepted during
-previews on decision 15's terms. Migrate and rebuild:
-
-| Preview.1 call | Replacement |
-| --- | --- |
-| `JwtBearerAuthentication.CreateHandler(options)` | `JwtBearerHandler.Create(options)` |
-| `JwtSignatureVerifier.CreateHmac(key, keyId)` | `HmacJwtSignatureVerifier.Create(key, keyId)` |
-| `JwtSignatureVerifier.CreateRsa(publicKey, keyId)` | `RsaJwtSignatureVerifier.Create(publicKey, keyId)` |
-| `JwtSignatureVerifier.CreateEcdsa(publicKey, keyId)` | `EcdsaJwtSignatureVerifier.Create(publicKey, keyId)` |
-
-Authentication and cryptographic verification behavior are unchanged by this conversion.
+- `JwtBearerHandler.Create(options)`
+- `HmacJwtSignatureVerifier.Create(key, keyId)`
+- `RsaJwtSignatureVerifier.Create(publicKey, keyId)`
+- `EcdsaJwtSignatureVerifier.Create(publicKey, keyId)`
 
 ## Exception messages (#1467, #1471)
 
@@ -213,7 +195,6 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 The expected rejection or cancellation messages are cached in static readonly fields: `BearerCredentialHasNoToken`, `BearerTokenAudienceRejected`, `BearerTokenIssuerRejected`, `BearerTokenMalformed`, `BearerTokenNotCompactJws`, `BearerTokenSignatureEncodingInvalid`, `BearerTokenSignatureInvalid`, `BearerTokenUsesUnsecuredAlgorithm`, `BearerTokenValidationFailed`. Their ordinary lifecycle paths perform no resource lookup per exception.

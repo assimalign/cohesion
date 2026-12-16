@@ -91,11 +91,6 @@ fs.GetFile("/srv/public2/secret.txt");     // FileSystemException: PathOutsideRo
 fs.GetFile("css/../secret.txt");           // ArgumentException: FileSystemPath.Parse refuses interior ".."
 ```
 
-Until #1180 the provider merged incoming paths onto its root with `FileSystemPath.Merge` and
-relied on it for containment, which it never provided: a leading `..` climbed out of the root and
-a prefix test without a segment boundary accepted sibling directories such as `public2/`. Shipped
-in 10.0.0-preview.1.
-
 ### Symbolic links and junctions
 
 **Containment is lexical.** It is decided on the normalized path text — the same text the disk

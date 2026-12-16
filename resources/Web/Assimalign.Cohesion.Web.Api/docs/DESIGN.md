@@ -152,21 +152,14 @@ element, and an empty nullable value-type element becomes null. Every element is
 the scalar rules, and any invalid element produces 400 without invoking the handler. Collection
 metadata describes the declared collection type, the Query source, and `IsRequired = false`.
 
-**Breaking behavior relative to 10.0.0-preview.1:** scalar query reads change from last-wins to
-first-wins. Inferred scalar collections bind from the query instead of the body; use `[FromBody]`
-to retain a collection body. Explicit `[FromQuery]` collections now bind every value; preview.1
-left them ungenerated, reaching the throwing mapping placeholder, while the later diagnostic work
-rejected them at compile time. No runtime reflection or contract-interface member is added: the generated
-thunk uses the core `HttpQueryValue` multi-value view.
+Use `[FromBody]` for a collection in the request body. The generated query binding reads
+`HttpQueryValue` directly without reflection.
 
 **The form is read once**, through `context.ReadFormAsync`, for every form field and file a handler
 binds, so fields and files come from the same parse — the one `UseAntiforgery` or `UseForms` already
 cached, when either ran. A repeated scalar `[FromForm]` field binds its first submitted value,
 including an empty string, for both multipart and urlencoded bodies (#1211, owner decision 31).
 The parsed form collection retains every occurrence; generated scalar binding reads its `.Value`.
-This breaks preview.1 behavior: multipart selected the last value, while urlencoded comma-joined
-values (so a repeated numeric field could fail parsing). The same submitted values now bind the
-same way regardless of encoding.
 
 The read honors the Http.Forms limits (`HttpFormOptions`) of the exchange's
 `IHttpFormFeature`: the defaults (a 128 MB multipart section, 4 MB values, 1,024 entries), or the limits
@@ -460,5 +453,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

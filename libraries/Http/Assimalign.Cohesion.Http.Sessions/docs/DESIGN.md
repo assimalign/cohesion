@@ -153,10 +153,7 @@ flowchart LR
     Cookies --> Http
 ```
 
-The two property types replace `string` from 10.0.0-preview.1 (#1473). This is
-a binary breaking change, and callers that depend on string-specific members
-must use `.Value`. Valid string assignments keep working through implicit
-conversion; invalid assignments now fail immediately, before composition.
+Use `.Value` to read the text of either cookie option.
 
 ## AOT posture
 
@@ -206,14 +203,11 @@ Http.Sessions owns these reports so bare HTTP hosts receive them too. Web.Sessio
 not report the same failures again. A custom replacement session that does not use
 `CreateSession` owns its own store operations and diagnostics.
 
-## Compatibility since 10.0.0-preview.1 (#1436)
+## Session persistence (#1436)
 
-Owner decision 55 adds only `IHttpStoredSession.IsModified`, with a default implementation
-returning `true`. Existing custom implementations continue compiling and committing on
-every call. The built-in store-backed session overrides it with its existing mutation flag;
-an unchanged session skips payload persistence, retaining its existing idle refresh.
-This is additive, with no change to session lifetime or persistence semantics. Failure events
-and exact counters are newly observable; exceptions still propagate unchanged.
+`IHttpStoredSession.IsModified` defaults to `true`. The built-in store-backed session reports
+its mutation flag. An unchanged session skips the payload write and refreshes its idle window.
+Failure events and counters record store failures, and exceptions propagate to the caller.
 
 ## Exception message resources (#1467)
 
@@ -226,5 +220,5 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.

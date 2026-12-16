@@ -102,8 +102,8 @@ anchor-name value grammar permits a colon.
 
 ## Error model
 
-`YamlParserOptions` applies to every parse facade, `ParseEvents`, and `CreateReader`. The existing
-overloads retain their signatures and use the defaults: `MaxDepth = 512` nested collections
+`YamlParserOptions` applies to every parse facade, `ParseEvents`, and `CreateReader`. By
+default, `MaxDepth = 512` nested collections
 (root collection counts as one), and `MaxAliasExpansion = 1_000_000` expanded alias nodes per
 document. Both excesses throw `YamlException` with `LimitExceeded`. Options are init-only;
 depth must be positive and the alias budget nonnegative (zero disables aliases).
@@ -122,12 +122,14 @@ ancestor cost one and preserve the existing cyclic graph semantics; consumers mu
 cycles when traversing nodes. This budget bounds acyclic amplification, not the length of the
 input or the number of non-aliased nodes. Parsing continues to buffer the complete source.
 
-Syntax failures use `InvalidStructure`; invalid metadata and escape values use `InvalidValue`;
-unterminated flow collections, quotes, tags and escapes use `Truncated`; retained-scope
+`YamlException.ErrorCode` reports `InvalidStructure` for syntax failures and `InvalidValue` for
+invalid metadata and escapes.
+Unterminated flow collections, quotes, tags and escapes use `Truncated`. Retained-scope
 exclusions (YAML versions, multiline implicit keys, supplementary escapes) use `Unsupported`.
 Invalid Unicode escape scalars, including surrogate values and values above U+10FFFF, are
-`InvalidValue`. The legacy three-argument `YamlException` constructor now selects
-`InvalidStructure`; its offset remains unknown.
+`InvalidValue`. The three-argument `YamlException` constructor selects `InvalidStructure` with
+an unknown offset. Trailing text after a block-context flow node also fails with
+`InvalidStructure`.
 
 Parser-created YAML errors carry one-based line/UTF-16 column and `Position`, the absolute
 UTF-16 offset in the original decoded source, including a leading U+FEFF and original CR/CRLF.
@@ -147,37 +149,6 @@ Programmatic invalid anchors and tags throw `ArgumentException` during value con
 conversion; assigning a wrapped default to a node also throws `ArgumentException`. Non-throwing
 callers use the value objects' `TryCreate`. Invalid writer indentation throws
 `ArgumentOutOfRangeException` before emission.
-
-## Compatibility with 10.0.0-preview.1
-
-- Parse facades keep their original signatures and add overloads accepting `YamlParserOptions`.
-  Existing calls now enforce the default budgets. Both document and event parsing validate alias
-  references and expansion cost; event consumers can no longer bypass those checks.
-- `YamlException.ErrorCode` is populated for parser failures and the compatibility constructor.
-  Parser failures gain original decoded-character offsets; strict decoding still uses byte offsets.
-  Signed overflow in eight-digit Unicode escapes is eliminated; invalid Unicode scalars fail as
-  `InvalidValue`, and trailing text after a block-context flow node fails as `InvalidStructure`.
-
-- `YamlNode.Anchor`/`Tag` and `YamlEvent.Anchor`/`Tag` change from `string?` to
-  `YamlAnchorName?`/`YamlTag?`. These are source and binary breaks. Nullable string conversions
-  preserve ordinary string assignments and extraction, but callers using string members directly
-  on those properties must extract the string first, and compiled consumers must rebuild.
-- Invalid programmatic metadata is rejected with `ArgumentException` at construction, conversion
-  or assignment, instead of reaching the emitter and changing token boundaries. A present nullable
-  containing a default value object is rejected; `null` still means absent metadata.
-- Parsed anchors and tags containing characters outside their YAML grammar, including malformed
-  percent escapes in tags, now throw `YamlException` where preview.1 could accept them.
-  Empty anchor/alias names still throw `YamlException`, with the shared anchor-grammar diagnostic.
-- Global tags that are not well-formed absolute URIs (for example `$:?`, bare names or URI paths
-  with unescaped brackets) now throw `ArgumentException` during construction/conversion and
-  `YamlException` during parsing. Preview.1 accepted and emitted these invalid tags. Valid local
-  tags, the non-specific `!`, and the exact spelling of valid global URIs remain unchanged.
-- Zero and negative `IndentSize` values now throw `ArgumentOutOfRangeException` at writer creation
-  or direct write entry. Previously creation succeeded, zero could produce ambiguous output, and
-  negative values could fail later during indentation.
-- Valid resolved local/core tags whose suffix cannot use shorthand now emit verbatim tag syntax
-  so their values round-trip. Other valid anchor/tag spellings and safe shorthand output are
-  unchanged; the existing non-specific `!` behavior remains unchanged.
 
 ## AOT posture
 

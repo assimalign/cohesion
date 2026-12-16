@@ -112,9 +112,8 @@ a time, without joining or splitting on commas. A literal comma stays part of
 its value. Multipart scalar sections take the same append path as they arrive.
 The value object reuses core Http's immutable amortized append storage, so
 retaining a long sequence does not repeatedly copy all earlier occurrences.
-The urlencoded accumulator marks a key with `null` after its third occurrence;
-checking that marker before accessing the list fixes the fourth occurrence's
-previous `NullReferenceException`.
+The URL-encoded accumulator marks a key with `null` after its third occurrence and checks that
+marker before accessing the list on subsequent occurrences.
 
 This follows the [WHATWG urlencoded parser](https://url.spec.whatwg.org/#urlencoded-parsing)'s
 ordered name/value tuples and [RFC 7578 §5.2](https://www.rfc-editor.org/rfc/rfc7578#section-5.2)'s
@@ -122,21 +121,13 @@ preservation of repeated field names. [RFC 7578 §4.3](https://www.rfc-editor.or
 expresses the corresponding separate-part rule for multiple files. HTTP
 header comma-combining rules do not apply to form values.
 
-**Breaking changes from 10.0.0-preview.1**, accepted during previews on decision
-15's terms: multipart scalar reads select the first value instead of the last;
-urlencoded scalar reads select the first instead of a comma-joined string;
-repeated `HttpFormCollection.Add` calls append instead of replacing. Enumerate
-the returned value when every occurrence is needed. Four or more urlencoded
-occurrences now parse successfully instead of throwing.
-
 **Consumer audit.** Generated `[FromForm]` scalar bindings read the first value.
 `HttpAntiforgery` uses the first form token and retains its existing
 header fallback when that first value is empty. IdentityHub's
 `IdentityEndpointService` selects the first `grant_type`, `client_id`,
 `client_secret`, `audience`/`resource`, `user_code`, `device_code`, and
-`scope`; scope parsing splits that first string on spaces. No caller explicitly
-requires multipart last-wins or urlencoded comma joining. Forms middleware and
-extensions retain the complete collection, and file binding is unaffected.
+`scope`. Scope parsing splits that first string on spaces. Forms middleware and extensions
+retain the complete collection. File binding uses the separate file collection.
 
 Tests encode identical interleaved fields with the BCL's urlencoded and
 multipart writers, compare every returned value and scalar read, and include
@@ -217,19 +208,14 @@ The preamble uses the headers-length budget for each line and twice that budget
 for the total preamble. Both overflows report `MultipartHeadersLength`, as does
 an overlong section header block.
 
-**Multipart section count and compatibility.** `ValueCountLimit` defaults to
+**Multipart section count.** `ValueCountLimit` defaults to
 1024 and counts occurrences, not distinct names. The multipart loop checks the
 current count against the limit before incrementing, so the count cannot wrap.
 The first section beyond the limit fails before its body is consumed, even if
 it has no name and would otherwise be discarded. Exactly the configured number
 of sections is accepted when all other limits are satisfied.
 
-**Breaking behavior against 10.0.0-preview.1 (decision 15):** multipart parsing
-now enforces `ValueCountLimit`. That release enforced it only for urlencoded
-forms; a multipart request could contain any number of sections. Applications
-that intentionally accept more than 1024 multipart sections must raise the
-option. The enum and exception property are additive; they do not change the
-established exception handling contract.
+Raise `ValueCountLimit` to accept more than 1024 sections.
 
 The section cap bounds parsing work and the number of retained values and files.
 Per-section body and header limits and the file spill threshold do not bound
@@ -328,7 +314,7 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.
 
 Malformed multipart-header messages may still contain request input. Consumers continue the

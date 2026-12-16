@@ -1,21 +1,15 @@
 # Assimalign.Cohesion.IdentityHub.Models — Design
 
-## Compatibility boundary
+## Directory model
 
-The existing mutable tenant, user, group, application, and role DTOs predate the canonical
-IdentityModel family. They remain in place so current consumers keep their public shapes and
-generated ULID value types. New identity semantics are additive links to canonical contracts:
-users and service principals expose `IIdentitySubject`, while application credential records
+The mutable tenant, user, group, application and role DTOs use generated ULID identifiers. Users
+and service principals expose `IIdentitySubject`, while application credential records
 expose `IdentityCredential`.
 
-## Generated string value-type compatibility (#1472)
+## Identifier formatting (#1472)
 
-Regeneration removes `ToString(string?, IFormatProvider?)` from `Username` and `Domain`.
-Both types exposed that overload in `10.0.0-preview.1`, so its removal is a source and binary
-breaking change under the preview compatibility policy (HTTP/Web program decision 15).
-Replace calls such as `username.ToString(format, provider)` with `username.ToString()` and
-recompile consumers. The removed overload did not apply formatting or culture to initialized
-string values; `ToString()` preserves their text and now returns an empty string for `default`.
+`Username.ToString()` and `Domain.ToString()` return the stored text or an empty string for
+`default`.
 
 ## Canonical identity ownership
 
@@ -32,6 +26,5 @@ runtime discovery, or reflection-based serialization.
 
 ## Non-goals
 
-- Replacing or renaming legacy DTO members in this compatibility change.
 - Defining token, claim, authentication-session, validation, or JWK models.
 - Implementing IdentityHub storage or protocol behavior.

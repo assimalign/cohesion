@@ -31,8 +31,7 @@ string certificate = await client.GetCertificateAsync("certs/appa-api", cancella
 implicitly. Supported references are exact `ca/root`, or `certs/` plus a nonblank leaf name with
 neither slash nor backslash and unequal to `.` or `..`. References preserve case and compare
 ordinally. Use `SecretStoreCertificateReference.TryCreate` for untrusted input without exceptions.
-Invalid references and `default` are refused before sending a request. The typed parameter replaces
-the preview.1 string signature, so implementations and precompiled consumers must be updated.
+Invalid references and `default` are refused before sending a request.
 
 The certificate response is a PEM bundle containing the persistent first-issued leaf, its PKCS#8
 private key, and the issuer chain.

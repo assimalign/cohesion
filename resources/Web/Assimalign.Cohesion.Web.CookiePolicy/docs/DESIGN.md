@@ -405,11 +405,8 @@ parser (`TestObjects/SetCookieField.cs`), not by the model under test.
 
 ## Cookie-authentication test composition (#1465)
 
-The cookie-authentication integration tests now use `FileSystemKeyRepository.Create(path)` to
-compose their data-protection provider. Rebuild the tests against the updated DataProtection
-package; its DESIGN records the factory source and binary breaks against 10.0.0-preview.1 on
-decision 15's terms. This cleanup changes no Web.CookiePolicy API, consent or emission behavior,
-or shipped dependency. Advisory: not applicable: API shape.
+The cookie-authentication integration tests use `FileSystemKeyRepository.Create(path)` to
+compose their data-protection provider.
 
 ## Exception messages (#1467, #1471)
 
@@ -422,21 +419,14 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 ## Typed consent options (#1473)
 
-`CookiePolicyOptions.ConsentCookieName` changes from `string` to `HttpCookieName`, and
-`CookiePolicyOptions.ConsentCookieValue` changes from `string` to `HttpCookieValue`. These are source
-and binary changes to the current PR's API. Recompile consumers; valid string assignments keep
-working through implicit conversion, and code that depends on the property signatures must use the
-cookie value types. `DefaultConsentCookieName` and `DefaultConsentCookieValue` remain `const string`.
-Against 10.0.0-preview.1, there is no additional property-type break: that tag shipped an empty
-`CookiePolicyOptions` stub, without either consent property or `CookiePolicyRules`.
+`CookiePolicyOptions.ConsentCookieName` and `ConsentCookieValue` use `HttpCookieName` and
+`HttpCookieValue`. Valid string assignments use implicit conversion. `DefaultConsentCookieName`
+and `DefaultConsentCookieValue` are `const string`.
 
-Malformed strings now fail at assignment, with the cookie value type's message and parameter name,
-instead of being wrapped at registration. Composition still refuses missing values and an empty
-consent value before a request can grant consent. The policy keeps its immutable snapshot and wire
-behavior. This change closes no remote-input vulnerability: consent options are application
-configuration, and registration already rejected malformed consent names and values.
+Malformed strings fail at assignment with the cookie value type's message and parameter name.
+Composition refuses missing values and an empty consent value before a request can grant
+consent. The policy captures an immutable snapshot.

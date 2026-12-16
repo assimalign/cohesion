@@ -125,7 +125,5 @@ requests through an HTTP/1.1 listener into `HttpFormFeature`.
 Both encodings keep every repeated scalar value in arrival order. Enumerate
 `form[key]` or use its integer indexer and `Count` to read them all;
 `form[key].Value` returns the first occurrence, including an empty one.
-Values containing commas stay intact. This replaces preview.1's multipart
-last-value and urlencoded comma-joined behavior (decision 31). See
-[`docs/DESIGN.md`](docs/DESIGN.md) for compatibility, the full design,
-error model, and non-goals.
+Values containing commas stay intact. See [`docs/DESIGN.md`](docs/DESIGN.md) for the full
+design, error model and non-goals.

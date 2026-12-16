@@ -32,4 +32,4 @@ The only production reference is `Assimalign.Cohesion.Connections`. The package'
 `Assimalign.Cohesion.Connections`, matching the family pin. The connection owns the remote certificate;
 consumers copy it before retaining it beyond the connection's lifetime.
 
-See [DESIGN.md](DESIGN.md) for registration, layering and compatibility.
+See [DESIGN.md](DESIGN.md) for registration, layering and NativeAOT support.

@@ -49,7 +49,7 @@ When the transport supplies exchange control, `HasStarted` follows its existing 
 a later I/O failure after commitment still reports true and cannot be answered with another head.
 Hand-built interceptor contexts without control use a fallback that advances only after a sink
 call succeeds. Response-starting callbacks remain once per exchange even when a refused head is
-retried. See `DESIGN.md` for the preview.1 behavior change and fallback limitation.
+retried. See [DESIGN.md](DESIGN.md) for the limitations of the fallback.
 
 ## Layering
 

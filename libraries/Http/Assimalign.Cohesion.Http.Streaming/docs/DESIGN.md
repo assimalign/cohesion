@@ -93,16 +93,6 @@ once-per-exchange callback lifetime does not restart when streaming is retried. 
 the response-starting callbacks stay closed and their recorded policy fields carry onto a buffered
 replacement; `HasStarted == false` permits recovery, not another callback invocation.
 
-### Behavior change from 10.0.0-preview.1
-
-Preview.1 set the started and completed flags before awaiting the sink. A failed call could
-therefore report that an uncommitted head had started, and a refused completion could suppress
-later retries. The feature now observes the existing transport state when available and otherwise
-advances its fallback latch only after success; completion likewise advances only after success.
-No public interface member changes. The eager flags shipped in preview.1; the specific recoverable
-`InvalidResponseField` refusal path was introduced after that tag by #1183. Callers handling a
-failure must use the corrected `HasStarted` value to decide whether a replacement head is possible.
-
 ## Non-goals
 
 - **The wire framing.** Chunked / `DATA`-frame framing, flow-control backpressure,
@@ -117,24 +107,11 @@ failure must use the corrected `HasStarted` value to decide whether a replacemen
 No reflection, no runtime code generation. The feature wraps a `Stream` and the optional core
 `IHttpExchangeControl`; the interceptor installs it through `Features.Set`.
 
-## Public interceptor and breaking changes since 10.0.0-preview.1 (#1465)
+## Public interceptor (#1465)
 
-`HttpResponseStreamingInterceptor` is the public sealed implementation of the existing
-`IHttpExchangeInterceptor` contract through `HttpExchangeInterceptor`. Decision 59 introduced a private constructor
-and a parameterless static factory returning the concrete type.
-The interface remains the contract for listener registration and custom interceptors. Feature
-implementations remain internal. This is the factory-to-implementation convention approved by
-owner decision 59.
-Owner decision 61, 2026-10-15 amends that creation shape to a public parameterless constructor
-with no `Create()`, a source and binary break for callers of the intervening factory.
-
-The `v10.0.0-preview.1` tag shipped `HttpResponseStreaming.CreateInterceptor()` returning
-`IHttpExchangeInterceptor`. That static factory class is removed. Consumers must replace the call
-with `new HttpResponseStreamingInterceptor()` and rebuild. Removing the old type and method is a
-**source- and binary-breaking change**, accepted during previews on decision 15's terms.
-Assignments to `IHttpExchangeInterceptor` continue to work after the call is renamed. The
-interceptor's registration order, scopes, feature installation, and request/response behavior
-are unchanged.
+`HttpResponseStreamingInterceptor` is a public sealed `HttpExchangeInterceptor` with a public
+parameterless constructor. Listeners register it through `IHttpExchangeInterceptor`. The feature
+implementation is internal.
 
 ## Exception message resources (#1467)
 
@@ -147,5 +124,5 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.

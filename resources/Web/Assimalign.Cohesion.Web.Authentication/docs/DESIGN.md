@@ -316,28 +316,17 @@ serialization or runtime-policy surface is consumed by this package.
   reshape claims should mutate the principal it installs; the feature
   itself stays a passive holder.
 
-## Public implementation and preview.1 compatibility (#1465)
+## Service construction (#1465)
 
-Owner decision 59 moves the static entry point onto the public sealed
-`AuthenticationService` implementation, with a private constructor.
-`AuthenticationService.Create(options)` keeps its parameters, live-options behavior and
-validation, and now returns `AuthenticationService` instead of `IAuthenticationService`.
+`AuthenticationService` is public and sealed with a private constructor.
+`AuthenticationService.Create(options)` validates the live options and returns an
+`AuthenticationService` that implements `IAuthenticationService`.
 
-The static entry point shipped in 10.0.0-preview.1. Existing calls keep the same spelling and
-remain source-compatible; assigning the returned value to `IAuthenticationService` still works.
-The concrete return type changes the CLR method signature, so this is binary-breaking and
-consumers must rebuild. The break is accepted during previews on decision 15's terms.
+## API endpoint marker (#1466)
 
-## API endpoint marker and preview.1 compatibility (#1466)
-
-Owner decision 59 removes the empty `IApiEndpointMetadata` interface that shipped in
-10.0.0-preview.1. The sealed `ApiEndpointMetadata` type and its shared `Instance` remain.
-This is source- and binary-breaking for consumers of the removed interface, accepted during
-previews on decision 15's terms. Replace custom marker implementations and interface lookups
-with `ApiEndpointMetadata.Instance` and `GetEndpointMetadata<ApiEndpointMetadata>()`,
-then rebuild. Existing endpoint declarations attaching `ApiEndpointMetadata.Instance`
-keep their spelling and behavior: Cookie sends bare 401/403 for a marked endpoint and redirects
-an unmarked endpoint.
+Attach `ApiEndpointMetadata.Instance` and read the sealed marker with
+`GetEndpointMetadata<ApiEndpointMetadata>()`. Cookie authentication sends bare 401/403 responses
+for marked endpoints and redirects unmarked endpoints.
 
 ## Exception messages (#1467, #1471)
 
@@ -350,5 +339,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
