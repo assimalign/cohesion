@@ -310,9 +310,9 @@ metadata. For document-ordered input, the model can still use `IndexBuildLoop`
 to commit ordinary inserts in chunks of at most 64 documents. For term-ordered
 input it can use the sorted posting build described below.
 
-A failed B-tree dictionary split can temporarily misroute a term lookup until
-the caller rolls back (#1835). A posting split claims the existing ancestor
-path before narrowing a leaf. A held parent page therefore fails fast while
+The B-tree dictionary [prepares its split pages](#splits) before changing a
+live node, so a refused split leaves term lookups intact. A posting split
+claims the existing ancestor path before narrowing a leaf. A held parent page therefore fails fast while
 its committed references remain findable. A later I/O or allocation failure
 during non-root split publication can still leave an old bound in place until
 rollback. A seek past the narrowed leaf’s maximum can end a scan early on the
@@ -1582,8 +1582,8 @@ per entry. With no old reader, opportunistic removal bounds repeated hot-key upd
 
 The insertion walk holds the existing key lock then the tree write latch. Pruning joins
 the caller's statement bracket, so a refused or canceled statement restores all of it.
-Splits repair the cached ancestor child slots, including root relocation and recursive
-internal splits; insertion resumes in the selected half without another root descent.
+Splits use the cached child slots to prepare the ancestor changes. The incoming
+entry goes into the selected half before publication, without another root descent.
 `ChooseLeafSplit` and its shape policy are unchanged. PostgreSQL's cached insertion
 state is the reference (`src/backend/access/nbtree/nbtinsert.c:118-124`, `:170`, `:213`,
 `:258-264`); Cohesion's full-identity descent checks both sides of its insertion leaf
@@ -1597,6 +1597,40 @@ per update in the first/last 256 updates before the fix (146.9759× growth), ver
 physical work. Disabling opportunistic removal fails at 127.4697× growth; restoration passes.
 
 ### Splits
+
+**Acquire the entire write path before changing a live node.** A writer takes any
+required key lock before the tree write latch. It opens the leaf for write and,
+if present, its next neighbor, whose back link will change. Using the descent's
+child slots, it opens parents from the bottom up. At each full parent it computes
+the byte midpoint and promotes the same separator the split will use. Its actual
+encoded size decides whether the next parent has room. The first parent with room
+ends the walk. Storage page locks fail on conflict, and the writer keeps the pins
+until publication finishes. It never waits for another tree latch or a key lock
+while holding this latch.
+
+The writer allocates one sibling per split level, leaf first. If the root splits,
+it allocates one more page for the root's lower half. The fixed root is already
+open for write. The writer packs the upper halves into the new pages and stages
+each lower half in a page-sized buffer. It includes the incoming entry or grown
+payload in the staged layout. Scratch space, pins and first touches are bounded
+by tree height. Storage accounts for the pre-images under its usual budget.
+
+After the final cancellation check, the first parent with room accepts the
+separator, or the staged root replaces the fixed root. The writer copies the
+remaining staged bodies into their pinned pages and fixes the neighbor's back
+link under the same latch. No page acquisition or cancellation check interrupts
+publication. A refused allocation, conflict or cancellation therefore leaves
+both the original descent and the bidirectional leaf chain intact. Readers can
+use the same paths while the failed bracket awaits rollback.
+
+**Return unpublished pages before releasing the latch.** Ordinary rollback
+restores a new page's already allocated, owner-tagged image. For a failed split,
+`BTreeSplitPages` removes the unpublished page's undo image, latch membership
+and write lock under Storage's transaction lock. Storage's failed-allocation
+cleanup removes the owner entry and returns the id to the free list. This keeps
+a later rollback from writing over a new owner's reuse of that id. The cleanup
+uses static accessors to Storage internals, so changes to the first-touch and
+release protocols must keep those bindings in sync.
 
 - **Inserts into a duplicate run keep append locality only while references grow
   with insertion order.** An entry now goes to its reference's place in the run,
@@ -1638,8 +1672,12 @@ physical work. Disabling opportunistic removal fails at 127.4697× growth; resto
   `count / 2` with two nonempty halves that admits it is chosen by entry footprints,
   excluding orphaned bytes (and discounting the old entry for replacement). At the
   split slot, the separator comparison decides the destination, including truncated
-  keys and identity tiebreakers. The retry loop remains a safety net. Fixed-size
-  leaves and the measured shapes below are unchanged. This adapts PostgreSQL's
+  keys and identity tiebreakers. A fitting cut always exists. If a cut at the
+  incoming slot sends the entry to a side too full to hold it, the opposite
+  side holds less than one incoming footprint. Moving the cut one slot toward
+  the full side sends the entry to that other side along with one existing
+  entry. Three maximum footprints occupy 6,234 of the 8,064 available bytes.
+  An edge insertion can always share a half with just one old entry. This adapts PostgreSQL's
   rightmost and single-value strategies (`src/backend/access/nbtree/nbtsplitloc.c:287-292`,
   `:971`, `:987-1033`): PostgreSQL's single-value strategy likewise requires the
   whole page, including the new item, to contain duplicates. The nearest upper
@@ -1660,10 +1698,9 @@ physical work. Disabling opportunistic removal fails at 127.4697× growth; resto
 - **Order is checked in every build.** A leaf split fails unless its separator
   falls strictly after the last entry kept left and at or before the first entry
   moved right, and every separator written into a parent must be strictly between
-  its neighbours; `IndexException` then leaves the caller's storage bracket to roll
-  the half-done split back. A misordered separator that reached disk would misroute
-  lookups permanently (there is no repair path, #1152), and the checks cost four
-  comparisons per split.
+  its neighbours. The order checks run before publication, including on the
+  selected half of a split parent. A violation raises `IndexException` while
+  the live nodes still contain their original entries.
 
 ### Update workloads after sequential loads
 
@@ -1837,16 +1874,12 @@ or spill the pre-image; skipping MarkDirty does not promise zero WAL. An unchang
 needs no commit delta. An equal-length replacement overwrites only the payload in place,
 with no compaction or split. A different length first tests
 `needed <= FreeSpace + OrphanedLeafBytes + old`, including the old directory slot.
-If necessary it splits with the old entry present, finds that identity again and retries.
-Both halves are nonempty, so its leaf loses entries each time; a one-entry leaf always
-fits the bounded replacement. Once it fits, compaction is staged before removal, then
-removal, any compacted-body copy and insertion use one write handle with no allocation,
-entry-access callback or cancellation check after removal. Cancellation is honored before
-changing the entry's page and between splits. Failures require rollback of the caller's
-bracket because splits can already have changed structural pages. The pre-existing failed
-parent-insertion window can still hide an old entry from a bounded seek until rollback;
-a forward leaf-chain scan can see it on the sibling. Keeping the old entry prevents an
-additional removal-before-insert failure window; it does not make split failure atomic.
+If the replacement requires a [split](#splits), the old entry stays on the live
+leaf until the replacement and its complete separator path are ready. When the
+replacement fits without a split, compaction is staged before removal. Removal,
+any compacted-body copy and insertion use one write handle with no allocation,
+entry-access callback or cancellation check after removal. In either case the
+caller rolls back its bracket on failure.
 
 Three maximum entries followed by 41 empty-payload, 16-byte-key entries occupy 8,038 bytes.
 Inserting a maximum entry first now splits once into leaves of 3 and 42 entries, with

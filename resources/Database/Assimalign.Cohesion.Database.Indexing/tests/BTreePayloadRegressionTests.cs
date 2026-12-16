@@ -10,6 +10,7 @@ using Xunit;
 using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
+using Assimalign.Cohesion.Database.Indexing.Tests.Internal;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
@@ -346,55 +347,16 @@ public sealed class BTreePayloadRegressionTests
         { await ExpectAsync(index, BTreePayloadTests.Key(i), BTreePayloadTests.Snapshot(), BTreePayloadTests.Payload(i)); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Payload: failed parent insertion exposes the pre-existing bounded-seek window (#1809)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Split: a failed write preserves committed entries before and after rollback")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task SplitLeaf_ParentWriteConflict_ShouldReproduceSeekWindowUntilRollback(bool replacement)
     {
-        // Arrange: two leaves; the right leaf contains seven small-payload entries.
-        await using var harness = new IndexTestHarness();
-        var index = await CreateAsync(harness);
-        using (var build = harness.Storage.BeginTransaction())
-        {
-            for (int i = 0; i < 13; i++)
-            { await index.InsertVersionAsync(build, BTreePayloadTests.Key(i), (ulong)i,
-                replacement ? default : new TransactionSequence(1), default, new byte[] { 1 }); }
-            build.Commit();
-        }
-        using var blocker = harness.Storage.BeginTransaction();
-        using (var parent = harness.Storage.OpenPageForWrite(blocker, index.RootPageId)) { }
-        using var change = harness.Storage.BeginTransaction();
-
-        // Act: the leaf splits, but the parent separator cannot be installed.
-        await Should.ThrowAsync<StorageTransactionException>(async () =>
-        {
-            if (replacement) { await index.ReplacePayloadAsync(change, BTreePayloadTests.Key(10), 10, BTreePayloadTests.Payload(99)); }
-            else { await index.InsertVersionAsync(change, BTreePayloadTests.Key(10), 100, default, default, BTreePayloadTests.Payload(99)); }
-        });
-
-        // Assert: full chain walk sees the old payload; a bounded seek skips its sibling.
-        await using (var scan = index.OpenCursor(BTreePayloadTests.Snapshot(), IndexKeyRange.All))
-        {
-            int seen = 0;
-            while (await scan.MoveNextAsync())
-            {
-                scan.CurrentEntryReference.ShouldBe((ulong)seen++);
-                scan.CurrentPayload.ToArray().ShouldBe(new byte[] { 1 });
-            }
-            seen.ShouldBe(13);
-        }
-        await ExpectAsync(index, BTreePayloadTests.Key(10), BTreePayloadTests.Snapshot(), null);
-        await using (var reverse = index.OpenCursor(BTreePayloadTests.Snapshot(), IndexKeyRange.All, reverse: true))
-        {
-            int seen = 0;
-            while (await reverse.MoveNextAsync()) { reverse.CurrentEntryReference.ShouldBe((ulong)(8 - seen++)); }
-            seen.ShouldBe(9); // The missing separator also misroutes the initial rightmost descent.
-        }
-        change.Rollback();
-        blocker.Rollback();
-        BTreeShape.Read(harness.Storage, index.RootPageId).LeafCounts.ShouldBe(new[] { 6, 7 });
-        await ExpectAsync(index, BTreePayloadTests.Key(10), BTreePayloadTests.Snapshot(), new byte[] { 1 });
-        _output.WriteLine("Parent conflict: forward chain sees 13 old entries; reverse scan sees 9; bounded seek sees 0 instead of 1 until rollback.");
+        // Keep the original xUnit entry point. Reproduce the conflict and require
+        // the seek window to stay closed, including when the parent also splits.
+        await BTreeSplitScenario.VerifyFailuresAsync(_output, replacement);
+        if (replacement) { await BTreeSplitScenario.StressAsync(_output, iterations: 240, seed: 1835); }
+        else { await BTreeSplitScenario.ConcurrentAsync(_output, iterations: 18, seed: 1835); }
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Payload: a midpoint insertion follows the truncated separator when testing byte fit (#1809)")]

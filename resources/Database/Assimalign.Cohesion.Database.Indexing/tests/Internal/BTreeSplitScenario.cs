@@ -1,0 +1,464 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Shouldly;
+using Xunit.Abstractions;
+
+using Assimalign.Cohesion.Database.Indexing.Internal;
+using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Transactions;
+
+namespace Assimalign.Cohesion.Database.Indexing.Tests.Internal;
+
+internal static class BTreeSplitScenario
+{
+    // Use Storage's existing reservation hook. A refusal here exercises the
+    // allocator's real cleanup after reserving an id, before pinning a frame.
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_PageReserved")]
+    private static extern void OnReservation(StoragePageManager manager, Action<PageId>? callback);
+
+    private enum Fault
+    {
+        Parent,
+        Grandparent,
+        LeafSibling,
+        InternalSibling,
+        NewRoot,
+        OldRoot,
+        Neighbor,
+        BufferPool,
+        Cancellation,
+    }
+
+    internal static async Task VerifyFailuresAsync(ITestOutputHelper output, bool replacement)
+    {
+        await VerifyFailureAsync(output, replacement, Fault.Parent, 13);
+        await VerifyFailureAsync(output, replacement, Fault.Grandparent, 73);
+        await VerifyFailureAsync(output, replacement, Fault.LeafSibling, 13);
+        await VerifyFailureAsync(output, replacement, Fault.InternalSibling, 73);
+        await VerifyFailureAsync(output, replacement, Fault.OldRoot, 7);
+        await VerifyFailureAsync(output, replacement, Fault.OldRoot, 49);
+        await VerifyFailureAsync(output, replacement, Fault.NewRoot, 7);
+        await VerifyFailureAsync(output, replacement, Fault.NewRoot, 49);
+        await VerifyFailureAsync(output, replacement, Fault.Neighbor, 13);
+        await VerifyFailureAsync(output, replacement, Fault.BufferPool, 49);
+        await VerifyFailureAsync(output, replacement, Fault.Cancellation, 49);
+    }
+
+    private static async Task VerifyFailureAsync(ITestOutputHelper output, bool replacement, Fault fault, int count)
+    {
+        output.WriteLine($"Fault {fault}, initial entries {count}, replacement {replacement}.");
+
+        // Seven long keys fill a leaf. Sequential splits leave six on the left.
+        // At 49 entries the internal root is full. At 73 the rightmost parent
+        // is full and its own parent has room.
+        await using var harness = new IndexTestHarness();
+        var storage = harness.Storage;
+        var model = new SortedDictionary<int, byte[]>();
+        var index = await SeedAsync(harness, model, count, replacement);
+        long blocked = index.RootPageId;
+        int target = 2 * (count - 3);
+        if (fault == Fault.Neighbor)
+        {
+            // Fill the left leaf too. Its split must change the right leaf's back link.
+            using var fill = storage.BeginTransaction();
+            model.Add(1, [1]);
+            await index.InsertVersionAsync(fill, BTreePayloadTests.Key(1), 1, default, default, model[1]);
+            fill.Commit();
+            using var root = storage.PageManager.GetPage(index.RootPageId);
+            blocked = new BTreeNode(root.Page.AsBodySpan()).GetChild(0);
+            target = 6;
+        }
+        var shape = BTreeShape.Read(storage, index.RootPageId);
+        shape.Height.ShouldBe(count == 7 ? 1 : count == 73 ? 3 : 2);
+        shape.LeafCounts[^1].ShouldBe(7);
+        SeedFreePages(storage, 3);
+        var before = Counters(storage);
+        var bodies = Capture(storage);
+        var reader = await harness.BeginAsync();
+        var writer = await harness.BeginAsync();
+        using var blocker = storage.BeginTransaction();
+        using var cancellation = new CancellationTokenSource();
+        int refuse = fault switch
+        {
+            Fault.LeafSibling => 1,
+            Fault.InternalSibling => 2,
+            Fault.NewRoot => shape.Height + 1,
+            Fault.BufferPool => 2,
+            Fault.Cancellation => 3,
+            Fault.Parent or Fault.Grandparent or Fault.OldRoot or Fault.Neighbor => 0,
+            _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+        };
+        if (refuse == 0)
+        {
+            using (storage.OpenPageForWrite(blocker, blocked)) { }
+        }
+
+        // Insert into the gap immediately after the growth target.
+        var reservations = new List<PageId>();
+        int capacity = storage.BufferPoolCapacity;
+        if (fault == Fault.BufferPool) { storage.BufferPoolCapacity = 3; } // leaf, parent and one sibling
+        OnReservation(storage.PageManager, id =>
+        {
+            reservations.Add(id);
+            if (reservations.Count != refuse || fault == Fault.BufferPool) { return; }
+            if (fault == Fault.Cancellation) { cancellation.Cancel(); }
+            else { throw new IOException(); }
+        });
+        try
+        {
+            if (refuse == 0) { await Should.ThrowAsync<StorageTransactionException>(ChangeAsync); }
+            else if (fault == Fault.BufferPool) { await Should.ThrowAsync<StorageIOException>(ChangeAsync); }
+            else if (fault == Fault.Cancellation)
+            {
+                var error = await Should.ThrowAsync<OperationCanceledException>(ChangeAsync);
+                error.CancellationToken.ShouldBe(cancellation.Token);
+            }
+            else { await Should.ThrowAsync<IOException>(ChangeAsync); }
+        }
+        finally
+        {
+            OnReservation(storage.PageManager, null);
+            if (fault == Fault.BufferPool) { storage.BufferPoolCapacity = capacity; }
+        }
+
+        // FindLiveEntryAsync takes exclusive key locks. Release each reader's
+        // locks before checking the same keys through the next transaction.
+        await VerifyAsync(index, reader, model, output);
+        await harness.RollbackAsync(reader);
+        await VerifyAsync(index, writer, model, output);
+        reservations.Count.ShouldBe(refuse);
+        CheckBodies(storage, bodies);
+        if (fault is Fault.BufferPool or Fault.Cancellation)
+        {
+            // Reuse every reserved id before rollback. The old bracket must no
+            // longer own a write lock or an undo image for any of these pages.
+            using var reuse = storage.BeginTransaction();
+            for (int i = 0; i < before.Free; i++)
+            {
+                using var page = storage.AllocatePageForWrite(reuse, PageType.Index, 3);
+                page.Page.AsBodySpan()[0] = 0xA5;
+                page.MarkDirty();
+            }
+            reuse.Commit();
+            var recycled = storage.GetOwnerIndexPages(3);
+            foreach (var id in reservations) { recycled.ShouldContain(id); }
+        }
+        await harness.RollbackAsync(writer);
+        if (fault is Fault.BufferPool or Fault.Cancellation)
+        {
+            foreach (var id in reservations)
+            {
+                using var page = storage.PageManager.GetPage(id);
+                page.Page.OwnerId.ShouldBe(3UL);
+                page.Page.AsBodySpan()[0].ShouldBe((byte)0xA5);
+            }
+            using var release = storage.BeginTransaction();
+            storage.FreeOwnerPages(release, 3).ShouldBe((int)before.Free);
+            release.Commit();
+        }
+        blocker.Rollback();
+        var after = BTreeShape.Read(storage, index.RootPageId);
+        after.Height.ShouldBe(shape.Height);
+        after.LeafCounts.ShouldBe(shape.LeafCounts);
+        var restored = await harness.BeginAsync();
+        await VerifyAsync(index, restored, model, output);
+        await harness.RollbackAsync(restored);
+        CheckBodies(storage, bodies);
+        output.WriteLine($"Allocated, free, owned before {before} and after {Counters(storage)}.");
+        Counters(storage).ShouldBe(before);
+
+        async Task ChangeAsync()
+        {
+            var payload = BTreePayloadTests.Payload(99);
+            var change = harness.GetStorageTransaction(writer);
+            if (replacement)
+            {
+                await index.ReplacePayloadAsync(change, BTreePayloadTests.Key(target), (ulong)target, payload, cancellation.Token);
+            }
+            else
+            {
+                await index.InsertVersionAsync(change, BTreePayloadTests.Key(target + 1), (ulong)(target + 1),
+                    writer.Sequence, default, payload, cancellation.Token);
+            }
+        }
+    }
+
+    // Use recycled ids so the file's monotone high-water mark cannot mask
+    // a leak or increase the free count when a refused reservation is returned.
+    private static void SeedFreePages(Storage.Storage storage, int count)
+    {
+        using var spare = storage.BeginTransaction();
+        for (int i = 0; i < count; i++)
+        {
+            using var page = storage.AllocatePageForWrite(spare, PageType.Index, 2);
+        }
+        storage.FreeOwnerPages(spare, 2).ShouldBe(count);
+        spare.Commit();
+    }
+
+    private static (long Allocated, long Free, int Owned) Counters(Storage.Storage storage)
+        => (storage.PageManager.PageCount - storage.PageManager.FreePageCount,
+            storage.PageManager.FreePageCount, storage.GetOwnerIndexPageCount(1));
+
+    private static Dictionary<PageId, byte[]> Capture(Storage.Storage storage)
+        => storage.GetOwnerIndexPages(1).ToDictionary(id => id, id =>
+        {
+            using var page = storage.PageManager.GetPage(id);
+            return page.Page.AsBodySpan().ToArray();
+        });
+
+    private static void CheckBodies(Storage.Storage storage, Dictionary<PageId, byte[]> bodies)
+    {
+        foreach (var (id, expected) in bodies)
+        {
+            using var page = storage.PageManager.GetPage(id);
+            page.Page.AsBodySpan().SequenceEqual(expected).ShouldBeTrue($"page {id}");
+        }
+    }
+
+    internal static async Task ConcurrentAsync(ITestOutputHelper output, int iterations, int seed)
+    {
+        output.WriteLine($"Concurrency seed {seed}, {iterations} rounds.");
+        var random = new Random(seed);
+        await using var harness = new IndexTestHarness();
+        var storage = harness.Storage;
+        var model = new SortedDictionary<int, byte[]>();
+        var index = await SeedAsync(harness, model, 73, physical: false);
+        SeedFreePages(storage, 3 * iterations);
+        var before = Counters(storage);
+        int failed = 0;
+        for (int round = 0; round < iterations; round++)
+        {
+            int first = model.Keys.Last() + 2;
+            bool refuse = round % 3 == 0;
+            var reader = await harness.BeginAsync();
+            var writer = await harness.BeginAsync();
+            var rival = await harness.BeginAsync();
+            var start = Counters(storage);
+            var timeout = TimeSpan.FromSeconds(30);
+            using var ready = new Barrier(5);
+            int reservations = 0;
+            OnReservation(storage.PageManager, _ =>
+            {
+                // The writer holds the tree latch. Start all three scans and
+                // the other writer here, before publishing or failing the split.
+                int ordinal = Interlocked.Increment(ref reservations);
+                if (ordinal == 1) { ready.SignalAndWait(timeout).ShouldBeTrue(); }
+                // The first round needs an internal sibling. Refuse it with
+                // the leaf sibling already pinned and the readers waiting.
+                if (refuse && ordinal == (round == 0 ? 2 : 1)) { throw new IOException(); }
+            });
+            var keys = model.Keys.ToArray();
+            int offset = random.Next(keys.Length / 2, keys.Length - 4);
+            var bounded = new IndexKeyRange(BTreePayloadTests.Key(keys[offset]), BTreePayloadTests.Key(keys[^1]), true, true);
+            try
+            {
+                var split = DedicatedTestTask.Run(async () =>
+                {
+                    if (refuse) { await Should.ThrowAsync<IOException>(AppendAsync); }
+                    else { await AppendAsync(); }
+                });
+                var conflict = DedicatedTestTask.Run(async () =>
+                {
+                    ready.SignalAndWait(timeout).ShouldBeTrue();
+                    await Should.ThrowAsync<StorageTransactionException>(async () =>
+                        await index.InsertAsync(rival, BTreePayloadTests.Key(first + 1), (ulong)(first + 1)));
+                });
+                await Task.WhenAll(split, conflict,
+                    ScanAsync(IndexKeyRange.All, false, keys),
+                    ScanAsync(IndexKeyRange.All, true, keys.Reverse()),
+                    ScanAsync(bounded, false, keys[offset..])).WaitAsync(timeout);
+            }
+            finally { OnReservation(storage.PageManager, null); }
+            reservations.ShouldBePositive();
+            await harness.RollbackAsync(rival);
+            if (refuse)
+            {
+                await harness.RollbackAsync(writer);
+                Counters(storage).ShouldBe(start);
+                failed++;
+            }
+            else
+            {
+                // An append leaves two on the right. Fill it to seven so every
+                // round drives a split, including the one after a refusal.
+                for (int value = first + 2; value <= first + 10; value += 2)
+                {
+                    await index.InsertAsync(writer, BTreePayloadTests.Key(value), (ulong)value, new byte[] { 1 });
+                }
+                await harness.CommitAsync(writer);
+                for (int value = first; value <= first + 10; value += 2) { model.Add(value, [1]); }
+            }
+            await harness.RollbackAsync(reader);
+
+            async Task AppendAsync()
+                => await index.InsertAsync(writer, BTreePayloadTests.Key(first), (ulong)first, new byte[] { 1 });
+
+            Task ScanAsync(IndexKeyRange range, bool reverse, IEnumerable<int> expected)
+                => DedicatedTestTask.Run(async () =>
+                {
+                    ready.SignalAndWait(timeout).ShouldBeTrue();
+                    (await WalkAsync(index, reader, model, range, reverse)).ShouldBe(expected);
+                });
+        }
+        failed.ShouldBe(iterations / 3);
+        var final = await harness.BeginAsync();
+        await VerifyAsync(index, final, model, output);
+        await harness.RollbackAsync(final);
+        CheckGrowth(storage, index, before);
+        output.WriteLine($"{iterations - failed} committed splits, {failed} refused, {iterations} rival conflicts. Pages {before} to {Counters(storage)}.");
+    }
+
+    internal static async Task StressAsync(ITestOutputHelper output, int iterations, int seed)
+    {
+        output.WriteLine($"Stress seed {seed}, {iterations} statements.");
+        var random = new Random(seed);
+        await using var harness = new IndexTestHarness();
+        var storage = harness.Storage;
+        var model = new SortedDictionary<int, byte[]>();
+        var index = await SeedAsync(harness, model, 73, physical: true);
+        BTreeShape.Read(storage, index.RootPageId).Height.ShouldBeGreaterThanOrEqualTo(3);
+        SeedFreePages(storage, iterations);
+        var before = Counters(storage);
+        int inserted = 0, grown = 0, refusedInserts = 0, refusedGrowth = 0, late = 0;
+        for (int i = 0; i < iterations; i++)
+        {
+            var small = model.Where(pair => pair.Value.Length == 1).Select(pair => pair.Key).ToArray();
+            bool growth = small.Length > 0 && random.Next(2) == 0;
+            int value = growth ? small[random.Next(small.Length)] : random.Next(2 * iterations);
+            if (!growth) { while (model.ContainsKey(value)) { value++; } }
+            byte[] payload = growth || random.Next(3) == 0 ? BTreePayloadTests.Payload(i) : [1];
+            var key = BTreePayloadTests.Key(value);
+            var writer = await harness.BeginAsync();
+            var bracket = harness.GetStorageTransaction(writer);
+            var pages = Counters(storage);
+            int refuse = random.Next(4) switch { 0 or 1 => 1, 2 => 2, _ => 0 };
+            int attempts = 0;
+            bool fired = false;
+            if (refuse != 0)
+            {
+                OnReservation(storage.PageManager, _ =>
+                {
+                    if (++attempts != refuse) { return; }
+                    fired = true;
+                    throw new IOException();
+                });
+            }
+
+            try
+            {
+                if (growth) { (await index.ReplacePayloadAsync(bracket, key, (ulong)value, payload)).ShouldBeTrue(); }
+                else { await index.InsertVersionAsync(bracket, key, (ulong)value, default, default, payload); }
+            }
+            catch (IOException) when (fired)
+            {
+                if (refuse > 1) { late++; }
+                if (growth) { refusedGrowth++; }
+                else { refusedInserts++; }
+            }
+            finally { OnReservation(storage.PageManager, null); }
+
+            if (fired)
+            {
+                var other = await harness.BeginAsync();
+                await VerifyAsync(index, other, model, output);
+                await harness.RollbackAsync(other);
+                await VerifyAsync(index, writer, model, output);
+                await harness.RollbackAsync(writer);
+                Counters(storage).ShouldBe(pages);
+                BTreeShape.Read(storage, index.RootPageId).LeafCounts.Sum().ShouldBe(model.Count);
+                var restored = await harness.BeginAsync();
+                await VerifyAsync(index, restored, model, output);
+                await harness.RollbackAsync(restored);
+            }
+            else
+            {
+                await harness.CommitAsync(writer);
+                model[value] = payload;
+                if (growth) { grown++; }
+                else { inserted++; }
+            }
+        }
+        inserted.ShouldBePositive();
+        grown.ShouldBePositive();
+        refusedInserts.ShouldBePositive();
+        refusedGrowth.ShouldBePositive();
+        late.ShouldBePositive();
+        var reader = await harness.BeginAsync();
+        await VerifyAsync(index, reader, model, output);
+        await harness.RollbackAsync(reader);
+        CheckGrowth(storage, index, before);
+        output.WriteLine($"Committed {inserted} inserts and {grown} replacements. Refused {refusedInserts} inserts and {refusedGrowth} replacements, {late} at the second allocation.");
+    }
+
+    private static void CheckGrowth(Storage.Storage storage, BTreeIndex index, (long Allocated, long Free, int Owned) before)
+    {
+        var after = Counters(storage);
+        after.Owned.ShouldBe(BTreeShape.Read(storage, index.RootPageId).PageCount);
+        long growth = after.Owned - before.Owned;
+        (after.Allocated - before.Allocated).ShouldBe(growth);
+        (before.Free - after.Free).ShouldBe(growth);
+    }
+
+    private static async Task<BTreeIndex> SeedAsync(IndexTestHarness harness, SortedDictionary<int, byte[]> model, int count, bool physical)
+    {
+        var setup = await harness.BeginAsync();
+        var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("payload", IndexKind.BTree, true));
+        for (int i = 0; i < count; i++)
+        {
+            int value = 2 * i;
+            model.Add(value, [1]);
+            await index.InsertVersionAsync(harness.GetStorageTransaction(setup), BTreePayloadTests.Key(value),
+                (ulong)value, physical ? default : setup.Sequence, default, model[value]);
+        }
+        await harness.CommitAsync(setup);
+        return index;
+    }
+
+    private static async Task VerifyAsync(BTreeIndex index, TransactionContext transaction,
+        SortedDictionary<int, byte[]> model, ITestOutputHelper output)
+    {
+        var forward = await WalkAsync(index, transaction, model, IndexKeyRange.All, false);
+        var reverse = await WalkAsync(index, transaction, model, IndexKeyRange.All, true);
+        int bounded = 0;
+        int points = 0;
+        foreach (int value in model.Keys)
+        {
+            var key = BTreePayloadTests.Key(value);
+            var range = new IndexKeyRange(key, key, true, true);
+            var ascending = await WalkAsync(index, transaction, model, range, false);
+            var descending = await WalkAsync(index, transaction, model, range, true);
+            if (ascending.SequenceEqual([value]) && descending.SequenceEqual([value])) { bounded++; }
+            if (await index.FindLiveEntryAsync(transaction, key) == (ulong)value) { points++; }
+        }
+        output.WriteLine($"Forward {forward.Count}, reverse {reverse.Count}, bounded in both directions {bounded}, point {points}.");
+        forward.ShouldBe(model.Keys);
+        reverse.ShouldBe(model.Keys.Reverse());
+        bounded.ShouldBe(model.Count);
+        points.ShouldBe(model.Count);
+    }
+
+    private static async Task<List<int>> WalkAsync(BTreeIndex index, TransactionContext transaction,
+        SortedDictionary<int, byte[]> model, IndexKeyRange range, bool reverse)
+    {
+        var seen = new List<int>();
+        await using var cursor = index.OpenCursor(transaction, range, reverse);
+        while (await cursor.MoveNextAsync())
+        {
+            int value = checked((int)cursor.CurrentEntryReference);
+            cursor.CurrentKey.ShouldBe(BTreePayloadTests.Key(value));
+            cursor.CurrentPayload.Span.SequenceEqual(model[value]).ShouldBeTrue();
+            seen.Add(value);
+            seen.Count.ShouldBeLessThanOrEqualTo(model.Count);
+        }
+        return seen;
+    }
+}
