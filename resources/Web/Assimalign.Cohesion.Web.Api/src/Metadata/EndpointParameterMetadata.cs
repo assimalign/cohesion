@@ -1,6 +1,6 @@
 using System;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 /// <summary>
 /// Endpoint metadata that describes one request-bound parameter of a typed endpoint: the name the

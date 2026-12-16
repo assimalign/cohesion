@@ -95,11 +95,8 @@ The server implements `IWebApplicationServer`, never `IHostService`. Start and s
 Web lifecycle contract. The hosting wrapper owns its own service id and forwards that contract;
 it never disposes the server. Direct usage is shown in [OVERVIEW.md](OVERVIEW.md#direct-use).
 
-**Compatibility with 10.0.0-preview.1 (decision 15).** Making the formerly internal server public is
-additive, and `UseServer<TServer>` relaxes its constraint from `IWebApplicationServer, IHostService`
-to `IWebApplicationServer`. Server EventSource, Meter and ActivitySource now use
-`Assimalign.Cohesion.Web.Server`; none of their former names shipped in preview.1. Web.Hosting raises no
-events of its own. Existing feature contracts keep their namespaces.
+`UseServer<TServer>` accepts any `IWebApplicationServer`. The server's EventSource, Meter and
+ActivitySource all use `Assimalign.Cohesion.Web.Server`. Web.Hosting raises no events of its own.
 
 ## Why the contracts share one package
 
@@ -242,16 +239,13 @@ reader of the client fault treats an absent feature as no fault reported. HTTP l
 trace correlation when the request-id feature is absent and omits the span id when there is no
 activity feature or server activity.
 
-## Namespace: `Assimalign.Cohesion.Web`
+## Namespace
 
-The package pins its `RootNamespace` to the family name, `Assimalign.Cohesion.Web`, and its
-contracts declare it. That is the namespace they shipped in, so moving them out of the root changed
-their assembly and nothing a call site names. `general-rules.md` sanctions a family pin ("a family
-that shares one namespace pins the family name"); `Web.Api`, `Web.Forms` and `Web.ProblemDetails`
-pin the same name, as `Http.Cookies` and `Http.Forwarded` pin `Assimalign.Cohesion.Http`.
-
-Binary consumers do break: a library compiled against the root's copies must be rebuilt, because
-the types now live in another assembly. Every in-repository reader was rebuilt with the move.
+The engine, options and seven exchange contracts declare the assembly's root namespace,
+`Assimalign.Cohesion.Web.Server`. This makes the package that publishes the features visible
+in a reader's imports (owner decision, 2026-12-16). The interceptors, feature implementations
+and telemetry helpers live in `Assimalign.Cohesion.Web.Server.Internal`.
+`IWebApplicationServer` remains a composition contract in `Assimalign.Cohesion.Web`.
 
 ## Framework membership
 

@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 [global::System.Diagnostics.DebuggerDisplay("EventThrottle")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]

@@ -1,5 +1,7 @@
 using System.Diagnostics;
 
+using Assimalign.Cohesion.Web.Server;
+
 namespace Assimalign.Cohesion.Web.Authentication.Certificate.Tests.TestObjects;
 
 internal sealed class TestRequestIdFeature : IWebRequestIdFeature

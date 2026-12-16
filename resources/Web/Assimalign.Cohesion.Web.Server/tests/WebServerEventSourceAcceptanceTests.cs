@@ -12,7 +12,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Testing;
-using Assimalign.Cohesion.Web.Internal;
+using Assimalign.Cohesion.Web.Server.Internal;
 using Assimalign.Cohesion.Web.Server.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Web.Server.Tests;

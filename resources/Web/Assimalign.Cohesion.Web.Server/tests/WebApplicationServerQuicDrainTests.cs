@@ -10,7 +10,6 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Connections;
-using Assimalign.Cohesion.Web.Internal;
 using Assimalign.Cohesion.Web.Server.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Web.Server.Tests;

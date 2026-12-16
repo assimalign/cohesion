@@ -11,6 +11,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.Proxy.Internal;
 using Assimalign.Cohesion.Web.Proxy.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 
 using Shouldly;
 

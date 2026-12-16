@@ -17,6 +17,7 @@ using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.Diagnostics;
 using Assimalign.Cohesion.Web.Hosting.Internal;
 using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 using Assimalign.Cohesion.Web.Server.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Web.Hosting.Tests;

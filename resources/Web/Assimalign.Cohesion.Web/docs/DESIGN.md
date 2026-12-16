@@ -67,20 +67,12 @@ references all three: it ends its pipeline in routing's terminal and installs th
 Feature libraries reference the root and, when they read one of these features, the package that
 declares it.
 
-**Namespaces.** The `Web.Server` contracts keep `Assimalign.Cohesion.Web`: the new package pins its
-`RootNamespace` to the family name, as `Web.Api`, `Web.Forms` and `Web.ProblemDetails` do, so every
-reader compiles unchanged. The `Web.Routing` types take `Assimalign.Cohesion.Web.Routing`, because
-`Web.Routing` already declares that namespace across its code and the rules require its
-`Abstractions/` and `Extensions/` types to declare its `RootNamespace` (`general-rules.md`, "Every
-project pins its `RootNamespace`"). A call site of `Map(path)`, `MapWhen`, `GetPathBase`,
-`GetEffectivePath`, `WebApplicationTerminal`, `IRouterEndpointFeature` or `IRouterPathBaseFeature` adds
-`using Assimalign.Cohesion.Web.Routing;`, which most applications already have for `UseRouting`.
-`UseWhen` and `Run` stay in this assembly and namespace, but moved from
-`WebApplicationBranchingExtensions` into `WebApplicationExtensions` (that class name now belongs to
-`Web.Routing`'s branching type, which declares neither member). Extension-form calls
-(`app.UseWhen(...)`, `app.Run(...)`) compile unchanged; a static-form call
-(`WebApplicationBranchingExtensions.UseWhen(app, ...)`) must name `WebApplicationExtensions`, and a
-binary compiled against the old class must be rebuilt.
+**Namespaces.** The root declares the composition interfaces and `WebApplicationExtensions`
+(`Use`, `UseWhen` and `Run`) in `Assimalign.Cohesion.Web`. Import `Assimalign.Cohesion.Web.Routing`
+for routing and branches, and `Assimalign.Cohesion.Web.Server` for the engine and exchange
+contracts. `Web.Api` and `Web.Forms` likewise declare their assembly names so imports show which
+feature supplies each extension (owner decision, 2026-12-16). `Web.ProblemDetails` uses the root
+namespace to avoid a collision with the `ProblemDetails` type.
 
 ## The pipeline model (middleware-first)
 

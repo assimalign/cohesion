@@ -13,7 +13,8 @@ using Xunit;
 
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Testing;
-using Assimalign.Cohesion.Web.Internal;
+using Assimalign.Cohesion.Web.Forms.Internal;
+using Assimalign.Cohesion.Web.Server;
 
 using TestHttpContext = Assimalign.Cohesion.Web.Forms.Tests.UseFormsMiddlewareTests.TestHttpContext;
 using StartedResponseStreamingFeature = Assimalign.Cohesion.Web.Forms.Tests.UseFormsMiddlewareTests.StartedResponseStreamingFeature;
@@ -31,7 +32,7 @@ public sealed class WebFormsEventSourceTests
 
         // Assert
         name.ShouldBe("Assimalign.Cohesion.Web.Forms");
-        typeof(WebFormsEventSource).Namespace.ShouldBe("Assimalign.Cohesion.Web.Internal");
+        typeof(WebFormsEventSource).Namespace.ShouldBe("Assimalign.Cohesion.Web.Forms.Internal");
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.Forms] - EventSource: strict manifest accepts all event payloads")]

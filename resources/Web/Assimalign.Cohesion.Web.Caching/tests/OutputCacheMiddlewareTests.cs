@@ -6,6 +6,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Web.Caching.Internal;
 using Assimalign.Cohesion.Web.Caching.Tests.TestObjects;
 using Assimalign.Cohesion.Web.Routing;
+using Assimalign.Cohesion.Web.Server;
 
 using Shouldly;
 

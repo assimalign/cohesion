@@ -206,6 +206,16 @@ The engine has no Hosting or connection-driver dependency and can be constructed
 
 ## Project map
 
+Import the feature namespace for the API you use. The owner chose assembly names for these
+namespaces on 2026-12-16 so the import identifies the package that supplies each feature.
+
+- [`Assimalign.Cohesion.Web.Server`](Assimalign.Cohesion.Web.Server/docs/OVERVIEW.md) supplies the server engine, options and exchange features.
+- [`Assimalign.Cohesion.Web.Api`](Assimalign.Cohesion.Web.Api/docs/OVERVIEW.md) supplies endpoint mapping, binding attributes and metadata.
+- [`Assimalign.Cohesion.Web.Forms`](Assimalign.Cohesion.Web.Forms/docs/OVERVIEW.md) supplies `UseForms()`.
+
+`Web.ProblemDetails` uses `Assimalign.Cohesion.Web` to avoid a namespace collision with
+the `ProblemDetails` type.
+
 | Project | Role |
 | --- | --- |
 | `Assimalign.Cohesion.Web` | The root: pipeline and composition abstractions (`IWebApplication*`, `WebApplicationMiddleware`) and the composition verbs `Use`, `UseWhen` and `Run` every library builds against; no `IHttpFeature` contract (#1379) |

@@ -14,6 +14,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.Authentication.Certificate.Internal;
 using Assimalign.Cohesion.Web.Authentication.Certificate.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.Authentication.Certificate.Tests;
 

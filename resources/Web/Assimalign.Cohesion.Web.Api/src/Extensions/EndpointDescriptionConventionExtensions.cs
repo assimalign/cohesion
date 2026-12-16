@@ -2,7 +2,7 @@ using System;
 
 using Assimalign.Cohesion.Web.Routing;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 /// <summary>
 /// Endpoint convention verbs that curate an endpoint's API description: tags, a summary, a longer

@@ -6,7 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
-using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Server;
 
 using EndPoint = System.Net.EndPoint;
 

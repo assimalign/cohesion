@@ -275,6 +275,7 @@ Two steps, in order:
   `{RootNamespace}.Internal`, named exactly for the assembly. **[Certain]** Forms is the one irregular
   RootNamespace (`Assimalign.Cohesion.Web`). Its source lives in `Assimalign.Cohesion.Web.Internal` and
   is named `Assimalign.Cohesion.Web.Forms`.
+  - **2026-12-16.** The owner aligned the Forms root namespace with the assembly name, so the source follows the same rule in `Assimalign.Cohesion.Web.Forms.Internal`.
 - **Payload notation.** In the tables, fields are strings unless a type follows the colon. Every
   `ToString`, `RouteTemplate` read and `requestId` read happens inside `IsEnabled`.
 - **No keywords.** **[Certain]** The forwarder enables `EventKeywords.All` and does not filter by
@@ -679,6 +680,8 @@ Notes:
 ### 5.18 Assimalign.Cohesion.Web.Forms: `WebFormsEventSource`
 
 The source lives in namespace `Assimalign.Cohesion.Web.Internal` and is named `Assimalign.Cohesion.Web.Forms`.
+
+**2026-12-16.** The owner moved the type to `Assimalign.Cohesion.Web.Forms.Internal` to match the package's root namespace. Its provider name remains `Assimalign.Cohesion.Web.Forms`.
 
 | Id | Name | Level | Payload | Raised from | Throttled |
 |---|---|---|---|---|---|
