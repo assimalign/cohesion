@@ -1,28 +1,24 @@
 # Assimalign.Cohesion.Http.RequestLimits — Overview
 
-Per-request limit features for the Cohesion HTTP server. Ships the typed
-`IHttpMaxRequestBodySizeFeature`, `IHttpMinRequestBodyDataRateFeature` (#1383) and
-`IHttpMinResponseDataRateFeature` (#1384) — per-exchange views over the request body-size cap and the
-minimum request-body and response data rates the server transport enforces — attached by a parse-time `IHttpExchangeInterceptor` to every request. All
-three protocol parse paths (HTTP/1.1, HTTP/2, HTTP/3) invoke the interceptor seam (#819), so the
-feature is present regardless of protocol, and all three enforce the wire-level cap (see
-`docs/DESIGN.md`, "Protocol coverage").
+The request-limits feature lets middleware and endpoints read and adjust the request body-size
+cap and the minimum request and response data rates for one exchange. The transport enforces
+the limits on HTTP/1.1, HTTP/2 and HTTP/3.
 
-- **Depends on:** `Assimalign.Cohesion.Http` (core) only. The server transport
-  (`Assimalign.Cohesion.Http.Connections`) never references this package; it invokes the
-  interceptor through the core `IHttpExchangeInterceptor` seam.
-- **Registered by:** the composition root (for example `Assimalign.Cohesion.Web.Hosting`, which
-  installs it by default) via `new HttpRequestLimitsInterceptor()` on the listener options, which
-  attaches all three features (the body-size cap, the request-body rate and the response rate) on one
-  object (`new HttpMaxRequestBodySizeInterceptor()` attaches the body-size feature alone).
-- **Consumed by:** endpoints and middleware via `context.MaxRequestBodySize` (an
-  `IHttpContext` extension member) or `Features.Get<IHttpMaxRequestBodySizeFeature>()` — read
-  the effective cap any time; adjust it until the transport starts reading the body.
-- **Disabling the rate for one request:** an endpoint whose body legitimately idles (a
-  client-streaming call) sets `context.MinRequestBodyDataRate!.MinDataRate = null` before it reads
-  the body; every other request keeps the listener's rate.
-- **Disabling the slow-read check for one response:** an endpoint whose reader pauses for long
-  stretches sets `context.MinResponseDataRate!.MinDataRate = null` before its response starts.
+- **Dependencies.** This package references only `Assimalign.Cohesion.Http`. The server transport
+  (`Assimalign.Cohesion.Http.Connections`) invokes the interceptor through the core
+  `IHttpExchangeInterceptor` contract.
+- **Registration.** Web.Hosting installs `new HttpRequestLimitsInterceptor()` by default. It
+  registers one object under `Assimalign.Cohesion.Http.RequestLimits` for all three limits.
+  A listener that needs only the cap can use `new HttpMaxRequestBodySizeInterceptor()` to
+  register the standalone feature under `Assimalign.Cohesion.Http.MaxRequestBodySize`.
+- **Reading the cap.** With either interceptor, endpoints and middleware can use
+  `context.MaxRequestBodySize` or `context.Features.Get<IHttpMaxRequestBodySizeFeature>()`.
+  The cap can be adjusted while the feature's `IsReadOnly` is false.
+- **Request rate.** The combined feature implements `IHttpMinRequestBodyDataRateFeature`.
+  For a client-streaming call with long pauses, set `context.MinRequestBodyDataRate!.MinDataRate = null`
+  before reading the body to disable the minimum rate for that request alone.
+- **Response rate.** The combined feature also implements `IHttpMinResponseDataRateFeature`.
+  For a reader that pauses for long stretches, set `context.MinResponseDataRate!.MinDataRate = null`
+  before writing the response to disable the slow-read check for that response.
 
-See `docs/DESIGN.md` for the seams-vs-features rationale, the write-through model, and how the
-transport integration is wired (including the move from the original in-core placement).
+See [DESIGN.md](DESIGN.md) for feature identity, the write-through model and transport integration.

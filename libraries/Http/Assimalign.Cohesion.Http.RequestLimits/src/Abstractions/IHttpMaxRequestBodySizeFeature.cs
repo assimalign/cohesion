@@ -6,9 +6,9 @@ namespace Assimalign.Cohesion.Http;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The max-request-body-size interceptor (<see cref="HttpMaxRequestBodySizeInterceptor"/>) attaches this feature
-/// on every request as a write-through view over the parse context's body-size knob — the value
-/// the transport actually enforces. An endpoint or middleware can read
+/// <see cref="HttpRequestLimitsInterceptor"/> exposes this contract alongside both data rates.
+/// <see cref="HttpMaxRequestBodySizeInterceptor"/> exposes it alone. Both provide a write-through
+/// view of the cap the transport enforces. An endpoint or middleware can read
 /// <see cref="MaxRequestBodySize"/> to discover the effective cap, or assign it &#8212; to raise
 /// the cap for an endpoint that legitimately accepts large uploads, or lower it for one that
 /// must not &#8212; provided the request body has not yet begun to be read

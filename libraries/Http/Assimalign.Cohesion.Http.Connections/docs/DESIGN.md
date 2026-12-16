@@ -487,7 +487,7 @@ any version:
 
 ```csharp
 HttpConnectionListenerOptions options = new();
-options.Interceptors.Add(new HttpMaxRequestBodySizeInterceptor());
+options.Interceptors.Add(new HttpRequestLimitsInterceptor());
 options.Interceptors.Add(new RequestDigestInterceptor(/* parse-time hashing */));
 ```
 
@@ -718,11 +718,11 @@ the collection to grow as before. The parse-time collection becomes the
 exchange's own, so it is sized for every feature the exchange will carry, not
 only the hooks'.
 
-The seam is generic on purpose (owner decisions 20 and 36): the transport
-learns a number, not which features a host installs. A host that stamps the
-same features onto every exchange sets it; Web.Hosting does, from its
-application features plus the four it always installs. Without it, a
-host stamping eight features onto a collection that grows from three slots
+The transport needs only the count (owner decisions 20 and 36). Web.Hosting
+counts the application features and Web.Server adds its five slots. One of
+those slots holds `Assimalign.Cohesion.Http.RequestLimits`, the single feature
+`HttpRequestLimitsInterceptor` registers for the body-size cap and both data rates.
+Without a capacity hint, a host stamping eight features onto a collection that grows from three slots
 pays for the 3-, 7- and 17-slot dictionaries on every exchange. With it, the
 collection allocates one dictionary of the right size.
 

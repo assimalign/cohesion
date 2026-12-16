@@ -14,20 +14,13 @@ namespace Assimalign.Cohesion.Http;
 public sealed class HttpRequestLimitsInterceptor : HttpExchangeInterceptor
 {
     /// <summary>
-    /// Creates the interceptor that surfaces every per-request limit this package provides on every
-    /// exchange: the body-size cap as a typed <see cref="IHttpMaxRequestBodySizeFeature"/>, the minimum
-    /// request-body data rate as a typed <see cref="IHttpMinRequestBodyDataRateFeature"/> (#1383), and the
-    /// minimum response data rate as a typed <see cref="IHttpMinResponseDataRateFeature"/> (#1384). Each can
-    /// be observed any time; the request-body knobs can be adjusted until the transport starts reading the
-    /// request body, and the response rate until it starts writing the response. An endpoint that serves a
-    /// body which legitimately idles (a client-streaming call) disables the request-body rate for its own
-    /// requests, and every other request keeps the listener's.
+    /// Creates an interceptor that registers one feature under <c>Assimalign.Cohesion.Http.RequestLimits</c>
+    /// for each exchange. The feature implements <see cref="IHttpMaxRequestBodySizeFeature"/>,
+    /// <see cref="IHttpMinRequestBodyDataRateFeature"/> and <see cref="IHttpMinResponseDataRateFeature"/>.
     /// </summary>
     /// <remarks>
-    /// One feature object carries every contract, so an exchange pays one allocation and one
-    /// feature-collection slot for all of them, as it did for the body-size feature alone. It registers
-    /// under the body-size feature's name, so it replaces the feature
-    /// <see cref="HttpMaxRequestBodySizeInterceptor()"/> attaches: register one or the other.
+    /// Register one limits interceptor per listener. Use <see cref="HttpMaxRequestBodySizeInterceptor"/>
+    /// when only the body-size cap is needed.
     /// </remarks>
     public HttpRequestLimitsInterceptor()
     {
