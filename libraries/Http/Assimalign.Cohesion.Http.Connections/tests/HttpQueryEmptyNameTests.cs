@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http.Connections.Tests.TestObjects;
@@ -89,6 +90,7 @@ public class HttpQueryEmptyNameTests
     private static async Task<IHttpContext?> ReadFirstContextOrNullAsync(HttpConnectionListenerOptions options)
     {
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connection = await (await listener.AcceptAsync()).OpenAsync();
         await using IAsyncEnumerator<IHttpContext> enumerator = connection.ReceiveAsync().GetAsyncEnumerator();
         return await enumerator.MoveNextAsync() ? enumerator.Current : null;

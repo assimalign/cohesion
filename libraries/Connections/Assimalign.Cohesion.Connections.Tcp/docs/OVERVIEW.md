@@ -32,19 +32,20 @@ Local IPC is served here via Unix domain sockets; the Windows-native equivalent 
 ## Usage
 
 ```csharp
-// TCP over IP.
+// Bind to port zero so the OS assigns an available port.
 await using TcpConnectionListener listener = TcpConnectionListener.Create(
-    options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 8080));
-
-// Unix domain socket (local IPC) — same API, honest UnixDomainSocket capabilities/diagnostics.
-await using TcpConnectionListener uds = TcpConnectionListener.Create(
-    options => options.EndPoint = new UnixDomainSocketEndPoint("/tmp/cohesion.sock"));
-
-ValueTask<DuplexConnection> accept = listener.AcceptAsync(cancellationToken);
+    options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+await listener.BindAsync(cancellationToken);
+ValueTask<IDuplexConnection> accept = listener.AcceptAsync(cancellationToken);
 
 TcpConnectionFactory factory = new();
-DuplexConnection dialed = await factory.ConnectAsync(listener.EndPoint, cancellationToken);
-DuplexConnection accepted = await accept;
+await using IDuplexConnection dialed = await factory.ConnectAsync(listener.EndPoint, cancellationToken);
+await using IDuplexConnection accepted = await accept;
+
+// A Unix domain socket uses the same bind and accept sequence.
+await using TcpConnectionListener uds = TcpConnectionListener.Create(
+    options => options.EndPoint = new UnixDomainSocketEndPoint("/tmp/cohesion.sock"));
+await uds.BindAsync(cancellationToken);
 ```
 
 ## Diagnostics

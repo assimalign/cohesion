@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http.Connections.Tests.TestObjects;
@@ -193,6 +194,7 @@ public class HttpExchangeFeatureCapacityTests
 
         try
         {
+            await received.Listener.BindAsync(CancellationToken.None);
             received.Connection = await received.Listener.AcceptAsync();
             received.Context = await received.Connection.OpenAsync();
             received.Exchanges = received.Context.ReceiveAsync().GetAsyncEnumerator();

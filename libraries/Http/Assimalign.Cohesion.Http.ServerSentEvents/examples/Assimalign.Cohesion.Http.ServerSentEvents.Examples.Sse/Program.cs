@@ -32,14 +32,12 @@ internal static class Program
     {
         using CancellationTokenSource cancellationTokenSource = new(TimeSpan.FromSeconds(15));
         CancellationToken cancellationToken = cancellationTokenSource.Token;
-        int port = LoopbackPortAllocator.AllocateTcpPort();
-        Uri serverUri = new($"http://127.0.0.1:{port}/events");
 
         // Plain (no TLS) HTTP/1.1 — a TCP listener composed directly into the HTTP
         // listener. Server-Sent Events ride plain HTTP, so no TLS is required.
         TcpConnectionListener tcpListener = TcpConnectionListener.Create(transport =>
         {
-            transport.EndPoint = new IPEndPoint(IPAddress.Loopback, port);
+            transport.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
         });
 
         await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
@@ -52,9 +50,10 @@ internal static class Program
             options.Interceptors.Add(new HttpResponseStreamingInterceptor());
         });
 
+        await listener.BindAsync(cancellationToken).ConfigureAwait(false);
+        int port = ((IPEndPoint)listener.EndPoints[0]).Port;
+        Uri serverUri = new($"http://127.0.0.1:{port}/events");
         Task serverTask = RunServerAsync(listener, cancellationToken);
-
-        await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
 
         using HttpClient client = new();
         using HttpRequestMessage request = new(ClientHttpMethod.Get, serverUri)

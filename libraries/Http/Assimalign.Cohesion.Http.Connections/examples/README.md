@@ -8,7 +8,7 @@ This directory contains runnable localhost examples for the rebuilt HTTP transpo
 
 Each example:
 
-1. Starts a server backed by `Assimalign.Cohesion.Http.Connections`.
+1. Awaits `HttpConnectionListener.BindAsync` and reads the assigned loopback port before starting the accept loop.
 2. Uses `HttpClient` to send a real request to `localhost`.
 3. Prints the negotiated protocol version and response payload.
 
@@ -22,7 +22,7 @@ dotnet run --project .\examples\Assimalign.Cohesion.Http.Connections.Examples.Ht
 
 ## Notes
 
-- The HTTP/2 example uses prior-knowledge `h2c` over localhost and enables unencrypted HTTP/2 support for the sample process.
+- The HTTP/2 example uses TLS with a self-signed loopback certificate and negotiates `h2` through ALPN.
 - The HTTP/3 example uses QUIC and requires a QUIC-capable platform and runtime.
 - If the HTTP/3 sample fails during the QUIC/TLS handshake, verify local QUIC support and certificate handling on the host machine before debugging the HTTP/3 frame layer.
 - All examples are single-request samples intended to demonstrate real end-to-end protocol flow on localhost.

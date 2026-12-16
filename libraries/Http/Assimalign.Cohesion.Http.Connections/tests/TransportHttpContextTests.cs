@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -25,6 +26,7 @@ public class TransportHttpContextTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp1(new TestConnectionListener(new TestConnection(payload)), static _ => { });
         HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
 
         // Act

@@ -109,8 +109,21 @@ public class TcpConnectionListenerTests
         Should.Throw<ArgumentNullException>(() => new TcpConnectionListener(null!));
     }
 
-    [Fact]
-    public async Task AcceptAsync_WithEphemeralEndPoint_ShouldBindAndReflectBoundPort()
+    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: An unbound listener should reject the accept without acquiring a port")]
+    public async Task AcceptAsync_BeforeBind_ShouldThrowInvalidOperationException()
+    {
+        // Arrange
+        using CancellationTokenSource cancellation = new(_testTimeout);
+        await using TcpConnectionListener listener = TcpConnectionListener.Create(
+            options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+
+        // Act / Assert
+        await Should.ThrowAsync<InvalidOperationException>(() => listener.AcceptAsync(cancellation.Token).AsTask());
+        listener.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBe(0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - AcceptAsync: An accepted connection should use the assigned port")]
+    public async Task AcceptAsync_AfterEphemeralBind_ShouldUseBoundPort()
     {
         // Arrange
         using CancellationTokenSource cancellation = new(_testTimeout);
@@ -118,16 +131,11 @@ public class TcpConnectionListenerTests
         await using TcpConnectionListener listener = TcpConnectionListener.Create(
             options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
 
-        // Before the first accept the listener is unbound and reports the configured endpoint.
-        ((IPEndPoint)listener.EndPoint).Port.ShouldBe(0);
+        await listener.BindAsync(cancellation.Token);
+        IPEndPoint boundEndPoint = (IPEndPoint)listener.EndPoint;
 
         // Act
-        // The listener binds lazily on the first accept; the bind happens in the synchronous
-        // prefix of AcceptAsync, so the ephemeral endpoint is available once the call returns
-        // its pending task.
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
-
-        IPEndPoint boundEndPoint = (IPEndPoint)listener.EndPoint;
 
         TcpConnectionFactory factory = new();
 
@@ -169,6 +177,7 @@ public class TcpConnectionListenerTests
 
         await using TcpConnectionListener listener = TcpConnectionListener.Create(
             options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(acceptCancellation.Token);
 
@@ -205,6 +214,7 @@ public class TcpConnectionListenerTests
 
         TcpConnectionListener listener = TcpConnectionListener.Create(
             options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
@@ -473,6 +483,7 @@ public class TcpConnectionListenerTests
         ScriptedAccept accept = new(SocketError.InvalidArgument);
 
         await using TcpConnectionListener listener = CreateListener(accept);
+        await listener.BindAsync(cancellation.Token);
 
         // Act
         Exception? exception = await Record.ExceptionAsync(async () => await listener.AcceptAsync(cancellation.Token));

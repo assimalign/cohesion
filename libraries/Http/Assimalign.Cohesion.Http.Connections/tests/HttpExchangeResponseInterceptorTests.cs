@@ -202,6 +202,7 @@ public class HttpExchangeResponseInterceptorTests
         options.Interceptors.Add(new HttpProtocolUpgradeInterceptor());
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
         IHttpContext context = await ReadSingleContextAsync(connectionContext);
 
@@ -305,6 +306,7 @@ public class HttpExchangeResponseInterceptorTests
             }
 
             HttpConnectionListener listener = new(options);
+            await listener.BindAsync(CancellationToken.None);
             IHttpConnectionContext connectionContext = await (await listener.AcceptAsync()).OpenAsync();
             IHttpContext context = await ReadSingleContextAsync(connectionContext);
 

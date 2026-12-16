@@ -47,9 +47,9 @@ thousand continuations received the wrong state.
 ## Endpoint Handling (the bind switch)
 
 `TcpConnectionListener.BindAsync` acquires the endpoint explicitly and is idempotent while the listener
-is active. `AcceptAsync` invokes it when necessary for backward compatibility, but hosts bind before
-starting accept loops so startup does not complete until the endpoint is owned. The endpoint form
-selects the bind strategy:
+is active. Until binding succeeds, `AcceptAsync` throws `InvalidOperationException`. This keeps
+socket acquisition, Unix socket file cleanup and descriptor adoption in the host's startup path.
+The endpoint form selects the bind strategy.
 
 | Endpoint | Socket | Bind behavior |
 |---|---|---|
