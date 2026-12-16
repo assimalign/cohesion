@@ -29,7 +29,7 @@ public sealed class GqlKeywordDispositionTests
         ["WHERE"] = Parses("MATCH (a) WHERE a.x = 1 RETURN a"),
         ["AND"] = Parses("MATCH (a) WHERE a.x = 1 AND a.y = 2 RETURN a"),
         ["INSERT"] = Parses("INSERT (a:Person)"),
-        ["CREATE"] = Parses("CREATE (a:Person)"),
+        ["CREATE"] = Parses("CREATE LABEL Item"),
         ["DELETE"] = Parses("MATCH (a) DELETE a"),
         ["DETACH"] = Parses("MATCH (a) DETACH DELETE a"),
         ["SHOW"] = Parses("SHOW LABELS"),
@@ -94,7 +94,7 @@ public sealed class GqlKeywordDispositionTests
         ["COALESCE"] = Parses("RETURN COALESCE(NULL, 1)"),
         ["NULLIF"] = Parses("RETURN NULLIF(1, 1)"),
         ["GRAPH"] = Rejects("CREATE GRAPH g", "GRAPH"),
-        ["CALL"] = Parses("CALL () { CREATE (:N) MATCH (n:N) }"),
+        ["CALL"] = Parses("CALL () { INSERT (:N) MATCH (n:N) }"),
         ["YIELD"] = Rejects("MATCH (a)-[]->(b) YIELD a RETURN a", "YIELD"),
         ["FILTER"] = Parses("MATCH (a) FILTER a.x = 1 RETURN a"),
         // Server, session, catalog and transaction scope

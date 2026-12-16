@@ -201,7 +201,7 @@ public sealed class GqlCallDeletedEntityTests
         foreach (string body in new[]
         {
             "INSERT (n)-[:Added {k:x}]->(:Made {k:x})",
-            "CREATE (:Made {k:n.k})",
+            "INSERT (:Made {k:n.k})",
             "MERGE (n)-[:Seen]->(z:Made {k:x}) ON CREATE SET z.v=1 ON MATCH SET z.v=z.v+1",
             "SET n.v=n.v+1",
             "REMOVE n.v",

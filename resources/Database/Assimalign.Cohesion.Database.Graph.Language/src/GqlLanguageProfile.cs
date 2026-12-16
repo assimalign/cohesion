@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Database.Graph.Language;
 /// <summary>
 /// Provides the lexical vocabulary and clause capabilities for the Graph Query Language (GQL).
 /// </summary>
-/// <remarks>The executable ISO/IEC 39075 subset includes documented Cohesion CREATE, SHOW and savepoint extensions.</remarks>
+/// <remarks>The executable ISO/IEC 39075 subset includes documented Cohesion schema, SHOW and savepoint extensions.</remarks>
 public static class GqlLanguageProfile
 {
     // EXPLAIN is recognized only at the statement prefix; elsewhere it remains an identifier.
@@ -16,8 +16,10 @@ public static class GqlLanguageProfile
         "MATCH", "OPTIONAL", "MANDATORY",
         // Projection
         "RETURN", "NEXT", "WITH", "AS",
+        // Schema statements and MERGE actions
+        GqlClauses.Create,
         // Mutation
-        "CREATE", "INSERT", "DELETE", "DETACH",
+        "INSERT", "DELETE", "DETACH",
         "SET", "REMOVE", "MERGE",
         // Clauses
         "WHERE", "GROUP", "ORDER", "BY", "ASC", "ASCENDING", "DESC", "DESCENDING",
@@ -86,7 +88,6 @@ public static class GqlLanguageProfile
         GqlClauses.ListSlice,
         GqlClauses.Reduce,
         GqlClauses.ListPredicate,
-        GqlClauses.Create,
         GqlClauses.Insert,
         GqlClauses.Merge,
         GqlClauses.Set,

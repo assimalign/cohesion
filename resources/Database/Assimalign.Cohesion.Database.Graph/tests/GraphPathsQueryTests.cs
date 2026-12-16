@@ -22,7 +22,7 @@ public sealed class GraphPathsQueryTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("paths", token);
         await using var session = await database.CreateSessionAsync(token);
-        await session.ExecuteAsync("CREATE (:Vertex {name: 'A'})-[:LINK {weight: 2}]->(:Vertex {name: 'B'})-[:LINK {weight: 3}]->(:Vertex {name: 'C'})", cancellationToken: token);
+        await session.ExecuteAsync("INSERT (:Vertex {name: 'A'})-[:LINK {weight: 2}]->(:Vertex {name: 'B'})-[:LINK {weight: 3}]->(:Vertex {name: 'C'})", cancellationToken: token);
         await GraphSchema.Open(database, session).CreateIndexAsync("Vertex", "by_name", "name", token);
 
         var result = (await session.ExecuteAsync(GraphPathsQueryRequest.FromGql(statement), token)).ShouldBeOfType<GraphPathsQueryResult>();
@@ -83,7 +83,7 @@ public sealed class GraphPathsQueryTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("cycles", token);
         await using var session = await database.CreateSessionAsync(token);
-        await session.ExecuteAsync("CREATE (a:Vertex {name: 'A'})-[:LINK]->(:Vertex {name: 'B'})-[:LINK]->(a)", cancellationToken: token);
+        await session.ExecuteAsync("INSERT (a:Vertex {name: 'A'})-[:LINK]->(:Vertex {name: 'B'})-[:LINK]->(a)", cancellationToken: token);
 
         var cycle = (await session.ExecuteAsync(GraphPathsQueryRequest.FromGql("MATCH p = (a:Vertex {name: 'A'})-[:LINK]->()-[:LINK]->(a) RETURN p"), token)).ShouldBeOfType<GraphPathsQueryResult>().Paths.Single();
         var repeatedEdge = (await session.ExecuteAsync(GraphPathsQueryRequest.FromGql("MATCH p = (a:Vertex {name: 'A'})-[:LINK]->()-[:LINK]->()-[:LINK]->() RETURN p"), token)).ShouldBeOfType<GraphPathsQueryResult>();
@@ -95,8 +95,8 @@ public sealed class GraphPathsQueryTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Path requests reject incompatible operations before mutation")]
-    [InlineData("CREATE (:Vertex {name: 'Unexpected'})")]
-    [InlineData("MATCH (a:Vertex) CREATE (:Vertex {name: 'Unexpected'}) RETURN a")]
+    [InlineData("INSERT (:Vertex {name: 'Unexpected'})")]
+    [InlineData("MATCH (a:Vertex) INSERT (:Vertex {name: 'Unexpected'}) RETURN a")]
     [InlineData("MATCH (a:Vertex) DELETE a")]
     [InlineData("MATCH (a:Vertex) DETACH DELETE a")]
     [InlineData("MATCH (a:Vertex) RETURN a.name")]
@@ -109,7 +109,7 @@ public sealed class GraphPathsQueryTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("rejections", token);
         await using var session = await database.CreateSessionAsync(token);
-        await session.ExecuteAsync("CREATE (:Vertex {name: 'Original'})", cancellationToken: token);
+        await session.ExecuteAsync("INSERT (:Vertex {name: 'Original'})", cancellationToken: token);
 
         var failure = await Should.ThrowAsync<DatabaseException>(async () =>
             await session.ExecuteAsync(GraphPathsQueryRequest.FromGql(statement), token));
@@ -146,7 +146,7 @@ public sealed class GraphPathsQueryTests
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("snapshot", token);
         await using var session = await database.CreateSessionAsync(token);
-        await session.ExecuteAsync("CREATE (:Vertex {name: 'Original'})", cancellationToken: token);
+        await session.ExecuteAsync("INSERT (:Vertex {name: 'Original'})", cancellationToken: token);
         var before = (await session.ExecuteAsync(GraphPathsQueryRequest.FromGql("MATCH p = (a:Vertex) RETURN p"), token)).ShouldBeOfType<GraphPathsQueryResult>();
 
         await session.ExecuteAsync("MATCH (a:Vertex) DELETE a", cancellationToken: token);

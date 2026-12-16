@@ -31,7 +31,7 @@ with isolated operands; composite conjunctions bind more tightly than NEXT,
 RETURN expressions and aliases, DISTINCT/ALL, RETURN * and standalone RETURN,
 COUNT, SUM, AVG, MIN, MAX and COLLECT_LIST (Cypher collect), with implicit or ISO GROUP BY,
 ORDER BY with ASC/DESC and NULLS FIRST/LAST, OFFSET (Cypher SKIP) and LIMIT,
-`INSERT`, `CREATE` as an insertion compatibility extension, SET/REMOVE properties and node labels,
+`INSERT` for graph patterns, SET/REMOVE properties and node labels,
 literal-map replacement and D3 merge (`+=`), whole-pattern MERGE with ON CREATE/ON MATCH SET, and restricted or
 cascading deletion. Standalone ALTER CURRENT GRAPH TYPE sets, adds, alters or drops node and edge types and closes or reopens the current type. SHOW CURRENT GRAPH TYPE returns its mode and canonical definition. Unsupported features, including the undirected tilde edges, produce
 `CK00001`; malformed supported syntax produces stable `GQL` diagnostics, and a Cypher arrow such

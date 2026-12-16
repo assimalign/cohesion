@@ -74,7 +74,7 @@ public sealed class GqlQuantifiedPathParserTests
     [InlineData("MATCH (a){1,3} RETURN a", "CG00002")]
     [InlineData("MATCH (a)+ RETURN a", "CG00002")]
     [InlineData("INSERT (a)->{1,3}(b)", "CG00002")]
-    [InlineData("CREATE (a)-[*2]->(b)", "CG00002")]
+    [InlineData("INSERT (a)-[*2]->(b)", "CG00002")]
     [InlineData("INSERT ((a)->(b)){2}", "CG00002")]
     [InlineData("MATCH (a) RETURN a.x ?", "CG00002")]
     public void Parse_InvalidQuantifier_ShouldReportOneDiagnostic(string source, string code)

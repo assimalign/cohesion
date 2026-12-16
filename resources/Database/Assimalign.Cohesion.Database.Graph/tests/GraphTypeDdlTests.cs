@@ -134,7 +134,7 @@ public sealed class GraphTypeDdlTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Graph type edge matrix: every relationship and label write rolls back violations")]
-    [InlineData("CREATE (:B)-[:R {p:1}]->(:A)", "CG03013")]
+    [InlineData("INSERT (:B)-[:R {p:1}]->(:A)", "CG03013")]
     [InlineData("INSERT (:A)-[:R {p:1}]->(:A)", "CG03013")]
     [InlineData("INSERT (:A)-[:R]->(:B)", "CG03003")]
     [InlineData("MERGE (:B)-[:R {p:1}]->(:A)", "CG03013")]
@@ -147,7 +147,7 @@ public sealed class GraphTypeDdlTests
     [InlineData("MATCH (a:A)-[r:R]->(b:B) SET a:C REMOVE a:A", "CG03013")]
     [InlineData("MATCH (a:A)-[r:R]->(b:B) REMOVE r.p", "CG03003")]
     [InlineData("MATCH (a:A)-[r:R]->(b:B) SET r={}", "CG03003")]
-    [InlineData("CREATE (a:A)-[:R {p:1}]->(b:B) REMOVE a:A", "CG03013")]
+    [InlineData("INSERT (a:A)-[:R {p:1}]->(b:B) REMOVE a:A", "CG03013")]
     public async Task Execute_EdgeViolation_ShouldRollbackAndRemainAvailableAsync(string text, string code)
     {
         // Arrange
@@ -167,7 +167,7 @@ public sealed class GraphTypeDdlTests
         finally { database.Store.AfterApply = null; }
         // Assert
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
-        if (text == "CREATE (a:A)-[:R {p:1}]->(b:B) REMOVE a:A") { writes.ShouldBe(0); }
+        if (text == "INSERT (a:A)-[:R {p:1}]->(b:B) REMOVE a:A") { writes.ShouldBe(0); }
         (await Counts(session)).ShouldBe(before);
         (await GraphCatalogIntrospectionTests.Rows(session, "SHOW CURRENT GRAPH TYPE")).ShouldHaveSingleItem()[2].ShouldBe(previous);
         await session.ExecuteAsync("INSERT (:A)-[:R {p:2,extra:TRUE}]->(:B)", cancellationToken: CancellationToken.None);

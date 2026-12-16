@@ -9,7 +9,7 @@ internal static class GraphClosedWriteCases
 
     internal static IEnumerable<(string Write, string Twin, string Rule)> Cases()
     {
-        foreach (string verb in new[] { "INSERT", "CREATE", "MERGE" })
+        foreach (string verb in new[] { "INSERT", "FOR x IN [1] INSERT", "MERGE" })
         {
             yield return (verb + " (:Old)", verb + " (:A {p:12})", "No node type identifies");
             yield return (verb + " (:A:Old)", verb + " (:A:U)", "declares or implies label 'Old'");
@@ -33,7 +33,7 @@ internal static class GraphClosedWriteCases
             yield return (match + "r={q:18}", match + "r={p:18}", "declare property 'q'");
             yield return (match + "r.fresh=18", match + "r.p=18", "discovery of property key token 'fresh'");
         }
-        yield return ("CREATE ()", "CREATE (:A)", "No node type identifies");
+        yield return ("INSERT ()", "INSERT (:A)", "No node type identifies");
         yield return ("MATCH (n:A {p:9}) REMOVE n:A", "MATCH (n:A {p:9}) REMOVE n.p", "No node type identifies");
         yield return ("MATCH (n:A {p:7}) REMOVE n:B", "MATCH (n:A {p:7}) REMOVE n:B:I,n.q", "declares or implies label 'I'");
         yield return ("MATCH (n:A {p:7}) REMOVE n:A", "MATCH (n:A {p:7}) REMOVE n:A,n.p", "declares property 'p'");
