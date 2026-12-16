@@ -37,11 +37,12 @@ Use a named accessor for a standard response. For example,
 `HttpStatusCode.ContentTooLarge` has value `413` and reason phrase `Content Too Large`.
 
 Construct `new HttpStatusCode(299)` or assign `HttpStatusCode status = 299` for
-any integer from 100 through 599. `IsValid` checks that numeric range, not registry
-membership. A code absent from the reason-phrase table has an empty
-`ReasonPhrase`; `ToString()` renders `"299 "` for an HTTP/1.1 status line.
-HTTP/2 and HTTP/3 send only the digits. Out-of-range values still throw.
-This broadens preview.1's registered-only acceptance; see DESIGN for the
+any integer from 100 through 599. Outside that range `IsValid` returns false
+and construction throws. Reserved codes `306` and `418` have no named accessor.
+Like any code absent from the phrase table, they have an empty `ReasonPhrase`.
+`ToString()` preserves the HTTP/1.1 separating space, as in `"299 "`.
+HTTP/2 and HTTP/3 send only the digits.
+See [DESIGN](DESIGN.md#status-codes-and-reason-phrases-rfc-9110-15) for the
 reserved-code and interim-response rules.
 
 ## Query values

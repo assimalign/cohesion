@@ -961,12 +961,12 @@ class default is the recipient's responsibility.
 - **Informational codes** remain 100–199. Unregistered values such as `104`
   and `199` can be emitted through the interim-response seam; every protocol
   continues to reject them as final responses. `101` remains exclusive to the
-  HTTP/1.1 protocol-upgrade path. Accepting a numeric value does not recommend
-  emitting a reserved status: `306` retains its legacy `(Unused)` phrase and
-  obsolete accessor; `418` has an empty phrase.
+  HTTP/1.1 protocol-upgrade path.
+- **Reserved codes** `306` and `418` are valid numeric values with empty reason
+  phrases. Applications should avoid sending either code.
 
 `HttpUnregisteredStatusCodeTests` exercises real buffered exchanges carrying
-`299`, `418` and `599` on all three protocols, each protocol's streamed `299`
+`299`, `306`, `418` and `599` on all three protocols, each protocol's streamed `299`
 head, all interim writers with `104` and `199`, and the existing numeric final
 response guard. Invalid values below 100 or above 599 are rejected by the core
 value type before reaching a writer.
