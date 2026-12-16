@@ -76,6 +76,28 @@ public sealed class ToolServerTests
     }
 
     /// <summary>
+    /// A branch carries the same ordered nodes as the children request when the tool has no parent update.
+    /// </summary>
+    /// <returns>The tree response check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Host] - Tree: A branch should omit an unchanged parent")]
+    public async Task Dispatch_BranchWithoutParentUpdate_ShouldReturnOnlyChildrenAsync()
+    {
+        // Arrange
+        await using var client = new HostClient();
+        await client.InitializeAsync(client.Token);
+        const string request = """{"toolId":"fake"}""";
+
+        // Act
+        JsonElement children = await client.CallAsync("cohesion/tree/children", request, client.Token);
+        JsonElement branch = await client.CallAsync("cohesion/tree/branch", request, client.Token);
+
+        // Assert
+        JsonElement result = branch.GetProperty("result");
+        JsonElement.DeepEquals(result.GetProperty("children"), children.GetProperty("result")).ShouldBeTrue();
+        result.TryGetProperty("parent", out _).ShouldBeFalse();
+    }
+
+    /// <summary>
     /// Malformed bodies have a known frame boundary and should leave the next request intact.
     /// </summary>
     /// <returns>The malformed frame test.</returns>
@@ -113,6 +135,7 @@ public sealed class ToolServerTests
     [InlineData("cohesion/tree/children", """{"toolId":"unknown"}""", -32004)]
     [InlineData("cohesion/tree/children", """{"toolId":"fake","parent":"missing"}""", -32005)]
     [InlineData("cohesion/tree/children", """{"toolId":"fake","parent":"fault"}""", -32603)]
+    [InlineData("cohesion/tree/branch", """{"toolId":"fake","parent":"missing"}""", -32005)]
     [InlineData("cohesion/panel/open", """{"toolId":"fake","actionId":"x","nodeId":null}""", -32602)]
     [InlineData("cohesion/panel/open", """{"toolId":"fake","actionId":" ","nodeId":"x"}""", -32602)]
     [InlineData("cohesion/command/invoke", """{"toolId":"fake","commandId":"x","arguments":[]}""", -32602)]

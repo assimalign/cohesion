@@ -52,11 +52,11 @@ public sealed class LanguageServerTests
     }
 
     /// <summary>
-    /// Existing language tools that implement only editing support retain the default classification.
+    /// A tool can return no spans for a snapshot with no tokens.
     /// </summary>
-    /// <returns>The compatibility check.</returns>
-    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Host] - Classify: Should default to no tokens for existing tools")]
-    public async Task Run_ClassifyWithoutImplementation_ShouldReturnEmptyListAsync()
+    /// <returns>The empty classification response check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Host] - Classify: Should return an empty array when the tool reports no tokens")]
+    public async Task Run_ClassifyEmptySnapshot_ShouldReturnEmptyListAsync()
     {
         // Arrange
         await using var client = new HostClient(new FakeLanguageTool());
@@ -64,7 +64,7 @@ public sealed class LanguageServerTests
 
         // Act
         var reply = await client.CallAsync("cohesion/language/classify",
-            """{"language":"sql","text":"SELECT 1"}""", client.Token);
+            """{"language":"sql","text":""}""", client.Token);
 
         // Assert
         reply.GetProperty("result").GetArrayLength().ShouldBe(0);

@@ -63,6 +63,10 @@ or incomplete folders and retries on later scans. Only publishers sweep stale fo
 Changes in membership or decoded content notify the `local` parent. Formatting, unknown
 properties and unrelated files leave loaded catalogs intact.
 
+`WebTool.GetBranchAsync` calls `GetChildrenAsync` with the same parent and
+cancellation token. Expanding a Web node changes only its children, so the tool
+returns `new TreeBranch(children)` and leaves the parent descriptor unchanged.
+
 ## Application identity across restarts
 
 Database binds to a specific process because switching database instances can

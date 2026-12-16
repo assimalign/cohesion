@@ -148,7 +148,7 @@ public sealed class WebToolTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Web] - Expand: Multiple documents should load independently")]
-    public async Task GetChildrenAsync_MultipleDocuments_ShouldKeepBothCatalogsAsync()
+    public async Task GetBranchAsync_MultipleDocuments_ShouldKeepBothCatalogsAsync()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -160,15 +160,17 @@ public sealed class WebToolTests
 
         // Act
         var documents = await tool.GetChildrenAsync(app.Id, token);
-        var first = await tool.GetChildrenAsync(documents[0].Id, token);
-        var second = await tool.GetChildrenAsync(documents[1].Id, token);
+        var first = await tool.GetBranchAsync(documents[0].Id, token);
+        var second = await tool.GetBranchAsync(documents[1].Id, token);
 
         // Assert
         documents.Select(node => node.Label).ShouldBe(["/openapi/v1.json", "/docs/orders.yml"]);
-        first.Select(node => node.Label).ShouldBe(["default", "Orders"]);
-        second.Select(node => node.Label).ShouldBe(["default", "Orders"]);
-        (await tool.GetChildrenAsync(first[1].Id, token)).Count.ShouldBe(2);
-        (await tool.GetChildrenAsync(second[1].Id, token)).Count.ShouldBe(2);
+        first.Parent.ShouldBeNull();
+        second.Parent.ShouldBeNull();
+        first.Children.Select(node => node.Label).ShouldBe(["default", "Orders"]);
+        second.Children.Select(node => node.Label).ShouldBe(["default", "Orders"]);
+        (await tool.GetChildrenAsync(first.Children[1].Id, token)).Count.ShouldBe(2);
+        (await tool.GetChildrenAsync(second.Children[1].Id, token)).Count.ShouldBe(2);
     }
 
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Web] - Expand: A malformed document should leave the file routes usable")]
