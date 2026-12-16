@@ -43,9 +43,9 @@ least one response interceptor is registered).
 2. Per exchange, the transport creates its per-protocol exchange control and runs
    the registered response interceptors, exposing it as
    `HttpExchangeInterceptorResponseContext.Control`.
-3. `HttpInterimResponseInterceptor.BeforeResponse` wraps that control in a
-   `HttpInterimResponseFeature` and installs it on `context.Features` (only when
-   the control is present).
+3. `HttpInterimResponseInterceptor.BeforeResponse` wraps the required control in an
+   `HttpInterimResponseFeature` and installs it on `context.Features` for every exchange.
+   The feature checks `CanWriteInterimResponse` each time the handler asks about support.
 4. The handler resolves it — `context.InterimResponse`,
    `context.SendEarlyHintsAsync(...)`, or `context.SendContinueAsync()` — and emits
    one or more interim responses ahead of the final response.

@@ -498,10 +498,11 @@ request's lifecycle hooks in order:
 
 1. Parses the head (request line + headers) under the configured limits, then
    derives host/scheme.
-2. Builds one `HttpExchangeInterceptorRequestContext` — head data, a **read-only**
-   header view (`HttpHeaderCollection.AsReadOnly()`), a fresh feature
-   collection, and the body-size knob seeded from the registration's
-   `Http1Limits.MaxRequestBodySize` — and runs every `AfterRequestHead` hook in
+2. Builds one `HttpExchangeInterceptorRequestContext` with the parsed head, the framing
+   decision (`CanHaveBody`), a **read-only** header view (`HttpHeaderCollection.AsReadOnly()`),
+   a fresh feature collection and the connection metadata. It sets `MaxRequestBodySize`,
+   `MinRequestBodyDataRate` and `MinResponseDataRate` from the listener limits, including
+   explicit `null` values for disabled limits, then runs every `AfterRequestHead` hook in
    registration order.
 3. Runs every `BeforeRequestBody` hook in registration order — the body is about
    to be surfaced (HTTP/1.1 and HTTP/3: as the lazy streamed body, no octet
@@ -1136,10 +1137,10 @@ writes and flushes. Requests still execute sequentially in response order.
   is where the header-commit timing and the wire framing live.
 - **`IHttpExchangeInterceptor`** (core Http) + `HttpConnectionListenerOptions.Interceptors`
   — the symmetric counterpart to the request-interceptor seam, now a **lifecycle-hook
-  set** rather than a single invocation point. At context setup, when any response
-  interceptor is registered, the transport creates the per-protocol sink and exchange
-  control, builds a `HttpExchangeInterceptorResponseContext` exposing them as `ResponseBody` /
-  `Control`, retains that context for the exchange's lifetime, and runs the
+  set** rather than a single invocation point. When the exchange has response
+  interceptors, the transport creates the per-protocol sink and exchange
+  control, supplies both as required members of `HttpExchangeInterceptorResponseContext`
+  (`ResponseBody` and `Control`), retains that context for the exchange's lifetime, and runs the
   `BeforeResponse` hooks. The same context is re-presented to the later hooks:
   `BeforeResponseHeadAsync` fires exactly once immediately before the final head is
   committed (buffered send or streaming first-commit, whichever happens first —
@@ -1153,11 +1154,9 @@ writes and flushes. Requests still execute sequentially in response order.
   frame pump) and must be CPU-only; the two async hooks run on the exchange's send
   path where awaiting is safe.
 
-The response-scoped partition of the single interceptor list is threaded to all
-three protocol connections. **Zero response-scoped interceptors is a true fast
-path**: no sink or control is created, no interception context is retained, the
-later hook invokers are no-ops, and the buffered response path runs exactly as
-before — even when request-scoped interceptors are registered.
+All three protocols combine the listener's response interceptors with any that request
+hooks add to the exchange. If the resulting list is empty, the transport skips the
+response context, sink and control and uses the buffered response path.
 
 ### The `SendAsync` inversion
 
@@ -3385,9 +3384,8 @@ body can fault, which an HTTP/2 or HTTP/3 request need not declare:
   `Transfer-Encoding`, a malformed `Content-Length`, a `Transfer-Encoding` that does not end in `chunked`)
   is refused before any head hook runs, so a hook can no longer answer it first with its own rejection, a
   `403` or a `429`; it used to be refused after the head hooks.
-- *Public API.* `HttpExchangeInterceptorRequestContext.CanHaveBody` (core `Assimalign.Cohesion.Http`): an
-  optional `init` property, `true` when a context built outside a transport does not set it, which every
-  version of this transport sets from the framing it sees (see "The body signal for a host's gate").
+- *Public API.* Every protocol sets the required `HttpExchangeInterceptorRequestContext.CanHaveBody`
+  property from the framing it observes (see "The body signal for a host's gate").
 - *Internal.* `Http2RequestBodyStream` takes its `Http2Stream` instead of a stream id, an abort token and
   a trailer-publishing delegate, which also saves the delegate it allocated per request.
   `Http2Stream.ReceiveData` takes the claim for the `413` itself and reports it.

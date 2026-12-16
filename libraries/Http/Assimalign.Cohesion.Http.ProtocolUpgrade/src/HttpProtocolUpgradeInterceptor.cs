@@ -117,16 +117,12 @@ public sealed class HttpProtocolUpgradeInterceptor : HttpExchangeInterceptor
         // visible on the exchange.
         context.Features.Remove(HttpProtocolUpgradeCandidate.FeatureName);
 
-        // Defensive: the HTTP/1.1 exchange control can always surrender its connection, but an
-        // exchange whose control cannot (HTTP/2 / HTTP/3 multiplexed streams, or a hand-built
-        // context with no control) degrades to "no upgrade available" rather than surfacing a
-        // feature whose accept could never work.
-        if (context.Control is not { CanTakeOver: true } control)
+        if (!context.Control.CanTakeOver)
         {
             return;
         }
 
-        Http1ProtocolUpgrade upgrade = new(control, context.Headers, candidate.Kind, candidate.Protocol);
+        Http1ProtocolUpgrade upgrade = new(context.Control, context.Headers, candidate.Kind, candidate.Protocol);
         context.Features.Set(new HttpProtocolUpgradeFeature(upgrade));
     }
 
