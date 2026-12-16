@@ -99,8 +99,8 @@ public class ApplicationDependencyInjectionTests
         created.DisposeCount.ShouldBe(1);
     }
 
-    [Fact(DisplayName = "Cohesion Test [IdentityHub] - Services: A client that allows an undeclared audience should fail before any service is created")]
-    public void Build_WithUndeclaredClientAudience_ShouldFailBeforeServicesAreCreated()
+    [Fact(DisplayName = "Cohesion Test [IdentityHub] - Services: An app that allows an undeclared audience should fail before any service is created")]
+    public void Build_WithUndeclaredAppAudience_ShouldFailBeforeServicesAreCreated()
     {
         // Arrange
         using var data = new TemporaryDirectory();
@@ -108,7 +108,7 @@ public class ApplicationDependencyInjectionTests
         IIdentityHubApplicationBuilder builder = IdentityHubTestHost.CreateBuilder(data.Path);
         builder
             .AddAudience("api")
-            .AddClient("worker", options =>
+            .AddApp("worker", options =>
             {
                 options.ClientSecret = "secret-value-for-tests-only";
                 options.Audiences.Add("undeclared");
@@ -128,13 +128,13 @@ public class ApplicationDependencyInjectionTests
         factoryCalls.ShouldBe(0);
     }
 
-    [Fact(DisplayName = "Cohesion Test [IdentityHub] - Services: AddAudience and AddClient should reject duplicate declarations")]
+    [Fact(DisplayName = "Cohesion Test [IdentityHub] - Services: AddAudience and AddApp should reject duplicate declarations")]
     public void RootVerbs_WithDuplicateDeclarations_ShouldThrow()
     {
         // Arrange
         using var data = new TemporaryDirectory();
         IIdentityHubApplicationBuilder builder = IdentityHubTestHost.CreateBuilder(data.Path);
-        builder.AddAudience("api").AddClient("worker", options =>
+        builder.AddAudience("api").AddApp(appId: "worker", configure: options =>
         {
             options.ClientSecret = "secret-value-for-tests-only";
             options.Audiences.Add("api");
@@ -143,8 +143,8 @@ public class ApplicationDependencyInjectionTests
         // Act & Assert
         Should.Throw<InvalidOperationException>(() => builder.AddAudience("api"))
             .Message.ShouldContain("already declared", Case.Insensitive);
-        Should.Throw<InvalidOperationException>(() => builder.AddClient("worker", _ => { }))
-            .Message.ShouldContain("already registered", Case.Insensitive);
+        Should.Throw<InvalidOperationException>(() => builder.AddApp("worker", _ => { }))
+            .Message.ShouldContain("app 'worker' is already registered", Case.Sensitive);
     }
 
     private sealed class RecordingHostService : IHostService

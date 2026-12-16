@@ -9,8 +9,8 @@ namespace Assimalign.Cohesion.IdentityHub.Internal;
 internal static class IdentityDirectoryGrammar
 {
     internal const int MaxNameLength = 128;
-    internal const int MaxDisplayNameLength = IdentityClientGrammar.MaxDisplayNameLength;
-    internal const int MaxDescriptionLength = IdentityClientGrammar.MaxDescriptionLength;
+    internal const int MaxDisplayNameLength = IdentityAppGrammar.MaxDisplayNameLength;
+    internal const int MaxDescriptionLength = IdentityAppGrammar.MaxDescriptionLength;
     internal const int MaxPersonNameLength = 64;
     internal const int MaxEmailLength = 254;
 
@@ -57,7 +57,7 @@ internal static class IdentityDirectoryGrammar
     /// </summary>
     internal static bool IsGroupName(string? value)
     {
-        return IdentityClientGrammar.IsIdentifier(value, MaxNameLength);
+        return IdentityAppGrammar.IsIdentifier(value, MaxNameLength);
     }
 
     /// <summary>
