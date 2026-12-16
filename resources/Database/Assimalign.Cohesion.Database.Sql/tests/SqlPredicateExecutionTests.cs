@@ -621,7 +621,7 @@ public sealed class SqlPredicateExecutionTests
         // column CHECK; large CHECK inputs are constructed from a stored seed.
         string storedValue = length <= 1024 ? $"RPAD('x', {length}, 'x')" : "'x'";
         await ExecuteAsync(session, $"INSERT INTO checked_common VALUES ({storedValue})");
-        (await RowsAsync(session, $"SELECT LENGTH({checkedValue}) FROM checked_common")).ShouldHaveSingleItem()[0].ShouldBe((long)length);
+        (await RowsAsync(session, $"SELECT LENGTH({checkedValue}) FROM checked_common")).ShouldHaveSingleItem()[0].ShouldBe(length);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: plans retain cancellation only when they contain LIKE")]

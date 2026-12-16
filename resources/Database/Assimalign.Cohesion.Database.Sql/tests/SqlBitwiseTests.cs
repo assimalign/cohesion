@@ -146,7 +146,7 @@ public sealed class SqlBitwiseTests
         (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT ~MIN(n), MAX(n) & 3, SUM(n)::BIGINT # 1 FROM t"))
             .ShouldHaveSingleItem().ShouldBe(new object?[] { (short)-4, 3, 11L });
         (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT (SELECT 3::SMALLINT) # 1, CAST((1 # 3) AS TEXT), ABS(1 & 3)"))
-            .ShouldHaveSingleItem().ShouldBe(new object?[] { 2, "2", 1L });
+            .ShouldHaveSingleItem().ShouldBe(new object?[] { 2, "2", 1 });
         await using var result = (await session.ExecuteAsync(SqlQueryRequest.FromSql("SELECT @a & @b, ~@a", new Dictionary<string, object?> { ["a"] = (short)7, ["b"] = 3L }), CancellationToken.None)).ShouldBeAssignableTo<DatabaseResultSet>();
         await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { row.GetValue(0).ShouldBe(3L); row.GetValue(1).ShouldBe((short)-8); }
     }

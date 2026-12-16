@@ -1044,7 +1044,7 @@ public sealed class SqlLanguageConformanceTests
             ["CAST"] = new("CAST('42' AS INT)", 42),
             ["UPPER"] = new("UPPER('Ada')", "ADA"),
             ["LOWER"] = new("LOWER('Ada')", "ada"),
-            ["LENGTH"] = new("LENGTH('Ada')", 3L),
+            ["LENGTH"] = new("LENGTH('Ada')", 3),
             ["REGEXP_LIKE"] = new("regexp_like('Ada', '^a', 'i')", true),
             ["REGEXP_COUNT"] = new("regexp_count('Ada', 'a', 1, 'i')", 2),
             ["REGEXP_INSTR"] = new("regexp_instr('Ada', 'd')", 2),
@@ -1061,7 +1061,7 @@ public sealed class SqlLanguageConformanceTests
             ["ARRAY_REPLACE"] = new("array_replace(ARRAY[1,NULL],NULL,2)::TEXT", "{1,2}"),
             ["ARRAY_TO_STRING"] = new("array_to_string(ARRAY[1,NULL,2],',','-')", "1,-,2"),
             ["STRING_TO_ARRAY"] = new("string_to_array('a,b',',')::TEXT", "{a,b}"),
-            ["ABS"] = new("ABS(-2)", 2L),
+            ["ABS"] = new("ABS(-2)", 2),
         };
         foreach (var item in SqlT1ScalarTests.Cases())
         {

@@ -359,7 +359,7 @@ internal sealed class SqlEvaluationException : DatabaseException
     /// <param name="functionName">The function name as written.</param>
     /// <param name="accepted">The argument counts the function accepts, for example <c>exactly 1 argument</c>.</param>
     /// <param name="given">What the call passed: <c>'*'</c>, <c>none</c>, or the number of arguments.</param>
-    /// <param name="usage">The accepted call forms, for example <c>ABS(numeric)</c>.</param>
+    /// <param name="usage">The accepted call forms, for example <c>ABS(INTEGER)</c>.</param>
     /// <returns>The coded failure.</returns>
     internal static SqlEvaluationException FunctionSignatureMismatch(string functionName, string accepted, string given, string usage)
         => new(FunctionSignatureMismatchCode,

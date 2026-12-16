@@ -416,8 +416,7 @@ internal sealed class SqlPlanCache
                     {
                         if (!SqlStandardLibrary.Contains(function)) { return false; }
                         if (function is SqlAggregateFunction) { continue; }
-                        if (function.Volatility != SqlFunctionVolatility.Immutable ||
-                            function is not (SqlBuiltinScalarFunction or SqlUpperFunction or SqlLowerFunction or SqlLengthFunction or SqlAbsFunction))
+                        if (function.Volatility != SqlFunctionVolatility.Immutable || function is not SqlBuiltinScalarFunction)
                         { return false; }
                     }
                     for (int i = 0; i < call.Arguments.Count; i++)

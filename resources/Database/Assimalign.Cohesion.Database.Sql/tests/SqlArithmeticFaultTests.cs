@@ -336,9 +336,9 @@ public sealed class SqlArithmeticFaultTests
         (await ScalarAsync(observer, "SELECT int_value FROM numbers WHERE id = 1")).ShouldBe(-70000);
     }
 
-    /// <summary>BIGINT results beyond the signed 64-bit range fail instead of wrapping.</summary>
+    /// <summary>An integer result outside its signed range raises a numeric overflow.</summary>
     /// <param name="expression">The overflowing projection, evaluated on the row holding BIGINT's maximum.</param>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Arithmetic: BIGINT overflow fails with CS02002 instead of wrapping")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Arithmetic reports integer overflow with CS02002")]
     [InlineData("9223372036854775807 + 1")]
     [InlineData("big_value + 1")]
     [InlineData("big_value + id")]
@@ -349,6 +349,9 @@ public sealed class SqlArithmeticFaultTests
     [InlineData("(-9223372036854775807 - 1) / -1")]
     [InlineData("-(-9223372036854775807 - 1)")]
     [InlineData("ABS(-9223372036854775807 - 1)")]
+    [InlineData("ABS(CAST(-2147483648 AS INT))")]
+    [InlineData("ABS(CAST(-32768 AS SMALLINT))")]
+    [InlineData("ABS(CAST(-128 AS TINYINT))")]
     [InlineData("@maximum + int_value")]
     [InlineData("9223372036854775808")]
     [InlineData("-9223372036854775809")]
@@ -383,7 +386,6 @@ public sealed class SqlArithmeticFaultTests
     [InlineData("-7 / 2", -3L)]
     [InlineData("int_value * 100000", 7000000000L)]
     [InlineData("2147483647 + 1", 2147483648L)]
-    [InlineData("ABS(CAST(-2147483648 AS INT))", 2147483648L)]
     [InlineData("-CAST(-2147483648 AS INT)", 2147483648L)]
     [InlineData("-9223372036854775808", long.MinValue)]
     [InlineData("-9223372036854775808 + big_value", -1L)]
@@ -449,12 +451,14 @@ public sealed class SqlArithmeticFaultTests
 
         // Assert: REAL stays Float32 rather than throwing, and the metadata matches the values.
         result.Columns.ShouldSatisfyAllConditions(
-            () => result.Columns[0].Type.ShouldBe(DatabaseType.Int64),
+            () => result.Columns[0].Type.ShouldBe(DatabaseType.Int8),
+            () => result.Columns[1].Type.ShouldBe(DatabaseType.Int16),
+            () => result.Columns[2].Type.ShouldBe(DatabaseType.Int32),
             () => result.Columns[3].Type.ShouldBe(DatabaseType.Int64),
             () => result.Columns[4].Type.ShouldBe(DatabaseType.Float32),
             () => result.Columns[5].Type.ShouldBe(DatabaseType.Float64),
             () => result.Columns[6].Type.ShouldBe(DatabaseType.Decimal));
-        rows.ShouldHaveSingleItem().ShouldBe(new object?[] { 8L, 300L, 70000L, 5000000000L, 1.5f, 2.25d, 3.75m });
+        rows.ShouldHaveSingleItem().ShouldBe(new object?[] { (sbyte)8, (short)300, 70000, 5000000000L, 1.5f, 2.25d, 3.75m });
 
         // REAL also flows through ABS in predicates, aggregates, and NULL propagation.
         (await ScalarAsync(session, "SELECT MAX(ABS(real_value)) FROM numbers")).ShouldBeOfType<float>().ShouldBe(2.5f);

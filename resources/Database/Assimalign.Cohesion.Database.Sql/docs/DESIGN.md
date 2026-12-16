@@ -992,7 +992,7 @@ The proof accepts exactly these expression forms; every other form has no bound:
 | Sequence expression | 9,223,372,036,854,775,808, covering every signed Int64 value. Sequence evaluation and any sequence error remain at input. |
 | Constant sbyte/short/int/long/decimal | The absolute value, converted exactly to decimal. A constant NULL alone has bound zero because its strict SUM/AVG transition is skipped. |
 
-Pseudo-type calls (including ABS, ROUND, FLOOR, CEIL/CEILING, POWER and MOD), derived columns,
+Pseudo-type calls (including ROUND, FLOOR, CEIL/CEILING, POWER and MOD), derived columns,
 Null-typed columns/casts/calls, floating values, unconstrained NUMERIC, parameters and compound
 expressions have no proof and retain CS05067 on refusal. No bound is inferred from a
 pseudo-type's Null storage marker. A derived Null-typed column can hold values: a
@@ -4318,10 +4318,7 @@ classDiagram
     }
     SqlFunction <|-- SqlScalarFunction
     SqlFunction <|-- SqlAggregateFunction
-    SqlScalarFunction <|-- SqlUpperFunction
-    SqlScalarFunction <|-- SqlLowerFunction
-    SqlScalarFunction <|-- SqlLengthFunction
-    SqlScalarFunction <|-- SqlAbsFunction
+    SqlScalarFunction <|-- SqlBuiltinScalarFunction
     SqlScalarFunction <|-- SqlTypedScalarFunction
     SqlAggregateFunction <|-- SqlCountFunction
     SqlAggregateFunction <|-- SqlSumFunction
@@ -4352,9 +4349,8 @@ flowchart LR
   built-in needs, an application leaf has too: `IsNeverNull` (a projection of a bare call
   is not nullable, as `COUNT`'s) is a public init-only member a leaf sets in its
   constructor, `SqlType.AnyNumeric` is public, and `SqlValue.Compare` is the engine's value
-  order `MIN` and `MAX` use. Only the standard library's diagnostic call forms
-  (`ABS(numeric)`) and `ABS`'s static result rule stay internal init-only members of the
-  base; #1120 tightens the text signatures and retains numeric polymorphic result rules. The typed shorthands are static; their leaves override non-generic
+  order `MIN` and `MAX` use. The standard library sets diagnostic call forms and
+  result rules internally. The typed shorthands are static and their leaves override non-generic
   cores, so no generic virtual method exists. The four abstract bases carry the deviation
   marker. `SqlType`, the collections and the catalog are sealed; no interface is added.
   `SqlFunctionVolatility.Volatile` is the enum's zero value, so `default` is the safe
@@ -4365,7 +4361,7 @@ flowchart LR
   throws `InvalidCastException`, `The value is INTEGER, not BIGINT; read it with the
   accessor of its type.`), because the engine converts each argument to its parameter's
   type first. A value the engine reads from a row keeps the box it came from in the
-  reference slot, so handing an argument back (`UPPER` of a number, `MIN`) boxes nothing,
+  reference slot, so returning the input of `MIN` boxes nothing,
   and a BOOLEAN result becomes one of two shared boxes, as the evaluator's predicates do.
   `SqlValue.Compare` compares two values of one type on their payloads, in the order the
   engine's comparer gives their row values and with the comparer's result (−1, 0 or 1 for
@@ -4387,13 +4383,13 @@ flowchart LR
   (`ArgumentException`) a name that is not an identifier, a special form, a keyword, a type
   name (`INT`, `DATE`), a quantifier or date-time value word (`ANY`, `SOME`,
   `LOCALTIMESTAMP`), or a name the dialect reserves for a window operator (`RANK`, `LEAD`, `NTILE`, ...)
-  or a deferred built-in (`FIRST_VALUE`, ...), which would fail the application's build the day the
-  engine ships it; and (`InvalidOperationException`) a name and parameter-type list already
-  registered, a built-in's included; an overload of a standard-library name that takes a
-  number of arguments the built-in takes (decision 62: a built-in's parameters are
-  concrete text or numeric pseudo-types, so an application must not shadow a built-in, in stored CHECKs too). The new T1 names are reserved at every arity; the original UPPER/LOWER/LENGTH/ABS names still permit disjoint arities, such as `upper(TEXT, BIGINT)`;
-  a scalar and an aggregate under one name, which keeps aggregate recognition a name lookup;
-  and any call once the build began. Parameter types
+  or a deferred built-in (`FIRST_VALUE`, ...). Every name registered through
+  `SqlBuiltinScalarFunction` is reserved at every arity. This includes `UPPER`, `LOWER`,
+  `LENGTH` and `ABS`. An application scalar or aggregate using one of those names
+  receives the same `ArgumentException` even if its signature is disjoint.
+  `InvalidOperationException` covers duplicate signatures, overlapping arities
+  with other standard-library functions, a scalar and aggregate under one name,
+  and registration after the build begins. Parameter types
   compare by storage type, as PostgreSQL ignores type modifiers in a signature. Build
   phase 2 freezes the collection into `SqlDatabaseEngine.Functions`, a case-insensitive
   `FrozenDictionary<string, SqlFunction[]>`; `SqlDatabaseEngine.Create(name, options)` runs the
@@ -4405,15 +4401,15 @@ flowchart LR
 - **Resolution** (`SqlFunctionResolver`, PostgreSQL's `func_get_detail` and
   `func_select_candidate`). The planner's pre-pass checks every call's name and count
   before it binds the catalog: a name outside the catalog is `Unknown function '<name>'.`
-  unless the SQL profile declares it (`NULLIF`, `TRIM`, ...), which still fails only when
-  evaluated; a count no overload takes is `CS01006`, worded from the overload set
+  unless the SQL profile declares it. A count no overload takes is `CS01006`,
+  worded from the overload set
   (`takes exactly 1 argument or '*'`, `Accepted: COUNT(*) or COUNT(value)`). Then, in
   each expression's validation, the candidates by count are costed by their arguments'
-  static types (`SqlExpressionEvaluator.StaticTypeOf`): nothing for an exact type or an
-  argument the plan cannot type (a NULL literal or parameter), one step per widening along
-  INT8 → INT16 → INT32 → INT64 → DECIMAL → FLOAT64, one for REAL → FLOAT64 (PostgreSQL's
-  implicit float4 → float8; nothing widens to REAL, which would lose digits, and nothing
-  converts to or from text), ten for a pseudo-type, one for a variadic overload.
+  static types (`SqlExpressionEvaluator.StaticTypeOf`). Exact matches cost zero.
+  Widening costs one step per edge along INT8 → INT16 → INT32 → INT64 → DECIMAL →
+  FLOAT64 or REAL → FLOAT64. CHAR and TEXT convert in one step. A pseudo-type costs
+  ten and a variadic overload adds one. An untyped NULL literal or parameter
+  matches any concrete type. Among built-in numeric signatures DOUBLE is preferred.
   The unique cheapest wins; none is `CS01006` (`has no overload that accepts argument
   types (TEXT)`), a tie `CS01008` (SQLSTATE 42725). An integer literal is typed by its
   magnitude, INTEGER when it fits and BIGINT otherwise, as PostgreSQL types one
@@ -4424,7 +4420,7 @@ flowchart LR
   `describe(BIGINT)` as PostgreSQL's does. `ANYELEMENT` arguments of
   one call must agree; `name(*)` matches only a parameterless aggregate and `COUNT()` is
   not `COUNT(*)`. When the candidates by count are one overload over `ANY` and at most one
-  `ANYELEMENT`, as every built-in scalar is, no type is computed, so resolving a deep
+  `ANYELEMENT`, no type is computed, so resolving a deep
   nest of built-in calls stays linear and costs the walks no stack. A call whose choice or
   polymorphic result needs its arguments' types types each argument once, for both
   (`TypeCall`), and the scope remembers each call it typed as another call's argument,
@@ -4470,7 +4466,7 @@ flowchart LR
   an out-of-line check. A value of a type that widens to the declared one implicitly
   (INTEGER for BIGINT) is converted; a JSON result may be text and a JSONB one bytes; an
   `ANYELEMENT` result must have its call's `ANYELEMENT` arguments' type (an aggregate's is not
-  checked: it has no arguments at `Finish`; `ABS` keeps its own rule); and a function that
+  checked because it has no arguments at `Finish`). A function that
   sets `IsNeverNull` may not return NULL. Anything else fails the statement as `CS05007`
   (`Function 'lying' failed: The function returned TEXT, but it declares BIGINT.`), where it
   used to reach clients with metadata that contradicted the value, or fail later uncoded.
@@ -4483,7 +4479,7 @@ flowchart LR
   `InsufficientExecutionStackException`, `OutOfMemoryException` or a `DatabaseException`
   becomes `CS05007` (`Function 'clamp' failed: ...`, SQLSTATE 38000), the original as
   its inner exception; a `DatabaseException` passes unchanged, so a built-in's own
-  codes (`ABS` of the BIGINT minimum is `CS02002`) are what they were, and an
+  codes survive (`ABS` of a signed integer minimum raises `CS02002`). An
   application function raises an error of its own code the same way (a message that leads
   with `APP001:` reaches the client unchanged). The statement
   fails like any coded failure: it writes nothing and an explicit transaction stays
@@ -4752,40 +4748,29 @@ stateDiagram-v2
     Refused --> [*]: the open fails, as damage or as the #1189 COALESCE arity case
 ```
 
-| Built-in | Leaf | Parameters → result | Behavior (#1120) |
+| Built-in | Leaf | Parameters → result | Behavior |
 |---|---|---|---|
-| `UPPER`, `LOWER` | `SqlUpperFunction`, `SqlLowerFunction` | `TEXT` → `TEXT` | non-text inputs fail planning |
-| `LENGTH` | `SqlLengthFunction` | `TEXT` → `BIGINT` | Unicode scalar length |
-| `ABS` | `SqlAbsFunction` | `ANYELEMENT` → integers `BIGINT`, else the argument's type | a non-number fails planning; the BIGINT minimum is `CS02002` |
+| `UPPER`, `LOWER` | `SqlBuiltinScalarFunction` | `TEXT` → `TEXT` | Invariant case conversion after CHAR padding removal |
+| `LENGTH` | `SqlBuiltinScalarFunction` | `TEXT` → `INTEGER` | Counts Unicode scalars |
+| `ABS` | `SqlBuiltinScalarFunction` | One signature per signed integer width, REAL, DOUBLE and NUMERIC → same type | Each signed integer minimum raises `CS02002` |
 | `COUNT` | `SqlCountFunction` ×2 | `()` called as `COUNT(*)`, and `ANY`, → `BIGINT` | never NULL; 0 for an empty group |
 | `SUM`, `AVG` | `SqlSumFunction` | numeric → `NUMERIC` | decimal accumulation; overflow is `CS02002` |
 | `MIN`, `MAX` | `SqlExtremumFunction` | `ANYELEMENT` → `ANYELEMENT` | compares under the context's collation |
 
-**Behavior that moved.** #1120 makes UPPER/LOWER text-only with TEXT results; numeric inputs fail planning with CS01006. The other T1 leaves and special forms are documented in DIALECT.md. `SUM` and `AVG` over a
-non-numeric argument fail planning with `CS01006` (`Accepted: SUM(numeric)`) instead of
-an uncoded message, a `char` parameter included, even over an empty table where they used
-to return NULL; aggregate `DISTINCT`, `ALL` and input `ORDER BY` execute through the
-catalog-aware planner and executor described above; a parameter of a
-CLR type the codec does not store widens losslessly when a function receives it (`byte` to
-SMALLINT, `char` to TEXT, so `UPPER(@p)` over a `char` returns the upper-cased string where
-it returned the `char` unchanged); and an unknown column under a sign reports `Unknown
-column` rather than `CS02003`. `ABS` keeps its static type over a non-number (the
-argument's), so `SUM(ABS(text))` and a `CASE` that mixes it with a number are still refused
-while planning. Part 2: a
-database whose stored CHECK calls a function the opening engine does not register opens
-(its writes to that table fail with `CS01009`) where its open used to fail as a damaged
-catalog; an engine build that declares such a database fails with `CS01009`; a declared
-CHECK that does not bind fails the build with `CS03101` before any file, where it used
-to fail the provisioning step that ran its DDL; and a sign over a constant binds as a
-constant. The review of E2: an application overload that would shadow a built-in, and a
-reserved, type or quantifier name, are refused at registration; a call over a grouping key
-or an aggregate result resolves by its type (it was ambiguous, `CS01008`, for an
-overloaded function); a REAL argument widens to a DOUBLE parameter; a result of another
-type than declared is `CS05007` or widened; a stored CHECK whose application function
-changed its result, or that calls a standard-library name no built-in takes, opens and
-fails writes with `CS01009` where the open failed; DDL refuses a CHECK in which an
-application function's result does not fit a comparison or an arithmetic operand; and an
-aggregate's `VOLATILITY` in `COHESION_SCHEMA.FUNCTIONS` is NULL.
+**Binding and persistence.** Each concrete overload declares its parameter and
+result types. The catalog checks the argument count and conversions before
+reading any rows, including calls over grouping keys or aggregate results.
+A wrong count or incompatible type raises `CS01006`. The same check covers
+`SUM` and `AVG` over non-numeric arguments. The parameter codec widens a CLR
+`byte` to SMALLINT and a CLR `char` to TEXT.
+
+Stored calls bind by name and parameter signature. An unavailable signature in a
+CHECK or partial-index predicate prevents dependent writes with `CS01009`.
+A compiled schema that declares such a CHECK fails its build. An unresolved
+generation expression prevents opening the database. A view must bind all its
+signatures and reproduce its recorded output types. Reading a view that violates
+either condition fails with `CS01009`. Assignment to a declared column still
+allows implicit widening, including an INTEGER length assigned to BIGINT.
 
 **The NativeAOT guard** (`samples/Assimalign.Cohesion.Database.Sql.AotSample`, part 2). It
 registers a typed scalar of every `Create` arity over text, BIGINT, NUMERIC, BOOLEAN and UUID,
@@ -9199,24 +9184,11 @@ and add it again" as the only remedy.
   code. Native, built-in and SQL calls use the same identity lookup. A replacement
   overload is never a substitute for a missing recorded signature.
   Details in [Functions (E2)](#functions-e2).
-- **Argument counts are binding, not a declaration rule (#1189).** A call whose
-  argument count no signature of its function accepts has no value on any row: the
-  evaluator used to evaluate no argument for it and return NULL, so `CHECK (ABS(c, 1)
-  > 0)` admitted every row. Binding therefore resolves every call against the
-  function catalog (`SqlPersistedExpression.Bind`, after the call's arguments), and a
-  stored CHECK holding such a call fails the open with `CS01006`; since E2 lets an
-  application overload a standard-library name for another arity, that holds for the
-  special form `COALESCE`, and a function name's wrong arity is the amendment above. By the rule
-  above that is a catalog-format change, and it takes no version bump only because
-  format 4 is unreleased and has no upgrade path (#1152, owner decision of
-  2026-10-01): engine builds before #1189 wrote format-4 catalogs that can hold such a
-  CHECK, and none is carried forward. The open names the database, table and
-  constraint and carries the coded error (the `SqlEvaluationException` is the inner
-  exception of the definition's), and its hint is not the restore-from-backup one,
-  since a backup holds the same definition: it says an engine build that did not
-  check function arguments stored the constraint, and to drop or replace it with
-  that build (`SqlPersistedExpression.UncheckedCallHint`). Once a format has shipped,
-  a narrowing like this one bumps the format version through the format gate.
+- **Argument counts.** `SqlPersistedExpression.Bind` resolves a call after binding its
+  arguments. A stored CHECK with an invalid argument count for the special form
+  `COALESCE` fails the open with `CS01006`. The diagnostic identifies the table and
+  constraint and gives the repair instructions in `SqlPersistedExpression.UncheckedCallHint`.
+  An unavailable catalog signature follows the missing-function rule above.
 - **Linear validation.** `ValidateCheckSyntax` visits each node of a predicate once,
   passing each child the Boolean requirement its position imposes (AND/OR/NOT
   operands, and COALESCE arguments and CASE results when the call or CASE must be
@@ -10743,7 +10715,7 @@ so an application polymorphic result depending only on NULL parameters remains u
 An explicit parameter CAST resolves its type independently of its value (PostgreSQL
 parse_coerce.c:2505-2514 refuses unknown polymorphic input with 42804).
 Only Declared pseudo results create function refusal sources: application functions use that
-rule. ABS uses NumericElement; pseudo-returning scalar built-ins use Builtin. For an unknown
+rule. Scalar built-ins with pseudo-type results use Builtin. For an unknown
 result, the source check follows their ANYELEMENT parameters, rather than their names, and
 native MIN/MAX arguments while retaining the native extrema result-slot exemption.
 COLLATE, NULLIF's first operand, unary signs, nested alternatives and completed grouping

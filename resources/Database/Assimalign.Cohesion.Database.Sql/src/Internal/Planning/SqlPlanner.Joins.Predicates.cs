@@ -294,8 +294,8 @@ internal sealed partial class SqlPlanner
                 {
                     return call.Function.ReturnType.Storage.Type;
                 }
-                if ((call.Function is SqlLengthFunction || call.Function is SqlBuiltinScalarFunction { Name: "CHAR_LENGTH" or "CHARACTER_LENGTH" }) &&
-                    call.Arguments.Length == 1 && TextOrNull(TypeOf(call.Arguments[0]))) { return DatabaseType.Int64; }
+                if (call.Function is SqlBuiltinScalarFunction { Name: "LENGTH" or "CHAR_LENGTH" or "CHARACTER_LENGTH" } &&
+                    call.Arguments.Length == 1 && TextOrNull(TypeOf(call.Arguments[0]))) { return call.Function.ReturnType.Storage.Type; }
                 return null;
             case SqlBoundBinary binary when binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual
                 or SqlBinaryOperator.LessThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual:

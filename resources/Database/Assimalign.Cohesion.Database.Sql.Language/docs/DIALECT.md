@@ -2375,7 +2375,7 @@ way over an empty table as over a populated one. The message names the function 
 written, the counts it accepts, what the call passed and the accepted call forms:
 
 ```text
-CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(numeric).
+CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(TINYINT) or ABS(SMALLINT) or ABS(INTEGER) or ABS(BIGINT) or ABS(REAL) or ABS(DOUBLE) or ABS(NUMERIC).
 CS01006: Function 'COUNT' takes exactly 1 argument or '*' but was called with 2. Accepted: COUNT(*) or COUNT(value).
 CS01006: Function 'SUM' takes exactly 1 argument but was called with '*'. Accepted: SUM(numeric).
 CS01006: Function 'COUNT' takes exactly 1 argument or '*' but was called with 2 arguments including '*'. Accepted: COUNT(*) or COUNT(value).
@@ -2518,11 +2518,9 @@ rather than to a backup, which holds the same definition:
 Database 'shop' cannot be opened. CHECK constraint 'ck1' on table 'dbo.t' cannot be loaded: its persisted definition 'COALESCE() IS NULL' calls a function with arguments the function does not accept (CS01006: Function 'COALESCE' takes 1 or more arguments but was called with none. Accepted: COALESCE(value [, value ...]).). An engine build that did not check function arguments stored it, and this engine cannot evaluate it; open the database with that build and drop the constraint or replace it with a valid one.
 ```
 
-That holds for the special form `COALESCE`. A stored call of a function name with an
-argument count no built-in takes, `ABS(c, 1)`, can only come from an application's
-overload of the name since E2 lets an application add one for another arity, so it is a
-function the engine no longer registers: the database opens and writes fail with
-`CS01009` (see [Builtin functions](#builtin-functions)).
+This open-time check applies to the special form `COALESCE`. A CHECK calling
+an unavailable catalog signature permits the database to open and refuses
+dependent writes with `CS01009` (see [Builtin functions](#builtin-functions)).
 
 ## DISTINCT ON
 
@@ -3732,7 +3730,7 @@ same kind, with its own code:
 | Code | ISO SQLSTATE | Raised when |
 |---|---|---|
 | `CS02001` | 22012, division by zero | The right operand of `/` or `%` is zero: integer, decimal, or approximate (either signed zero), whether it is a literal, column, computed value, or bound parameter. |
-| `CS02002` | 22003, numeric value out of range | A BIGINT result leaves -9223372036854775808..9223372036854775807, including `-x`, `ABS(x)`, and `x / -1` for the minimum; a Decimal result exceeds `System.Decimal`; a REAL or DOUBLE operand is NaN, infinite, or beyond Decimal's range, or is a nonzero divisor below Decimal's smallest step; a numeric literal does not fit its type (see Literals); `SUM` or `AVG` overflows or meets a non-finite value; a value does not fit the common type of `CASE`/`COALESCE` branches; a value does not fit the integer or `DECIMAL` column it is stored into; or a NUMERIC/DECIMAL value exceeds its declared precision or cannot be represented exactly as `System.Decimal` in assignment, DEFAULT or CAST, after rounding to the declared scale when there is one. |
+| `CS02002` | 22003, numeric value out of range | `ABS(x)` receives the minimum of any signed integer type. A BIGINT result leaves -9223372036854775808..9223372036854775807, including `-x` and `x / -1` for the minimum. A Decimal result exceeds `System.Decimal`. A REAL or DOUBLE operand is NaN, infinite, or beyond Decimal's range, or is a nonzero divisor below Decimal's smallest step. A numeric literal does not fit its type (see Literals). `SUM` or `AVG` overflows or meets a non-finite value. A value does not fit the common type of `CASE`/`COALESCE` branches. A value does not fit the integer or `DECIMAL` column it is stored into. A NUMERIC/DECIMAL value exceeds its declared precision or cannot be represented exactly as `System.Decimal` in assignment, DEFAULT or CAST, after rounding to the declared scale when there is one. |
 | `CS02003` | 42804, datatype mismatch | The operand of unary `+` or `-` is not a number: `+'abc'`, `-TRUE`, `+name` on a string column. Raised while planning when the operand's type is already known or the operand is a parameter bound to a non-number, so it fails over an empty table too, and while evaluating when only a row's value reveals it. See Signs under [Statement completeness](#statement-completeness-1068). |
 
 The code leads the message, for example
@@ -5433,7 +5431,7 @@ Unresolved polymorphic result alternatives of application functions and paramete
 unsupported CLR values refuse at planning with CS02080, rather than adopting a type and
 failing at a row. Within one expression, this source check looks through wrappers that
 return their argument's value in its type: COLLATE, NULLIF's first operand, nested CASE and
-COALESCE, unary + and -, ABS, DATE_TRUNC's temporal argument, and native MIN/MAX arguments.
+COALESCE, unary + and -, DATE_TRUNC's temporal argument, and native MIN/MAX arguments.
 Reading a completed grouping slot or a window call does not bypass the source check.
 Scalar subqueries, derived-table/view/CTE columns and output aliases form query boundaries.
 A Null-typed value crossing one of these boundaries adopts the common type and can
@@ -5451,8 +5449,9 @@ COALESCE(MIN(NULL),2) and COALESCE(MAX(NULL),2) return INTEGER 2 here. PostgreSQ
 resolves the inner NULL to TEXT and refuses the combination with 42804. A nested
 all-unknown CASE or COALESCE resolves to TEXT in both engines, including in a grouped
 projection.
-COALESCE(-NULL,2) returns INTEGER 2 here versus PostgreSQL 42725; COALESCE(+NULL,2) and
-COALESCE(ABS(NULL),2) have INTEGER metadata here versus PostgreSQL DOUBLE.
+COALESCE(-NULL,2) returns INTEGER 2 here versus PostgreSQL 42725.
+COALESCE(+NULL,2) has INTEGER metadata here versus PostgreSQL DOUBLE.
+COALESCE(ABS(NULL),2) has DOUBLE metadata in both engines.
 Declared alternatives use built-in implicit conversions only; explicit-only and
 application-registered casts do not participate. Unknown literals use built-in input
 conversion. Compatible numeric alternatives widen through
@@ -7134,8 +7133,18 @@ evaluator special forms, outside the catalog calling convention (owner decision 
 SUBSTRING, TRIM and POSITION grammar normalizes to calls; directional TRIM becomes
 LTRIM or RTRIM. Applications and built-ins use the same reflection-free catalog.
 Arity and argument-type errors report CS01006 while planning, including empty
-inputs; the message names the accepted signatures. UPPER/LOWER no longer pass
-non-text values through, and LENGTH no longer stringifies them.
+inputs. The message names the accepted signatures.
+
+UPPER, LOWER and LENGTH take TEXT through the same conversions as CHAR_LENGTH.
+VARCHAR supplies text directly. Enum labels and the text representations of
+TSVECTOR and TSQUERY also qualify. LENGTH has no binary or lexeme-count overload.
+ABS has a separate signature for each numeric type and returns that same type.
+An untyped NULL or NULL parameter selects DOUBLE. For `ABS(NULLIF(NULL, 1))`,
+the comparison in NULLIF supplies INTEGER. Signed integer literals select
+INTEGER when they fit. A numeric expression already typed BIGINT keeps
+that width. Quoted literals and text parameters require an explicit numeric cast,
+as for ROUND. These rules also apply in groups, views, CHECKs, generated columns
+and partial-index predicates. Index keys must be columns.
 
 In this table, `text` includes CHAR (trailing ASCII spaces are removed when converting
 CHAR to TEXT), `integer` includes all signed widths, and `numeric` includes every
@@ -7153,7 +7162,7 @@ use ordinal Unicode scalar matching.
 | NULLIF(a, b) | Type of a | NULL if equal; otherwise a | I | ISO / PG |
 | UPPER(text) | TEXT | Strict | I | ISO / PG; invariant case conversion |
 | LOWER(text) | TEXT | Strict | I | ISO / PG; invariant case conversion |
-| LENGTH(text) | BIGINT | Strict | I | PG; Unicode scalars |
+| LENGTH(text) | INTEGER | Strict | I | Counts Unicode scalars |
 | CHAR_LENGTH(text) | BIGINT | Strict | I | ISO / PG; Unicode scalars |
 | CHARACTER_LENGTH(text) | BIGINT | Strict | I | ISO / PG; Unicode scalars |
 | TRIM(text [, chars]); TRIM([LEADING/TRAILING/BOTH] [chars] FROM text) | TEXT | Strict | I | ISO / PG; default ASCII space |
@@ -7177,7 +7186,7 @@ use ordinal Unicode scalar matching.
 | LPAD(text, integer [, fill]) | TEXT | Strict | I | PG; nonpositive length gives empty text; default space |
 | RPAD(text, integer [, fill]) | TEXT | Strict | I | PG; nonpositive length gives empty text; default space |
 | REVERSE(text) | TEXT | Strict | I | PG; reverses Unicode scalars |
-| ABS(numeric) | Numeric result | Strict | I | ISO / PG; BIGINT minimum overflows |
+| ABS(TINYINT), ABS(SMALLINT), ABS(INTEGER), ABS(BIGINT), ABS(REAL), ABS(DOUBLE), ABS(NUMERIC) | Input type | Strict | I | A signed integer minimum raises CS02002 |
 | ROUND(numeric); ROUND(exact_numeric, integer_scale) | Numeric result | Strict | I | ISO / PG; exact halves away from zero, approximate halves to even; negative exact scale decides once from the exact discarded remainder, without division rounding (#1661) |
 | FLOOR(numeric) | Numeric result | Strict | I | ISO / PG |
 | CEILING(numeric) | Numeric result | Strict | I | ISO / PG |
@@ -7252,15 +7261,14 @@ SUBSTRING, LEFT, RIGHT, LPAD, RPAD, REVERSE, POSITION and STRPOS count Unicode
 scalar values and never split a surrogate pair. CAST/VARCHAR(n) bounds use the
 same character unit.
 
-The newly executable names and new T1 names are reserved for built-ins at every
-arity: TRIM, LTRIM, RTRIM, SUBSTRING, REPLACE, CONCAT, CONCAT_WS, POSITION, STRPOS,
+Built-in names reserved at every arity include UPPER, LOWER, LENGTH, ABS,
+TRIM, LTRIM, RTRIM, SUBSTRING, REPLACE, CONCAT, CONCAT_WS, POSITION, STRPOS,
 LEFT, RIGHT, LPAD, RPAD, REVERSE, CHAR_LENGTH, CHARACTER_LENGTH, ROUND, FLOOR,
 CEILING, CEIL, POWER, SQRT, MOD, SIGN, EXP, LN, LOG10, CURRENT_DATE, CURRENT_TIME,
 CURRENT_TIMESTAMP, LOCALTIME, LOCALTIMESTAMP, NOW, DATE_TRUNC, GEN_RANDOM_UUID.
-NULLIF and EXTRACT remain reserved special forms. Existing application overloads
-of UPPER/LOWER/LENGTH/ABS at arities the standard library does not take remain
-possible. Function words still bind as ordinary identifiers without a call;
-unquoted niladic names read their values and need quoting to name a column.
+NULLIF and EXTRACT are reserved special forms. Function words bind as ordinary
+identifiers without a call. Unquoted niladic names read their values and need
+quoting to name a column.
 Existing join-keyword restrictions on LEFT/RIGHT aliases remain. Canonical expression rendering quotes BOTH/LEADING/TRAILING when used as identifiers, preserving TRIM round trips. Applying an
 existing compiled schema with newly quoted function-named columns is a no-op.
 
@@ -7278,10 +7286,12 @@ No reference implementation code is copied.
 
 **Registered functions.** An application function has a name (an identifier), parameter
 types, a result type, a volatility and a NULL rule. A name and parameter-type list is
-registered once, and a name is either scalar or aggregate. A built-in cannot be replaced: an
-overload of a built-in's name is accepted only for a number of arguments the built-in does
-not take (`upper(TEXT, BIGINT)` beside `UPPER(TEXT)`). The new T1 built-in names above, a window operator name (`RANK`, `LEAD`, ...), a frame/value modifier when used in its grammar position, a type name (`INT`, `DATE`), `ANY`,
-`SOME`, `LOCALTIME` and `LOCALTIMESTAMP` cannot be registered. An argument converts to its
+registered once, and a name is either scalar or aggregate. Application registration
+rejects the reserved built-in names above at every arity with `ArgumentException`.
+An overload cannot overlap the arity of another built-in. A name that is
+a window operator name (`RANK`, `LEAD`, ...), a frame/value modifier in its grammar
+position, a type name (`INT`, `DATE`), `ANY`, `SOME`, `LOCALTIME` or `LOCALTIMESTAMP`
+cannot be registered. An argument converts to its
 parameter's type along INT8 → INT16 → INT32 → INT64 → NUMERIC → DOUBLE, or REAL → DOUBLE;
 nothing converts from text, so a DATE or UUID parameter takes a column or a parameter of
 its type, not a string literal. Inside a grouping, a grouping key or an aggregate result

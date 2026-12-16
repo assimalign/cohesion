@@ -421,7 +421,7 @@ internal sealed partial class SqlExpressionEvaluator
     // Only application functions can supply untagged JSONB bytes. Native MIN/MAX
     // retain the original input and the scalar built-ins produce their own typed values.
     internal bool ReturnsApplicationJsonbElement(SqlFunction function, SqlFunctionCallExpression call)
-        => function.ReturnType == SqlType.AnyElement && function is not (SqlExtremumFunction or SqlAbsFunction or SqlBuiltinScalarFunction)
+        => function.ReturnType == SqlType.AnyElement && function is not (SqlExtremumFunction or SqlBuiltinScalarFunction)
             && StaticCallType(call) == DatabaseType.JsonBinary;
 
     /// <summary>Whether a call's result type depends on its arguments, using non-throwing binder resolution.</summary>
@@ -532,6 +532,27 @@ internal sealed partial class SqlExpressionEvaluator
         for (int index = 0; index < types.Length; index++)
         {
             types[index] = overloads[0] is SqlStatisticsFunction ? StatisticsInputType(arguments[index]) : StaticTypeOf(arguments[index]);
+            if (types[index] != DatabaseType.Null || overloads[0] is not SqlBuiltinScalarFunction) { continue; }
+
+            // The equality in NULLIF gives an untyped NULL the other operand's
+            // type before the enclosing built-in chooses a signature.
+            if (arguments[index] is SqlFunctionCallExpression { Arguments: [SqlLiteralExpression { LiteralType: SqlLiteralType.Null }, var other] } call
+                && call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase))
+            {
+                types[index] = (IsBoundValue(call) ? _typing?.SlotScope ?? this : this).StaticTypeOf(other);
+                continue;
+            }
+
+            // A preferred numeric input can type a NULL. It cannot supply a missing
+            // type for an application result or an unsupported parameter value.
+            foreach (var overload in overloads)
+            {
+                if (overload.AcceptsCount(arguments.Count) && overload.ParameterAt(index) == SqlType.Double)
+                {
+                    ValidateAlternativeSource(arguments[index], DatabaseType.Null, jsonPosition: false, this);
+                    break;
+                }
+            }
         }
     }
 

@@ -662,10 +662,8 @@ internal sealed class SqlBoundTableCache
     /// Finds the first call of a persisted predicate, its arguments before itself, that names a
     /// function the engine's catalog does not resolve: a name it does not register, a name it
     /// registers as an aggregate, or a registered name none of whose overloads, or more than one,
-    /// accepts the call. A call a built-in takes by its shape (<c>UPPER(x)</c>) always resolves to the
-    /// built-in, so one that does not bind is left to the binder's own error (#1189); a call of a
-    /// standard-library name no built-in takes (<c>upper(x, 2)</c>) can only have called an
-    /// application's overload, so it is unresolved like any application function's.
+    /// accepts the call. An unavailable recorded signature stays unresolved even when
+    /// another overload under the same name would accept the arguments.
     /// </summary>
     /// <returns>The unresolved call, or null when every call resolves.</returns>
     /// <exception cref="InsufficientExecutionStackException">The thread has too little stack left to walk the predicate.</exception>

@@ -822,8 +822,6 @@
   <data name="NormalizeParametersSqlPlanning" xml:space="preserve"><value>More than one parameter key binds the name '{0}'.</value></data>
   <data name="ContextRequireCatalogSnapshotDatabase" xml:space="preserve"><value>Internal invariant: a bound system relation requires a captured catalog snapshot.</value></data>
   <data name="SqlCollationFailureTermResolveFailure" xml:space="preserve"><value>A collation that failed to bind resolved on a later attempt.</value></data>
-  <data name="SqlAbsFunctionInvokeCoreDatabase" xml:space="preserve"><value>ABS requires a numeric argument.</value></data>
-  <data name="SqlAbsFunctionInvokeCoreSqlEvaluation" xml:space="preserve"><value>ABS of BIGINT {0} overflowed.</value></data>
   <data name="ScalarFunctionComputeSqlPlanning" xml:space="preserve"><value>Datetime value functions require an executing SQL transaction; datetime DEFAULT expressions are not supported yet.</value></data>
   <data name="ScalarFunctionInvokeCoreSqlEvaluation" xml:space="preserve"><value>{0} requested length is too large.</value></data>
   <data name="ScalarFunctionInvokeCoreSqlEvaluation2" xml:space="preserve"><value>{0} result is out of range.</value></data>
@@ -832,7 +830,6 @@
   <data name="ScalarFunctionNumericSqlEvaluation2" xml:space="preserve"><value>{0} overflowed REAL.</value></data>
   <data name="ScalarFunctionRoundExactSqlEvaluation" xml:space="preserve"><value>ROUND result exceeds DECIMAL.</value></data>
   <data name="ScalarFunctionFiniteSqlEvaluation" xml:space="preserve"><value>Function result is not finite.</value></data>
-  <data name="ScalarFunctionChangeCaseSqlEvaluation" xml:space="preserve"><value>Requested string length is too large.</value></data>
   <data name="FunctionCheckLengthSqlEvaluation" xml:space="preserve"><value>Requested string length is too large (maximum 1048576 UTF-16 code units).</value></data>
   <data name="AccumulatorAddCoreSqlEvaluation" xml:space="preserve"><value>COUNT overflowed; the aggregate cannot be represented as a decimal or count.</value></data>
   <data name="AccumulatorAddCoreSqlEvaluation2" xml:space="preserve"><value>{0} overflowed; the aggregate cannot be represented as a decimal or count.</value></data>

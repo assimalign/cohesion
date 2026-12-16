@@ -141,14 +141,9 @@ public abstract class SqlFunction
     public bool IsNeverNull { get; protected init; }
 
     /// <summary>
-    /// Gets the call forms a diagnostic shows, for example <c>ABS(numeric)</c>; by default the
+    /// Gets the call forms a diagnostic shows, for example <c>ABS(INTEGER)</c>. By default these show the
     /// name and the parameter types.
     /// </summary>
-    /// <remarks>
-    /// Set only by the standard library, whose permissive built-ins keep the diagnostics they had
-    /// before typed signatures (owner decision 67). It goes with <see cref="ResultRule"/> when
-    /// <c>UPPER</c>, <c>LOWER</c>, <c>LENGTH</c> and <c>ABS</c> are tightened to typed overloads.
-    /// </remarks>
     internal string Usage
     {
         get => field ??= Describe();
@@ -159,10 +154,6 @@ public abstract class SqlFunction
     /// Gets how the engine types the result statically: from <see cref="ReturnType"/>, or for a
     /// standard-library function with a rule of its own, from that rule.
     /// </summary>
-    /// <remarks>
-    /// Only <c>ABS</c> has a rule of its own (an exact integer widens to BIGINT), the one result a
-    /// declared type cannot express while the built-in stays permissive (owner decision 67).
-    /// </remarks>
     internal SqlResultRule ResultRule { get; private protected init; }
 
     /// <summary>Gets the parameter types without the read-only wrapper.</summary>
@@ -210,8 +201,8 @@ public abstract class SqlFunction
     /// The fast test of <see cref="CheckResult"/> on the result, so a caller that
     /// holds the result checks it where it lies, without copying it: the declared type (NULL too,
     /// unless the function never returns NULL), or for an <see cref="SqlType.AnyElement"/> result,
-    /// the type of the call's first <see cref="SqlType.AnyElement"/> argument (<c>UPPER</c> over
-    /// text). Anything else goes to <see cref="CheckResultSlow"/>, which converts or refuses it.
+    /// the type of the call's first <see cref="SqlType.AnyElement"/> argument.
+    /// Anything else goes to <see cref="CheckResultSlow"/>, which converts or refuses it.
     /// </summary>
     /// <param name="result">The value returned by the function.</param>
     /// <param name="arguments">The call's arguments.</param>
@@ -259,7 +250,7 @@ public abstract class SqlFunction
         {
             if (ResultRule != SqlResultRule.Declared)
             {
-                return result; // a standard-library result rule of its own (ABS widens integers)
+                return result; // The built-in computes its polymorphic result type.
             }
 
             for (int index = 0; index < arguments.Count; index++)
