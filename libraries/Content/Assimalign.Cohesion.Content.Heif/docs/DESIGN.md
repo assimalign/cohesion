@@ -31,7 +31,6 @@ skip; documents require seekable sources. BmffWriter precomputes sizes and emits
 outputs. Containers retain ordered unknown children. Incomplete headers in uncounted containers
 are malformed, not trailing data. Defined leaves retain their trailing bytes. Item-reference
 children obtain their 16/32-bit width from iref; callers constructing v1 references set LargeIds.
-References use existing visitor fallback Visit(BmffBox), because BMFF interfaces are not widened.
 
 ## Limits and error model
 
@@ -53,7 +52,7 @@ cancellation checks; it does not promise asynchronous-only I/O for profile boxes
 
 BMFF ReadChildren cannot consume an external full-container prefix. For header-only traversal
 of iref, read its four prefix bytes from Payload before calling ((BmffStream)Payload).ReadChildren().
-Normal Current materialization handles that prefix. No BMFF interface or visitor changes are made.
+Normal Current materialization handles that prefix.
 
 HEIF shares the other BMFF extension contracts without owning their implementations.
 RegisterSampleEntry supplies contextual stsd dispatch when composing a profile with timed
@@ -183,8 +182,9 @@ See [OVERVIEW](OVERVIEW.md#traverse-and-inspect-the-native-tree) for traversal e
 BmffBoxWalker and BmffQueryExtensions are the primary traversal for this profile, including
 `Children<T>`, `Descendants<T>`, FindAll(type), First and FirstOrDefault. Types can be profile classes
 or BmffBoxType/FourCC identities. The iteration and cycle/depth rules are shared with BMFF.
-The existing Accept/visitor dispatch remains for compatibility: BMFF cannot depend on this profile,
-so its visitor interface cannot acquire overloads for these boxes; they call Visit(BmffBox).
+HEIF boxes inherit `BmffBox.Accept`, which calls `Visit(BmffBox)` on either visitor interface.
+Content.Heif depends on Content.Bmff, so BMFF cannot declare overloads for HEIF types.
+Shared BMFF models such as `ItemInfoEntryBox` dispatch to their own overloads.
 
 A profile implements protected override void WriteDescription(TextWriter writer), calls base, then
 appends fields preceded by a space. Inside BMFF the override is protected internal. The hook is

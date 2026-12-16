@@ -2,7 +2,7 @@ using System;
 
 namespace Assimalign.Cohesion.Content.Bmff.Internal;
 
-// ISO/IEC 14496-12 8.16.3. Internal until a public field model/typed visitor is authorized.
+// ISO/IEC 14496-12 8.16.3. Relocation uses the packed references to update indexed spans.
 [global::System.Diagnostics.DebuggerDisplay("{DebuggerDisplay,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class BmffSegmentIndexBox : BmffFullBox
