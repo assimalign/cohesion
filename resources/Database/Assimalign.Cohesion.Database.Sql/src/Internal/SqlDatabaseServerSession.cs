@@ -150,12 +150,6 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
             if (await HandshakeAsync(softStop).ConfigureAwait(false))
             {
-                // The family reader rejects unnegotiated tags before dispatch. For
-                // peers without a window, let the ready loop's strict request list
-                // handle tag 80 as a reusable CS05096 refusal and 84 as CS07002.
-                await using var requestReader = _channel.Capabilities.Contains(SqlProtocol.OutboundWindow.Name)
-                    ? null : ProtocolFrameReader.Create(stream, leaveOpen: true);
-                if (requestReader is not null) { _reader = requestReader; }
                 await ReadyLoopAsync(softStop).ConfigureAwait(false);
             }
         }
@@ -164,7 +158,8 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             // Framing or message-order violation: report and terminate.
             _closeReason = SqlDatabaseEventSource.CloseReason.ProtocolViolation;
             SqlDatabaseEventSource.Log.SessionProtocolViolation(this, exception.Message);
-            await TryWriteErrorAsync(ProtocolErrorCode.ProtocolViolation, exception.Message).ConfigureAwait(false);
+            await TryWriteErrorAsync(ProtocolErrorCode.ProtocolViolation, exception.Message,
+                exception is CodedProtocolException coded ? DatabaseWire.ErrorDiagnostic(coded.Code, coded.Message) : null).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ClosedUnderPump(softStop, hardAbort))
         {
@@ -253,9 +248,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            ProtocolStartupMessage startup = ProtocolStartupMessage.Decode(frame.Value.Payload.Span);
-
-            if (!ProtocolVersion.TryNegotiate(startup.Version, out var negotiatedVersion))
+            if (!DatabaseWire.TryReadStartup(frame.Value.Payload.Span, out var startup, out var negotiatedVersion))
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.UnsupportedVersion, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProtocolVersionUnsupported, startup.Version.Major, ProtocolVersion.Current), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -275,7 +268,8 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
                 // refuses (#1099). The refusal is engine-authored and actionable, so
                 // the client gets it instead of an opaque internal error; any other
                 // open failure still takes the internal-error path.
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal).ConfigureAwait(false);
+                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal,
+                    DatabaseWire.PrepareDiagnostics(exception.Diagnostics)).ConfigureAwait(false);
                 return false;
             }
 
@@ -328,7 +322,8 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             {
                 // The database went offline after a failed durable flush (#1243): every session is
                 // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, $"{exception.Code}: {exception.Message}", startup.Database, startup.Principal).ConfigureAwait(false);
+                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal,
+                    DatabaseWire.PrepareDiagnostics(exception.Diagnostics)).ConfigureAwait(false);
                 return false;
             }
 
@@ -403,15 +398,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
                     // Executions run on the session lifetime token, not the soft-stop
                     // token: a drain lets in-flight statements finish.
                     await ExecuteAsync(frame.Value, _lifetimeSource.Token).ConfigureAwait(false);
-                    if (_channel!.Capabilities.Contains(ProtocolCapability.TransactionStatus.Name))
-                    {
-                        var transaction = _databaseSession!.CurrentTransaction;
-                        var status = transaction is null ? ProtocolTransactionStatus.Idle
-                            : transaction.State == Assimalign.Cohesion.Database.Transactions.TransactionState.Faulted
-                                ? ProtocolTransactionStatus.Failed : ProtocolTransactionStatus.Active;
-                        await WriteFrameAsync(ProtocolMessageType.Ready,
-                            new ProtocolTransactionStatusMessage(status, _databaseSession!.HasRetainedState).Encode(), _lifetimeSource.Token).ConfigureAwait(false);
-                    }
+                    await WriteTransactionStatusAsync().ConfigureAwait(false);
                     break;
 
                 case ProtocolMessageType.Ping:
@@ -431,13 +418,38 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
     private async ValueTask WriteTransactionStatusAsync()
     {
-        if (!_channel!.Capabilities.Contains(ProtocolCapability.TransactionStatus.Name)) { return; }
         var transaction = _databaseSession!.CurrentTransaction;
         var status = transaction is null ? ProtocolTransactionStatus.Idle
             : transaction.State == Assimalign.Cohesion.Database.Transactions.TransactionState.Faulted
                 ? ProtocolTransactionStatus.Failed : ProtocolTransactionStatus.Active;
         await WriteFrameAsync(ProtocolMessageType.Ready,
             new ProtocolTransactionStatusMessage(status, _databaseSession!.HasRetainedState).Encode(), _lifetimeSource.Token).ConfigureAwait(false);
+    }
+
+    private sealed class CodedProtocolException : ProtocolException
+    {
+        internal CodedProtocolException(string code, string message, Exception? inner = null)
+            : base(message, inner)
+        {
+            Code = code;
+        }
+
+        internal string Code { get; }
+    }
+
+    internal static object? DecodeParameter(string name, ReadOnlySpan<byte> encoded)
+    {
+        try { return DatabaseValueCodec.DecodeComponent(encoded); }
+        catch (Exception exception) when (exception is DatabaseTypeException or ArgumentException or OverflowException or FormatException)
+        {
+            if (!encoded.IsEmpty && encoded[0] == (byte)DatabaseType.Array)
+            {
+                throw new CodedProtocolException("CK02008", string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    ErrorMessages.InvalidArrayParameter, name), exception);
+            }
+            throw new ProtocolException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.ServerSessionExecuteAsyncProtocol, name), exception);
+        }
     }
 
     private async Task ExecuteAsync(ProtocolFrame frame, CancellationToken cancellationToken)
@@ -451,16 +463,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
             foreach ((string name, byte[] encoded) in message.Parameters)
             {
-                try
-                {
-                    parameters[name] = DatabaseValueCodec.DecodeComponent(encoded);
-                }
-                catch (DatabaseTypeException exception)
-                {
-                    // A malformed parameter component is a wire violation, not a
-                    // statement failure.
-                    throw new ProtocolException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncProtocol, name), exception);
-                }
+                parameters[name] = DecodeParameter(name, encoded);
             }
         }
 
@@ -475,24 +478,22 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         catch (DatabaseParseException exception)
         {
             // Statement-level failures keep the session in the ready state.
-            await WriteDiagnosticsAsync(PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
-            await WriteErrorAsync(ProtocolErrorCode.ParseFailure, exception.Message, cancellationToken).ConfigureAwait(false);
+            await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.ParseFailure, DatabaseWire.ParseMessage(exception), cancellationToken).ConfigureAwait(false);
             return;
         }
         catch (DatabaseOfflineException exception)
         {
             // The database is offline (#1243): every statement is refused, with the coded
             // reason, until it is reopened; the session stays ready to report it.
-            await WriteDiagnosticsAsync(PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
-            await WriteErrorAsync(ProtocolErrorCode.Unavailable, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, exception.Code, exception.Message), cancellationToken).ConfigureAwait(false);
+            await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.Unavailable, exception.Message, cancellationToken).ConfigureAwait(false);
             return;
         }
         catch (DatabaseException exception)
         {
-            var diagnostic = exception.Diagnostics.FirstOrDefault(item => item.Severity == DiagnosticSeverity.Error);
-            string errorText = diagnostic?.Code is { } code && !exception.Message.StartsWith(code + ":", StringComparison.Ordinal) ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, code, exception.Message) : exception.Message;
-            await WriteDiagnosticsAsync(PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
-            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, errorText, cancellationToken).ConfigureAwait(false);
+            await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -531,11 +532,11 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
             }
             if (result is DatabaseResultSet readOnly)
             {
-                await WriteReadOnlyResultAsync(readOnly, preparation, PrepareDiagnostics(result.Diagnostics), cancellationToken).ConfigureAwait(false);
+                await WriteReadOnlyResultAsync(readOnly, preparation, DatabaseWire.PrepareDiagnostics(result.Diagnostics), cancellationToken).ConfigureAwait(false);
                 return;
             }
         }
-        byte[]? diagnosticPayload = PrepareDiagnostics(result.Diagnostics);
+        byte[]? diagnosticPayload = DatabaseWire.PrepareDiagnostics(result.Diagnostics);
         if (result is DatabaseResultSet)
         {
             await WriteFrameAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader, preparation.Header!, cancellationToken).ConfigureAwait(false);
@@ -551,7 +552,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         if (result.Status != DatabaseResultStatus.Success)
         {
             string detail = result.Diagnostics is { Count: > 0 } diagnostics && diagnostics[0].Message is { } diagnosticMessage
-                ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, diagnostics[0].Code, diagnosticMessage)
+                ? diagnosticMessage
                 : string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SessionWriteResultAsyncValueTask, result.Status);
 
             await WriteDiagnosticsAsync(diagnosticPayload, cancellationToken).ConfigureAwait(false);
@@ -576,7 +577,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
                 await WriteAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader, encoder.EncodeHeader(result, cancellationToken)).ConfigureAwait(false);
                 await foreach (DatabaseRow row in result.GetRowsAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    await WriteAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow, encoder.EncodeRow(row, cancellationToken)).ConfigureAwait(false);
+                    await WriteAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow, encoder.EncodeRow(row, cancellationToken, result.Columns)).ConfigureAwait(false);
                 }
                 completion = new ProtocolResultCompleteMessage(result.AffectedCount).Encode();
             }
@@ -610,11 +611,8 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
 
     private async Task WriteResultFailureAsync(DatabaseException exception, CancellationToken cancellationToken)
     {
-        var diagnostic = exception.Diagnostics.FirstOrDefault(item => item.Severity == DiagnosticSeverity.Error);
-        string errorText = diagnostic?.Code is { } code && !exception.Message.StartsWith(code + ":", StringComparison.Ordinal)
-            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, code, exception.Message) : exception.Message;
-        await WriteDiagnosticsAsync(PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
-        await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, errorText, cancellationToken).ConfigureAwait(false);
+        await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
+        await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -649,53 +647,6 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
         return null;
     }
 
-    // Prepare the complete bounded payload before any result or Error reaches the wire.
-    private byte[]? PrepareDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
-    {
-        if (diagnostics.Count == 0 ||
-            !_channel!.Capabilities.Contains(ProtocolCapability.Diagnostics.Name)) { return null; }
-        var entries = new List<ProtocolDiagnostic>();
-        int size = sizeof(int);
-        int total = 0;
-        bool overflow = false;
-        foreach (Diagnostic item in diagnostics)
-        {
-            if (item.Severity is not (DiagnosticSeverity.Warning or DiagnosticSeverity.Error)) { continue; }
-            total++;
-            long entrySize = DiagnosticSize(item.Code, item.Message);
-            if (overflow || entries.Count == ProtocolDiagnosticsMessage.MaxEntryCount ||
-                entrySize > ProtocolDiagnosticsMessage.MaxPayloadLength - size)
-            {
-                overflow = true;
-                continue;
-            }
-            entries.Add(new ProtocolDiagnostic(
-                item.Severity == DiagnosticSeverity.Warning ? ProtocolDiagnosticSeverity.Warning : ProtocolDiagnosticSeverity.Error,
-                item.Code, item.Message, item.Start, item.End, item.Line));
-            size += (int)entrySize;
-        }
-        if (overflow)
-        {
-            while (true)
-            {
-                string notice = FormattableString.Invariant($"Diagnostic overflow: retained the first {entries.Count} of {total} Warning/Error entries in source order; omitted the remaining {total - entries.Count}. Limits: 4096 entries and 1048576 encoded bytes.");
-                if (entries.Count < ProtocolDiagnosticsMessage.MaxEntryCount &&
-                    DiagnosticSize("CK07001", notice) <= ProtocolDiagnosticsMessage.MaxPayloadLength - size)
-                {
-                    entries.Add(new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Warning, "CK07001", notice, null, null, 1));
-                    break;
-                }
-                ProtocolDiagnostic last = entries[^1];
-                size -= (int)DiagnosticSize(last.Code, last.Message);
-                entries.RemoveAt(entries.Count - 1);
-            }
-        }
-        return entries.Count == 0 ? null : new ProtocolDiagnosticsMessage(entries).Encode();
-    }
-
-    private static long DiagnosticSize(string? code, string? message)
-        => 21L + System.Text.Encoding.UTF8.GetByteCount(code ?? string.Empty) + System.Text.Encoding.UTF8.GetByteCount(message ?? string.Empty);
-
     private ValueTask WriteDiagnosticsAsync(byte[]? payload, CancellationToken cancellationToken)
         => payload is null ? ValueTask.CompletedTask : WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken);
 
@@ -711,7 +662,7 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
     /// </summary>
-    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message)
+    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
     {
         try
         {
@@ -723,6 +674,10 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
                 _terminalDrainSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, _terminalDeadlineSource.Token);
                 _terminalDrainRegistration = _terminalDeadlineSource.Token.Register(static state => ((SqlDatabaseServerSession)state!).OnTerminalDrainDeadline(), this);
                 _terminalDeadlineSource.CancelAfter(_options.ShutdownDrainTimeout);
+            }
+            if (diagnostics is not null)
+            {
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token).ConfigureAwait(false);
             }
             await WriteErrorAsync(code, message, _terminalDrainSource.Token).ConfigureAwait(false);
             _terminalResponseWritten = true;
@@ -736,11 +691,11 @@ internal sealed partial class SqlDatabaseServerSession : DatabaseServerSession
     /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
     /// event, and sends the coded error frame (best effort).
     /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
+    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal, byte[]? diagnostics = null)
     {
         _closeReason = SqlDatabaseEventSource.CloseReason.HandshakeRefused;
         SqlDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail);
+        return TryWriteErrorAsync(code, detail, diagnostics);
     }
 
     /// <summary>

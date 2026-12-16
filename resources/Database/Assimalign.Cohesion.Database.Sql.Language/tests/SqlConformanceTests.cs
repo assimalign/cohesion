@@ -64,7 +64,7 @@ public class SqlConformanceTests
     [InlineData("SELECT 32767::SMALLINT << 1, 1::SMALLINT << 16::SMALLINT, (-32768)::SMALLINT >> 16::SMALLINT, COALESCE(NULL::BIGINT, 1) << 32;", SqlQueryCommandType.Select)]
     [InlineData("CREATE TABLE t(n INT DEFAULT 1 | 2 & 3, CHECK ((n & 1)=1));", SqlQueryCommandType.Create)]
     [InlineData("SELECT +1::TEXT, + 1::INT, +x::INT FROM t ORDER BY +1;", SqlQueryCommandType.Select)]
-    [InlineData("SELECT 'Σ' COLLATE binary ILIKE 'ς', 'ΟΣ' COLLATE invariant ILIKE 'ος';", SqlQueryCommandType.Select)]
+    [InlineData("SELECT 'Σ' COLLATE binary ILIKE 'ς', 'ΟΣ' COLLATE case_insensitive ILIKE 'ος';", SqlQueryCommandType.Select)]
     [InlineData("CREATE TABLE t(id SERIAL2);", SqlQueryCommandType.Create)]
     [InlineData("CREATE TABLE t(id SERIAL4);", SqlQueryCommandType.Create)]
     [InlineData("CREATE TABLE t(id SERIAL8);", SqlQueryCommandType.Create)]
@@ -372,6 +372,17 @@ public class SqlConformanceTests
     [InlineData("ABS", "SELECT ABS(-5) FROM t;")]
     [InlineData("ROUND", "SELECT ROUND(price, 2) FROM t;")]
     [InlineData("NOW", "SELECT NOW() FROM t;")]
+    [InlineData("CARDINALITY", "SELECT cardinality(ARRAY[1,NULL]);")]
+    [InlineData("ARRAY_LENGTH", "SELECT array_length(ARRAY[1,2],1);")]
+    [InlineData("ARRAY_POSITION", "SELECT array_position(ARRAY[2,1,2],2,2);")]
+    [InlineData("ARRAY_POSITIONS", "SELECT array_positions(ARRAY[2,1,2],2);")]
+    [InlineData("ARRAY_APPEND", "SELECT array_append(ARRAY[1],2);")]
+    [InlineData("ARRAY_PREPEND", "SELECT array_prepend(1,ARRAY[2]);")]
+    [InlineData("ARRAY_CAT", "SELECT array_cat(ARRAY[1],ARRAY[2]);")]
+    [InlineData("ARRAY_REMOVE", "SELECT array_remove(ARRAY[1,NULL,2],NULL);")]
+    [InlineData("ARRAY_REPLACE", "SELECT array_replace(ARRAY[1,NULL],NULL,2);")]
+    [InlineData("ARRAY_TO_STRING", "SELECT array_to_string(ARRAY[1,NULL,2],',','-');")]
+    [InlineData("STRING_TO_ARRAY", "SELECT string_to_array('a,b',',');")]
     public void Parse_DeclaredBuiltins_ShouldParseAsFunctionCalls(string function, string sql)
     {
         var statement = Parse(sql);

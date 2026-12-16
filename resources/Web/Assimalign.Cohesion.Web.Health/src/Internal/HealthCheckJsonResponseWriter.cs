@@ -31,8 +31,7 @@ using Assimalign.Cohesion.Http;
 /// selects, writes each description as the entry carries it, the top-level exception's
 /// <see cref="Exception.Message"/> as an <c>exception</c> member, and an exception in
 /// <see cref="HealthReportEntry.Data"/> as its message only. The service's fixed descriptions for a
-/// thrown or timed-out check apply to both instances, so neither reproduces the 10.0.0-preview.1
-/// output exactly (see <see cref="HealthEndpointOptions.IncludeDeveloperDetails"/>).
+/// thrown or timed-out check apply to both instances.
 /// </para>
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("HealthCheckJsonResponseWriter")]

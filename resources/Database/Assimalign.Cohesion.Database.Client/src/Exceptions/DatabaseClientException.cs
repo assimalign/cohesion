@@ -53,7 +53,7 @@ public sealed class DatabaseClientException : Exception
         Code = code;
     }
 
-    /// <summary>Creates a statement failure with its negotiated structured diagnostics.</summary>
+    /// <summary>Creates a statement failure with its structured diagnostics.</summary>
     /// <param name="code">The wire error category.</param>
     /// <param name="message">The unchanged Error frame text.</param>
     /// <param name="diagnostics">The complete wire diagnostics.</param>

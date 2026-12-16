@@ -16,10 +16,8 @@ namespace Assimalign.Cohesion.Http;
 /// middleware onward and participate in the exchange's normal feature-disposal walk.
 /// </para>
 /// <para>
-/// The context is not thread-safe; it must only be touched from the exchange's handling flow
-/// (the interceptor hooks and the features they install). All required members are set by the transport at construction. Members added in future
-/// versions will be optional with sensible defaults so existing construction sites (including test
-/// fakes) keep compiling.
+/// The context is not thread-safe. Access it only from the exchange's handling flow
+/// (the interceptor hooks and the features they install).
 /// </para>
 /// </remarks>
 public sealed class HttpExchangeInterceptorResponseContext
@@ -74,19 +72,15 @@ public sealed class HttpExchangeInterceptorResponseContext
     /// actions that fall outside the normal response path: interim (<c>1xx</c>) writes such as
     /// <c>103 Early Hints</c>, the raw-connection takeover that HTTP/1.1 protocol upgrades /
     /// <c>CONNECT</c> tunnels need, and the stream tunnel an HTTP/2 or HTTP/3 extended
-    /// <c>CONNECT</c> needs. <see langword="null"/> when the transport does not offer exchange
-    /// control (for example a hand-built test context).
+    /// <c>CONNECT</c> needs.
     /// </summary>
     /// <remarks>
-    /// The control is offered on all three protocol versions; capabilities that are not physically
-    /// possible on a version report themselves unsupported through the control's probes
-    /// (<see cref="IHttpExchangeControl.CanTakeOver"/> is <see langword="false"/> on HTTP/2 and
-    /// HTTP/3, whose exchanges are multiplexed streams over a shared connection, and
-    /// <see cref="IHttpExchangeControl.CanAcceptTunnel"/> is <see langword="false"/> on HTTP/1.1 and
-    /// on any exchange that is not an extended CONNECT). A feature that
-    /// captures this control should defer exercising a transition until the application explicitly
-    /// accepts it. Optional with a <see langword="null"/> default so existing construction sites
-    /// (including test fakes) keep compiling.
+    /// Every response context has a control. Check its probes for the operations the exchange
+    /// supports. <see cref="IHttpExchangeControl.CanTakeOver"/> is <see langword="false"/> on
+    /// HTTP/2 and HTTP/3, whose streams share a connection.
+    /// <see cref="IHttpExchangeControl.CanAcceptTunnel"/> is <see langword="false"/> unless the
+    /// request is an extended CONNECT. A feature that captures this control should defer a transition
+    /// until the application explicitly accepts it.
     /// </remarks>
-    public IHttpExchangeControl? Control { get; init; }
+    public required IHttpExchangeControl Control { get; init; }
 }

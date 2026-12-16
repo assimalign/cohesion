@@ -89,7 +89,7 @@ live in the same assembly and compose the shared kernel. It is `net11.0`, AOT co
 reflection nor `Microsoft.Extensions.*`. `GraphDatabaseServer` dispatches scalar GQL, mutations,
 catalog `SHOW`, and path queries to the same engine. The separate NuGet-only
 [Graph.Client](../../Assimalign.Cohesion.Database.Graph.Client/docs/OVERVIEW.md) package supplies
-pooled value execution with negotiated composite encoding and path streaming. Security policy integration, replication and
+pooled value execution with composite encoding and path streaming. Security policy integration, replication and
 compiled-schema provisioning remain outside this phase. See [DESIGN.md](DESIGN.md) for lifecycle,
 isolation, traversal bounds and the disk format.
 
@@ -196,7 +196,7 @@ semantics, transaction lifecycle, recovery sequence and current limits.
 
 Offline refusals and unconfirmed commits expose their existing model code through Diagnostics,
 with unprefixed exception detail and the original cause. Failure tracing reads that carrier;
-legacy wire error text keeps its existing code prefix. See DESIGN, structured failure codes (#1350).
+the server sends codes in structured diagnostic fields. See DESIGN, structured failure codes (#1350).
 
 ## Dedicated test actors (#1285)
 

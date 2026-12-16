@@ -31,14 +31,18 @@ public class HttpInterimResponseFeatureTests
         context.Features.Get<IHttpInterimResponseFeature>().ShouldNotBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.InterimResponses] - Interceptor: Should install nothing when the transport offers no capability")]
-    public void Interceptor_WithoutCapability_ShouldInstallNothing()
+    /// <summary>
+    /// Verifies that the feature exposes the control's support flag even when it starts false.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http.InterimResponses] - Interceptor: The installed feature reports when interim writes are unavailable")]
+    public void BeforeResponse_WhenControlCannotWrite_ShouldInstallFeatureReportingUnsupported()
     {
-        HttpExchangeInterceptorResponseContext context = CreateContext(control: null);
+        HttpExchangeInterceptorResponseContext context = CreateContext(new RecordingControl { CanWrite = false });
 
         new HttpInterimResponseInterceptor().BeforeResponse(context);
 
-        context.Features.Get<IHttpInterimResponseFeature>().ShouldBeNull();
+        IHttpInterimResponseFeature feature = context.Features.Get<IHttpInterimResponseFeature>().ShouldNotBeNull();
+        feature.IsInterimResponseSupported.ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.InterimResponses] - Feature: IsInterimResponseSupported mirrors the capability")]
@@ -123,7 +127,7 @@ public class HttpInterimResponseFeatureTests
 
     // ------------------------------------------------------------------- Helpers
 
-    private static HttpExchangeInterceptorResponseContext CreateContext(IHttpExchangeControl? control) => new()
+    private static HttpExchangeInterceptorResponseContext CreateContext(IHttpExchangeControl control) => new()
     {
         Version = HttpVersion.Http11,
         Headers = new HttpHeaderCollection(),
@@ -160,6 +164,12 @@ public class HttpInterimResponseFeatureTests
 
 
         public bool HasResponseStarted => !CanWrite;
+
+        /// <inheritdoc />
+        public HttpStatusCode? ClientFaultStatusCode => null;
+
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
 
         public bool CanWriteInterimResponse => CanWrite;
 

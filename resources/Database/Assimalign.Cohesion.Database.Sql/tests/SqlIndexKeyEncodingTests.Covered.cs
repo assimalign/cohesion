@@ -116,7 +116,6 @@ public sealed partial class SqlIndexKeyEncodingTests
                 }
             }
         }
-        SqlIndexKeyEncoding.CanReconstruct(DatabaseType.String, Collation.Invariant).ShouldBeFalse();
         SqlIndexKeyEncoding.CanReconstruct(DatabaseType.Vector, Collation.Binary).ShouldBeFalse();
     }
 

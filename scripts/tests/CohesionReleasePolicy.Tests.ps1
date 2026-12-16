@@ -148,7 +148,6 @@ Describe 'Cohesion local library package pruning' {
             'Assimalign.Cohesion.Core.10.0.0-beta.1.nupkg'
             'Assimalign.Cohesion.Core.10.0.0-preview.1.local.nupkg'
             'Assimalign.Cohesion.Http.10.0.0-preview.1.local.snupkg'
-            'Assimalign.Cohesion.Http.10.0.0-preview.1.local.symbols.nupkg'
             'Assimalign.Cohesion.Core.Extensions.10.0.0-beta.1.nupkg'
             'Assimalign.Cohesion.Sdk.10.0.0-beta.1.nupkg'
             'Assimalign.Cohesion.Core.notes.nupkg'
@@ -168,7 +167,6 @@ Describe 'Cohesion local library package pruning' {
             'Assimalign.Cohesion.Core.10.0.0-beta.1.nupkg'
             'Assimalign.Cohesion.Core.10.0.0-preview.1.local.nupkg'
             'Assimalign.Cohesion.Http.10.0.0-preview.1.local.snupkg'
-            'Assimalign.Cohesion.Http.10.0.0-preview.1.local.symbols.nupkg'
         )
         (Test-Path -LiteralPath (Join-Path $packageDirectory 'Assimalign.Cohesion.Core.Extensions.10.0.0-beta.1.nupkg')) | Should -BeTrue
         (Test-Path -LiteralPath (Join-Path $packageDirectory 'Assimalign.Cohesion.Sdk.10.0.0-beta.1.nupkg')) | Should -BeTrue
@@ -203,16 +201,101 @@ Describe 'Cohesion release policy wiring' {
         $promotionJob | Should -Match '(?m)^      name: nuget-org\r?$'
     }
 
-    It 'requires a published release tag while running trusted workflow code from the default branch' {
-        $releaseWorkflow | Should -Match '(?ms)^      release_tag:\r?\n.*?        required: true\r?$'
+    It 'requires a published release tag for package dispatches from the default branch' {
+        $releaseWorkflow | Should -Match '(?m)^      release_tag:\r?\n        description: .*\r?\n        required: false\r?$'
+        $releaseWorkflow | Should -Match 'Verify the selected release is published\r?\n        if: \$\{\{ !inputs\.extensions_only \}\}'
+        $releaseWorkflow | Should -Match 'IsNullOrWhiteSpace\(\$env:COHESION_RELEASE_TAG\)'
         $releaseWorkflow | Should -Match 'inputs\.release_tag'
         $releaseWorkflow | Should -Match 'COHESION_WORKFLOW_REF: \$\{\{ github\.ref \}\}'
         $releaseWorkflow | Should -Match 'COHESION_DEFAULT_BRANCH: \$\{\{ github\.event\.repository\.default_branch \}\}'
         $releaseWorkflow | Should -Match 'releases/tags/\$env:COHESION_RELEASE_TAG'
         $releaseWorkflow | Should -Match 'refs/heads/\$env:COHESION_DEFAULT_BRANCH'
         $releaseWorkflow | Should -Match 'tag_ref=refs/tags/\$env:COHESION_RELEASE_TAG'
-        $releaseWorkflow | Should -Match 'ref: \$\{\{ steps\.release\.outputs\.tag_ref \}\}'
+        $releaseWorkflow | Should -Match 'ref: \$\{\{ inputs\.extensions_only && github\.sha \|\| steps\.release\.outputs\.tag_ref \}\}'
         $releaseWorkflow | Should -Match 'git merge-base --is-ancestor \$releaseCommit origin/main'
+    }
+
+    It 'isolates the main-only extension dispatch from the package matrix and its dependents' {
+        $prepare = Get-WorkflowJobBody $releaseWorkflow 'prepare:'
+        $releaseWorkflow | Should -Match 'extensions_only:\r?\n        description: .*\r?\n        type: boolean\r?\n        default: false'
+        $releaseWorkflow | Should -Match 'dry_run:\r?\n        description: .*\r?\n        type: boolean\r?\n        default: true'
+        $prepare | Should -Match '\$env:GITHUB_REF -cne ''refs/heads/main'''
+        $prepare | Should -Match '\$env:COHESION_RELEASE_TAG -or \$env:COHESION_PROMOTE -eq ''true'''
+        $prepare | Should -Match '\$releaseCommit -ne \$env:GITHUB_SHA'
+        $prepare | Should -Match 'Resolve validation matrix\r?\n        if: \$\{\{ !inputs\.extensions_only \}\}'
+        (Get-WorkflowJobBody $releaseWorkflow 'validate-release:') |
+            Should -Match '(?m)^    if: \$\{\{ !inputs\.extensions_only \}\}'
+        (Get-WorkflowJobBody $releaseWorkflow 'pack-packages:') | Should -Match 'needs: \[prepare, validate-release\]'
+    }
+
+    It 'calls both CI builds at the verified commit for releases and extension dispatches' {
+        $resolve = Get-WorkflowJobBody $releaseWorkflow 'resolve-marketplace:'
+        $resolve | Should -Match '(?m)^    needs: prepare\r?$'
+        $resolve | Should -Match "(?m)^    if: github\.event_name == 'release' \|\| inputs\.extensions_only\r?$"
+        $resolve | Should -Match 'GITHUB_STEP_SUMMARY'
+        $resolve | Should -Not -Match 'secrets\.'
+        foreach ($name in 'visual-studio', 'visual-studio-code') {
+            $build = Get-WorkflowJobBody $releaseWorkflow "build-$($name):"
+            $workflow = "extension-$($name.Replace('-', '')).yml"
+            $build | Should -Match ([regex]::Escape("uses: ./.github/workflows/$workflow"))
+            $build | Should -Match 'commit: \$\{\{ needs\.prepare\.outputs\.commit \}\}'
+            $build | Should -Match 'marketplace_version: \$\{\{ needs\.resolve-marketplace\.outputs\.vs(code)? \}\}'
+            $ci = Get-Content -LiteralPath (Join-Path $repositoryDirectory ".github/workflows/$workflow") -Raw
+            $ci | Should -Match '(?m)^  workflow_call:'
+            $ci | Should -Match 'ref: \$\{\{ inputs\.commit \|\| github\.sha \}\}'
+            $ci | Should -Match 'Test-CohesionVsix\.ps1'
+            $ci | Should -Not -Match 'secrets\.|VSCE_PAT|VS_MARKETPLACE_TOKEN'
+        }
+    }
+
+    It 'tests the IDE host at the verified commit for releases and extension dispatches' {
+        $testJob = Get-WorkflowJobBody $releaseWorkflow 'test-ide:'
+        $testJob | Should -Match '(?m)^    needs: prepare\r?$'
+        $testJob | Should -Match "(?m)^    if: github\.event_name == 'release' \|\| inputs\.extensions_only\r?$"
+        $testJob | Should -Match '(?m)^    uses: \./\.github/workflows/tooling-ide\.yml\r?$'
+        $testJob | Should -Match '(?m)^    with:\r?\n      commit: \$\{\{ needs\.prepare\.outputs\.commit \}\}\r?$'
+        $testJob | Should -Not -Match '(?m)^    secrets:'
+
+        $ide = Get-Content -LiteralPath (Join-Path $repositoryDirectory '.github/workflows/tooling-ide.yml') -Raw
+        $ide | Should -Match '(?m)^  workflow_call:\r?\n    inputs:\r?\n      commit:\r?\n        required: true\r?\n        type: string\r?$'
+        $ide | Should -Match '(?m)^          persist-credentials: false\r?\n          ref: \$\{\{ inputs\.commit \|\| github\.sha \}\}\r?$'
+        $ide | Should -Not -Match '\bsecrets\s*[:.\[]|VSCE_PAT|VS_MARKETPLACE_TOKEN'
+    }
+
+    It 'publishes only downloaded previews with protected, step-scoped Marketplace credentials' {
+        $vs = Get-WorkflowJobBody $releaseWorkflow 'publish-visual-studio-preview:'
+        $code = Get-WorkflowJobBody $releaseWorkflow 'publish-visual-studio-code:'
+        $vs | Should -Match 'needs: \[prepare, resolve-marketplace, build-visual-studio, test-ide\]'
+        $code | Should -Match 'needs: \[prepare, resolve-marketplace, build-visual-studio-code, test-ide\]'
+        foreach ($job in $vs, $code) {
+            $job | Should -Match "(?m)^    if: github\.event_name == 'release' \|\| \(inputs\.extensions_only && !inputs\.dry_run\)\r?$"
+            $job | Should -Match '(?m)^    permissions:\r?\n      contents: read\r?\n    environment:'
+            $job | Should -Match 'actions/download-artifact@'
+            $job | Should -Match 'Test-CohesionMarketplaceAvailability'
+            $job | Should -Not -Match 'npm run|npx |dotnet build|dotnet publish'
+            $job | Should -Match '(?s)- name: Publish the .*?secrets\.VS_MARKETPLACE_TOKEN.*?IsNullOrWhiteSpace.*?::add-mask::'
+        }
+        [regex]::Matches($releaseWorkflow, 'secrets\.VS_MARKETPLACE_TOKEN').Count | Should -Be 2
+        $vs | Should -Match 'name: visual-studio-marketplace'
+        $vs | Should -Match 'VSSDK_BUILD_TOOLS_SHA256: [0-9A-F]{64}'
+        $vs | Should -Match 'dotnet nuget verify \$package --all'
+        $vs | Should -Match 'VsixPublisher\.exe'
+        $code | Should -Match 'name: visual-studio-code-marketplace'
+        $code | Should -Match 'max-parallel: 1'
+        $code | Should -Match 'npm ci --ignore-scripts'
+        $code | Should -Match 'VSCE_PAT: \$\{\{ secrets\.VS_MARKETPLACE_TOKEN \}\}'
+        $code | Should -Match 'node_modules/@vscode/vsce/vsce publish --packagePath \$env:VSIX_PATH --pre-release'
+    }
+
+    It 'pins all external actions in the release workflow and its reusable workflows' {
+        foreach ($workflow in 'release', 'extension-visualstudio', 'extension-visualstudiocode', 'tooling-ide') {
+            $path = Join-Path $repositoryDirectory ".github/workflows/$workflow.yml"
+            $external = Select-String -LiteralPath $path -Pattern '^\s+(?:- )?uses: (?!\./)'
+            $external.Count | Should -BeGreaterThan 0
+            foreach ($use in $external) {
+                $use.Line | Should -Match 'uses: [^@\s]+@[0-9a-f]{40} # v[0-9.]+$'
+            }
+        }
     }
 
     It 'keeps GitHub Packages staging independent from the promote flag' {
@@ -221,7 +304,7 @@ Describe 'Cohesion release policy wiring' {
         $stagingJob | Should -Not -Match 'inputs\.promote'
         $stagingJob | Should -Not -Match '(?m)^    if:'
         $stagingJob | Should -Match '(?m)^    needs: \[pack-packages, validate-consumer\]\r?$'
-        (Get-WorkflowJobBody -Workflow $releaseWorkflow -Job 'prepare:') |
+        (Get-WorkflowJobBody -Workflow $releaseWorkflow -Job 'validate-release:') |
             Should -Not -Match 'inputs\.promote'
     }
 
@@ -244,7 +327,7 @@ os: ${{ fromJSON((github.ref == 'refs/heads/main' || inputs.all-os) && '["ubuntu
         $sdkSmokeWorkflow | Should -Not -Match 'dotnet nuget push'
     }
 
-    It 'gates both release publishers on the three-OS packed-consumer validation' {
+    It 'gates both package publishers on the three-OS packed-consumer validation' {
         $consumerJob = Get-WorkflowJobBody -Workflow $releaseWorkflow -Job 'validate-consumer:'
         $stagingJob = Get-WorkflowJobBody -Workflow $releaseWorkflow -Job 'publish-github-packages:'
         $promotionJob = Get-WorkflowJobBody -Workflow $releaseWorkflow -Job 'publish-nuget:'

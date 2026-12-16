@@ -93,7 +93,8 @@ public sealed class GraphOperationOutcomeTests
         else
         {
             var frame = await client.ExpectAsync(ProtocolMessageType.Error);
-            ProtocolErrorMessage.Decode(frame.Payload.Span).Message.ShouldStartWith("CG09019:", Case.Sensitive);
+            client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG09019");
+            ProtocolErrorMessage.Decode(frame.Payload.Span).Message.ShouldNotContain("CG09019:", Case.Sensitive);
             transaction.State.ShouldBe(TransactionState.Faulted);
             await client.SendAsync(ProtocolMessageType.Ping);
             await client.ExpectAsync(ProtocolMessageType.Pong);

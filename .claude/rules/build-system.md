@@ -179,7 +179,7 @@ The .NET SDK's `ProcessFrameworkReferences` machinery resolves these at restore 
 
 Each framework's two packages come from two **producer** projects: a Refs producer for the targeting pack and a Runtime producer for the per-RID runtime packs. A producer is a packaging shell, not a library. It compiles nothing of its own, and its framework membership comes from the framework's member list (see *Framework membership*), not from references written in the csproj.
 
-**Naming convention.** A producer project is named for the area that owns it, not for the framework it produces. Everything a consumer sees (the assembly, the package ids, the framework name) keeps the `App` segment and does not change when a project is renamed or moved:
+**Naming convention.** A producer project is named for the area that owns it, not for the framework it produces. Everything a consumer sees (the assembly, the package ids, the framework name) carries the `App` segment, for two reasons of its own. It marks a shared framework, as `Microsoft.NETCore.App` and `Microsoft.AspNetCore.App` do. And the Runtime producer's assembly is the framework's umbrella DLL, which sits in the framework beside the area root: without the segment, `Assimalign.Cohesion.App.<Area>` would be `Assimalign.Cohesion.<Area>`, the area root's own assembly name. Until the first public release these names may change on their merits like any other:
 
 | | App framework | Area framework (`<Area>` = a folder under `resources/`) |
 | --- | --- | --- |
@@ -368,7 +368,7 @@ Step 3c is guarded, not merely documented: `Assert-CohesionReleaseInventory` fai
 
 `$(CohesionVersion)` lives in `build/Targets/Build.Version.props` and is the single source of truth. Every Cohesion package — SDK, Ref pack, Runtime pack, library — shares this version. Bumping is a one-line edit.
 
-The current version line is `<CohesionPatchVersion>0-preview.1</CohesionPatchVersion>`, which resolves to `11.0.0-preview.1`. Rule of record: **cohesion's version never sorts below any version present on a feed.** Inspect GitHub Packages and nuget.org before selecting a line, and bump `main` immediately after tagging so development never moves behind a published version.
+The current version line is `<CohesionPatchVersion>0-preview.1</CohesionPatchVersion>`, which resolves to `11.0.0-preview.1`. Rule of record: **cohesion's version never sorts below any version published to nuget.org.** nuget.org never deletes a version, so it is the feed the line answers to. GitHub Packages is the staging and CI feed: until the first public release a version there may be deleted (the `10.0.*` line is), and the line need not sort above a deleted one. No version used on either feed is reused, because NuGet caches a package by id and version. Inspect both feeds before selecting a line, and bump `main` immediately after tagging so development never moves behind a published version.
 
 Local packages are distinct: `Install-Local.ps1` appends `.local` to the canonical prerelease (`11.0.0-preview.1.local`) and refuses a stable canonical line until its post-tag bump lands. Release packages reject the reserved `local` identifier. CI packages go the other way: they extend the canonical version's **predecessor** (`11.0.0-preview.0.ci.<run>` while the canonical line is `11.0.0-preview.1`), because anything appended to the canonical prerelease sorts above it. The complete CI, staging, promotion, post-tag, and rate-limit policy is in [`docs/VERSIONING_RELEASE_POLICY.md`](../../docs/VERSIONING_RELEASE_POLICY.md).
 
@@ -413,7 +413,8 @@ runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}')['ubuntu-24.04'] || 'ubuntu-24.04'
 A label the variable omits, or an unset variable, runs on the GitHub-hosted runner. So the runner
 provider (Blacksmith since 2026-11) changes in the variable, per OS, without editing a workflow,
 and `matrix.os` keeps the hosted label, so job names and required-check names do not change.
-`release.yml` stays on GitHub-hosted runners: it holds the nuget.org publishing credential.
+`release.yml` and the extension and IDE workflows it calls use GitHub-hosted runners for
+releases. Standalone extension and IDE CI use `CI_RUNNERS`.
 `sdk-smoke.yml` joins once PR #1869 merges. `resource-database.yml` also widens its OS list
 (below) when the variable carries `macos-latest`.
 
@@ -456,10 +457,16 @@ waiting 66 to 108 minutes on average. The settings that follow from that:
   Other pushes and pull requests run Linux only. Every workflow takes `workflow_dispatch` with a
   boolean `all-os` input, so a branch with platform-specific changes (paths, sockets, TLS,
   processes) can run all three before it merges. `release.yml`'s `validate-consumer` job stays
-  three-OS unconditionally. **`resource-database.yml` runs all three on every push and pull
-  request** once `CI_RUNNERS` maps `macos-latest` (its condition adds
+  three-OS unconditionally. **`resource-database.yml` runs all three on every pull request and
+  every push to `main`** once `CI_RUNNERS` maps `macos-latest` (its condition adds
   `|| fromJSON(vars.CI_RUNNERS || '{}')['macos-latest']`): the Linux-only default exists for
   GitHub's 5-job macOS cap, which a runner provider without one removes.
+- **A workflow with a `pull_request` trigger runs `push` only on `main`** (owner, 2026-12-16).
+  Its `push` trigger lists `branches: [main]`, so a commit to a pull request's branch runs each
+  check once, through `pull_request`, and every merge still runs on `main` with the Windows and
+  macOS legs. A path-filtered workflow without a `pull_request` trigger keeps `push` on every
+  branch, which is how pull requests see it. `ci-packages.yml` publishes from `main` pushes and
+  same-repository pull requests.
 - **Superseded runs are cancelled.** Each per-area workflow's `concurrency` group is the workflow
   plus the ref, with `cancel-in-progress: true`, so a newer push to a branch or pull request
   cancels the older run. Every `main` commit gets its own group (the run id), so no `main` run is
@@ -522,9 +529,61 @@ comment explaining the missing evidence. The SDK sample (`38567999606`, `3856799
 (beta.1), including every page of matrix jobs, give `validate-release` 11m34s and `validate-consumer`
 1m17s (45-minute limits). SDK task builds and package-feed preparation do not run tests.
 
+The IDE workflow's latest five successful runs on any branch were Linux-only and peaked at 254s
+(`49409504213`, `49409492298`, `49403969375`, `49403962088`, `49402319853`). The latest five
+successful `main` runs covered all three OSes and peaked at 335s on macOS (`49150025334`,
+with the other runs `49190633450`, `49184425008`, `49179425211`, `49149868537`). The rule gives
+called IDE test jobs a 45-minute limit. Standalone runs keep 30 minutes.
+
 ### Release — `.github/workflows/release.yml`
 
-There are two entry paths. A **published GitHub Release** whose tag is `v$(CohesionVersion)`, prerelease suffix included, always validates, packs, and stages. Public promotion is a separate `workflow_dispatch` from the default branch that names the already-published tag and explicitly sets the Boolean `promote` input to `true`; its default is `false`. Both paths run the same six jobs:
+**Choose the entry path in the release workflow.** The `release` event listens for `published`.
+Manual runs use `workflow_dispatch`. Its Boolean inputs `extensions_only` and `promote` default
+to `false`. The `dry_run` switch defaults to `true` and applies only to extensions-only runs.
+
+| Entry | Packages | Editor previews |
+| --- | --- | --- |
+| Publish a GitHub Release tagged `v$(CohesionVersion)`, including the suffix | Validate and stage in GitHub Packages | Publish each preview from the verified release commit after its extension build and the IDE host tests pass |
+| Dispatch on `main` with `extensions_only=true`, `release_tag` empty and `promote=false` | Skip the entire package pipeline | Resolve versions, run the IDE host tests and build, test and upload all seven VSIX files. Set `dry_run=false` to publish them too. |
+| Dispatch from the default branch with a published `release_tag` and `extensions_only=false` | Revalidate and restage. Set `promote=true` for eligible nuget.org promotion. | Skip |
+
+`release_tag` is optional in the form so the owner can ship editor previews between releases.
+`prepare` requires the tag for every package dispatch. It rejects a tag or promotion flag on
+an extensions-only run and rejects any ref except `refs/heads/main` on that path. It checks out
+the dispatched SHA, verifies ancestry against `origin/main` and reads `Get-CohesionVersion.ps1`
+at that commit. The extension path skips release matrix generation and `validate-release`,
+which all package jobs depend on.
+
+**Marketplace previews.** Before the first publication the owner must create both
+`visual-studio-marketplace` and `visual-studio-code-marketplace` in repository **Settings →
+Environments** and add required reviewers to each. GitHub can create unprotected environments
+when it first sees their names. Deployment rules must allow `main` and release tags. Give
+`assimalign/cohesion` access to the organization secret `VS_MARKETPLACE_TOKEN` for a publisher
+account with Marketplace Manage access. Only the final publish steps receive and mask it.
+
+After `prepare`, `resolve-marketplace` queries each public listing without credentials using
+`scripts/modules/CohesionMarketplace.psm1`. Keep the major and minor of `$(CohesionVersion)`
+and increment the largest published patch on that line for that listing, starting at zero.
+For `11.0.0-preview.1`, a new VS listing gets `11.0.0`. If any VS Code platform already has
+`11.0.9` as the highest patch, all six new targets get `11.0.10`. The job summary records both
+numbers. A failed query stops the run. Real Marketplace runs share a concurrency group from
+resolution through publication.
+
+`build-visual-studio` and `build-visual-studio-code` call the existing extension workflows
+with that commit and the respective version. `test-ide` calls `tooling-ide.yml` at the same
+commit to build and test the three IDE projects on Ubuntu, Windows and macOS. All three
+workflows keep their static `projects` matrices and run on GitHub-hosted runners for releases.
+`scripts/Test-CohesionVsix.ps1` checks identity, version, preview flags and bundled hosts.
+Dry runs include the same tests and upload the seven artifacts. Each publisher waits for its
+extension build and `test-ide` to pass. After approval, it downloads and rechecks its archives
+and queries availability again.
+
+- `publish-visual-studio-preview` sends one Windows x64 and Arm64 VSIX to the Visual Studio
+  Marketplace with the pinned, hash- and signature-verified `VsixPublisher.exe`.
+- `publish-visual-studio-code` publishes one target at a time through the locked `vsce` with
+  `--packagePath` and `--pre-release`. An already published target is skipped on retry.
+
+**Package jobs.** The tag-based paths retain their package validation and promotion gates.
 
 1. **prepare** — resolves the tag to a commit, proves it is reachable from `main`, validates the version against `Get-CohesionVersion.ps1`, and emits the validation matrix from `Get-ReleaseMatrix.ps1`. Fails fast, before the large build matrix runs. Every downstream job checks out **that commit**, not the tag, so a tag moved mid-run cannot publish something no job built.
 2. **validate-release** — one leg per shipping package (Linux only; the per-area workflows run Windows and macOS on `main`), running the same `.github/actions/build` recipe at the release commit.
@@ -533,9 +592,9 @@ There are two entry paths. A **published GitHub Release** whose tag is `v$(Cohes
 5. **publish-github-packages** — stages the consumer-validated artifact in GitHub Packages with `--skip-duplicate`. This is unconditional after a matching published release validates; the manual promotion path safely restages the same immutable version as a no-op.
 6. **publish-nuget** — runs only on `workflow_dispatch` with `promote=true`, promotes the same artifact to nuget.org via OIDC (`NuGet/login`), and is routed through the `nuget-org` environment. That environment must be created with required reviewers; referencing its name does not configure protection. Only `-preview.` and `-rc.` versions are eligible; alpha/beta and stable versions stop at staging.
 
-Both publish jobs re-verify `checksums.sha256` before pushing, so "what we published is what we validated" is checked, not assumed.
+Both package publishers re-verify `checksums.sha256` before pushing.
 
-**The release inventory is the contract.** `scripts/modules/CohesionPackaging.psm1` is the single source of what ships: the curated library/resource list, the SDK families, the framework families, and the RIDs. The release validation matrix, the pack plan, and `Install-Local.ps1`'s local feed all read it, so none of them can disagree about what exists.
+**The NuGet release inventory is the contract.** `scripts/modules/CohesionPackaging.psm1` defines the library and resource packages, SDK families, framework families and RIDs that ship. The release validation matrix, the pack plan and `Install-Local.ps1`'s local feed all read this inventory.
 
 A package ships only if **(1)** a per-area CI workflow builds it, **(2)** it is not `IsPackable=false`, and **(3)** it has at least one source file. `Assert-CohesionReleaseInventory` enforces all three in both directions — a package CI never built cannot ship, and a packable project CI does build cannot be silently omitted — plus three guards that the build itself cannot provide:
 
@@ -549,11 +608,15 @@ Well over a third of the `src` csprojs under `libraries/` and `resources/` are s
 
 **Packing is batched.** `Pack-Release.ps1` and `Install-Local.ps1` pack through `Invoke-CohesionPackBatch` in `CohesionPackaging.psm1`: one `dotnet restore` of a transient `.slnx`, then one `dotnet pack` of a transient traversal project that packs its projects in parallel. One `dotnet pack` per package re-evaluated and re-checked the shared closure for each of them: the SDK smoke's strict pack ran 59 at a median 10.5 s, for 11 to 27 minutes. `dotnet pack` runs on the traversal itself, so every project gets the global properties `dotnet pack <project>` passes. Packing does not go through the solution, because a solution build would build references outside it as Debug. A batch holds each project under one set of global properties, so runtime packs get one batch per RID. `Pack-Release.ps1` keeps the plan's kind order: libraries and targeting packs, then each RID's runtime packs, then the SDKs, which are cleaned first because their packages glob `$(OutDir)`. `Install-Local.ps1 -ContinueOnLibraryError` keeps one pack per library so a failure names its project.
 
-`.github/workflows/release-inventory.yml` runs the same guard on every push and pull request that touches a workflow, a repository script, the repository `Directory.Build.props`, or anything under a scanned project root, so a new project or its first source file is checked by the change that creates the drift rather than by a later release. After the pack, `Assert-CohesionPackageMetadata` opens every produced archive and fails unless the central NuGet icon actually landed — the icon is wired through an MSBuild import chain, and a project that falls out of that chain packs cleanly and silently unbranded.
+`.github/workflows/release-inventory.yml` runs the same guard on every pull request and every push to `main` that touches a workflow, a repository script, the repository `Directory.Build.props`, or anything under a scanned project root, so a new project or its first source file is checked by the change that creates the drift rather than by a later release. After the pack, `Assert-CohesionPackageMetadata` opens every produced archive and fails unless the central NuGet icon actually landed — the icon is wired through an MSBuild import chain, and a project that falls out of that chain packs cleanly and silently unbranded.
 
 Only per-area release-library matrices participate in the inventory equality check. The exact non-matrix workflow set is `release.yml`, `release-inventory.yml`, `analyzers.yml`, `sdk-smoke.yml`, `credential-guard.yml`, `ci-packages.yml`, `ci-packages-prune.yml`, and `schemas.yml`. Static project matrices in any workflow, including non-matrix workflows such as `analyzers.yml` and `sdk-smoke.yml`, still count for the repository-wide blind-spot check.
 
-Every external `uses:` in `release.yml`, `ci-packages.yml`, `ci-packages-prune.yml`, `schemas.yml`, `sdk-smoke.yml`, and `.github/actions/build/action.yml` is pinned to a commit SHA with a **trailing** version comment, because a mutable tag could run attacker-controlled code with a workflow's package or nuget.org OIDC identity. The comment must be trailing: that is the form Dependabot rewrites when it bumps a SHA, and `.github/dependabot.yml` carries an entry for both directories.
+Every external `uses:` in `release.yml`, `extension-visualstudio.yml`, `extension-visualstudiocode.yml`,
+`tooling-ide.yml`, `ci-packages.yml`, `ci-packages-prune.yml`, `schemas.yml`, `sdk-smoke.yml`, and
+`.github/actions/build/action.yml` is pinned to a commit SHA with a **trailing** version comment.
+A mutable tag could run attacker-controlled code with a publishing identity. Dependabot rewrites
+the trailing comment when it bumps a SHA, and `.github/dependabot.yml` carries an entry for both directories.
 
 ### SDK consumer smoke — `.github/workflows/sdk-smoke.yml`
 

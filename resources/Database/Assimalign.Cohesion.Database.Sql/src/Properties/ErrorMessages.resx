@@ -13,7 +13,7 @@
   <data name="CopyRowMalformed" xml:space="preserve"><value>A scanned SQL row is shorter than its version header.</value></data>
   <data name="CopyPhysicalTableRequired" xml:space="preserve"><value>COPY TO supports physical tables only.</value></data>
   <data name="CopyStatementRequired" xml:space="preserve"><value>The streaming operation requires COPY table TO STDOUT.</value></data>
-  <data name="CopyStreamRequired" xml:space="preserve"><value>COPY TO requires the negotiated sql.outbound-window capability and streaming consumer API.</value></data>
+  <data name="CopyStreamRequired" xml:space="preserve"><value>COPY TO requires the streaming consumer API.</value></data>
   <data name="UpsertPredicateInvalid" xml:space="preserve">
     <value>ON CONFLICT target WHERE must use row-local scalar expressions.</value>
   </data>
@@ -29,7 +29,6 @@
   <data name="MergeRepeatedRow" xml:space="preserve"><value>MERGE cannot affect a target row a second time.</value></data>
   <data name="UpsertTargetRequired" xml:space="preserve"><value>DO UPDATE requires a column or ON CONSTRAINT target.</value></data>
   <data name="UpsertConstraintNotUnique" xml:space="preserve"><value>The constraint has no associated unique index (CHECK and FOREIGN KEY cannot arbitrate).</value></data>
-  <data name="UpsertLegacyPrimaryKey" xml:space="preserve"><value>The legacy primary key has no associated unique index.</value></data>
   <data name="UpsertConstraintMissing" xml:space="preserve"><value>No unique index or constraint with this name exists on the target table.</value></data>
   <data name="UpsertIndexMissing" xml:space="preserve"><value>No unique index or constraint matches the ON CONFLICT specification.</value></data>
   <data name="UpsertAggregate" xml:space="preserve"><value>Aggregate functions are not allowed in ON CONFLICT DO UPDATE.</value></data>
@@ -95,8 +94,8 @@
   <data name="RegexTextRequired" xml:space="preserve"><value>Regular-expression operands must have a text type.</value></data>
   <data name="RegexCollationUnsupported" xml:space="preserve"><value>Regular-expression matching requires a deterministic collation.</value></data>
   <data name="RegexWorkLimit" xml:space="preserve"><value>Regular-expression matching exceeds the work limit for this input and pattern.</value></data>
-  <data name="LikeWorkLimit" xml:space="preserve"><value>LIKE with invariant collation exceeded its work limit for the input and pattern. Simplify the pattern or use an index-backed collation.</value></data>
   <data name="RegexFlag" xml:space="preserve"><value>Invalid regular expression option '{0}'.</value></data>
+  <data name="RegexScanArguments" xml:space="preserve"><value>Expected a text subject, pattern and optional flags.</value></data>
   <data name="RegexGlobalFlag" xml:space="preserve"><value>{0} does not support the global option.</value></data>
   <data name="RegexUnsupportedFlag" xml:space="preserve"><value>Regular expression syntax mode '{0}' is unsupported.</value></data>
   <data name="RegexArgument" xml:space="preserve"><value>Invalid value for regular expression parameter '{0}' ({1}).</value></data>
@@ -129,8 +128,17 @@
   <data name="JsonbValueBudget" xml:space="preserve">
     <value>JSONB normalization exceeds the work or memory limit for one value.</value>
   </data>
+  <data name="JsonbContainmentOperands" xml:space="preserve">
+    <value>Operator {0} requires two JSONB operands or two arrays of the same element type.</value>
+  </data>
+  <data name="JsonbExistsOperands" xml:space="preserve">
+    <value>Operator {0} requires a JSONB left operand and a text key.</value>
+  </data>
+  <data name="JsonbKeyArrayOperands" xml:space="preserve">
+    <value>Operator {0} requires a JSONB left operand and TEXT[] or a JSONB array of strings and nulls on the right.</value>
+  </data>
   <data name="JsonPathBudget" xml:space="preserve">
-    <value>SQL/JSON path work or result exceeds the statement budget.</value>
+    <value>SQL/JSON work or result exceeds the statement budget.</value>
   </data>
   <data name="JsonPathInvalid" xml:space="preserve">
     <value>Invalid SQL/JSON path syntax.</value>
@@ -245,7 +253,7 @@
   <data name="SequencePersistedUnsupported" xml:space="preserve"><value>Sequence operations in persisted DEFAULT, CHECK, view and SQL function expressions are not supported.</value></data>
   <data name="SequenceSetvalBounds" xml:space="preserve"><value>The setval value is outside the sequence bounds.</value></data>
   <data name="SequenceChanged" xml:space="preserve"><value>The sequence was dropped or changed; resolve its current catalog description.</value></data>
-  <data name="SequenceRecordTooLarge" xml:space="preserve"><value>The sequence definition exceeds the catalog record limit.</value></data>
+  <data name="SequenceRecordTooLarge" xml:space="preserve"><value>The sequence definition exceeds the catalog record limit of 8,092 bytes.</value></data>
   <data name="SequenceRecordMalformed" xml:space="preserve"><value>Sequence catalog metadata or reservation is malformed.</value></data>
   <data name="IdentityAlreadyDeclared" xml:space="preserve"><value>a table may have only one identity column</value></data>
   <data name="IdentityZeroIncrement" xml:space="preserve"><value>INCREMENT must not be zero</value></data>
@@ -297,7 +305,6 @@
   <data name="AlterTypeUsingScalarOnly" xml:space="preserve"><value>ALTER COLUMN TYPE USING requires a scalar row expression without aggregates or window functions.</value></data>
   <data name="AlterColumnImplicitCollation" xml:space="preserve"><value>ALTER COLUMN '{0}' implicitly changes collation through a full definition; specify COLLATE explicitly.</value></data>
   <data name="AlterColumnRewrite" xml:space="preserve"><value>ALTER COLUMN '{0}' would rewrite existing values; use ALTER COLUMN TYPE to convert them.</value></data>
-  <data name="ConstraintCollationUnsupported" xml:space="preserve"><value>Collation 'invariant' is not index-backed; column '{0}' cannot have an index or indexed constraint.</value></data>
   <data name="ExecutionColumnExists" xml:space="preserve"><value>Column '{0}' already exists.</value></data>
   <data name="ExecutionConstraintMissing" xml:space="preserve"><value>Constraint '{0}' does not exist on '{1}'.</value></data>
   <data name="ConstraintIndexDependent" xml:space="preserve"><value>Index '{0}' supports a primary key or foreign key and cannot be dropped.</value></data>
@@ -309,7 +316,7 @@
   <data name="ForeignKeyColumnTypes" xml:space="preserve"><value>FOREIGN KEY '{0}' requires matching column types.</value></data>
   <data name="ForeignKeyColumnCollations" xml:space="preserve"><value>FOREIGN KEY '{0}' requires matching column collations.</value></data>
   <data name="ForeignKeyUniqueRequired" xml:space="preserve"><value>FOREIGN KEY '{0}' must reference a primary key or unique index.</value></data>
-  <data name="CheckExpressionInvalid" xml:space="preserve"><value>CHECK requires deterministic row expressions without parameters, subqueries, or casts.</value></data>
+  <data name="CheckExpressionInvalid" xml:space="preserve"><value>CHECK requires deterministic row expressions without parameters or subqueries and permits casts only in array expressions.</value></data>
   <data name="CheckFunctionUnsupported" xml:space="preserve"><value>Function '{0}' is not supported in CHECK.</value></data>
   <data name="CheckFunctionVolatility" xml:space="preserve"><value>Function '{0}' is {1}, and a CHECK admits only IMMUTABLE functions. Register the function as SqlFunctionVolatility.Immutable if its result depends on nothing but its arguments.</value></data>
   <data name="PlanNotExecutable" xml:space="preserve"><value>Plan {0} is not executable.</value></data>
@@ -367,7 +374,7 @@
   <data name="DefaultStorageFailure" xml:space="preserve"><value>Column '{0}': DEFAULT value cannot be stored as {1}</value></data>
   <data name="VolatileDefaultBackfill" xml:space="preserve"><value>Column '{0}': ADD COLUMN with a VOLATILE DEFAULT on a populated table requires a table rewrite (#1447).</value></data>
   <data name="CompiledUpdateActionInvalid" xml:space="preserve"><value>Unknown foreign-key ON UPDATE action '{0}' in the compiled snapshot.</value></data>
-  <data name="CompiledDeleteActionInvalid" xml:space="preserve"><value>Schema-owned foreign keys cannot use ON DELETE {0}; compiled schemas support RESTRICT and CASCADE.</value></data>
+  <data name="CompiledDeleteActionInvalid" xml:space="preserve"><value>Schema-owned foreign keys cannot use ON DELETE {0}. Compiled schemas support NO ACTION, RESTRICT and CASCADE.</value></data>
   <data name="UpdateActionConflict" xml:space="preserve">
     <value>Referential action '{0}' conflicts with an earlier assignment to '{1}.{2}.{3}'.</value>
   </data>
@@ -441,8 +448,8 @@
     <value>The statistical aggregate result is outside its numeric type range.</value>
   </data>
   <data name="DistinctOrderingArgument" xml:space="preserve"><value>In an aggregate with DISTINCT, ORDER BY expressions must appear in the argument list.</value></data>
-  <data name="StringAggregateTypeHint" xml:space="preserve"><value> Use CAST(... AS TEXT) for non-text inputs; the delimiter must be a string constant or parameter.</value></data>
-  <data name="StringAggregateDelimiter" xml:space="preserve"><value>STRING_AGG/LISTAGG delimiter must be a string constant or parameter known at plan time.</value></data>
+  <data name="StringAggregateTypeHint" xml:space="preserve"><value> Use CAST(... AS TEXT) for non-text inputs. The delimiter must be a string constant, a parameter or an enum label.</value></data>
+  <data name="StringAggregateDelimiter" xml:space="preserve"><value>STRING_AGG/LISTAGG delimiter must be a string constant, a parameter or an enum label.</value></data>
   <data name="ListaggRequiresWithinGroup" xml:space="preserve"><value>LISTAGG requires WITHIN GROUP (ORDER BY keys) and does not accept an inner ORDER BY.</value></data>
   <data name="ViewColumnChanged" xml:space="preserve"><value>View '{0}.{1}' cannot be bound because a recorded column identity changed.</value></data>
   <data name="ReturningAggregate" xml:space="preserve"><value>Aggregate functions are not allowed in RETURNING.</value></data>
@@ -473,7 +480,6 @@
   <data name="SequenceIdentityDependent" xml:space="preserve"><value>Sequence '{0}.{1}' is required by identity column '{2}.{3}.{4}'.</value></data>
   <data name="SequenceOwnershipInvalid" xml:space="preserve"><value>OWNED BY requires a column of a table in the sequence's schema; an identity sequence cannot change ownership.</value></data>
   <data name="SequenceDefaultDependent" xml:space="preserve"><value>Sequence '{0}.{1}' is required by the default of column '{2}.{3}.{4}'.</value></data>
-  <data name="IdentityCounterMalformed" xml:space="preserve"><value>Malformed or duplicate identity counter record.</value></data>
 
   <data name="IdentityCounterOrphaned" xml:space="preserve"><value>An identity counter has no owning identity column.</value></data>
 
@@ -532,7 +538,7 @@
   <data name="ScriptParameterCountMismatch" xml:space="preserve"><value>The requested parameter count does not match the function being removed.</value></data>
   <data name="ScriptIdentityChanged" xml:space="preserve"><value>A declared script checksum, statement count or typed schema identity changed.</value></data>
   <data name="ScriptPrefixRegressed" xml:space="preserve"><value>A declared script checksum, statement count or original generation changed, or its completed prefix regressed.</value></data>
-  <data name="ScriptReceiptTooLarge" xml:space="preserve"><value>Declared script receipt exceeds the catalog record limit.</value></data>
+  <data name="ScriptReceiptTooLarge" xml:space="preserve"><value>The receipt for script '{0}' needs {1} bytes. The catalog record limit is {2} bytes. The prefix that fits contains {3} objects in {4} completed statements.</value></data>
   <data name="ScriptPublicationMismatch" xml:space="preserve"><value>The statement target, script identity or expected preceding receipt state does not match this publication.</value></data>
   <data name="StoredRowDecodeFailed" xml:space="preserve"><value>Row of table '{0}.{1}' (object {2}) does not decode: {3}</value></data>
   <data name="StatementMemoryBudgetExceeded" xml:space="preserve">
@@ -605,13 +611,13 @@
   <data name="CatalogDropColumnCoreAsyncSqlCatalog" xml:space="preserve"><value>Column '{0}' is part of the primary key of '{1}.{2}' and cannot be dropped.</value></data>
   <data name="CatalogDropColumnCoreAsyncSqlCatalog2" xml:space="preserve"><value>Column '{0}' is referenced by constraint '{1}'. Drop the constraint first.</value></data>
   <data name="CatalogDropColumnCoreAsyncSqlCatalog3" xml:space="preserve"><value>Column '{0}' is referenced by index '{1}' on '{2}.{3}'. Drop the index first.</value></data>
+  <data name="AdhocIndexColumnDependency" xml:space="preserve"><value>Column '{0}' is referenced by ad hoc index '{1}' on '{2}.{3}'. Drop the index first with {4}</value></data>
   <data name="CatalogDropColumnCoreAsyncSqlCatalog4" xml:space="preserve"><value>Cannot drop the last column of '{0}.{1}'.</value></data>
   <data name="CatalogCreateIndexCoreAsyncSqlCatalog" xml:space="preserve"><value>No table with object id {0} exists.</value></data>
   <data name="CatalogCreateIndexCoreAsyncSqlCatalog2" xml:space="preserve"><value>Index '{0}': table '{1}.{2}' has no column named '{3}'.</value></data>
   <data name="CatalogDropIndexCoreAsyncSqlCatalog" xml:space="preserve"><value>No index named '{0}' exists on object {1}.</value></data>
   <data name="MergePublishedRegistrationsSqlCatalog" xml:space="preserve"><value>Index '{0}' requires exactly one matching B-tree registration with a positive root page id in the same publication.</value></data>
   <data name="CatalogSaveSchemaDocumentSqlCatalog" xml:space="preserve"><value>The applied-schema state does not describe the current DDL generation.</value></data>
-  <data name="SqlCatalogLoadSqlCatalog" xml:space="preserve"><value>Unsupported catalog counter format: DDL generations require record-space format 8. Recreate the database; no upgrade is available.</value></data>
   <data name="SqlCatalogLoadSqlCatalog2" xml:space="preserve"><value>Malformed catalog counter record.</value></data>
   <data name="SqlCatalogLoadSqlCatalog3" xml:space="preserve"><value>The persisted default collation contains trailing values.</value></data>
   <data name="SqlCatalogLoadSqlCatalog4" xml:space="preserve"><value>Duplicate declared script-set marker.</value></data>
@@ -728,7 +734,8 @@
   <data name="ServerSessionExecuteAsyncProtocol" xml:space="preserve"><value>Malformed component encoding for parameter '{0}'.</value></data>
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
-  <data name="ServerSessionExecuteAsyncValueTask" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="ErrorWithContext" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="CopyRequestInvalid" xml:space="preserve"><value>The SQL export request is invalid.</value></data>
   <data name="SessionWriteResultAsyncValueTask" xml:space="preserve"><value>The statement completed with status {0}.</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
   <data name="SqlValueThrowNullComparedArgument" xml:space="preserve"><value>NULL has no place in the order; test IsNull first.</value></data>
@@ -815,8 +822,6 @@
   <data name="NormalizeParametersSqlPlanning" xml:space="preserve"><value>More than one parameter key binds the name '{0}'.</value></data>
   <data name="ContextRequireCatalogSnapshotDatabase" xml:space="preserve"><value>Internal invariant: a bound system relation requires a captured catalog snapshot.</value></data>
   <data name="SqlCollationFailureTermResolveFailure" xml:space="preserve"><value>A collation that failed to bind resolved on a later attempt.</value></data>
-  <data name="SqlAbsFunctionInvokeCoreDatabase" xml:space="preserve"><value>ABS requires a numeric argument.</value></data>
-  <data name="SqlAbsFunctionInvokeCoreSqlEvaluation" xml:space="preserve"><value>ABS of BIGINT {0} overflowed.</value></data>
   <data name="ScalarFunctionComputeSqlPlanning" xml:space="preserve"><value>Datetime value functions require an executing SQL transaction; datetime DEFAULT expressions are not supported yet.</value></data>
   <data name="ScalarFunctionInvokeCoreSqlEvaluation" xml:space="preserve"><value>{0} requested length is too large.</value></data>
   <data name="ScalarFunctionInvokeCoreSqlEvaluation2" xml:space="preserve"><value>{0} result is out of range.</value></data>
@@ -825,7 +830,6 @@
   <data name="ScalarFunctionNumericSqlEvaluation2" xml:space="preserve"><value>{0} overflowed REAL.</value></data>
   <data name="ScalarFunctionRoundExactSqlEvaluation" xml:space="preserve"><value>ROUND result exceeds DECIMAL.</value></data>
   <data name="ScalarFunctionFiniteSqlEvaluation" xml:space="preserve"><value>Function result is not finite.</value></data>
-  <data name="ScalarFunctionChangeCaseSqlEvaluation" xml:space="preserve"><value>Requested string length is too large.</value></data>
   <data name="FunctionCheckLengthSqlEvaluation" xml:space="preserve"><value>Requested string length is too large (maximum 1048576 UTF-16 code units).</value></data>
   <data name="AccumulatorAddCoreSqlEvaluation" xml:space="preserve"><value>COUNT overflowed; the aggregate cannot be represented as a decimal or count.</value></data>
   <data name="AccumulatorAddCoreSqlEvaluation2" xml:space="preserve"><value>{0} overflowed; the aggregate cannot be represented as a decimal or count.</value></data>
@@ -870,7 +874,6 @@
   <data name="SqlPlannerPlanGroupSqlPlanning2" xml:space="preserve"><value>Nested aggregate functions are not allowed.</value></data>
   <data name="SqlPlannerPlanGroupSqlPlanning3" xml:space="preserve"><value>Column '{0}' must appear in GROUP BY or be used in an aggregate function.</value></data>
   <data name="SqlPlannerPlanGroupSqlPlanning4" xml:space="preserve"><value>SELECT * is not allowed in a grouped query; project GROUP BY expressions or aggregate functions.</value></data>
-  <data name="SqlPlannerCommonGroupTypeSqlPlanning" xml:space="preserve"><value>Grouped CASE/COALESCE results require compatible types; found {0} and {1}.</value></data>
   <data name="SqlPlannerPlanInsertSelectSqlPlanning" xml:space="preserve"><value>INSERT SELECT source column {0} of type {1} is incompatible with target column '{2}' of type {3}.</value></data>
   <data name="SqlPlannerBindJoinSqlPlanning" xml:space="preserve"><value>Aggregate functions are not allowed in JOIN ON.</value></data>
   <data name="SqlPlannerBindJoinSqlPlanning2" xml:space="preserve"><value>Column '{0}' appears more than once in USING.</value></data>
@@ -896,7 +899,9 @@
   <data name="DatabaseValidateScriptsAsyncFailure4" xml:space="preserve"><value>CS03201: Declared script '{0}' records object ownership inconsistent with its completed CREATE statements.</value></data>
   <data name="DatabaseValidateScriptsAsyncFailure5" xml:space="preserve"><value>CS03202: Declared script '{0}' is not completely recorded with its checksum.</value></data>
   <data name="DatabaseApplyScriptsAsyncFailure" xml:space="preserve"><value>CS03204: Script '{0}' cannot adopt existing table '{1}'.</value></data>
-  <data name="DatabaseApplyScriptsAsyncFailure2" xml:space="preserve"><value>CS03204: Script '{0}' cannot adopt existing index '{1}'.</value></data>
+  <data name="ScriptIndexNameCollision" xml:space="preserve"><value>Cannot adopt existing index '{0}' on '{1}.{2}'.</value></data>
+  <data name="ScriptStatementFailure" xml:space="preserve"><value>Script '{0}', statement {1} failed. {2}</value></data>
+  <data name="AppliedSchemaScriptFailure" xml:space="preserve"><value>Typed schema '{0}' was applied. {1}</value></data>
   <data name="DatabaseApplyScriptsAsyncFailure3" xml:space="preserve"><value>CS03204: Script '{0}', statement {1} failed.</value></data>
   <data name="DatabaseApplyScriptsAsyncFailure4" xml:space="preserve"><value>CS03201: Script '{0}', statement {1} did not publish its expected receipt.</value></data>
   <data name="DeclaredDatabaseScriptTargetFailure" xml:space="preserve"><value>CS03201: Script '{0}', statement {1}: cannot resolve type '{2}' while validating its function target.</value></data>
@@ -978,7 +983,7 @@
   <data name="SqlRowCodecDecodeDatabaseType3" xml:space="preserve"><value>A component holds a value outside its type: {0}</value></data>
   <data name="SqlRowCodecAppendValueDatabase" xml:space="preserve"><value>Column type {0} cannot be stored yet.</value></data>
   <data name="SqlRowCodecReadValueDatabaseType" xml:space="preserve"><value>A {0} component is stored for a column of type {1}, which stores only NULL.</value></data>
-  <data name="ThrowIfFormatIsNotCurrentFailure2" xml:space="preserve"><value>It has no format marker: its creation was interrupted, or it predates format markers. This engine does not upgrade or repair databases: drop the database (DropDatabaseAsync) and create it again, exporting any data first with the engine that wrote it (on-disk format upgrades are tracked by assimalign/cohesion#1152).</value></data>
+  <data name="MissingFormatMarker" xml:space="preserve"><value>Database '{0}' cannot be opened because its format marker is missing. This engine requires data-storage format {1}. Restore a complete backup or export the data with the engine that wrote it and recreate the database.</value></data>
   <data name="ThrowIfFormatIsNotCurrentFailure3" xml:space="preserve"><value>This engine does not upgrade databases written in an older format: export its data with the engine that wrote it, drop the database (DropDatabaseAsync) and create it again with this engine, then reload the data (on-disk format upgrades are tracked by assimalign/cohesion#1152).</value></data>
   <data name="ThrowIfFormatIsNotCurrentFailure4" xml:space="preserve"><value>The database was written by a newer engine; open it with that engine.</value></data>
   <data name="SqlValueComparerCompareSqlExecution" xml:space="preserve"><value> Use DATE 'yyyy-mm-dd' for a date literal.</value></data>
@@ -1117,7 +1122,7 @@
   <data name="SqlObjectNameInvalid" xml:space="preserve"><value>A SQL object name must contain a non-whitespace character.</value></data>
   <data name="RetainedDroppedColumnHint" xml:space="preserve"><value>It keeps the physical positions of {0} dropped columns, which are never reused (#1241); RewriteTableAsync compacts them, or recreate the table and copy its rows (CREATE TABLE, INSERT ... SELECT).</value></data>
   <data name="CatalogIndexSubject" xml:space="preserve"><value>index '{0}'</value></data>
-  <data name="CatalogRegistrationsSubject" xml:space="preserve"><value>the database's {0} index registrations</value></data>
+  <data name="IndexRegistrationInvalid" xml:space="preserve"><value>Invalid index registration or inconsistent index description, root, owner or publication order.</value></data>
   <data name="StartupFrameExpected" xml:space="preserve"><value>Expected a startup frame but received {0}.</value></data>
   <data name="ProtocolVersionUnsupported" xml:space="preserve"><value>Protocol major version {0} is not supported; the server speaks {1}.</value></data>
   <data name="HandshakeDatabaseMissing" xml:space="preserve"><value>The server's engine has no database named '{0}'.</value></data>
@@ -1131,7 +1136,7 @@
   <data name="GroupingSetsNesting" xml:space="preserve"><value>GROUPING SETS cannot be nested inside ROLLUP or CUBE.</value></data>
   <data name="WindowFrameWorkLimit" xml:space="preserve"><value>Window frame recomputation exceeded the statement limit of {0} input visits.</value></data>
   <data name="RecursiveReaderCountExceeded" xml:space="preserve"><value>The CTE '{0}' opened more readers than its execution plan counted.</value></data>
-  <data name="AlternativesMismatch" xml:space="preserve"><value>CASE/COALESCE alternatives require compatible types; found {0} and {1}.</value></data>
+  <data name="AlternativesMismatch" xml:space="preserve"><value>This expression requires compatible types but received {0} and {1}.</value></data>
   <data name="JointIndexShapeInvalid" xml:space="preserve">
     <value>A prepared migration source index has invalid page geometry or ownership.</value>
   </data>
@@ -1170,7 +1175,7 @@
   <data name="SetStageRowsRetained" xml:space="preserve">
     <value>A staged set operation still holds resident rows.</value>
   </data>
-  <data name="VectorParameterUnsupported" xml:space="preserve"><value>SQL statements do not accept vector parameters.</value></data>
+  <data name="VectorParameterUnsupported" xml:space="preserve"><value>SQL statements do not accept vector or spatial parameters.</value></data>
   <data name="ConstraintTimingInvalid" xml:space="preserve"><value>Only a deferrable foreign key can have deferred check timing.</value></data>
   <data name="ConstraintNotDeferrable" xml:space="preserve"><value>Constraint '{0}' is not deferrable.</value></data>
   <data name="NamedConstraintMissing" xml:space="preserve"><value>Constraint '{0}' does not exist in schema '{1}'.</value></data>
@@ -1222,4 +1227,54 @@
   <data name="GeneratedDependency" xml:space="preserve"><value>Column '{0}' is used by generated column '{1}'. Remove the dependent generation first.</value></data>
   <data name="GeneratedReference" xml:space="preserve"><value>Foreign key '{0}' cannot assign generated column '{1}' through a referential action.</value></data>
   <data name="GenerationAssignment" xml:space="preserve"><value>Generated column '{0}' cannot be assigned an expression of type {1} to type {2}.</value></data>
+  <data name="ArrayAggregateUnknown" xml:space="preserve"><value>ARRAY_AGG requires a typed argument.</value></data>
+  <data name="UnnestArguments" xml:space="preserve"><value>UNNEST requires one or more typed arrays.</value></data>
+  <data name="ArrayCount" xml:space="preserve"><value>An array can contain at most 65,535 elements.</value></data>
+  <data name="InvalidArray" xml:space="preserve"><value>Invalid one-dimensional SQL array or incompatible element type.</value></data>
+  <data name="ArrayJsonCast" xml:space="preserve"><value>Cannot cast an array directly to JSON or JSONB. Use array_to_json or to_json for JSON and to_jsonb for JSONB.</value></data>
+  <data name="JsonArrayCast" xml:space="preserve"><value>Cannot cast JSON or JSONB directly to an array. Construct the array from scalar values with ARRAY(SELECT ...). The reverse conversion uses array_to_json or to_jsonb.</value></data>
+  <data name="ArrayUnsupported" xml:space="preserve"><value>This operation does not support SQL arrays.</value></data>
+  <data name="ArrayOperandTypes" xml:space="preserve"><value>Array operands and elements must have compatible SQL types.</value></data>
+  <data name="ArrayIndexType" xml:space="preserve"><value>An array index, dimension or start position must be coercible to INTEGER.</value></data>
+  <data name="ArrayPositionNullStart" xml:space="preserve"><value>The initial position for ARRAY_POSITION must not be NULL (SQLSTATE 22004).</value></data>
+  <data name="EmptyArray" xml:space="preserve"><value>An empty ARRAY constructor requires an explicit array cast.</value></data>
+  <data name="InvalidArrayParameter" xml:space="preserve"><value>Invalid SQL array cell for parameter '{0}'.</value></data>
+  <data name="EnumCatalogInvalid" xml:space="preserve"><value>Invalid enum label identifier, text or order key.</value></data>
+  <data name="EnumLabelInvalid" xml:space="preserve"><value>An enum label must contain at most 63 UTF-8 bytes and no zero byte.</value></data>
+  <data name="EnumLabelDuplicate" xml:space="preserve"><value>Duplicate enum label '{0}'.</value></data>
+  <data name="EnumOrderLimit" xml:space="preserve"><value>The enum order key would exceed 32 bytes.</value></data>
+  <data name="EnumLabelMissing" xml:space="preserve"><value>Enum {0} has no label '{1}'.</value></data>
+  <data name="EnumTypeRequired" xml:space="preserve"><value>Type '{0}' is not an enum.</value></data>
+  <data name="EnumRenameDependent" xml:space="preserve"><value>Cannot rename label '{0}' of enum {1} because {2} depends on it.</value></data>
+  <data name="EnumEmpty" xml:space="preserve"><value>Enum {0} contains no values.</value></data>
+  <data name="EnumRangeUnsupported" xml:space="preserve"><value>ENUM_RANGE requires arrays of enums, which are unsupported.</value></data>
+  <data name="EnumAlterConflict" xml:space="preserve"><value>The catalog changed while preparing ALTER TYPE.</value></data>
+  <data name="EnumLabelUnknown" xml:space="preserve"><value>Invalid input value for enum {0} (22P02) — '{1}'.</value></data>
+  <data name="EnumMismatch" xml:space="preserve"><value>An enum requires a label or a value of the same enum type.</value></data>
+  <data name="EnumTypeMissing" xml:space="preserve"><value>Enum type '{0}' does not exist.</value></data>
+  <data name="EnumAlterUnsupported" xml:space="preserve"><value>Changing the type of an enum column or converting a column to an enum is unsupported.</value></data>
+  <data name="EnumColumnUnsupported" xml:space="preserve"><value>SQL enum columns are unsupported in compiled schemas.</value></data>
+  <data name="JsonConstructorOrdinaryCall" xml:space="preserve"><value>ordinary function call</value></data>
+  <data name="JsonConstructorPairedArguments" xml:space="preserve"><value>alternating keys and values</value></data>
+  <data name="JsonConstructorUnknownArgument" xml:space="preserve"><value>an untyped literal</value></data>
+  <data name="JsonConstructorReturning" xml:space="preserve"><value>JSON constructors support RETURNING JSON, JSONB, TEXT, VARCHAR, CHAR or BYTEA.</value></data>
+  <data name="JsonConstructorNullKey" xml:space="preserve"><value>A JSON object key cannot be SQL NULL.</value></data>
+  <data name="JsonConstructorKeyType" xml:space="preserve"><value>A JSON object key must be a non-JSON scalar.</value></data>
+  <data name="JsonConstructorDuplicateKey" xml:space="preserve"><value>Duplicate JSON object key: {0}.</value></data>
+  <data name="JsonAggregateDistinctType" xml:space="preserve"><value>JSON has no ordering operator for DISTINCT or ORDER BY in this aggregate.</value></data>
+  <data name="JsonAggregateWindowModifiers" xml:space="preserve"><value>DISTINCT and aggregate ORDER BY are not supported in windowed JSON or array aggregation.</value></data>
+  <data name="TextConfigUnknown" xml:space="preserve"><value>Unknown full-text configuration. Expected english or simple.</value></data>
+  <data name="TextConfigConstant" xml:space="preserve"><value>The text search configuration must be a constant.</value></data>
+  <data name="TextIndexColumns" xml:space="preserve"><value>FULLTEXT requires one to 32 distinct stored string columns.</value></data>
+  <data name="TextOperandInvalid" xml:space="preserve"><value>Invalid operand types for text search.</value></data>
+  <data name="TextVectorSyntax" xml:space="preserve"><value>Invalid input syntax for tsvector.</value></data>
+  <data name="TextWeightsNull" xml:space="preserve"><value>Rank weights cannot contain nulls.</value></data>
+  <data name="TextWeightsDimension" xml:space="preserve"><value>At least four weights in one dimension are required.</value></data>
+  <data name="TextTermLimit" xml:space="preserve"><value>The text search term exceeds the size limit.</value></data>
+  <data name="TextIndexTermLimit" xml:space="preserve"><value>FULLTEXT terms cannot exceed 1024 UTF-8 bytes.</value></data>
+  <data name="TextAnalyzerVersion" xml:space="preserve"><value>The stored full-text analyzer or its version is unavailable.</value></data>
+  <data name="TextIndexUnavailable" xml:space="preserve"><value>The full-text index is unavailable.</value></data>
+  <data name="TextScanBudget" xml:space="preserve"><value>Full-text search exceeded the SQL statement memory budget.</value></data>
+  <data name="TextExpressionOnly" xml:space="preserve"><value>TSVECTOR and TSQUERY are expression values only.</value></data>
+  <data name="UnexpectedEnumResult" xml:space="preserve"><value>Expression '{0}' returned an enum of type '{1}' where {2} was expected.</value></data>
 </root>

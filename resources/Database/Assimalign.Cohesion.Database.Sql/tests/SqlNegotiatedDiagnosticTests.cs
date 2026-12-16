@@ -39,34 +39,37 @@ public sealed class SqlNegotiatedDiagnosticTests
         harness.Server.Sessions.Count.ShouldBe(1);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - mixed minors and omitted capabilities execute without unsolicited frames")]
-    [InlineData(0, false)]
-    [InlineData(1, false)]
-    [InlineData(1, true)]
-    public async Task Handshake_MixedMinors_ShouldGateDiagnostics(ushort minor, bool diagnostics)
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Startup rejects incompatible versions and missing capability counts before authentication")]
+    [InlineData(2, 0, false, ProtocolErrorCode.UnsupportedVersion)]
+    [InlineData(2, 1, true, ProtocolErrorCode.UnsupportedVersion)]
+    [InlineData(3, 0, false, ProtocolErrorCode.ProtocolViolation)]
+    public async Task Handshake_InvalidStartup_ShouldRefuse(byte major, byte minor, bool hasCount, ProtocolErrorCode code)
     {
-        // Arrange
         await using var harness = await ServerTestHarness.StartAsync();
         await using var client = await harness.DialAsync();
-        var startup = new ProtocolStartupMessage(new(2, minor), ServerTestHarness.DatabaseName, "tester") { Capabilities = diagnostics ? ["diagnostics"] : [] };
-        // Act
-        await client.SendAsync(ProtocolMessageType.Startup, startup.Encode());
-        await client.ExpectAsync(ProtocolMessageType.Authenticate);
-        await client.SendAsync(ProtocolMessageType.AuthenticateResponse);
-        var ready = await client.ExpectAsync(ProtocolMessageType.Ready);
-        var agreement = ProtocolReadyMessage.Decode(ready.Payload.Span);
-        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, new ProtocolExecuteMessage("SELECT absent FROM users", new System.Collections.Generic.Dictionary<string, byte[]>()).Encode());
-        // Assert
-        agreement.Version.ShouldBe(new(2,minor));
-        agreement.Capabilities.Contains("diagnostics").ShouldBe(diagnostics);
-        if (minor == 0) { ready.Payload.IsEmpty.ShouldBeTrue(); }
-        if (diagnostics)
-        {
-            var frame = await client.ExpectAsync(ProtocolMessageType.Diagnostics);
-            ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CS01015");
-        }
+        byte[] prefix = [0, major, 0, minor, 0, 0, 0, 3, 97, 112, 112, 0, 0, 0, 1, 117];
+        byte[] startup = hasCount ? [.. prefix, 0, 0] : prefix;
+
+        await client.SendAsync(ProtocolMessageType.Startup, startup);
+
         var error = await client.ExpectAsync(ProtocolMessageType.Error);
-        ProtocolErrorMessage.Decode(error.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        ProtocolErrorMessage.Decode(error.Payload.Span).Code.ShouldBe(code);
+        (await client.ReadAsync()).ShouldBeNull();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Empty capability lists still deliver structured errors and status")]
+    public async Task Execute_EmptyAgreement_ShouldReturnDiagnostics()
+    {
+        await using var harness = await ServerTestHarness.StartAsync();
+        await using var client = await harness.DialAsync();
+        await client.HandshakeAsync();
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT absent FROM users").Encode());
+
+        var frame = await client.ExpectAsync(ProtocolMessageType.Diagnostics);
+        ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CS01015");
+        var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
+        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        error.Message.ShouldNotContain("CS01015");
         await client.SendAsync(ProtocolMessageType.Ping);
         await client.ExpectAsync(ProtocolMessageType.Pong);
     }

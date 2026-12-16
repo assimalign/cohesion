@@ -104,6 +104,9 @@ public sealed class BmffInspectionTraversalTests
             .ErrorCode.ShouldBe(ContentFormatErrorCode.LimitExceeded);
     }
 
+    /// <summary>
+    /// Verifies that only the repeated box in a cycle has a source offset to report.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Content.Bmff] - Inspection: invalid trees fail with content errors")]
     public void Walk_CyclicOrNullNode_ReportsInvalidStructure()
     {
@@ -116,8 +119,9 @@ public sealed class BmffInspectionTraversalTests
         error.ErrorCode.ShouldBe(ContentFormatErrorCode.InvalidStructure);
         error.Position.ShouldBe(12);
         root.Children[0] = null!;
-        Should.Throw<ContentFormatException>(() => root.Descendants<BmffBox>().ToArray())
-            .ErrorCode.ShouldBe(ContentFormatErrorCode.InvalidStructure);
+        var missing = Should.Throw<ContentFormatException>(() => root.Descendants<BmffBox>().ToArray());
+        missing.ErrorCode.ShouldBe(ContentFormatErrorCode.InvalidStructure);
+        missing.Position.ShouldBeNull();
     }
 
     [Fact(DisplayName = "Cohesion Test [Content.Bmff] - Inspection: typed queries distinguish direct children and descendants")]

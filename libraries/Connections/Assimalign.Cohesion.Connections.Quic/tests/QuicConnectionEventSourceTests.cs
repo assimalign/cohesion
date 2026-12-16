@@ -67,16 +67,17 @@ public class QuicConnectionEventSourceTests
         long streamsBefore = QuicConnectionEventSource.Log.CurrentStreams;
         SslApplicationProtocol applicationProtocol = new("cohesion-test");
 
-        QuicConnectionListener listener = await QuicConnectionListener.CreateAsync(options =>
+        await using QuicConnectionListener listener = new(new QuicConnectionListenerOptions
         {
-            options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
-            options.ServerAuthenticationOptions = new SslServerAuthenticationOptions
+            EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
+            ServerAuthenticationOptions = new SslServerAuthenticationOptions
             {
                 ServerCertificate = certificate,
                 ApplicationProtocols = [applicationProtocol],
                 EnabledSslProtocols = SslProtocols.Tls13
-            };
-        }, cancellation.Token);
+            }
+        });
+        await listener.BindAsync(cancellation.Token);
 
         ValueTask<IMultiplexedConnection> accept = listener.AcceptAsync(cancellation.Token);
         MultiplexedConnection client = (MultiplexedConnection)await QuicConnectionFactory.Create(options =>
@@ -133,18 +134,19 @@ public class QuicConnectionEventSourceTests
         using X509Certificate2 clientCertificate = QuicTestCertificate.CreateClient();
         using EventSourceRecorder recorder = new(QuicConnectionEventSource.Log, EventLevel.Verbose);
 
-        QuicConnectionListener listener = await QuicConnectionListener.CreateAsync(options =>
+        await using QuicConnectionListener listener = new(new QuicConnectionListenerOptions
         {
-            options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
-            options.ServerAuthenticationOptions = new SslServerAuthenticationOptions
+            EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
+            ServerAuthenticationOptions = new SslServerAuthenticationOptions
             {
                 ServerCertificate = certificate,
                 ApplicationProtocols = [new SslApplicationProtocol("cohesion-test")],
                 EnabledSslProtocols = SslProtocols.Tls13,
                 ClientCertificateRequired = true,
                 RemoteCertificateValidationCallback = static (_, presented, _, _) => presented is not null
-            };
-        }, cancellation.Token);
+            }
+        });
+        await listener.BindAsync(cancellation.Token);
 
         Task<IMultiplexedConnection> accept = listener.AcceptAsync(cancellation.Token).AsTask();
 

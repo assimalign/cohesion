@@ -721,7 +721,7 @@ public class StaticFilesMiddlewareTests
             prepare: ctx => ctx.Request.Headers[HttpHeaderKey.Range] = "bytes=100-200");
 
         // Assert
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestedRangeNotSatisfiable);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.RangeNotSatisfiable);
         Header(context, HttpHeaderKey.ContentRange).ShouldBe("bytes */10");
         context.ReadResponseBody().ShouldBeEmpty();
     }

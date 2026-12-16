@@ -71,7 +71,11 @@ public class EbmlComplianceTests
 
     public static IEnumerable<object[]> IdentifierCases => Rfc8794Corpus.Identifiers();
     public static IEnumerable<object[]> InvalidValueCases => Rfc8794Corpus.InvalidValues();
-    public static IEnumerable<object[]> HeaderCases => Rfc8794Corpus.Headers();
+
+    /// <summary>
+    /// Gets the RFC 8794 header documents and their expected errors, if any.
+    /// </summary>
+    public static IEnumerable<object?[]> HeaderCases => Rfc8794Corpus.Headers();
 
     [Theory(DisplayName = "Cohesion Test [Content.Ebml] - RFC 8794 §5: reserved and shortest-form element IDs")]
     [MemberData(nameof(IdentifierCases))]
@@ -152,15 +156,21 @@ public class EbmlComplianceTests
         error.Position.ShouldNotBeNull();
     }
 
+    /// <summary>
+    /// Verifies byte preservation for valid headers and located failures for invalid headers.
+    /// </summary>
+    /// <param name="rule">The RFC rule this document exercises.</param>
+    /// <param name="bytes">The encoded document.</param>
+    /// <param name="expectedError">The expected error code, or <see langword="null"/> for a valid document.</param>
     [Theory(DisplayName = "Cohesion Test [Content.Ebml] - RFC 8794 §11.2: header schema documents")]
     [MemberData(nameof(HeaderCases))]
-    public void Load_HeaderCorpus_EnforcesHeaderRules(string rule, byte[] bytes, ContentFormatErrorCode expected)
+    public void Load_HeaderCorpus_EnforcesHeaderRules(string rule, byte[] bytes, ContentFormatErrorCode? expectedError)
     {
         // Arrange
         using var source = new MemoryStream(bytes);
 
         // Act / Assert
-        if (expected == ContentFormatErrorCode.Unspecified)
+        if (expectedError is null)
         {
             using var document = EbmlDocument.Load(source, EbmlTestData.Schema());
             document.Header.DocType.ShouldBe("test", rule);
@@ -171,7 +181,7 @@ public class EbmlComplianceTests
         else
         {
             var error = Should.Throw<ContentFormatException>(() => EbmlDocument.Load(source, EbmlTestData.Schema()));
-            error.ErrorCode.ShouldBe(expected, rule);
+            error.ErrorCode.ShouldBe(expectedError.Value, rule);
             error.Position.ShouldNotBeNull();
         }
     }

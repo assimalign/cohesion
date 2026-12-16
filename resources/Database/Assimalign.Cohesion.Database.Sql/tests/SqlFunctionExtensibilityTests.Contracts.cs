@@ -25,10 +25,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 public sealed partial class SqlFunctionExtensibilityTests
 {
     /// <summary>
-    /// An application overload of a standard-library name that takes calls the built-in takes would
-    /// outrank the built-in's pseudo-typed parameter or tie with it, replacing it or making its calls
-    /// ambiguous, in stored CHECKs too; it is refused (owner decision 62). An overload of another
-    /// number of arguments is not.
+    /// Scalar names are reserved for all signatures, including variadic registrations.
+    /// The standard aggregate call shapes are protected against overlapping overloads.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: an overload that would shadow a built-in is refused")]
     public void Add_OverloadShadowingABuiltIn_ShouldBeRefused()
@@ -37,23 +35,24 @@ public sealed partial class SqlFunctionExtensibilityTests
         var functions = SqlDatabaseEngine.CreateBuilder("sql-functions-shadowing").Functions;
 
         // Act
-        var upper = Should.Throw<InvalidOperationException>(() => functions.Add(SqlScalarFunction.Create("upper", static (string text) => "x" + text)));
-        var abs = Should.Throw<InvalidOperationException>(() => functions.Add(SqlScalarFunction.Create("abs", static (long value) => -value)));
-        var length = Should.Throw<InvalidOperationException>(() => functions.Add(new PolymorphicLengthFunction()));
+        var upper = Should.Throw<ArgumentException>(() => functions.Add(SqlScalarFunction.Create("upper", static (string text) => "x" + text)));
+        var abs = Should.Throw<ArgumentException>(() => functions.Add(SqlScalarFunction.Create("abs", static (long value) => -value)));
+        var length = Should.Throw<ArgumentException>(() => functions.Add(new PolymorphicLengthFunction()));
         var count = Should.Throw<InvalidOperationException>(() => functions.Add(
             SqlAggregateFunction.Create<long, long, long>("count", static () => 0L, static (long state, long _) => state + 1, static (long state) => state)));
-        var variadic = Should.Throw<InvalidOperationException>(() => functions.Add(new VariadicUpperFunction()));
-        functions.Add(SqlScalarFunction.Create("upper", static (string text, long times) => string.Concat(Enumerable.Repeat(text, (int)times))));
+        var variadic = Should.Throw<ArgumentException>(() => functions.Add(new VariadicUpperFunction()));
+        var extra = Should.Throw<ArgumentException>(() => functions.Add(SqlScalarFunction.Create("upper", static (string text, long times) => string.Concat(Enumerable.Repeat(text, (int)times)))));
         functions.Add(SqlAggregateFunction.Create<long, long, long>("sum_twice", static () => 0L, static (long state, long value) => state + 2 * value,
             static (long state) => state));
 
         // Assert
-        upper.Message.ShouldBe("Function upper(TEXT) is already registered by the standard library; a function cannot be replaced, only overloaded with other parameter types.");
-        abs.Message.ShouldContain("ABS(numeric)", Case.Sensitive);
-        length.Message.ShouldContain("LENGTH(TEXT)", Case.Sensitive);
+        upper.Message.ShouldBe(new ArgumentException("'upper' is reserved for a SQL built-in function and cannot be registered by an application.", "name").Message);
+        abs.Message.ShouldContain("'abs' is reserved", Case.Sensitive);
+        length.Message.ShouldContain("'length' is reserved", Case.Sensitive);
         count.Message.ShouldContain("COUNT(value)", Case.Sensitive);
-        variadic.Message.ShouldContain("UPPER(TEXT)", Case.Sensitive);
-        functions.Count(function => function.Name.Equals("upper", StringComparison.OrdinalIgnoreCase)).ShouldBe(2);
+        variadic.Message.ShouldBe(upper.Message);
+        extra.Message.ShouldBe(upper.Message);
+        functions.Count(function => function.Name.Equals("upper", StringComparison.OrdinalIgnoreCase)).ShouldBe(1);
     }
 
     /// <summary>
@@ -166,7 +165,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     /// naming the function, whether it is called by a statement or directly.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: a result is checked against the declaration")]
-    public async Task ExecuteAsync_ResultOfAnotherType_ShouldBeConvertedOrFailAsCohsqle007()
+    public async Task ExecuteAsync_ResultOfAnotherType_ShouldBeConvertedOrFailAsCS05007()
     {
         // Arrange
         await using var engine = await BuildAsync(functions => functions
@@ -348,7 +347,7 @@ public sealed partial class SqlFunctionExtensibilityTests
         var aggregates = await RowsAsync(session, "SELECT sum_wide(small), sum_wide(big), sum_int(small), sum_int(5), MAX(small) FROM t");
 
         // Assert
-        scalars.ShouldBe([[1L, 10L, 2, 6, "1", 1L], [3L, 30L, 4, 6, "3", 3L]]);
+        scalars.ShouldBe([[1L, 10L, 2, 6, "1", 1], [3L, 30L, 4, 6, "3", 3]]);
         nulls.ShouldBe([[null, null, null, null]]);
         aggregates.ShouldBe([[4L, 40L, 4L, 15L, 3]]);
     }
@@ -456,7 +455,7 @@ public sealed partial class SqlFunctionExtensibilityTests
         return function.Invoke(new SqlArguments([SqlValue.FromString("x")], context));
     }
 
-    /// <summary><c>length(ANYELEMENT)</c>: the same calls as the built-in <c>LENGTH(ANY)</c>.</summary>
+    /// <summary>A polymorphic registration of <c>length(ANYELEMENT)</c> under a reserved name.</summary>
     private sealed class PolymorphicLengthFunction : SqlScalarFunction
     {
         public PolymorphicLengthFunction()

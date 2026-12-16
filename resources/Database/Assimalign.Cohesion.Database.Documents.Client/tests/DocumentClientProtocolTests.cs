@@ -29,13 +29,13 @@ public sealed class DocumentClientProtocolTests
     {
         // Arrange
         await using var harness = await DocumentClientTestHarness.StartAsync(tcp, options => options.MaxSessions = 1);
-        ProtocolVersion.Current.ShouldBe(new ProtocolVersion(2, 1));
+        ProtocolVersion.Current.ShouldBe(new ProtocolVersion(3, 0));
         await using (var transport = await harness.Factory.ConnectAsync(harness.Listener.EndPoint, harness.Token))
         await using (var channel = new ProtocolChannel(transport.AsStream(), DocumentProtocol.Family, leaveOpen: true))
         {
             // Act: a 1.0 client expects ResultRow arrays and must never reach Authenticate.
             await WriteAsync(channel, (byte)ProtocolMessageType.Startup,
-                new ProtocolStartupMessage(new ProtocolVersion(1, 0), "documents", "tester").Encode(), harness.Token);
+                (byte[])[0, 1, 0, 0, 0, 0, 0, 9, .. "documents"u8, 0, 0, 0, 6, .. "tester"u8], harness.Token);
             var response = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
 
             // Assert
@@ -81,7 +81,7 @@ public sealed class DocumentClientProtocolTests
 
         // Assert
         first.Code.ShouldBe(ProtocolErrorCode.UnsupportedVersion);
-        first.Message.ShouldBe("Protocol major version 2 is not supported; the server speaks 1.0.");
+        first.Message.ShouldBe("Protocol major version 3 is not supported by the server.");
         second.Code.ShouldBe(first.Code);
         closedConnections.ShouldBe(2);
 
@@ -95,11 +95,10 @@ public sealed class DocumentClientProtocolTests
                 frame.Type.ShouldBe(ProtocolMessageType.Startup);
                 var startup = ProtocolStartupMessage.Decode(frame.Payload.Span);
                 startup.Version.ShouldBe(ProtocolVersion.Current);
-                // The base peer's 1.0 negotiator rejects this major before its Authenticate frame.
-                (startup.Version.Major == 1).ShouldBeFalse();
+                startup.Version.Major.ShouldBe((ushort)3);
                 await WriteAsync(channel, (byte)ProtocolMessageType.Error,
                     new ProtocolErrorMessage(ProtocolErrorCode.UnsupportedVersion,
-                        "Protocol major version 2 is not supported; the server speaks 1.0.").Encode(), token);
+                        "Protocol major version 3 is not supported by the server.").Encode(), token);
                 try { (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull(); }
                 catch (Exception exception) when (exception is IOException or ConnectionAbortedException or ConnectionResetException)
                 {
@@ -110,7 +109,7 @@ public sealed class DocumentClientProtocolTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Blank collection names in command 69 preserve the wire session")]
+    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Blank collection names in command 68 preserve the wire session")]
     [InlineData(false, " ")]
     [InlineData(true, " ")]
     [InlineData(false, "")]
@@ -119,7 +118,7 @@ public sealed class DocumentClientProtocolTests
     [InlineData(true, "\t\u2003\r\n")]
     public async Task Server_InvalidCollectionCommandName_ShouldReturnDiagnosticAndKeepSession(bool tcp, string name)
     {
-        // Arrange: bypass the typed client's argument guard to exercise command 69 itself.
+        // Arrange: bypass the typed client's argument guard to exercise command 68 itself.
         await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
         await using var transport = await harness.Factory.ConnectAsync(harness.Listener.EndPoint, harness.Token);
         await using var channel = new ProtocolChannel(transport.AsStream(), DocumentProtocol.Family, leaveOpen: true);
@@ -146,12 +145,21 @@ public sealed class DocumentClientProtocolTests
             diagnostic.Code.ShouldBe("CD05001");
             diagnostic.Start.ShouldBeNull();
             diagnostic.End.ShouldBeNull();
+            await ExpectIdleAsync();
             await WriteAsync(channel, (byte)DocumentProtocolMessageType.Command,
                 new DocumentProtocolCommandMessage(DocumentProtocolOperation.ListCollections).Encode(), harness.Token);
             var complete = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
             complete.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
             DocumentProtocolCompleteMessage.Decode(complete.Payload.Span).ResultCount.ShouldBe(0);
+            await ExpectIdleAsync();
             harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
+        }
+
+        async Task ExpectIdleAsync()
+        {
+            var ready = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
+            ready.Type.ShouldBe(ProtocolMessageType.Ready);
+            ProtocolTransactionStatusMessage.Decode(ready.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Idle);
         }
     }
 
@@ -231,7 +239,7 @@ public sealed class DocumentClientProtocolTests
             (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Startup);
             await WriteAsync(channel, (byte)ProtocolMessageType.Authenticate, [], token);
             (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-            await WriteAsync(channel, (byte)ProtocolMessageType.Ready, [], token);
+            await WriteAsync(channel, (byte)ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), token);
             (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Execute);
             byte[] header = new DocumentProtocolResultHeaderMessage([("n", (byte)DatabaseType.Decimal)], false).Encode();
             if (scenario != "row-before-header") { await WriteAsync(channel, 67, header, token); }
@@ -266,7 +274,7 @@ public sealed class DocumentClientProtocolTests
 
     [Theory(DisplayName = "Cohesion Test [Documents.Client] - Invalid requests close the server session")]
     [InlineData(64)]
-    [InlineData(69)]
+    [InlineData(68)]
     [InlineData(66)]
     public async Task Server_MalformedRequest_ShouldSendFatalError(int type)
     {

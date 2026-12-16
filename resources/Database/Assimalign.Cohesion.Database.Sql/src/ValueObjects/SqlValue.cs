@@ -189,6 +189,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     /// <exception cref="InvalidCastException">The value is NULL or of another type.</exception>
     public string AsString()
     {
+        if (_reference is SqlEnumValue label) { return label.Label.Text; }
         if (_type == DatabaseType.Character) { return ((SqlCharacter)_reference!).Value; }
         if (_type != DatabaseType.String)
         {
@@ -261,8 +262,12 @@ public readonly struct SqlValue : IEquatable<SqlValue>
 
         return _type switch
         {
+            DatabaseType.Array => SqlValueComparer.Compare(_reference!, other._reference!) == 0,
             DatabaseType.Null => true,
             DatabaseType.Character => ((SqlCharacter)_reference!).Text == ((SqlCharacter)other._reference!).Text,
+            DatabaseType.String when _reference is SqlEnumValue || other._reference is SqlEnumValue
+                => _reference is SqlEnumValue left && other._reference is SqlEnumValue right &&
+                    left.Label.Id == right.Label.Id && StringComparer.OrdinalIgnoreCase.Equals(left.TypeName, right.TypeName),
             DatabaseType.String => string.Equals((string)_reference!, (string)other._reference!, StringComparison.Ordinal),
             DatabaseType.JsonBinary => SqlValueComparer.Compare(_reference!, other._reference!) == 0,
             DatabaseType.Binary => ((byte[])_reference!).AsSpan().SequenceEqual((byte[])other._reference!),
@@ -284,8 +289,9 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     {
         DatabaseType.Null => 0,
         DatabaseType.Character => HashCode.Combine(_type, StringComparer.Ordinal.GetHashCode(((SqlCharacter)_reference!).Text)),
+        DatabaseType.String when _reference is SqlEnumValue => SqlValueComparer.GetHashCode(_reference, Collation.Binary),
         DatabaseType.String => HashCode.Combine(_type, StringComparer.Ordinal.GetHashCode((string)_reference!)),
-        DatabaseType.JsonBinary => SqlValueComparer.GetHashCode(_reference, Collation.Binary),
+        DatabaseType.Array or DatabaseType.JsonBinary => SqlValueComparer.GetHashCode(_reference, Collation.Binary),
         DatabaseType.Binary => HashCode.Combine(_type, ((byte[])_reference!).Length),
         DatabaseType.Float32 => HashCode.Combine(_type, Read<float>()),
         DatabaseType.Float64 => HashCode.Combine(_type, Read<double>()),
@@ -300,9 +306,10 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     /// <returns>The text.</returns>
     public override string ToString() => _type switch
     {
+        DatabaseType.Array => ((SqlArray)_reference!).Format(),
         DatabaseType.Null => "NULL",
         DatabaseType.Character => ((SqlCharacter)_reference!).Value,
-        DatabaseType.String => (string)_reference!,
+        DatabaseType.String => AsString(),
         DatabaseType.JsonBinary => System.Text.Encoding.UTF8.GetString(((SqlJsonbValue)_reference!).Text),
         DatabaseType.Binary => "0x" + Convert.ToHexString((byte[])_reference!),
         _ => Convert.ToString(ToObject(), CultureInfo.InvariantCulture) ?? string.Empty,
@@ -353,6 +360,8 @@ public readonly struct SqlValue : IEquatable<SqlValue>
         // sbyte.CompareTo return the difference of the two values.
         return type switch
         {
+            DatabaseType.String when left._reference is SqlEnumValue || right._reference is SqlEnumValue
+                => SqlValueComparer.Compare(left._reference!, right._reference!),
             DatabaseType.String => (collation ?? Collation.Binary).Compare(Unsafe.As<string>(left._reference!), Unsafe.As<string>(right._reference!)),
             DatabaseType.Int64 => left.Read<long>().CompareTo(right.Read<long>()),
             DatabaseType.Int32 => left.Read<int>().CompareTo(right.Read<int>()),
@@ -377,6 +386,18 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowNullCompared(bool leftIsNull)
         => throw new ArgumentException(ErrorMessages.SqlValueThrowNullComparedArgument, leftIsNull ? "left" : "right");
+
+    // Check the evaluated expression before the String tag can make an enum
+    // look like a fully coerced argument. Polymorphic inputs retain the value.
+    internal static SqlValue FromArgument(object? value, SqlFunction function, int index)
+    {
+        if (value is SqlEnumValue label && function.ParameterAt(index) is { IsPseudo: false } target &&
+            !string.Equals(target.Enum?.Name, label.TypeName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw SqlEnumOperations.UnexpectedResult(function.Name, label, target);
+        }
+        return FromObject(value);
+    }
 
     /// <summary>
     /// Converts a value of the engine's row representation: <see langword="null"/> or a boxed value
@@ -427,6 +448,8 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static SqlValue FromOtherObject(object value) => value switch
     {
+        SqlEnumValue label => new(DatabaseType.String, label, default),
+        SqlArray array => new(DatabaseType.Array, array, default),
         SqlCharacter character => new(DatabaseType.Character, character, default),
         SqlJsonbValue jsonb => new(DatabaseType.JsonBinary, jsonb, default),
         double number => new(DatabaseType.Float64, value, Pack(number)),

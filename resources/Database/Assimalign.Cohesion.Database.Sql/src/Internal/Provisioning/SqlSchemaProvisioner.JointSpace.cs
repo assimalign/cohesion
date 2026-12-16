@@ -376,9 +376,10 @@ internal sealed partial class SqlSchemaProvisioner
             DivideUp(Encoding.UTF8.GetByteCount(_catalog.SchemaState?.CanonicalDocument ?? string.Empty), 3 * 1024);
         var image = _catalog.CaptureSnapshot();
         var retiring = plan.Tables.Where(table => table.Previous is not null).Select(table => table.Previous!).Concat(plan.Dropped).ToArray();
-        // One bounded kind-20 history chunk is inserted or replaced with kind 6.
-        long records = 9 + 3L * plan.Tables.Length + retiring.Length + 2L * plan.Tables.Sum(table => table.Indexes.Length) +
-            retiring.Sum(table => (long)image.GetIndexes(table.ObjectId).Count) +
+        // One bounded kind-3 history chunk is inserted or replaced with kind 6.
+        // Count a kind-16 registration alongside every new and retired index description.
+        long records = 9 + 3L * plan.Tables.Length + retiring.Length + 3L * plan.Tables.Sum(table => table.Indexes.Length) +
+            2L * retiring.Sum(table => (long)image.GetIndexes(table.ObjectId).Count) +
             4L * plan.Tables.Sum(table => table.Shape.Columns.Count(column => column.Identity is not null)) +
             4L * retiring.Sum(table => table.Columns.Count(column => column.Identity is not null)) +
             2L * image.Views.Count(view => view.TableDependencies.Any(id => retiring.Any(table => table.ObjectId == id)));
@@ -410,6 +411,7 @@ internal sealed partial class SqlSchemaProvisioner
         // limit bounds every row whose insertion can succeed, including user casts.
         if (key && column.Type.Type == DatabaseType.JsonBinary && old.Type.Type != DatabaseType.JsonBinary)
         { return checked(nulls + nonNull * BTreeIndex.MaxKeyLength); }
+        if (old.Type.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
         if (conversion.Casts[(int)old.Type.Type] is { } cast && !SqlStandardCasts.Contains(cast))
         {
             // NULL never invokes a cast. Opaque output stays 1x, with the known

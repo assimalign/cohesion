@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair;
 
+using Assimalign.Cohesion.Database.KeyValuePair.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
 /// <summary>
@@ -65,6 +66,8 @@ public sealed class KeyValueDatabaseTransaction : DatabaseTransaction
     /// </summary>
     internal TransactionContext Context => KernelContext;
 
+    internal KeyValueStatisticsDelta StatisticsDelta { get; } = new(explicitTransaction: true);
+
     /// <summary>Gets the number of admitted commands still running (observability for tests and diagnostics).</summary>
     internal int RunningCommands => RunningOperations;
 
@@ -105,7 +108,7 @@ public sealed class KeyValueDatabaseTransaction : DatabaseTransaction
     {
         try
         {
-            await KernelCoordinator.CommitAsync(KernelContext).ConfigureAwait(false);
+            await _database.Statistics.CommitAsync(KernelCoordinator, KernelContext, StatisticsDelta.Value).ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -156,8 +159,6 @@ public sealed class KeyValueDatabaseTransaction : DatabaseTransaction
     /// <inheritdoc />
     protected override DatabaseException CreateAbortedException(Exception? cause, bool commit)
     {
-        // The cause travels in the message as well: the wire carries message text, not inner exceptions.
-        // The code lives in Diagnostics only; the wire writer adds the prefix (Database DESIGN.md).
         string reason = cause is null ? string.Empty : string.Format(CultureInfo.CurrentCulture, _failureCause, cause.Message);
         string message = (commit ? _commitAborted : _operationsAborted) + reason;
         return new DatabaseException(message, [new Types.Diagnostic

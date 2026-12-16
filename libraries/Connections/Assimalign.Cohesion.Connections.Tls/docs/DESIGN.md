@@ -56,21 +56,18 @@ certificate and releases it on disposal; neither the feature collection nor the 
 features. Code retaining a certificate copies it first. Accessors reject a null connection with
 `ArgumentNullException`. Handshake failures belong to the TLS producer, not this contract package.
 
-## Compatibility and AOT
+## Registration and NativeAOT
 
-Against 10.0.0-preview.1, the new `Features` members on connection root interfaces break direct
-implementers; deriving from the guided bases supplies them. This break is accepted by owner
-decisions 15 and 56. `ITlsConnectionInfo` postdates preview.1, so its assembly move breaks no released
-API. Builds against intervening commits must reference this package and register the feature.
+The guided connection bases implement `Features`. Drivers register `ITlsConnectionInfo` through
+this collection.
 The package is an App kernel root beside Connections.
 
 The accessors use ordinary generic feature lookup, with no reflection or runtime code generation.
 The package retains the repository's NativeAOT compatibility requirement.
 
-## Connection hierarchy compatibility
+## Connection hierarchy
 
-Decision 58 changes the hierarchy shipped in 10.0.0-preview.1 under decision 15's accepted
-preview source and binary breaks. `Tls` is a single extension on `IConnection`; multiplexed callers bind to the root extension.
+`Tls` is a single extension on `IConnection`. Multiplexed callers bind to the root extension.
 Every connection shares root lifecycle and features. Accepted connections stay in the live set
 until their closed token fires; listener disposal never closes handed-out connections.
 Only the code that accepted a connection reads or writes it.

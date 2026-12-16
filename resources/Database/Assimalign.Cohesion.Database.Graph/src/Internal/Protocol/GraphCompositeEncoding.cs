@@ -8,8 +8,15 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 // Resource lookup stays in the engine and runs only on the linked algorithm's throw paths.
 internal static class GraphCompositeEncoding
 {
-    internal static object? DecodeParameter(System.ReadOnlySpan<byte> payload)
-        => GraphValueEncoding.Decode<GraphEncodingMessages>(payload).Value;
+    internal static object? DecodeParameter(System.ReadOnlySpan<byte> payload, ref bool containsArray)
+    {
+        var decoded = GraphValueEncoding.Decode<GraphEncodingMessages>(payload);
+        containsArray |= decoded.ContainsArray;
+        return decoded.Value;
+    }
+
+    internal static void AppendScalar(DatabaseKeyWriter writer, object? value)
+        => GraphValueEncoding.AppendScalar<GraphEncodingMessages>(writer, value);
 
     internal static int Measure(object? value) => GraphValueEncoding.Measure<GraphEncodingMessages>(value);
     internal static int ScalarLength(object? value) => GraphValueEncoding.ScalarLength<GraphEncodingMessages>(value);

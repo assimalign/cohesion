@@ -437,8 +437,8 @@ public class HttpServerConfigurationTests
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - HttpServerConfiguration: Should register HTTP/1.1 and HTTP/2 endpoints from configuration")]
     public async Task Bind_ShouldRegisterEndpoints()
     {
-        // Port 0 binds an ephemeral port; the listener is constructed (which materializes the TCP
-        // listener factories) but the socket only binds lazily on accept, so this stays offline.
+        // Construction materializes the TCP listener factories. The sockets stay unbound
+        // because this test never calls BindAsync.
         IConfiguration configuration = BuildConfiguration(new Dictionary<string, string?>
         {
             ["Http:Endpoints:Primary:Protocol"] = "Http1",

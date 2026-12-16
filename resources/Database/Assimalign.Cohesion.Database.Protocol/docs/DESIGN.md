@@ -57,27 +57,22 @@ misconfigured endpoint without the deliberately deferred handshake discriminator
 
 | Identifier | Owner / meaning |
 | --- | --- |
-| 0 | Reserved, invalid |
 | 1 | Core: Startup |
 | 2 | Core: Authenticate |
 | 3 | Core: AuthenticateResponse |
 | 4 | Core: Ready |
-| 5–9 | Model family, preserving deployed identifiers |
 | 10 | Core: Error |
 | 11 | Core: Ping |
 | 12 | Core: Pong |
 | 13 | Core: Terminate |
-| 14 | Core: Diagnostics, gated by `diagnostics` |
-| 15–63 | Reserved for future shared mechanism |
+| 14 | Core: Diagnostics |
 | 64–255 | Model family |
 
-A single contiguous model range would have renumbered deployed messages unnecessarily.
-Instead, 5–9 remain endpoint-scoped legacy slots, and new families use 64–255.
 Different endpoints may assign the same byte differently. There is never a union of
 families or a per-message registry lookup on one session.
 
-`ProtocolMessageFamily` copies its identifier set, rejects duplicate and reserved
-identifiers, and has no mutators. `ProtocolChannel` permanently binds one family to
+`ProtocolMessageFamily` copies its identifier set, rejects duplicates and identifiers
+outside the model range, and has no mutators. `ProtocolChannel` permanently binds one family to
 one stream and validates incoming and outgoing identifiers against that family and
 the core. Model server sessions create the channel exactly once. Client pools select
 one family when composed and reject exchanges belonging to another family. Payload
@@ -246,10 +241,10 @@ The shared handshake precedes every model-specific exchange, as shown here.
 sequenceDiagram
     participant Client as "Client core"
     participant Server as "Model endpoint"
-    Client->>Server: Startup(version, database, principal)
+    Client->>Server: Startup(version, database, principal, capabilities)
     Server-->>Client: Authenticate
     Client->>Server: AuthenticateResponse
-    Server-->>Client: Ready
+    Server-->>Client: Ready(version, capabilities)
     Note over Client,Server: Fixed endpoint family owns subsequent requests and results
     Client->>Server: Model request
     Server-->>Client: Model response messages
@@ -258,7 +253,7 @@ sequenceDiagram
     Client->>Server: Terminate
 ```
 
-Startup is `u16 major + u16 minor + string database + string principal`. In its fixed
+Startup is `u16 major + u16 minor + string database + string principal + u16 count + count * string name`. In its fixed
 prefix, bytes 0–1 (bits 0–15) are the big-endian unsigned 16-bit major version, bytes
 2–3 (bits 16–31) are the big-endian unsigned 16-bit minor version, and bytes 4–7
 (bits 32–63) are the database string's nonnegative big-endian signed 32-bit UTF-8
@@ -275,7 +270,7 @@ packet-beta
 ```
 
 The existing trust handshake sends an empty Authenticate and AuthenticateResponse;
-authenticators receive response evidence as opaque bytes. Ready is empty only for negotiated 2.0.
+authenticators receive response evidence as opaque bytes. Handshake Ready carries the version and capability list.
 Ping, Pong, and Terminate have empty payloads. Error is `u16 code + string message`.
 Codes are append-only: Internal=0, UnsupportedVersion=1, AuthenticationFailed=2,
 NotAuthorized=3, DatabaseNotFound=4, ParseFailure=5, ExecutionFailure=6,
@@ -288,51 +283,34 @@ type, as SQLSTATE class 08 holds `08001` (`sqlclient_unable_to_establish_sqlconn
 a client raises (PostgreSQL `src/backend/utils/errcodes.txt:108`; postgres_fdw raises it when it
 cannot reach its remote server, `contrib/postgres_fdw/connection.c:661-666`).
 
-## Version decision
+## Version negotiation
 
-ProtocolVersion.Current advances **2.0 -> 2.1** for #1105, the one T1 minor bump.
-The earlier 1.0 -> 2.0 bump (#1126) changed Documents projections to Document frames.
-TryNegotiate still refuses different majors and selects the lower minor. All five
-models share startup and negotiate 2.1; only SQL and Graph adopt Diagnostics.
-Documents keeps its structured model Failure frame, while Blob and Key-Value have
-no Diagnostics capability. No catalog or storage format changes in this item.
+All five models use protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The built-in families agree an empty list. An incompatible
+version receives UnsupportedVersion before authentication. Incompatible encodings require a major version change. Additive
+extensions use minor versions. TryNegotiate checks the major and the minimum supported
+minor, then chooses the lower minor. The only supported version is 3.0.
 
-## Negotiated statement diagnostics (#1105)
+Handshake Ready is `u16 major + u16 minor + u16 count + count * string name`.
+Both lists contain at most 64 distinct names. Each name has 1 through 128 ASCII
+characters drawn from lowercase letters, digits, dots and hyphens. The list in
+Startup and the Ready payload each have a 16,384-byte limit. A missing count,
+malformed name, duplicate, unsolicited agreement or trailing byte is a protocol
+violation. A failed handshake closes the transport.
 
-The shared protocol is 2.1. Startup optionally appends the client's capability names;
-Ready returns the agreed version and the two-sided intersection. A negotiated 2.0
-session retains empty Ready and the existing model and Error bytes. An empty Ready
-from an older endpoint means 2.0 with no capabilities. Different majors are refused.
-Capability names are ordinal and append-only; model names are scoped with the
-lowercase endpoint family followed by a dot. The core owns `diagnostics` and frame 14.
+A custom family can declare capabilities named with its lowercase family prefix
+and a dot. ProtocolChannel.Negotiate selects the intersection and SetAgreement
+applies it once. The channel checks identifiers assigned to custom capabilities
+against this agreement.
 
-SQL and Graph register `ProtocolCapability.Diagnostics`. When agreed, one Diagnostics
-frame carries the bounded Warning/Error list immediately before Error on failure,
-or immediately before ResultComplete (PathsComplete for graph paths) on success.
-Information, including CS00009, is never sent. Error and result payloads are unchanged.
-Statement failures leave the server session ready. Model clients validate diagnostic
-ordering and preserve every code, severity, message, nullable offset and source line.
+## Statement diagnostics
 
-### Startup extension and Ready
-
-The unchanged Startup prefix is `u16 major + u16 minor + string database + string principal`.
-For 2.1, append `u16 capabilityCount + capabilityCount * string name`. An absent
-extension is an empty list. The 2.0 decoder stops after principal, accepting a 2.1
-Startup; a 2.0 client sends the original four fields. Ready in 2.1 is
-`u16 major + u16 minor + u16 capabilityCount + capabilityCount * string name`.
-Both lists allow at most 64 unique names of 1..128 ASCII characters from
-`a-z`, `0-9`, `.` and `-`; the extension/Ready bound is 16,384 bytes. Trailing
-bytes, duplicates, malformed UTF-8, unsupported versions and unsolicited agreements
-are ProtocolViolation; the client discards a failed handshake's transport.
-
-`ProtocolMessageFamily` registers immutable capability descriptors alongside model
-identifiers. A model capability begins with its lowercase family name and a dot;
-it can gate only that family's identifiers. `ProtocolChannel.Negotiate` selects
-the intersection, and `SetAgreement` applies it exactly once. Read and write gates
-reject Diagnostics, and any model capability's added frames, until agreed. A
-capability may describe a payload extension with no new frame. Graph composite
-values (#1146) register `graph.composite-values` here without another version bump. Existing frames
-must keep their baseline encoding when the relevant capability was not agreed.
+When a statement has warnings or errors, SQL and Graph send one bounded Diagnostics
+frame immediately before Error, ResultComplete, CopyComplete or PathsComplete.
+Blob and Key-Value send Diagnostics before coded failures. Documents carries its
+statement diagnostics in Failure. A coded handshake refusal uses Diagnostics before
+Error. Error carries the protocol category and plain detail. Clients preserve model
+codes, severity, message and source locations in the diagnostic collection.
 
 ### Diagnostics payload
 
@@ -389,33 +367,19 @@ SQL, Graph, KeyValuePair and Documents use it for model statement text and proto
 Blob already uses a strict bounded metadata reader and uses this reader in its shared handshake.
 Decoder failures become ProtocolException and the server sends fatal ProtocolViolation, then closes.
 
-## Execute transaction status (#1540, D5)
+## Statement status
 
-SQL, Graph and Documents advertise the shared `transaction-status` capability in protocol 2.1.
-Startup Ready keeps its version/capability payload. When negotiated, each Execute (also Graph
-ExecutePaths and Documents Command) ends with an existing Ready frame (byte 4). It follows
-ResultComplete/PathsComplete or statement Error for SQL/Graph, and Complete or Failure for Documents.
-Its payload is exactly two bytes: ASCII `I` idle, `T` explicit transaction active or `E` explicit
-transaction failed, then a retained-session-state byte (`0` clean, `1` requires reset). Other
-lengths and retained-state bytes are malformed (CK07002). This replaces the former one-byte
-payload and public record without a compatibility reader (#1717). The existing transaction-status
-capability gates it; no new identifier, protocol version or on-disk format is introduced.
-Unnegotiated peers retain their original bytes. Ping/Pong and terminal connection errors have no
-postamble. Malformed status payloads use CK07002 and are protocol violations.
+SQL Execute and CopyTo, Graph Execute and ExecutePaths, and Documents Execute and Command
+end with Ready (4) after completion or a statement failure. Its two bytes report
+transaction state (ASCII `I` idle, `T` active or `E` failed) and retained state (0 clean or
+1 requires reset). Invalid payloads are protocol violations (CK07002). Ping, Pong
+and terminal connection failures have no statement status.
 
-The capability also defines parameterless reset using the family's existing envelope. SQL/Graph
-Execute byte 5 carries the usual length-prefixed UTF-8 `ROLLBACK` followed by a zero Int32 parameter
-count. Success is ResultComplete byte 8 with an Int64 affected count of zero. Documents Execute
-byte 64 carries the length-prefixed statement followed by the JSON byte length (Int32 2) and `{}`;
-Complete byte 66 must contain two zero Int64 counts (exactly sixteen bytes). Both require Ready
-`I` before reuse. An error or any other completion/status discards the connector. An unnegotiated
-transaction-capable peer cannot certify reuse and is discarded on return. Clients never determine
-transaction state by recognizing user command text. These family-specific reset envelopes add no
-model dependency or public adapter to the shared client (#1725).
-
-PostgreSQL reports the same idle/active/failed distinction after a command cycle in
-`src/backend/tcop/dest.c:268-281` and `src/backend/access/transam/xact.c:5058-5090` (local PostgreSQL
-clone). This copies the state contract only; no source code is copied.
+Pool return rolls back active or failed transactions. SQL and Graph use Execute (64)
+with ROLLBACK and an empty parameter list, then ResultComplete (67) with a zero
+Int64. Documents uses Execute (64) with ROLLBACK and an empty JSON object, then
+Complete (66) with two zero Int64 counts. The client checks Ready after cleanup
+and reuses a connector only when it reports idle with no retained state.
 
 ## Error and construction conventions (#1470)
 
@@ -438,5 +402,4 @@ Documents always report zero retained state. ProtocolMessageFamily declares Rese
 (SQL: DISCARD ALL; Graph/Documents: null). Pool return sends ROLLBACK only when needed, then
 rechecks the new Ready before sending the declared reset only for retained state. Reuse requires
 Idle plus zero retained state. A clean idle return performs no exchange. A failed, malformed or
-timed-out reset discards the connector. Startup Ready, Ping/Pong and unnegotiated framing stay
-unchanged. The strict two-byte payload is covered by codec and scripted/live transport counters.
+timed-out reset discards the connector. The strict two-byte payload is covered by codec and scripted/live transport counters.

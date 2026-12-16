@@ -14,7 +14,9 @@ internal sealed record SqlCreateIndexPlan(
     bool IfNotExists,
     IReadOnlyList<SqlCatalogIndexKeyOrder> KeyOrders,
     IReadOnlyList<string> IncludedColumns,
-    SqlCatalogIndex? PartialIndex = null) : SqlPlan{
+    SqlCatalogIndex? PartialIndex = null,
+    SqlCatalogAnalyzer? Analyzer = null) : SqlPlan
+{
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Sql.Internal.SqlCreateIndexPlan _target;

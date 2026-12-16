@@ -7,14 +7,26 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Protocol.Tests;
 
 public class ProtocolMessageTests
 {
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Protocol: model payloads preserve legacy encoding")]
+    [Theory(DisplayName = "Cohesion Test [KeyValuePair.Protocol] - Headers refuse spatial and SQL array columns")]
+    [InlineData(21)]
+    [InlineData(22)]
+    [InlineData(23)]
+    public void ResultHeader_UnsupportedType_ShouldRejectEncodingAndDecoding(byte tag)
+    {
+        Should.Throw<ProtocolException>(() => new ProtocolResultHeaderMessage([("a", tag)]).Encode());
+        var bytes = new ProtocolResultHeaderMessage([("a", 4)]).Encode();
+        bytes[^1] = tag;
+        Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(bytes));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Protocol: model payloads use the declared encoding")]
     public void Messages_EncodeDecode_ShouldRoundTrip()
     {
-        ((byte)KeyValueProtocolMessageType.Execute).ShouldBe((byte)5);
-        ((byte)KeyValueProtocolMessageType.ResultHeader).ShouldBe((byte)6);
-        ((byte)KeyValueProtocolMessageType.ResultRow).ShouldBe((byte)7);
-        ((byte)KeyValueProtocolMessageType.ResultComplete).ShouldBe((byte)8);
-        ((byte)KeyValueProtocolMessageType.Transaction).ShouldBe((byte)9);
+        ((byte)KeyValueProtocolMessageType.Execute).ShouldBe((byte)64);
+        ((byte)KeyValueProtocolMessageType.ResultHeader).ShouldBe((byte)65);
+        ((byte)KeyValueProtocolMessageType.ResultRow).ShouldBe((byte)66);
+        ((byte)KeyValueProtocolMessageType.ResultComplete).ShouldBe((byte)67);
+        KeyValueProtocol.Family.Supports((ProtocolMessageType)9).ShouldBeFalse();
 
         var execute = new ProtocolExecuteMessage("SELECT * FROM users WHERE id = @id;", new Dictionary<string, byte[]>
         {

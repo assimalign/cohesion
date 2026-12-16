@@ -51,8 +51,7 @@ What #763 actually shipped, traced through the code:
   "The request scheme and an https target on cleartext"). With the option enabled,
   this middleware trusts the gateway's scheme and skips the redirect. Otherwise
   `https` on the request means a secured connection; `HttpsRedirectionEndToEndTests`
-  pins the HTTP/1.1 421. Rejecting h2c's secure scheme is a behavioral break from
-  10.0.0-preview.1, which accepted the client-supplied scheme on every listener.
+  pins the HTTP/1.1 421.
 
 So the "typed TLS feature" the issue calls for is realized, for this package's
 question, as the transport-derived `HttpScheme` enum on the request. The TLS
@@ -438,5 +437,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

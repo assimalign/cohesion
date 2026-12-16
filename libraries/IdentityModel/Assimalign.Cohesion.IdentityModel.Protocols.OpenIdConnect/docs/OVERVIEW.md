@@ -29,8 +29,7 @@ contracts on top of the shared `…Protocols` abstractions:
 Set `OpenIdConnectIdTokenValidationOptions.MaxAge` to a nonnegative number of
 seconds, or null to omit the authentication-age requirement. Zero is supported
 and enforces fresh authentication with the configured clock skew. Assigning a
-negative value throws `ArgumentOutOfRangeException` immediately; this tightens
-the behavior released in `10.0.0-preview.1`.
+negative value throws `ArgumentOutOfRangeException` immediately.
 
 ## Status
 

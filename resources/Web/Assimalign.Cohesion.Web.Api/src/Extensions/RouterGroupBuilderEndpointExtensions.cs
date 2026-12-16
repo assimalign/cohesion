@@ -1,9 +1,9 @@
 using System;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 using Assimalign.Cohesion.Http;
-using Assimalign.Cohesion.Web.Internal;
+using Assimalign.Cohesion.Web.Api.Internal;
 using Assimalign.Cohesion.Web.Routing;
 
 /// <summary>
@@ -29,7 +29,7 @@ public static class RouterGroupBuilderEndpointExtensions
         /// <param name="middleware">The middleware to execute when the route matches.</param>
         /// <returns>The mapped route's builder, for attaching endpoint metadata.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="group"/>, <paramref name="pattern"/> or <paramref name="middleware"/> is <see langword="null"/>.</exception>
-        /// <exception cref="Routing.Exceptions.RoutePatternException">The composed template is not a valid route template.</exception>
+        /// <exception cref="RoutePatternException">The composed template is not a valid route template.</exception>
         /// <exception cref="InvalidOperationException">The composed template references an unknown inline policy.</exception>
         public IRouterRouteBuilder Map(HttpMethod method, string pattern, WebApplicationMiddleware middleware)
         {
@@ -47,7 +47,7 @@ public static class RouterGroupBuilderEndpointExtensions
         /// <param name="middleware">The middleware to execute when the route matches.</param>
         /// <returns>The mapped route's builder, for attaching endpoint metadata.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="group"/>, <paramref name="pattern"/> or <paramref name="middleware"/> is <see langword="null"/>.</exception>
-        /// <exception cref="Routing.Exceptions.RoutePatternException">The composed template is not a valid route template.</exception>
+        /// <exception cref="RoutePatternException">The composed template is not a valid route template.</exception>
         public IRouterRouteBuilder MapGet(string pattern, WebApplicationMiddleware middleware)
             => group.Map(HttpMethod.Get, pattern, middleware);
 

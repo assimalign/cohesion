@@ -90,7 +90,8 @@ public sealed class SqlLineCommentWireTests
 
         // Assert
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain("CS00003", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CS00003");
+        error.Message.ShouldNotContain("CS00003:", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         (await connection.QueryAsync("SELECT COUNT(*) AS total FROM users", cancellationToken: SqlClientTestHarness.Timeout()))
             .ShouldHaveSingleItem()["total"].ShouldBe(2L);

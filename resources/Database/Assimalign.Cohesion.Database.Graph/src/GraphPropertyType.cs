@@ -31,7 +31,7 @@ public sealed class GraphPropertyType
     /// <exception cref="DatabaseException">The property type is a vector (CG03003).</exception>
     public static GraphPropertyType Create(string name, DatabaseType type, bool required = false)
     {
-        if (type == DatabaseType.Vector) { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.VectorUnsupported); }
+        if (type is DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography or DatabaseType.Array) { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.VectorUnsupported); }
         return new(GraphPropertyTypeDeclaration.Create(name, type, required));
     }
 

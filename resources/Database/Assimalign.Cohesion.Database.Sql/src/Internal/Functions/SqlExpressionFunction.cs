@@ -36,7 +36,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
         {
             _defaultBody = new SqlBindingEntry<SqlBoundExpression>(token => bindBody!(bodyCollation!, token));
         }
-        _result = new SqlCatalogColumn(name, returnType.Storage);
+        _result = new SqlCatalogColumn(name, returnType.Storage) { Enum = returnType.Enum };
         _resultCheckTarget = returnType.Check is { } check && SqlFunctionResolver.CoercionTargets(check, 1) is { } targets
             ? targets[0] : DatabaseType.Null;
         _notNullCheck = notNullCheck;
@@ -48,6 +48,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
     internal SqlFunctionQuery? Query { get; init; }
     internal SqlFunctionResultSet? ResultSet { get; init; }
     internal bool ReadsRelation { get; init; }
+    internal bool MayUseArrayOrJsonbOperators { get; init; }
 
     // Scope discovery must never compile a second collation or wait for a callback.
     internal SqlBoundExpression? PreparedBody(Collation collation)

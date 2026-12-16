@@ -336,9 +336,9 @@ public sealed class SqlArithmeticFaultTests
         (await ScalarAsync(observer, "SELECT int_value FROM numbers WHERE id = 1")).ShouldBe(-70000);
     }
 
-    /// <summary>BIGINT results beyond the signed 64-bit range fail instead of wrapping.</summary>
+    /// <summary>An integer result outside its signed range raises a numeric overflow.</summary>
     /// <param name="expression">The overflowing projection, evaluated on the row holding BIGINT's maximum.</param>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Arithmetic: BIGINT overflow fails with CS02002 instead of wrapping")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Arithmetic reports integer overflow with CS02002")]
     [InlineData("9223372036854775807 + 1")]
     [InlineData("big_value + 1")]
     [InlineData("big_value + id")]
@@ -349,6 +349,9 @@ public sealed class SqlArithmeticFaultTests
     [InlineData("(-9223372036854775807 - 1) / -1")]
     [InlineData("-(-9223372036854775807 - 1)")]
     [InlineData("ABS(-9223372036854775807 - 1)")]
+    [InlineData("ABS(CAST(-2147483648 AS INT))")]
+    [InlineData("ABS(CAST(-32768 AS SMALLINT))")]
+    [InlineData("ABS(CAST(-128 AS TINYINT))")]
     [InlineData("@maximum + int_value")]
     [InlineData("9223372036854775808")]
     [InlineData("-9223372036854775809")]
@@ -383,7 +386,6 @@ public sealed class SqlArithmeticFaultTests
     [InlineData("-7 / 2", -3L)]
     [InlineData("int_value * 100000", 7000000000L)]
     [InlineData("2147483647 + 1", 2147483648L)]
-    [InlineData("ABS(CAST(-2147483648 AS INT))", 2147483648L)]
     [InlineData("-CAST(-2147483648 AS INT)", 2147483648L)]
     [InlineData("-9223372036854775808", long.MinValue)]
     [InlineData("-9223372036854775808 + big_value", -1L)]
@@ -449,12 +451,14 @@ public sealed class SqlArithmeticFaultTests
 
         // Assert: REAL stays Float32 rather than throwing, and the metadata matches the values.
         result.Columns.ShouldSatisfyAllConditions(
-            () => result.Columns[0].Type.ShouldBe(DatabaseType.Int64),
+            () => result.Columns[0].Type.ShouldBe(DatabaseType.Int8),
+            () => result.Columns[1].Type.ShouldBe(DatabaseType.Int16),
+            () => result.Columns[2].Type.ShouldBe(DatabaseType.Int32),
             () => result.Columns[3].Type.ShouldBe(DatabaseType.Int64),
             () => result.Columns[4].Type.ShouldBe(DatabaseType.Float32),
             () => result.Columns[5].Type.ShouldBe(DatabaseType.Float64),
             () => result.Columns[6].Type.ShouldBe(DatabaseType.Decimal));
-        rows.ShouldHaveSingleItem().ShouldBe(new object?[] { 8L, 300L, 70000L, 5000000000L, 1.5f, 2.25d, 3.75m });
+        rows.ShouldHaveSingleItem().ShouldBe(new object?[] { (sbyte)8, (short)300, 70000, 5000000000L, 1.5f, 2.25d, 3.75m });
 
         // REAL also flows through ABS in predicates, aggregates, and NULL propagation.
         (await ScalarAsync(session, "SELECT MAX(ABS(real_value)) FROM numbers")).ShouldBeOfType<float>().ShouldBe(2.5f);
@@ -523,13 +527,14 @@ public sealed class SqlArithmeticFaultTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
 
         // Assert: the statement failed; the session did not terminate and runs the next one.
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ShouldStartWithMessage(code + ":", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
         harness.Server.Sessions.Count.ShouldBe(1);
         (await CountAsync(client)).ShouldBe(2L);
         (await CountAsync(client, "id = 2")).ShouldBe(1L);
@@ -545,14 +550,15 @@ public sealed class SqlArithmeticFaultTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(
             "SELECT id FROM users ORDER BY mixed_sort_key(id, NULL)").Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
 
         // Assert
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CS02055: Cannot compare values of types", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02055");
+        error.Message.ShouldStartWith("Cannot compare values of types", Case.Sensitive);
         harness.Server.Sessions.Count.ShouldBe(1);
         (await CountAsync(client)).ShouldBe(2L);
     }
@@ -571,12 +577,13 @@ public sealed class SqlArithmeticFaultTests
         await ExecuteAsync(writer, "INSERT INTO users VALUES (3, 'lin')");
 
         // Act
-        await writer.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("UPDATE users SET id = id / (id - 2)").Encode());
+        await writer.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("UPDATE users SET id = id / (id - 2)").Encode());
         var error = ProtocolErrorMessage.Decode((await writer.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ShouldStartWithMessage(divisionByZero + ":", Case.Sensitive);
+        writer.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(divisionByZero);
+        error.Message.ShouldNotContain(divisionByZero + ":", Case.Sensitive);
         (await CountAsync(writer)).ShouldBe(3L);
         (await CountAsync(observer)).ShouldBe(2L);
         await ExecuteAsync(writer, "COMMIT");
@@ -638,18 +645,18 @@ public sealed class SqlArithmeticFaultTests
 
     private static async Task ExecuteAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
     private static async Task<long> CountAsync(ProtocolTestClient client, string? predicate = null)
     {
         string sql = "SELECT COUNT(*) FROM users" + (predicate is null ? "" : $" WHERE {predicate}");
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        var row = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        var row = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         long count = (long)DatabaseValueCodec.DecodeComponent(row.Payload.Span)!;
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         return count;
     }
 }

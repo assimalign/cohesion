@@ -64,7 +64,7 @@ internal sealed class BmffTraversal
     {
         if (box is null || !_ancestors.Add(box))
         {
-            throw new ContentFormatException(ErrorMessages.InvalidTree, ContentFormatErrorCode.InvalidStructure, box?.Offset ?? 0);
+            throw new ContentFormatException(ErrorMessages.InvalidTree, ContentFormatErrorCode.InvalidStructure, box?.Offset);
         }
         if (_frames.Count > _maxDepth)
         {

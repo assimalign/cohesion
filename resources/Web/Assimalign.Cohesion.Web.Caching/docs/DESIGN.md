@@ -110,13 +110,6 @@ such as `query["tag"] = context.Query["tag"]` can produce a present zero-occurre
 while `/list?tag=` produces one empty occurrence. Collection binding distinguishes `[]` from `[""]`,
 so both query policies keep separate entries for these states and for an absent key.
 
-This is a behavioral breaking change from 10.0.0-preview.1 on decision 15's terms: that parser retained
-only the last value, and cache keys consequently included only that value. Repeated query values now
-produce separate entries, and escaping reserved characters changes those private cache keys. The Stage 13
-review also gives projected zero-occurrence keys their own encoding; preview.1 had no sequence-valued
-query model. Ordinary single values made solely of unreserved URL characters keep their key encoding. No public policy or
-store contract changes.
-
 ### Scheme and host are the effective values (#1050)
 
 The scheme and host components are `context.EffectiveScheme` and `context.EffectiveHost` from
@@ -301,11 +294,6 @@ storage, since normal middleware return alone cannot establish a successful fina
 stored responses can still be served. This uses the existing feature-owned seam without adding a public
 contract or referencing `Web.Hosting`.
 
-**Behavioral breaking change from 10.0.0-preview.1 (decision 15, #1156 review):** storage moves from
-middleware unwind to successful response completion, and custom servers without completion notification
-no longer populate the cache. The released preview stored before transmission and had no response-starting
-hook; callback-added policy violations arise with the new hook. The policy and store contracts are unchanged.
-
 ## QUERY posture (RFC 10008 §2.7) — GET/HEAD only, QUERY a documented follow-up
 
 The cacheable set is **`GET` and `HEAD`**. QUERY is deliberately excluded despite
@@ -436,12 +424,6 @@ decision is to **drop both `cache-hits` and `cache-misses`**. Neither their fiel
 increments ship. `declined-entries` remains exact. The runner reconstructs the measured prototype
 for future evaluation without adding a shipped switch or public API.
 
-**Preview.1 compatibility and advisory triage (#1405):** diagnostics are additive; caching decisions
-and public contracts are unchanged. The released tag already swallowed oversized-entry failures and
-had no rejection diagnostics. An unauthenticated client can reach cacheable endpoints configured by
-the application, but the missing events are an observability gap with no independent security impact;
-no advisory, CWE or severity applies. No cache key or tag payload is introduced by this change.
-
 ## Non-goals
 
 - **Distributed store backends.** This package ships the middleware over the store *seam* with the in-memory
@@ -519,8 +501,7 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 ## Configured and stored field grammar (#1476)
 
@@ -545,20 +526,13 @@ all obs-text, including C1 characters. Null entries stay absent, empty strings s
 OWS-only strings become empty. The original response collection is unchanged. Completion tests
 cover the stored/replayed sequence and final starting-callback headers over HTTP/1 and HTTP/2.
 
-**Breaking from 10.0.0-preview.1:** the policy property and method, the header constructor, and
-`OutputCacheHeader.Name`/`Values` change their public types as described above. Empty names passed
-to `VaryByHeader` are refused rather than silently skipped. RFC CTLs other than internal
-HTAB, leading/trailing SP or HTAB, and malformed names are refused before replay. A caller's
-later mutation of a source value array no longer changes a cache header.
-Captured headers now store normalized field content instead of retaining surrounding OWS, a
-behavioral change under decision 15; custom stores must supply already-normalized field values.
-The C1 rejection and OWS capture exceptions were regressions introduced by #1476 after preview.1.
+Custom stores must supply normalized field values. They must omit surrounding SP and HTAB and
+reject all control characters in the RFC 9110 CTL range except internal HTAB.
 
 Custom stores' `OutputCacheEntry.VaryBy` names also cross a configuration boundary before variant
 lookup. The constructor validates each through `HttpFieldName.TryCreate`, then retains an immutable
-snapshot. Its `IReadOnlyList<string>` signature is unchanged. Against 10.0.0-preview.1, malformed
-stored vary names now fail during entry construction, and later source-list mutations no longer
-change lookup dimensions or introduce names that fail during a request.
+snapshot. `VaryBy` exposes an `IReadOnlyList<string>`. Malformed names fail at construction, and
+later mutations of the source list cannot change the lookup dimensions.
 
 ## Per-policy byte-budget validation (#1477)
 
@@ -567,9 +541,3 @@ negative override now throws a resource-backed `ArgumentOutOfRangeException`, us
 positive-budget rule and error message as `OutputCacheOptions.MaximumBodySize`. Null continues
 to select the middleware-wide budget, and every positive value remains accepted. The setter
 covers base, named, and inline policies, including later mutations of a retained policy.
-
-**Breaking from 10.0.0-preview.1 (decision 15):** nonpositive overrides formerly passed composition
-and effectively suppressed body capture; they now fail on assignment. This defect exists in the
-released tag. It requires application-controlled configuration and is not directly settable by an
-unauthenticated client. Its impact is lost caching under misconfiguration (CWE-20, low severity),
-with no independently reachable confidentiality or integrity impact. No public API is added.

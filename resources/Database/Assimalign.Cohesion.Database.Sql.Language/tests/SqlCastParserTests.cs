@@ -119,7 +119,7 @@ public class SqlCastParserTests
         string sql = $"SELECT CAST(x AS {target});";
         var statement = Parse(sql);
 
-        // The parser does not know the engine's domains: no CS00004, and the name as written.
+        // The parser preserves the name for the engine to resolve against its domains.
         statement.Diagnostics.ShouldNotContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         var cast = GetCast(statement);
         cast.TargetTypeInfo.ShouldBeNull();

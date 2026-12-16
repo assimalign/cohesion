@@ -66,6 +66,7 @@ AmqpDeliveryState? outcome = await sender.SendAsync(new AmqpMessage
 A server accepts what a peer attaches and settles each delivery:
 
 ```csharp
+await listener.BindAsync(cancellationToken);
 await using IAmqpConnection connection = await listener.AcceptAsync(cancellationToken);
 IAmqpSession session = await connection.AcceptSessionAsync(cancellationToken);
 IAmqpLinkRequest request = await session.AcceptLinkAsync(cancellationToken);

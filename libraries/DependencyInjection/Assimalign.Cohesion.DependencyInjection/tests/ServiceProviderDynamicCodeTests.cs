@@ -19,10 +19,10 @@ namespace Assimalign.Cohesion.DependencyInjection.Tests;
 public sealed class ServiceProviderDynamicCodeTests
 {
     /// <summary>
-    /// Verifies that existing callers retain the runtime-dependent default resolver.
+    /// Verifies that default options select the interpreted resolver on every runtime.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [DependencyInjection] - Dynamic code: Defaults preserve runtime-dependent resolver selection")]
-    public void Build_WithDefaultOptions_ShouldPreserveResolverSelection()
+    [Fact(DisplayName = "Cohesion Test [DependencyInjection] - Build: Should interpret service resolution by default")]
+    public void Build_WithDefaultOptions_ShouldUseRuntimeResolver()
     {
         // Arrange
         var options = new ServiceProviderOptions();
@@ -32,10 +32,26 @@ public sealed class ServiceProviderDynamicCodeTests
         using var provider = (ServiceProvider)((IServiceProviderBuilder)builder).Build();
 
         // Assert
-        options.EnableDynamicCode.ShouldBeTrue();
+        options.EnableDynamicCode.ShouldBeFalse();
+        provider.engine.ShouldBeSameAs(RuntimeServiceProviderEngine.Instance);
+    }
+
+    /// <summary>
+    /// Verifies that opting in selects the dynamic resolver only when the runtime can compile code.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [DependencyInjection] - Build: Should honor dynamic code opt-in when supported")]
+    public void Build_WithDynamicCodeEnabled_ShouldUseDynamicResolverWhenSupported()
+    {
+        // Arrange
+        using var builder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
+
+        // Act
+        using var provider = (ServiceProvider)((IServiceProviderBuilder)builder).Build();
+
+        // Assert
         if (RuntimeFeature.IsDynamicCodeCompiled)
         {
-            (provider.engine is DynamicServiceProviderEngine).ShouldBeTrue();
+            provider.engine.ShouldBeOfType<DynamicServiceProviderEngine>();
         }
         else
         {
@@ -124,10 +140,11 @@ public sealed class ServiceProviderDynamicCodeTests
     }
 
     /// <summary>
-    /// Verifies on JIT that real compilation diagnostics occur only for the enabled control provider.
+    /// Verifies on JIT that only the provider that opts in emits resolver compilation events.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [DependencyInjection] - Dynamic code: Disabled JIT provider emits no resolver IL or expressions")]
-    public async Task Resolve_OnJitWithDynamicCodeDisabled_ShouldNeverEmitResolverCode()
+    /// <returns>A task that completes after observing the opted-in provider compile a resolver.</returns>
+    [Fact(DisplayName = "Cohesion Test [DependencyInjection] - Resolve: Should compile on JIT only with explicit opt-in")]
+    public async Task Resolve_OnJit_ShouldCompileOnlyWhenEnabledAsync()
     {
         // NativeAOT's runtime selection is covered separately; this test needs an emitting control.
         if (!RuntimeFeature.IsDynamicCodeCompiled)
@@ -136,8 +153,8 @@ public sealed class ServiceProviderDynamicCodeTests
         }
 
         // Arrange
-        using var enabledBuilder = new ServiceProviderBuilder();
-        using var disabledBuilder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = false });
+        using var enabledBuilder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
+        using var disabledBuilder = new ServiceProviderBuilder();
         enabledBuilder.AddTransient(_ => new BorrowedService());
         disabledBuilder.AddTransient(_ => new BorrowedService());
         using var enabled = (ServiceProvider)((IServiceProviderBuilder)enabledBuilder).Build();

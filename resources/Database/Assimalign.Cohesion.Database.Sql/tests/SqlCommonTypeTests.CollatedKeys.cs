@@ -14,7 +14,6 @@ public sealed partial class SqlCommonTypeTests
     public async Task Execute_CollatedKeySlots_ShouldUseResolvedSourceType()
     {
         // Arrange: the source CASE selects the numeric overload, which returns TEXT.
-        // Rebinding the key's inner call as grouped output would select INTEGER.
         var builder = SqlDatabaseEngine.CreateBuilder("collated-alternative-key");
         builder.Functions.Add(SqlScalarFunction.Create("mixed_key", static (int value) => value, SqlFunctionVolatility.Immutable));
         builder.Functions.Add(SqlScalarFunction.Create("mixed_key", static (decimal value) => "d", SqlFunctionVolatility.Immutable));

@@ -11,11 +11,76 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Tests;
 
 public class CompiledSchemaValidationTests
 {
-    [Fact(DisplayName = "Cohesion Test [Database] - Compiled schema validation rejects vector columns and domains")]
-    public void Create_VectorColumnAndDomain_ShouldReportUnsupportedTypes()
+    private sealed record SpatialRow(int Id, DatabaseGeometry Location, DatabaseGeography Position);
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Spatial CLR properties cannot become SQL storage columns")]
+    public void Compile_SpatialColumn_ShouldRefuseClrDeclaration()
     {
-        var table = new CompiledSchemaTable("items", "Row", [new CompiledSchemaColumn("v", DatabaseType.Vector, true)], null, [], []);
-        var domain = new CompiledSchemaType("embedding", DatabaseType.Vector, null, null);
+        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("shapes", database =>
+            database.Table<SpatialRow>("items", table =>
+            {
+                table.Key(row => row.Id);
+                table.Column(row => row.Location);
+                table.Column(row => row.Position);
+            })));
+        foreach (var name in new[] { "Location", "Position" })
+        {
+            failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType &&
+                error.Declaration.Contains(name));
+        }
+    }
+
+    private enum Mood { Blue, Red }
+    private sealed record EnumRow(int Id, Mood Value);
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Typed schemas defer named CLR enum column resolution to the catalog")]
+    public void Compile_NamedEnumColumn_ShouldPreserveTypeName()
+    {
+        var typed = SqlSchema.Compile("app", database =>
+            database.Table<EnumRow>("items", table =>
+            {
+                table.Key(row => row.Id);
+                table.Column(row => row.Value, "mood");
+            }));
+        var column = typed.Tables.Single().Columns.Single(item => item.Name == "Value");
+        column.Type.ShouldBe(DatabaseType.Int32);
+        column.CustomType.ShouldBe("mood");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Compiled schemas refuse inline SQL enum declarations")]
+    public void Compile_InlineEnumColumn_ShouldReportUnsupportedType()
+    {
+        var table = new CompiledSchemaTable("items", "Row",
+            [new CompiledSchemaColumn("v", DatabaseType.String, true, CustomType: "ENUM ('blue','red')")], null, [], []);
+        var compiled = Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(
+            SqlCompiledSchema.CurrentFormat, "items", false, [], [table], []));
+        compiled.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType);
+    }
+
+    private sealed record ArrayRow(int Id, int?[] Values);
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Code-first array columns retain the unsupported type diagnostic")]
+    public void Compile_ArrayColumn_ShouldRefuseClrDeclaration()
+    {
+        var failure = Should.Throw<SqlSchemaValidationException>(() => SqlSchema.Compile("arrays", database =>
+            database.Table<ArrayRow>("items", table =>
+            {
+                table.Key(row => row.Id);
+                table.Column(row => row.Values);
+            })));
+        failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType &&
+            error.Declaration.Contains("Values"));
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database] - Compiled schema validation rejects vector, spatial and array columns and domains")]
+    [InlineData(DatabaseType.Vector)]
+    [InlineData(DatabaseType.Geometry)]
+    [InlineData(DatabaseType.Geography)]
+    [InlineData(DatabaseType.Array)]
+    public void Create_UnsupportedColumnAndDomain_ShouldReportUnsupportedTypes(DatabaseType type)
+    {
+        var table = new CompiledSchemaTable("items", "Row", [new CompiledSchemaColumn("v", type, true)], null, [], []);
+        var domain = new CompiledSchemaType("embedding", type, null, null);
         var failure = Should.Throw<SqlSchemaValidationException>(() => new SqlCompiledSchema(
             SqlCompiledSchema.CurrentFormat, "items", false, [domain], [table], []));
         failure.Errors.ShouldContain(error => error.Code == SqlSchemaValidationErrorCode.UnsupportedType && error.Declaration.Contains("embedding"));

@@ -66,6 +66,7 @@ public sealed class GraphConcurrencyTests
     [InlineData(DatabaseType.Json)]
     [InlineData(DatabaseType.JsonBinary)]
     [InlineData(DatabaseType.Vector)]
+    [InlineData(DatabaseType.Array)]
     public async Task UnsupportedSchemaScalar_ShouldBeRejectedWithoutPublishingMetadata(DatabaseType unsupported)
     {
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
@@ -76,7 +77,8 @@ public sealed class GraphConcurrencyTests
         await schema.SaveLabelAsync(label);
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
             await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(label.Id, "value", unsupported)));
-        error.Message.ShouldContain("CG03003");
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        error.Message.ShouldNotContain("CG03003:");
         error.Message.ShouldContain(unsupported.ToString());
         (await schema.GetPropertyKeysAsync(label.Id)).ShouldBeEmpty();
         await database.CreateNodeAsync(session, ["Person"]);
@@ -207,7 +209,8 @@ public sealed class GraphConcurrencyTests
             : (await schema.GetLabelsAsync())[0].Id;
         var error = await Should.ThrowAsync<DatabaseException>(async () =>
             await schema.SavePropertyKeyAsync(new GraphPropertyKeyMetadata(definitionId, "age", DatabaseType.Int64, true)));
-        error.Message.ShouldContain("CG03003");
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        error.Message.ShouldNotContain("CG03003:");
         (await schema.GetPropertyKeysAsync(definitionId)).ShouldHaveSingleItem().Type.ShouldBeNull();
         (await database.GetNodeAsync(session, first.Id)).ShouldNotBeNull().Properties["age"].ShouldBe("unknown");
     }

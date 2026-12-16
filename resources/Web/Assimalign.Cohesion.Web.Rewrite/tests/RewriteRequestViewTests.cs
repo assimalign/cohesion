@@ -176,11 +176,16 @@ public class RewriteRequestViewTests
         afterNext.ShouldBe("/old");
     }
 
+    /// <summary>
+    /// Verifies that rewriting a request preserves the decoded body and the transport's trailers.
+    /// </summary>
+    /// <returns>A task that completes after the rewritten request reaches the terminal.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Rewrite] - View: A view wrapping another view should keep its request members")]
     public async Task UseRewrite_InnerRequestView_ShouldForwardToIt()
     {
         // Arrange — an earlier view (a decompressed body, for example) stays in effect under the rewrite.
-        MemoryStream decoded = new();
+        await using TestHttpContext original = new("/a");
+        using MemoryStream decoded = new();
         IHttpContext? downstream = null;
         TestPipelineBuilder builder = new();
         builder.Use(next => context => next(new BodyView(context, decoded)));
@@ -192,11 +197,12 @@ public class RewriteRequestViewTests
         });
 
         // Act
-        await builder.SendAsync(new TestHttpContext("/a"));
+        await builder.SendAsync(original);
 
         // Assert
         downstream!.Request.Path.Value.ShouldBe("/b");
         downstream.Request.Body.ShouldBeSameAs(decoded);
+        downstream.Request.Trailers.ShouldBeSameAs(original.Request.Trailers);
     }
 
     // A stand-in for another request view (Web.Compression's decompressed body).
@@ -253,6 +259,9 @@ public class RewriteRequestViewTests
         public IHttpQueryCollection Query => _inner.Query;
 
         public IHttpHeaderCollection Headers => _inner.Headers;
+
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => _inner.Trailers;
 
         public IHttpContext HttpContext { get; }
 

@@ -49,8 +49,7 @@ public sealed class SavepointFailureWireTests
         var factory = tcp ? (Assimalign.Cohesion.Connections.IDuplexConnectionFactory)new Assimalign.Cohesion.Connections.Tcp.TcpConnectionFactory() : ((Assimalign.Cohesion.Connections.InMemory.InMemoryConnectionListener)harness.Listener).CreateFactory();
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "app", "tester")
-            { Capabilities = [ProtocolCapability.TransactionStatus.Name, ProtocolCapability.Diagnostics.Name] }.Encode());
+        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "app", "tester").Encode());
         (await Read()).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await Send(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty);
         var startup = await Read();
@@ -75,13 +74,15 @@ public sealed class SavepointFailureWireTests
         // Act
         try
         {
-            await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("ROLLBACK TO scope").Encode());
+            await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("ROLLBACK TO scope").Encode());
             var error = await Read();
-            if (error.Type == ProtocolMessageType.Diagnostics) { error = await Read(); }
+            error.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(error.Payload.Span).Entries.ShouldContain(item => item.Code == "CK04009");
+            error = await Read();
             error.Type.ShouldBe(ProtocolMessageType.Error);
             var failure = ProtocolErrorMessage.Decode(error.Payload.Span);
             failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            failure.Message.ShouldStartWith("CK04009:", Case.Sensitive);
+            failure.Message.ShouldNotContain("CK04009:", Case.Sensitive);
             var ready = await Read();
             ready.Type.ShouldBe(ProtocolMessageType.Ready);
             ProtocolTransactionStatusMessage.Decode(ready.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Failed);
@@ -91,11 +92,13 @@ public sealed class SavepointFailureWireTests
         var retained = session.CurrentTransaction.ShouldNotBeNull();
         foreach (string refused in new[] { "SELECT n FROM items", "COMMIT", "BEGIN", "SAVEPOINT refused", "RELEASE scope", "ROLLBACK TO child", "INSERT INTO items VALUES (9, 9)", "UPDATE items SET n = 9 WHERE id = 1", "DELETE FROM items WHERE id = 1", "CREATE TABLE refused_table (n INT)", "DROP TABLE items" })
         {
-            await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(refused).Encode());
+            await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(refused).Encode());
             var rejected = await Read();
-            if (rejected.Type == ProtocolMessageType.Diagnostics) { rejected = await Read(); }
+            rejected.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(rejected.Payload.Span).Entries.ShouldContain(item => item.Code == "CK04009");
+            rejected = await Read();
             rejected.Type.ShouldBe(ProtocolMessageType.Error);
-            ProtocolErrorMessage.Decode(rejected.Payload.Span).Message.ShouldStartWith("CK04009:", Case.Sensitive);
+            ProtocolErrorMessage.Decode(rejected.Payload.Span).Message.ShouldNotContain("CK04009:", Case.Sensitive);
             var fencedReady = await Read();
             fencedReady.Type.ShouldBe(ProtocolMessageType.Ready);
             ProtocolTransactionStatusMessage.Decode(fencedReady.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Failed);
@@ -126,7 +129,7 @@ public sealed class SavepointFailureWireTests
         async Task<ProtocolFrame> Read() => (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
         async Task Execute(string statement, ProtocolTransactionStatus expectedStatus)
         {
-            await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
+            await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
             ProtocolFrame frame;
             do { frame = await Read(); frame.Type.ShouldNotBe(ProtocolMessageType.Error); }
             while (frame.Type != ProtocolMessageType.Ready);
@@ -159,8 +162,7 @@ public sealed class SavepointFailureWireTests
             : ((Assimalign.Cohesion.Connections.InMemory.InMemoryConnectionListener)harness.Listener).CreateFactory();
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "app", "tester")
-            { Capabilities = [ProtocolCapability.TransactionStatus.Name, ProtocolCapability.Diagnostics.Name] }.Encode());
+        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "app", "tester").Encode());
         (await Read()).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await Send(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty);
         channel.SetAgreement(ProtocolReadyMessage.Decode((await Read()).Payload.Span));
@@ -180,11 +182,13 @@ public sealed class SavepointFailureWireTests
         {
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT 1").Encode());
+                await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT 1").Encode());
                 var error = await Read();
-                if (error.Type == ProtocolMessageType.Diagnostics) { error = await Read(); }
+                error.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+                ProtocolDiagnosticsMessage.Decode(error.Payload.Span).Entries.ShouldContain(item => item.Code == "CS04005");
+                error = await Read();
                 error.Type.ShouldBe(ProtocolMessageType.Error);
-                ProtocolErrorMessage.Decode(error.Payload.Span).Message.ShouldStartWith("CS04005:", Case.Sensitive);
+                ProtocolErrorMessage.Decode(error.Payload.Span).Message.ShouldNotContain("CS04005:", Case.Sensitive);
                 var ready = await Read();
                 ready.Type.ShouldBe(ProtocolMessageType.Ready);
                 ProtocolTransactionStatusMessage.Decode(ready.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Failed);
@@ -200,7 +204,7 @@ public sealed class SavepointFailureWireTests
         async Task<ProtocolFrame> Read() => (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
         async Task Execute(string statement, ProtocolTransactionStatus expectedStatus)
         {
-            await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
+            await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
             ProtocolFrame frame;
             do { frame = await Read(); } while (frame.Type != ProtocolMessageType.Ready);
             ProtocolTransactionStatusMessage.Decode(frame.Payload.Span).Status.ShouldBe(expectedStatus);
@@ -439,9 +443,9 @@ public sealed class SavepointFailureWireTests
         var factory = tcp ? (IDuplexConnectionFactory)new Assimalign.Cohesion.Connections.Tcp.TcpConnectionFactory() : ((Assimalign.Cohesion.Connections.InMemory.InMemoryConnectionListener)harness.Listener).CreateFactory();
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        var wire = new SavepointWireControl(channel, ProtocolMessageType.Execute, ProtocolMessageType.Error,
+        var wire = new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
             statement => ProtocolExecuteMessage.Create(statement).Encode(),
-            frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
+            frame => (ProtocolErrorMessage.Decode(frame.Payload.Span).Message, null), token);
         await wire.StartAsync("app");
         (await wire.ExecuteAsync("CREATE TABLE items (n INT)", ProtocolTransactionStatus.Idle)).ShouldBeTrue();
         (await wire.ExecuteAsync("BEGIN", ProtocolTransactionStatus.Active)).ShouldBeTrue();
@@ -453,7 +457,7 @@ public sealed class SavepointFailureWireTests
         using var fault = new SavepointUndoFault(coordinator, context, 3);
         try { (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse(); }
         finally { fault.Disarm(); }
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CK04009:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CK04009");
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeTrue();
 
         // Act
@@ -462,7 +466,7 @@ public sealed class SavepointFailureWireTests
         (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse();
 
         // Assert: a complete failure/Ready E exchange, with the lifecycle cause first.
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CS04004:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CS04004");
         session.State.ShouldBe(SessionState.Open);
     }
 
@@ -479,9 +483,9 @@ public sealed class SavepointFailureWireTests
         var factory = tcp ? (IDuplexConnectionFactory)new Assimalign.Cohesion.Connections.Tcp.TcpConnectionFactory() : ((Assimalign.Cohesion.Connections.InMemory.InMemoryConnectionListener)harness.Listener).CreateFactory();
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        var wire = new SavepointWireControl(channel, ProtocolMessageType.Execute, ProtocolMessageType.Error,
+        var wire = new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
             statement => ProtocolExecuteMessage.Create(statement).Encode(),
-            frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
+            frame => (ProtocolErrorMessage.Decode(frame.Payload.Span).Message, null), token);
         await wire.StartAsync("app");
         (await wire.ExecuteAsync("CREATE TABLE items (n INT)", ProtocolTransactionStatus.Idle)).ShouldBeTrue();
         (await wire.ExecuteAsync("BEGIN", ProtocolTransactionStatus.Active)).ShouldBeTrue();
@@ -499,7 +503,7 @@ public sealed class SavepointFailureWireTests
 
         // Assert
         visits.ShouldBe(1);
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CK06003:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CK06003");
         context.State.ShouldNotBe(TransactionState.Active);
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeFalse();
         session.CurrentTransaction.ShouldNotBeNull().State.ShouldBe(TransactionState.Faulted);

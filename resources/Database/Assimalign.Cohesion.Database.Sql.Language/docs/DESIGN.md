@@ -103,11 +103,31 @@ directions and zero retained sort rows (see DIALECT). NULL placement is ignored 
 keys proven non-NULL by declarations, equality prefixes, mandatory local NULL rejection or a
 proven partial predicate. Strict comparison NULL rejection shares SQ-P2's rule, including
 parameter operands; OR/NOT and outer NULL extension provide no proof. The live corpus also
-covers default ORDER BY against default indexes on primary keys and filtered nullable keys. Catalog 38 and compiled v12 fence the
+covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 48 and compiled schema v13 fence the
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
-The current record-space format is 43; index predicates are persisted by Sql, independently
+### Text search syntax
+
+FULLTEXT and config are read by spelling in CREATE INDEX after USING and WITH.
+An absent FullTextConfig denotes a conventional index. An omitted config on
+a full-text index becomes english, so a rendered definition is self-contained.
+The type parser accepts TSVECTOR and TSQUERY as expression cast targets and
+rewrites typed literals to the same cast node. Declaration types stay closed.
+The lexer keeps `@@` together in `v@@q` and splits `<@@q` after the first
+at sign to preserve the parameter. The parser combines adjacent `<` and
+`@` for inverse containment only when the second token is exactly `@`.
+It combines `<` and `->` into a three-character phrase operator. These
+binary operators share concatenation precedence. Prefix `!!` has its own
+unary node. The parser uses `DoubleAmpersand` for `&&`, `Contains` for `@>`
+and `ContainedBy` for `<@`. The binder uses operand types to distinguish
+array overlap from query conjunction and array containment from JSONB
+containment in either direction. The parser represents `||` as `DoublePipe`.
+The binder selects string or array concatenation, or disjunction for two
+full-text queries. The renderer needs only the spelling and precedence.
+No search word becomes reserved.
+
+The current record-space format is 48. Sql persists index predicates independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -118,7 +138,7 @@ and before the optional predicate. INCLUDE is contextual. The parser shares the 
 parenthesized column-name grammar used by INSERT. The renderer quotes each identifier
 and writes the clause in the same position. The key and key-order lists continue to
 describe only comparison keys. SQL format 41 introduced catalog storage for the included names.
-Compiled-schema v12 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
+Compiled-schema v13 has no INCLUDE field. The profile measures CREATE INDEX INCLUDE separately.
 
 ## Partial index grammar (#1630, SQ-P1/SQ-P2)
 
@@ -243,7 +263,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 43's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 48's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -736,10 +756,12 @@ The query-operand grammar and SOME alias follow PostgreSQL
 src/backend/parser/gram.y:15677-15688,17022-17024.
 Rendering and tree dumps retain the whole body, including set operations.
 SqlClauses.QuantifiedComparison adds one measured profile clause beside Subquery.
-ANY/SOME remain contextual words in the recognized vocabulary for array refusals;
-their existing canonical identifier quoting stays stable. Row values retain the
-existing syntax refusal. Quantified operands in scalar-only assignment, INSERT VALUES and count positions retain CK00001. DIALECT.md
-specifies truth tables, comparison rules and materialization. No format changes.
+ANY and SOME remain contextual words and keep their canonical identifier quoting.
+SqlQuantifiedArrayComparisonExpression retains an expression operand in place of a query.
+SqlArraySubscriptExpression records an element access or a slice with optional bounds.
+Row values retain the existing syntax refusal. Quantified subqueries in scalar-only
+assignment, INSERT VALUES and count positions retain CK00001. DIALECT.md specifies
+truth tables, comparison rules and materialization.
 
 ## Derived relation AST (#1113, part b)
 
@@ -1044,9 +1066,15 @@ schemas and SDK extraction. No reflection, Regex, new public type, interface or 
 
 MAX means unbounded only on VARCHAR, NVARCHAR and VARBINARY. NCHAR, NATIONAL CHAR and NATIONAL CHARACTER
 retain #1437's padded Character identity. Every temporal precision, including 7, and INTERVAL
-field qualifiers retain #1438's CK00001, because their semantics are not enforced. CS00004
-stays retired for domains. BIT, SMALLDATETIME and TIME WITH TIME ZONE have CS00005 reasons
-and replacements; arrays use CK00001. The planner consumes resolved column types directly.
+field qualifiers retain #1438's CK00001, because their semantics are not enforced.
+BIT, SMALLDATETIME and TIME WITH TIME ZONE have CS00005 reasons
+and replacements. The planner consumes resolved column types directly.
+
+The declaration and cast parser binds one array suffix to the resolved scalar
+descriptor. It consumes and discards a declared size. Nested dimensions and
+unresolved element types use CK00001. `SqlArrayExpression` retains constructor
+operands in source order. Binding determines the common element type or takes
+it from a cast. An empty constructor without a cast raises CS02096.
 The preflight scan skips complete temporal WITH TIME ZONE suffixes so they cannot become CTE
 diagnostics. It walks the whole parenthesized modifier list, including malformed arguments and
 nested parentheses, without validating it. Shared declaration/CAST parsing alone reports CS00005
@@ -1123,8 +1151,8 @@ Malformed suffixes produce `CS00003` instead of silently treating `ROLLBACK TO`
 as a complete rollback. END without a transaction retains the canonical
 `CS04002` message, "COMMIT requires an open transaction."
 
-The uniform `CS00009` language/syntax note (formerly the retired `CS00100`) applies to transaction statements too: omitting `;`
-produces an informational diagnostic, with no error or warning for a valid spelling.
+Omitting `;` on a transaction statement produces the same informational diagnostic
+`CS00009` as on other statements.
 A valid spelling terminated with `;` produces no diagnostics. The transaction corpus
 asserts both forms rather than exempting transaction control from the common policy.
 
@@ -1256,9 +1284,8 @@ checks stay as PostgreSQL's backstop. The parser reports nesting past the limit 
 - **`AND` and `OR` chains are n-ary, PostgreSQL's shape.** `SqlLogicalExpression`
   holds one operator and the chain's terms in source order; `ParseLogicalChain`
   builds one for each run of the operator at its rung, so a chain of any length is
-  one level of the tree and a 10,000-term predicate is three levels deep. The parser
-  no longer builds a `SqlBinaryExpression` with `And` or `Or`; the enum members stay
-  for compatibility. A parenthesized chain of the same operator that opens a chain is
+  one level of the tree and a 10,000-term predicate is three levels deep.
+  A parenthesized chain of the same operator that opens a chain is
   merged into it, which is exactly what left associativity made of it before (both
   `(a AND b) AND c` and `a AND b AND c` were one left-leaning tree); one in a later
   position stays a nested node, as `a AND (b AND c)` stayed a right-nested tree. The
@@ -1285,12 +1312,10 @@ checks stay as PostgreSQL's backstop. The parser reports nesting past the limit 
   not: `+` over BIGINT can overflow at a different point in another grouping, and
   `-`, `/` and `%` do not associate, so every other chain keeps a node per link and
   counts per link, as SQL Server and the first pass both do.
-- **The limit is configured, not compiled in.** `SqlQueryParserOptions`, a
-  `QueryParserOptions` subclass, carries `ExpressionNestingLimit` (default 256) and
-  the range constants; the parser reads and validates it once, in its constructor,
-  and keeps it in `_nestingLimit`. Any other options type gives the default, so
-  existing callers keep a valid parser. The SQL engine passes its own configured
-  value (`SqlDatabaseEngineOptions.ExpressionNestingLimit`).
+- **Expression nesting limit.** `SqlQueryParser` accepts `SqlQueryParserOptions`.
+  Its constructor validates `ExpressionNestingLimit` once and stores it in
+  `_nestingLimit`. The default is 256 when the caller omits the options or the
+  limit. The SQL engine passes `SqlDatabaseEngineOptions.ExpressionNestingLimit`.
 - **Depth is a property of the tree.** Every `SqlExpression` carries an internal
   `Depth`, the node count of its longest path to a leaf, computed by its internal
   constructor from its children (and from `SqlSelectExpression.ExpressionDepth` for
@@ -1552,7 +1577,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 43 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 48 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries
@@ -1599,11 +1624,11 @@ The scalar regular-expression names use the ordinary identifier-call grammar.
 The function catalog supplies their 21 overloads. Keeping the names out of the
 lexical function table lets columns, aliases and migration identifiers with
 these spellings retain their canonical SQL. Including `generate_series`, there are
-82 measured executable function names, 76 lexical function tokens, 115 keywords
+121 measured executable function names, 115 lexical function tokens, 115 keywords
 and 98 declared clauses.
 The existing function-call node and renderer handle views, CHECK constraints,
 defaults and partial-index predicates. SQL record-space format 40 and
-compiled-schema v12 continue to read these representations.
+compiled-schema v13 continue to read these representations.
 
 ## Integer bitwise operators (#1721, SQ-O2)
 
@@ -1655,10 +1680,8 @@ and ORDER BY +1 trees. Cast lookahead keeps +1::TEXT and + 1::TEXT at the sign r
 so both fail with CS02003 after casting, as unary minus does; +1::INT remains 1.
 Binary ILIKE follows LOWER(x) LIKE LOWER(p) with the engine's runtime ToLowerInvariant
 mapping: Σ differs from ς, ſ differs from s, É matches é and ΟΣ matches οσ.
-The other three collations extend PostgreSQL's nondeterministic-collation refusal with
-case-insensitive matching under their own equality. Invariant uses CompareOptions.IgnoreCase:
-ΟΣ matches ος, canonical é/é equivalence follows invariant equality, and İ differs from i
-while still matching _. The two index-backed insensitive transforms remain unchanged.
+The other two collations extend PostgreSQL's nondeterministic-collation support with
+case-insensitive matching under their own equality.
 PostgreSQL src/backend/parser/gram.y:904-914 supplies precedence; like.c:186-221 supplies
 determinism admission and lowercasing. The shared lexer is unchanged. All three language profiles
 pin ::, adjacent colons and ~~* token sequences; GQL labels retain their colon grammar.
@@ -1764,5 +1787,5 @@ walking depth or diagnostics enumerations. Parser inspection does not advance le
 a language profile through its protected getter.
 
 DISCARD ALL restores the host timeout values captured before the session's first statement.
-Negotiated Ready carries transaction status and retained session state in two bytes; clean
+Statement Ready carries transaction status and retained session state in two bytes; clean
 returns and user-discarded sessions require no extra reset exchange. See Protocol DESIGN (#1717).

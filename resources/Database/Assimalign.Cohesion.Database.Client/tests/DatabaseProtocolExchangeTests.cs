@@ -31,7 +31,7 @@ public class DatabaseProtocolExchangeTests
     {
         await using var harness = await ClientTestHarness.StartAsync();
         await using var connection = await harness.Client.RentAsync(ClientTestHarness.Timeout());
-        var other = new PingExchange(new ProtocolMessageFamily("another-model", 5, 6, 7, 8, 9));
+        var other = new PingExchange(new ProtocolMessageFamily("another-model", 64, 65, 66, 67));
 
         await Should.ThrowAsync<ArgumentException>(async () => await connection.ExecuteAsync(other, ClientTestHarness.Timeout()));
 

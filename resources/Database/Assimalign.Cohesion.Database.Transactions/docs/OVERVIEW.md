@@ -26,7 +26,7 @@ root transaction stays open. Marker-scoped grants are released and upgrades reve
 (#1726, XT-3). Owned tokens expose these controls to model adapters; root sessions supply names,
 duplicate lookup, RELEASE scope and repeatable ROLLBACK TO in SQL/OQL/GQL (XT-4). Incomplete
 undo fences work until retry to the same or an outer scope, or whole rollback. Markers stay in
-memory and storage stays at format 4. See DESIGN for failure recovery and cancellation.
+memory and storage stays at format 5. See DESIGN for failure recovery and cancellation.
 
 The coordinator's record ledger supports streamed model records: logical rollback,
 pruning, and recovery scrub use bounded physical mutation batches, while lifecycle

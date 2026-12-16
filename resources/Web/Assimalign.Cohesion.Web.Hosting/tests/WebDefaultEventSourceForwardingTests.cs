@@ -17,6 +17,7 @@ using Assimalign.Cohesion.Testing;
 using Assimalign.Cohesion.Web.Diagnostics;
 using Assimalign.Cohesion.Web.Hosting.Internal;
 using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 using Assimalign.Cohesion.Web.Server.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Web.Hosting.Tests;
@@ -29,6 +30,10 @@ public sealed class WebDefaultEventSourceForwardingTests
     private const string dependencyInjectionSource = "Assimalign.Cohesion.DependencyInjection";
     private const string accessLogCategory = "Assimalign.Cohesion.Web.Diagnostics.HttpLogging";
 
+    /// <summary>
+    /// Verifies that entry points forward server events and exclude TCP and container events.
+    /// </summary>
+    /// <returns>A task that completes when the forwarding check finishes.</returns>
     [Fact(DisplayName = "Cohesion Test [Web Hosting] - Default forwarding: Entry points forward Web.Server without TCP or dependency-injection events")]
     public async Task Build_WithAnEntryPoint_ShouldForwardWebWithoutTransportOrContainerEvents()
     {
@@ -46,7 +51,7 @@ public sealed class WebDefaultEventSourceForwardingTests
         await using WebApplication application = builder.Build();
         ILoggerFactory factory = application.Context.ServiceProvider.GetRequiredService<ILoggerFactory>();
         using EventSourceRecorder containerEvents = new(GetSource(dependencyInjectionSource), EventLevel.Verbose);
-        using ServiceProviderBuilder containerBuilder = new(new ServiceProviderOptions { EnableDynamicCode = false });
+        using ServiceProviderBuilder containerBuilder = new();
 
         // Act
         using ServiceProvider container = (ServiceProvider)((IServiceProviderBuilder)containerBuilder).Build();

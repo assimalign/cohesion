@@ -9,4 +9,7 @@
   <data name="ResultHeaderMessageDecodeProtocol" xml:space="preserve"><value>Malformed payload: negative column count.</value></data>
   <data name="ResultHeaderMessageDecodeProtocol2" xml:space="preserve"><value>Malformed payload: truncated column type.</value></data>
   <data name="FunctionNameInvalid" xml:space="preserve"><value>A function name must start with an ASCII letter or underscore and contain only ASCII letters, digits, and underscores.</value></data>
+  <data name="ListFunctionsPayloadNotEmpty" xml:space="preserve"><value>The function listing request payload must be empty.</value></data>
+  <data name="ArrayUnsupported" xml:space="preserve"><value>CV02017: A SQL array or spatial value cannot appear in this result header.</value></data>
+  <data name="StatisticsPayloadNotEmpty" xml:space="preserve"><value>The statistics request payload must be empty.</value></data>
 </root>

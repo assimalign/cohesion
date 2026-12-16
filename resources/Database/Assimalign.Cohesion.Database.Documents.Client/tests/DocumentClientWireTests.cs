@@ -17,18 +17,45 @@ namespace Assimalign.Cohesion.Database.Documents.Client.Tests;
 
 public sealed class DocumentClientWireTests
 {
-    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Vector parameter refusal preserves an established connection")]
+    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Vector and spatial parameter refusal preserves an established connection")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task QueryAsync_VectorParameter_ShouldRefuseBeforeJsonEncodingAndKeepConnection(bool tcp)
+    public async Task QueryAsync_UnsupportedParameter_ShouldRefuseBeforeJsonEncodingAndKeepConnection(bool tcp)
     {
         await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         await connection.CreateCollectionAsync("items", harness.Token);
         Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
-        var parameters = new Dictionary<string, object?> { ["v"] = Types.DatabaseVector.Create([1f]) };
-        var failure = await Should.ThrowAsync<DocumentClientException>(async () => await connection.QueryAsync("SELECT $v FROM items", parameters, harness.Token));
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        foreach (object value in new object[] { Types.DatabaseVector.Create([1f]),
+            Types.DatabaseGeometry.Parse("POINT(1 2)"), Types.DatabaseGeography.Parse("POINT(1 2)") })
+        {
+            var parameters = new Dictionary<string, object?> { ["v"] = value };
+            var failure = await Should.ThrowAsync<DocumentClientException>(async () => await connection.QueryAsync("SELECT $v FROM items", parameters, harness.Token));
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        }
+        (await connection.QueryAsync("SELECT COUNT(*) FROM items", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(0L);
+        harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Array parameter refusal preserves an established connection")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_ArrayParameter_ShouldRefuseBeforeJsonEncodingAndKeepConnection(bool tcp)
+    {
+        await using var harness = await DocumentClientTestHarness.StartAsync(tcp);
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        await connection.CreateCollectionAsync("items", harness.Token);
+        Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
+        var parameters = new Dictionary<string, object?>();
+        foreach (Array value in new Array[] { new[] { 1 }, new int?[] { 1, null }, new[] { "s" }, new object?[] { null } })
+        {
+            parameters["v"] = value;
+            var failure = await Should.ThrowAsync<DocumentClientException>(async () =>
+                await connection.QueryAsync("SELECT $v FROM items", parameters, harness.Token));
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        }
+        parameters["v"] = new List<int> { 1 };
+        await Should.ThrowAsync<ArgumentException>(async () => await connection.QueryAsync("SELECT $v FROM items", parameters, harness.Token));
         (await connection.QueryAsync("SELECT COUNT(*) FROM items", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(0L);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);
     }
@@ -414,13 +441,15 @@ public sealed class DocumentClientWireTests
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
         failure.Diagnostics[0].Message.ShouldBe("UPSERT KEY must evaluate to a nonblank string.");
-        failure.Message.ShouldBe("CD02008: UPSERT KEY must evaluate to a nonblank string.");
+        failure.Diagnostics.ShouldContain(item => item.Code == "CD02008");
+        failure.Message.ShouldBe("UPSERT KEY must evaluate to a nonblank string.");
         var repeated = await Should.ThrowAsync<DocumentClientException>(async () => await connection.ExecuteAsync(
             "UPSERT INTO items (KEY, VALUE) VALUES ('n', 1), ('n', 2)", cancellationToken: harness.Token));
         repeated.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         repeated.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD03012");
         repeated.Diagnostics[0].Message.ShouldBe("Document key 'n' appears more than once in one statement.");
-        repeated.Message.ShouldBe("CD03012: Document key 'n' appears more than once in one statement.");
+        repeated.Diagnostics.ShouldContain(item => item.Code == "CD03012");
+        repeated.Message.ShouldBe("Document key 'n' appears more than once in one statement.");
         (await connection.GetAsync("items", "n", harness.Token)).ShouldBeNull();
         (await connection.QueryAsync("SELECT name FROM items ORDER BY name", cancellationToken: harness.Token))
             .Select(row => row[0]).ShouldBe(new object?[] { "alpha2", "zeta" });

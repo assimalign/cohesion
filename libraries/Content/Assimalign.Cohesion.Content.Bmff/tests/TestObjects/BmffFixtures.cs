@@ -45,7 +45,7 @@ internal static class BmffFixtures
         document.Boxes.Add(new FileTypeBox(0)
         {
             MajorBrand = FourCC.Parse("isom").Value,
-            MinorBrand = 0x200,
+            MinorVersion = 0x200,
             CompatibleBrands = new[] { FourCC.Parse("isom").Value, FourCC.Parse("iso2").Value }
         });
         var movie = new MovieBox(0);

@@ -55,8 +55,8 @@ members of the `App.Web` shared framework.
 ```csharp
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Security.DataProtection;
-using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Antiforgery;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Hosting;
 using Assimalign.Cohesion.Web.Routing;
 
@@ -110,5 +110,5 @@ fail-closed rule, and the non-goals.
 ## Header-name configuration
 
 `antiforgery.Options.HeaderName = "X-CSRF-TOKEN"` uses the implicit `HttpFieldName` conversion.
-Malformed field-name tokens, pseudo-headers and `default` fail during configuration. The option
-was a `string` in 10.0.0-preview.1; `.Value` exposes its text for raw header-key APIs.
+Malformed field-name tokens, pseudo-headers and `default` fail during configuration. Use
+`.Value` to access the text for raw header-key APIs.

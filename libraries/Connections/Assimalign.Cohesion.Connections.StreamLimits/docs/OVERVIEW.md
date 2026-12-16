@@ -14,4 +14,4 @@ Drivers register an implementation with `features.Set(feature)` in `ConfigureFea
 
 ## Dependencies
 
-The package references only `Assimalign.Cohesion.Connections`, which owns the feature collection and connection contracts. See [DESIGN.md](DESIGN.md) for registration, layering and compatibility.
+The package references only `Assimalign.Cohesion.Connections`, which owns the feature collection and connection contracts. See [DESIGN.md](DESIGN.md) for registration, layering and NativeAOT support.

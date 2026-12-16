@@ -73,13 +73,21 @@ internal sealed partial class SqlPlanner
             // PostgreSQL parse_coerce.c:1362-1387,1455-1457: unknowns do not choose
             // a category; an all-unknown pair becomes text. Domains survive identical inputs.
             var type = a.Unknown
-                ? new DatabaseTypeInfo(b.Unknown ? DatabaseType.String : b.Type.Type)
-                : b.Unknown ? new DatabaseTypeInfo(a.Type.Type)
+                ? b.Type.Type == DatabaseType.Array ? b.Type : new DatabaseTypeInfo(b.Unknown ? DatabaseType.String : b.Type.Type)
+                : b.Unknown ? a.Type.Type == DatabaseType.Array ? a.Type : new DatabaseTypeInfo(a.Type.Type)
                 : UsingType(a.Type, b.Type, (i + 1).ToString(CultureInfo.InvariantCulture), set, setOperation: true);
             bool sameDomain = string.Equals(a.Domain, b.Domain, StringComparison.OrdinalIgnoreCase);
             if (!sameDomain) { type = new DatabaseTypeInfo(type.Type); }
             string? domain = !a.Unknown && !b.Unknown && a.Type.Type == b.Type.Type && sameDomain ? a.Domain : null;
-            var candidate = type.Type is DatabaseType.String or DatabaseType.Character
+            var leftEnum = a.Domain is null ? null : _functions.Types.Find(a.Domain)?.Enum;
+            var rightEnum = b.Domain is null ? null : _functions.Types.Find(b.Domain)?.Enum;
+            var enumType = leftEnum ?? rightEnum;
+            if (enumType is not null)
+            {
+                if (!a.Unknown && !b.Unknown && leftEnum != rightEnum) { throw SqlEnumOperations.Mismatch().At(set.Location); }
+                domain ??= enumType.Name;
+            }
+            var candidate = (type.ElementType ?? type).Type is DatabaseType.String or DatabaseType.Character
                 ? SqlCollationCandidate.Fold(first.Projections[i].Metadata?.Collation ?? default,
                     second.Projections[i].Metadata?.Collation ?? default) : default;
             var collation = SqlBoundCollation.Of(candidate, default, _catalog.DefaultCollation);
@@ -89,12 +97,12 @@ internal sealed partial class SqlPlanner
                 Value = new SqlBoundSlot(i), Collation = collation, IsNullable = nullable,
                 HasOutputName = first.Projections[i].HasOutputName,
                 HasSynthesizedName = first.Projections[i].HasSynthesizedName,
-                MaxLength = type.MaxLength, Metadata = new SqlProjectionMetadata(candidate, null, type, domain),
+                ElementType = type.ElementType?.Type, MaxLength = type.MaxLength, Metadata = new SqlProjectionMetadata(candidate, null, type, domain),
             });
             columns.Add(new SqlCatalogColumn(projections[i].Name, type, nullable,
                 collation: candidate.Priority >= 2 ? candidate.Collation : null, domainName: domain));
-            leftValues.Add(CoerceSetValue(i, a.Type.Type, type, a.Unknown ? first.Projections[i].Expression : null));
-            rightValues.Add(CoerceSetValue(i, b.Type.Type, type, b.Unknown ? second.Projections[i].Expression : null));
+            leftValues.Add(CoerceSetValue(i, a.Type.Type, type, a.Unknown ? first.Projections[i].Expression : null, enumType));
+            rightValues.Add(CoerceSetValue(i, b.Type.Type, type, b.Unknown ? second.Projections[i].Expression : null, enumType));
         }
         var ordering = new List<SqlBoundOrdering>();
         foreach (var order in set.OrderBy)
@@ -173,11 +181,17 @@ internal sealed partial class SqlPlanner
             var type = ResolveCastTarget(cast, _functions.Types);
             return (type.Storage, type.IsDomain ? type.Name : null, false);
         }
-        return (new DatabaseTypeInfo(projection.Type, projection.MaxLength), null, unknown);
+        // An expression can retain its enum identity without length or precision metadata.
+        return (projection.OutputStorage(), projection.Metadata?.DomainName, unknown);
     }
 
-    private SqlBoundExpression CoerceSetValue(int ordinal, DatabaseType source, DatabaseTypeInfo common, SqlExpression? unknown)
+    private SqlBoundExpression CoerceSetValue(int ordinal, DatabaseType source, DatabaseTypeInfo common, SqlExpression? unknown, SqlEnumDefinition? enumType = null)
     {
+        if (enumType is not null && unknown is not null &&
+            UnwrapCollation(unknown) is SqlLiteralExpression { LiteralType: SqlLiteralType.String } text)
+        {
+            return new SqlBoundConstant(enumType.Convert(text.Value));
+        }
         SqlBoundExpression slot = new SqlBoundSlot(ordinal);
         if (source == common.Type || source == DatabaseType.Null || SqlTemporalArithmetic.IsCalendar(source) && SqlTemporalArithmetic.IsCalendar(common.Type))
         {

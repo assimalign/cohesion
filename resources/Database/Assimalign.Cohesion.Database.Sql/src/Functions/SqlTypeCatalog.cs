@@ -4,6 +4,7 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
@@ -24,7 +25,8 @@ namespace Assimalign.Cohesion.Database.Sql;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.SqlTypeCatalog.DebugView))]
 public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
 {
-    // One slot per storage type, indexed by its value: the casts a bound CAST may apply.
+    // Scalar casts are indexed by storage type. Arrays carry a separate
+    // element descriptor and use the array conversion path instead.
     private const int storageTypeCount = (int)DatabaseType.Character + 1;
 
     private readonly SqlType[] _types;
@@ -43,6 +45,7 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
             .ToFrozenDictionary(static type => type.Name, StringComparer.OrdinalIgnoreCase);
         _castsByKey = _casts.ToFrozenDictionary(static cast => LookupKey(cast.Source, cast.Target));
         HasDomainChecks = _types.Any(static type => type.Check is not null);
+        if (_types.Any(static type => type.IsEnum)) { EnumBinding = new(); }
         HasApplicationCasts = _casts.Any(static cast => !SqlStandardCasts.Contains(cast));
     }
 
@@ -54,6 +57,8 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
     /// context carries the statement's cancellation token.
     /// </summary>
     internal bool HasDomainChecks { get; }
+    internal SqlCatalog.EnumBinding? EnumBinding { get; }
+    internal bool HasEnums => EnumBinding is not null;
 
     /// <summary>
     /// Gets whether an application registered a cast: its code a <c>CAST</c> runs, which never sees
@@ -78,9 +83,9 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
     public SqlType? Find(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        if (SqlTypeNames.TryResolve(name, out DatabaseType storage))
+        if (SqlTypeNames.TryResolve(name, null, null, null, out var storage))
         {
-            return SqlType.ForStorage(new DatabaseTypeInfo(storage));
+            return SqlType.ForStorage(storage);
         }
 
         return _domains.TryGetValue(name, out var domain) ? domain : null;
@@ -126,6 +131,10 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
     internal SqlType? Resolve(string text, out string? error)
     {
         error = null;
+        if (text.EndsWith(']') && SqlTypeNames.TryResolve(text, null, null, null, out var array))
+        {
+            return SqlType.ForStorage(array);
+        }
         if (!SqlTypeRules.TrySplit(text, out string name, out int? first, out int? second))
         {
             error = SqlTypeModifiers.ArgumentShape;
@@ -161,14 +170,22 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
     /// <returns>The casts, one slot per storage type.</returns>
     internal SqlCast?[] ResolveCasts(SqlType? sourceDomain, SqlType target)
     {
+        // Array casts dispatch on each non-NULL element. Whole text inputs go
+        // through the array input parser and never consult these scalar slots.
+        var elementType = target.Storage.ElementType is { } element ? SqlType.ForStorage(element) : null;
         var casts = new SqlCast?[storageTypeCount];
         for (int storage = 1; storage < casts.Length; storage++)
         {
-            casts[storage] = ResolveCast(sourceDomain, (DatabaseType)storage, target);
+            casts[storage] = elementType is null
+                ? ResolveCast(sourceDomain, (DatabaseType)storage, target)
+                : ResolveElementCast((DatabaseType)storage, elementType);
         }
 
         return casts;
     }
+
+    internal SqlCast? ResolveElementCast(DatabaseType source, SqlType element)
+        => SqlStandardCasts.ElementCast(source, element.Storage.Type, ResolveCast(null, source, element));
 
     /// <summary>
     /// The cast a <c>CAST</c> to a target applies to a value of one storage type: for a source domain

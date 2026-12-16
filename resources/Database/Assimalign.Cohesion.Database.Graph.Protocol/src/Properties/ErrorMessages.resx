@@ -32,4 +32,5 @@
   <data name="GraphProtocolPropertiesReadProtocol3" xml:space="preserve"><value>Duplicate graph property name.</value></data>
   <data name="ProtocolPropertiesReadByteProtocol" xml:space="preserve"><value>Truncated graph property payload.</value></data>
   <data name="ProtocolPropertiesReadDecimalProtocol" xml:space="preserve"><value>Malformed graph decimal flags.</value></data>
+  <data name="ArrayUnsupported" xml:space="preserve"><value>CG07005: A SQL array or spatial value cannot appear in this result header.</value></data>
 </root>

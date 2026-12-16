@@ -13,7 +13,7 @@ using Assimalign.Cohesion.Database.Types;
 namespace Assimalign.Cohesion.Database.Graph.Protocol.Internal;
 
 /// <summary>Encodes Graph composite values, exact Decimal bits and scalar DatabaseValueCodec components.</summary>
-/// <remarks>This format requires GraphProtocol.CompositeValues. It is never an index key format.
+/// <remarks>This wire format is independent of index keys.
 /// Lists decode to object arrays; maps decode to read-only ordinal string dictionaries.</remarks>
 internal static class GraphValueEncoding
 {
@@ -47,18 +47,17 @@ internal static class GraphValueEncoding
     /// <param name="payload">The complete component.</param>
     /// <returns>The decoded value with scalar runtime types preserved.</returns>
     /// <exception cref="ProtocolException">The component is malformed or exceeds a bound.</exception>
-    internal static (object? Value, bool ContainsVector) Decode<TMessages>(ReadOnlySpan<byte> payload)
+    internal static (object? Value, bool ContainsVector, bool ContainsArray, bool ContainsSpatial) Decode<TMessages>(ReadOnlySpan<byte> payload)
         where TMessages : struct, IGraphEncodingMessages
     {
         if (payload.Length > MaxPayloadLength) { throw new ProtocolException(TMessages.CompositeMalformed); }
-        int count = 1;
+        var state = new ReadState { Count = 1 };
         var remaining = payload;
         try
         {
-            bool containsVector = false;
-            object? value = Read<TMessages>(ref remaining, 0, ref count, ref containsVector);
+            object? value = Read<TMessages>(ref remaining, 0, ref state);
             if (!remaining.IsEmpty) { throw new ProtocolException(TMessages.CompositeMalformed); }
-            return (value, containsVector);
+            return (value, state.ContainsVector, state.ContainsArray, state.ContainsSpatial);
         }
         catch (Exception error) when (error is DatabaseTypeException or ArgumentException or OverflowException)
         { throw new ProtocolException(TMessages.CompositeMalformed, error); }
@@ -106,6 +105,7 @@ internal static class GraphValueEncoding
             byte[] bytes => 3L + bytes.Length + ZeroCount(bytes),
             GraphNode or GraphRelationship or GraphPath => 1, // In-process results may contain entities.
             decimal number => DecimalLength(number),
+            DatabaseGeometry or DatabaseGeography => DatabaseValueCodec.EncodeComponent(value).Length,
             DatabaseVector vector => 5 + sizeof(float) * vector.Dimension,
             DateOnly => 5, TimeOnly or TimeSpan => 9, DateTime => 10, DateTimeOffset => 11, Guid => 17,
             _ => throw new DatabaseTypeException(TMessages.CompositeRequired),
@@ -168,24 +168,45 @@ internal static class GraphValueEncoding
                 foreach (int part in bits) { writer.Write(part); }
                 break;
             default:
-                scalarWriter.Reset(); DatabaseValueCodec.Append(scalarWriter, value);
+                scalarWriter.Reset(); AppendScalar<TMessages>(scalarWriter, value);
                 writer.Write((byte)0); writer.Write(scalarWriter.Length); writer.Write(scalarWriter.WrittenSpan);
                 break;
         }
         if (writer.BaseStream.Length > MaxPayloadLength) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
     }
 
-    private static object? Read<TMessages>(ref ReadOnlySpan<byte> payload, int depth, ref int count, ref bool containsVector)
+    // Keep the original binary pattern, including CLR arrays assignable to byte[].
+    // A list in a scalar-only column has no Graph representation.
+    internal static void AppendScalar<TMessages>(DatabaseKeyWriter writer, object? value)
         where TMessages : struct, IGraphEncodingMessages
     {
-        if (depth > MaxDepth || count > MaxValueCount || payload.IsEmpty)
+        if (value is byte[] bytes) { writer.AppendBinary(bytes); }
+        else if (value is Array) { throw new DatabaseTypeException(TMessages.CompositeRequired); }
+        else { DatabaseValueCodec.Append(writer, value); }
+    }
+
+    private struct ReadState
+    {
+        internal int Count;
+        internal bool ContainsVector;
+        internal bool ContainsArray;
+        internal bool ContainsSpatial;
+    }
+
+    private static object? Read<TMessages>(ref ReadOnlySpan<byte> payload, int depth, ref ReadState state)
+        where TMessages : struct, IGraphEncodingMessages
+    {
+        if (depth > MaxDepth || state.Count > MaxValueCount || payload.IsEmpty)
         { throw new ProtocolException(TMessages.CompositeMalformed); }
         byte tag = payload[0]; payload = payload[1..];
         if (tag == 0)
         {
             int length = Length<TMessages>(ref payload);
             object? scalar = DatabaseValueCodec.DecodeComponent(payload[..length]);
-            containsVector |= scalar is DatabaseVector;
+            // Only a scalar envelope can carry a SQL array. GQL lists also decode to CLR arrays.
+            state.ContainsVector |= scalar is DatabaseVector;
+            state.ContainsSpatial |= scalar is DatabaseGeometry or DatabaseGeography;
+            state.ContainsArray |= payload[0] == (byte)DatabaseType.Array;
             payload = payload[length..];
             return scalar;
         }
@@ -211,14 +232,14 @@ internal static class GraphValueEncoding
         if (tag is not (1 or 2) || payload.Length < 4) { throw new ProtocolException(TMessages.CompositeMalformed); }
         int items = BinaryPrimitives.ReadInt32LittleEndian(payload); payload = payload[4..];
         // Check counts, minimum bytes and depth before any container allocation.
-        if (items < 0 || items > MaxValueCount - count || items > payload.Length / (tag == 2 ? 5 : 1) ||
+        if (items < 0 || items > MaxValueCount - state.Count || items > payload.Length / (tag == 2 ? 5 : 1) ||
             items > 0 && depth == MaxDepth)
         { throw new ProtocolException(TMessages.CompositeMalformed); }
-        count += items;
+        state.Count += items;
         if (tag == 1)
         {
             var list = new object?[items];
-            for (int i = 0; i < items; i++) { list[i] = Read<TMessages>(ref payload, depth + 1, ref count, ref containsVector); }
+            for (int i = 0; i < items; i++) { list[i] = Read<TMessages>(ref payload, depth + 1, ref state); }
             return list;
         }
         var map = new Dictionary<string, object?>(items, StringComparer.Ordinal);
@@ -226,7 +247,7 @@ internal static class GraphValueEncoding
         {
             int length = Length<TMessages>(ref payload);
             string key = _utf8.GetString(payload[..length]); payload = payload[length..];
-            object? value = Read<TMessages>(ref payload, depth + 1, ref count, ref containsVector);
+            object? value = Read<TMessages>(ref payload, depth + 1, ref state);
             if (!map.TryAdd(key, value)) { throw new ProtocolException(TMessages.CompositeMalformed); }
         }
         return new ReadOnlyDictionary<string, object?>(map);

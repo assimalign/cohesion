@@ -83,10 +83,10 @@ the typed client omits empty clauses and their parameters from the wire command.
 
 ## Diagnostic codes (#1105)
 
-Statement Error text is `CODE: message`. In-process DatabaseParseException.Message
-remains code-free and Diagnostics carries the code. These codes are append-only;
-all parser refusals use ParseFailure and keep the session ready. CV04019 is the
-ExecutionFailure fallback when the engine supplies no structured error code.
+Statement Error carries a category and plain detail. The preceding Diagnostics frame
+carries the model code from the [database error code registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md).
+Parser refusals use ParseFailure and keep the session ready. The server uses CV04019
+for execution errors without a model code.
 
 | Code | Refusal |
 |---|---|
@@ -145,9 +145,8 @@ command. Other command errors retain their existing statement-atomic behavior (#
 
 `KEYSPACES` takes no parameters, clauses, or database selector. It returns the
 current database's single implicit key space, including before any entries have
-been written. There is no named key-space registry; the identifier is the
-catalog registration's object id, currently `1` in every database. It is scoped
-by `database_name`, never a server-wide id. The result columns, in order, are:
+been written. The implicit key-space identifier is `1` in each database and is
+scoped by `database_name`. The result columns are ordered as follows.
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -166,10 +165,49 @@ the user key space; index page locations are not exposed. Schema ownership does
 not exist in this model, so there are no invented owner/schema columns.
 
 The surface is read-only. `PUT KEYSPACES ...` and `DELETE KEYSPACES ...` fail
-with `DatabaseParseException` (`ParseFailure` over the wire) and the stable
-wire text `CV03002: The KEYSPACES catalog surface is read-only.` A parameter-bound key
-whose bytes spell `KEYSPACES` remains ordinary user data. The typed equivalent
-is `KeyValueKeySpacesRequest`, executed through the existing session interface.
+with `DatabaseParseException` (`ParseFailure` over the wire) and diagnostic
+`CV03002` with the text `The KEYSPACES catalog surface is read-only.` A parameter-bound key
+whose bytes spell `KEYSPACES` remains ordinary user data. A session executes the
+same read through `KeyValueKeySpacesRequest`. `KeyValueConnection.GetKeySpacesAsync`
+sends `KEYSPACES` over Execute.
+
+## Function discovery
+
+`KeyValueConnection.GetFunctionsAsync` sends an empty `ListFunctions` request. The request is scoped to the database selected
+at startup. In process, execute `KeyValueFunctionsRequest` on the database session.
+Both paths return these columns in order, with affected count `-1`.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `name` | string | Registered function name |
+| `parameter_types` | binary | One `DatabaseType` identifier per parameter, in signature order |
+| `return_type` | int8 | The declared `DatabaseType` identifier |
+| `called_on_null_input` | boolean | Whether NULL arguments reach the function body |
+
+The result contains one row per registered overload, in registration order. An
+engine with no registrations returns zero rows. Built-in commands are outside the
+scalar function registry. `ListFunctions` has its own message identifier and leaves
+the text grammar unchanged.
+
+## Database statistics
+
+Execute a parameterless `KeyValueStatisticsRequest` in the session or call
+`KeyValueConnection.GetStatisticsAsync`. The client sends the empty `Statistics`
+message for the connected database. There is no text verb or database selector.
+
+The result has affected count `-1` and one row with two non-null columns in order.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `entry_count` | int64 | Number of live entries in the connected database |
+| `approximate_bytes` | int64 | Sum of each live key's and value's lengths in bytes before encoding |
+
+Each request takes a fresh view of committed data and includes the session's own
+pending changes, even in an explicit transaction. Other sessions' pending changes
+are invisible. Rollback discards the changes and a savepoint rollback retains only
+the earlier writes. Replacing a value changes the byte total by the length difference.
+Deleted and superseded entries, stamps, encoding, indexes, page overhead and journals
+contribute no bytes. Entries have no expiration time.
 
 ## Non-goals
 

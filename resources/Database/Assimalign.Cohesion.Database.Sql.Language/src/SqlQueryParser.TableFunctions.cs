@@ -40,7 +40,14 @@ public sealed partial class SqlQueryParser
         int end = CurrentTokenEnd(ref lexer);
         bool quoted = lexer.Current.Type == TokenType.QuotedIdentifier;
         string name = ParseSourceName(ref lexer);
+        if (rowsFrom && name.ToUpperInvariant() is "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE")
+        { AddUnsupportedSurfaceDiagnostic(start, end, "ROWS FROM"); }
         EnterLeaf();
+        if (!quoted && name == "json_table" && HasJsonTableColumns(lexer))
+        {
+            if (rowsFrom) { AddSyntaxDiagnostic(start, end, ErrorMessages.TableFunctionExpected); }
+            return ParseJsonTable(ref lexer, start);
+        }
         int previousErrors = _parseDiagnostics.Count;
         if (ParseFunctionCallArgs(ref lexer, name, start, quoted) is not SqlFunctionCallExpression
             { Quantifier: SqlSetQuantifier.Default, Filter: null, OrderBy.Count: 0 } call ||
@@ -98,6 +105,15 @@ public sealed partial class SqlQueryParser
 
     private SqlValuesReference ParseValuesReference(ref TokenLexer lexer, bool lateral)
     {
+        var rows = ParseValuesRows(ref lexer);
+        SkipToClosingParenthesis(ref lexer);
+        string? alias = ParseSourceAlias(ref lexer, allowAnonymousList: false, out _);
+        return new SqlValuesReference(rows, lateral, alias,
+            alias is not null && lexer.Current.Type == TokenType.LeftParen ? ParseSourceColumns(ref lexer) : []);
+    }
+
+    private IReadOnlyList<IReadOnlyList<SqlExpression>> ParseValuesRows(ref TokenLexer lexer)
+    {
         var rows = new List<IReadOnlyList<SqlExpression>>();
         do
         {
@@ -117,10 +133,7 @@ public sealed partial class SqlQueryParser
             }
             rows.Add(row.AsReadOnly());
         } while (lexer.Current.Type == TokenType.Comma);
-        SkipToClosingParenthesis(ref lexer);
-        string? alias = ParseSourceAlias(ref lexer, allowAnonymousList: false, out _);
-        return new SqlValuesReference(rows.AsReadOnly(), lateral, alias,
-            alias is not null && lexer.Current.Type == TokenType.LeftParen ? ParseSourceColumns(ref lexer) : []);
+        return rows.AsReadOnly();
     }
 
     private string? ParseSourceAlias(ref TokenLexer lexer, bool allowAnonymousList, out bool anonymousList)
@@ -129,7 +142,7 @@ public sealed partial class SqlQueryParser
         if (hasAs) { Advance(ref lexer); }
         anonymousList = hasAs && allowAnonymousList && lexer.Current.Type == TokenType.LeftParen;
         if (anonymousList) { return null; }
-        if (IsNameToken(ref lexer) && (hasAs || !TryReadSelectLockingStrength(lexer, out _)))
+        if (IsNameToken(ref lexer) && (hasAs || !IsJsonConstructorFormat(ref lexer) && !TryReadSelectLockingStrength(lexer, out _)))
         {
             return ParseSourceName(ref lexer);
         }

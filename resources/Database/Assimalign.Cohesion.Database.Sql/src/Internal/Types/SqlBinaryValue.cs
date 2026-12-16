@@ -10,8 +10,8 @@ internal static class SqlBinaryValue
 
     internal static object? FromFunction(object? value, SqlFunction function)
     {
-        if (value is byte[] bytes && function is not (SqlBuiltinScalarFunction or SqlUpperFunction or SqlLowerFunction or SqlLengthFunction or SqlAbsFunction or SqlExpressionFunction
-            or SqlCountFunction or SqlExtremumFunction or SqlSumFunction or SqlStatisticsFunction or SqlStringAggregateFunction))
+        if (value is byte[] bytes && function is not (SqlBuiltinScalarFunction or SqlExpressionFunction
+            or SqlJsonScalarFunction or SqlJsonAggregateFunction or SqlCountFunction or SqlExtremumFunction or SqlSumFunction or SqlStatisticsFunction or SqlStringAggregateFunction))
         { _applicationValues.GetValue(bytes, static _ => _applicationValue); }
         return value;
     }

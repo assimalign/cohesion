@@ -90,7 +90,8 @@ public sealed class GraphLabelChainWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG02009", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG02009");
+        error.Message.ShouldNotContain("CG02009:", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (n) RETURN n.name", cancellationToken: harness.Token))
             .ShouldHaveSingleItem()[0].ShouldBe("one");
@@ -123,7 +124,8 @@ public sealed class GraphLabelChainWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG05001", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG05001");
+        error.Message.ShouldNotContain("CG05001:", Case.Sensitive);
         error.Message.Length.ShouldBeLessThan(1_000);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (n) RETURN n.name", cancellationToken: harness.Token))
@@ -167,7 +169,8 @@ public sealed class GraphLabelChainWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG05008", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG05008");
+        error.Message.ShouldNotContain("CG05008:", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (n:L0|%) RETURN n.name", cancellationToken: harness.Token))
             .ShouldHaveSingleItem()[0].ShouldBe("one");

@@ -51,11 +51,11 @@ public sealed partial class SqlJointTypeMigrationTests
         // Assert: the failed attempt ends without abandoning possibly published trees.
         failure.Diagnostics.ShouldContain(item => item.Code == "CS03403");
         database.IsOffline.ShouldBeTrue();
-        var began = events.Events.Where(item => item.EventId == 28).ToArray();
+        var began = events.Events.Where(item => item.EventId == 27).ToArray();
         began.ShouldNotBeEmpty();
         foreach (var start in began)
         {
-            var ended = events.Events.Where(item => item.EventId == 29 && Equals(item.Payload![2], start.Payload![2])).ShouldHaveSingleItem();
+            var ended = events.Events.Where(item => item.EventId == 28 && Equals(item.Payload![2], start.Payload![2])).ShouldHaveSingleItem();
             ended.Payload![3].ShouldBe(false);
             database.DataStorage.GetOwnerIndexPageCount(unchecked((ulong)(long)start.Payload![2]!)).ShouldBeGreaterThan(0);
         }

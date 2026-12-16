@@ -133,7 +133,7 @@ internal sealed partial class SqlPlanner
             DatabaseTypeInfo common;
             try
             {
-                common = next.Unknown ? new DatabaseTypeInfo(first.Type.Type)
+                common = next.Unknown ? first.Type.Type == DatabaseType.Array ? first.Type : new DatabaseTypeInfo(first.Type.Type)
                     : UsingType(first.Type, next.Type, (index + 1).ToString(CultureInfo.InvariantCulture), union, setOperation: true);
             }
             catch (SqlPlanningException exception) when (exception.Diagnostics[0].Code == "CS02003")
@@ -145,7 +145,7 @@ internal sealed partial class SqlPlanner
             conversions.Add(CoerceSetValue(index, next.Type.Type, first.Type, next.Unknown ? projection.Expression : null));
             var initial = SetColumn(output.Projections[index], output.Columns);
             anchorConversions.Add(CoerceSetValue(index, initial.Type.Type, first.Type, initial.Unknown ? output.Projections[index].Expression : null));
-            if (first.Type.Type is DatabaseType.String or DatabaseType.Character)
+            if ((first.Type.ElementType ?? first.Type).Type is DatabaseType.String or DatabaseType.Character)
             {
                 var a = output.Projections[index].Metadata?.Collation.Resolve(null) ?? default;
                 var b = projection.Metadata?.Collation.Resolve(null) ?? default;
@@ -180,7 +180,7 @@ internal sealed partial class SqlPlanner
         var projections = columns.Select((column, index) => new SqlProjection(column.Name, null, null, column.Type.Type)
         {
             Value = new SqlBoundSlot(index), Collation = new SqlBoundCollation(column.Collation ?? _catalog.DefaultCollation),
-            IsNullable = true, HasOutputName = true, MaxLength = column.Type.MaxLength,
+            IsNullable = true, HasOutputName = true, ElementType = column.Type.ElementType?.Type, MaxLength = column.Type.MaxLength,
             HasSynthesizedName = column.HasSynthesizedName,
             Metadata = new SqlProjectionMetadata(output.Projections[index].Metadata?.Collation ?? default, null, column.Type, column.DomainName),
         }).ToArray();

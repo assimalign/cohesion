@@ -14,9 +14,7 @@ The query middleware permits `/cohesion/v1` and every path below it
 only when the exchange's transport `RemoteEndPoint` is `127.0.0.1`, `::1`, or IPv4-mapped
 `127.0.0.1`. It performs this check before serving `/cohesion/v1/logs`. Missing and non-IP endpoints fail closed;
 forwarded headers never grant access. Other peers receive `403 Forbidden`, chosen to make the
-development-only access restriction clear. This is a breaking security change from 10.0.0-preview.1, which admitted remote
-standalone query and management requests (#1431, owner decision 46; preview compatibility follows
-decision 15).
+development-only access restriction clear (#1431, owner decision 46).
 
 ## Storage, lifecycle and query
 

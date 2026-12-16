@@ -50,7 +50,9 @@ public class SqlDatabaseServerTests
         await using var client = await harness.DialAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(new ProtocolVersion(99, 0), ServerTestHarness.DatabaseName, "tester").Encode());
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, ServerTestHarness.DatabaseName, "tester").Encode();
+        startup[1] = 99;
+        await client.SendAsync(ProtocolMessageType.Startup, startup);
 
         // Assert
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
@@ -101,23 +103,23 @@ public class SqlDatabaseServerTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id, name FROM users ORDER BY id").Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id, name FROM users ORDER BY id").Encode());
 
         // Assert: header carries the shared type identities
-        var headerFrame = await client.ExpectAsync(ProtocolMessageType.ResultHeader);
+        var headerFrame = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
         var header = ProtocolResultHeaderMessage.Decode(headerFrame.Payload.Span);
         header.Columns.Count.ShouldBe(2);
-        header.Columns[0].ShouldBe(("id", (byte)DatabaseType.Int32, (int?)null));
-        header.Columns[1].ShouldBe(("name", (byte)DatabaseType.String, (int?)100));
+        header.Columns[0].ShouldBe(("id", (byte)DatabaseType.Int32, (int?)null, (byte?)null));
+        header.Columns[1].ShouldBe(("name", (byte)DatabaseType.String, (int?)100, (byte?)null));
 
         // Rows are raw tuple-codec components, one per column
-        var firstRow = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+        var firstRow = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         DecodeRow(firstRow.Payload.ToArray()).ShouldBe([1, "ada"]);
 
-        var secondRow = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+        var secondRow = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         DecodeRow(secondRow.Payload.ToArray()).ShouldBe([2, "grace"]);
 
-        var completeFrame = await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        var completeFrame = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         ProtocolResultCompleteMessage.Decode(completeFrame.Payload.Span).AffectedCount.ShouldBe(-1);
     }
 
@@ -130,10 +132,10 @@ public class SqlDatabaseServerTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("INSERT INTO users (id, name) VALUES (3, 'lin')").Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("INSERT INTO users (id, name) VALUES (3, 'lin')").Encode());
 
         // Assert
-        var frame = await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        var frame = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         ProtocolResultCompleteMessage.Decode(frame.Payload.Span).AffectedCount.ShouldBe(1);
     }
 
@@ -150,13 +152,13 @@ public class SqlDatabaseServerTests
             new Dictionary<string, byte[]> { ["id"] = DatabaseValueCodec.EncodeComponent(2) });
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, message.Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, message.Encode());
 
         // Assert
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        var row = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        var row = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         DecodeRow(row.Payload.ToArray()).ShouldBe(["grace"]);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Server execute: parse failures report ParseFailure and keep the session alive")]
@@ -169,16 +171,16 @@ public class SqlDatabaseServerTests
 
         // Act: a command outside the declared dialect (the parser is total — only
         // unknown commands and empty input carry error-severity diagnostics)
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("MERGE INTO users;").Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("MERGE INTO users;").Encode());
 
         // Assert: parse failure, then the session still executes
         var errorFrame = await client.ExpectAsync(ProtocolMessageType.Error);
         ProtocolErrorMessage.Decode(errorFrame.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ParseFailure);
 
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users WHERE id = 1").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users WHERE id = 1").Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Server execute: execution failures report ExecutionFailure and keep the session alive")]
@@ -190,7 +192,7 @@ public class SqlDatabaseServerTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM missing_table").Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM missing_table").Encode());
 
         // Assert
         var errorFrame = await client.ExpectAsync(ProtocolMessageType.Error);
@@ -198,8 +200,8 @@ public class SqlDatabaseServerTests
 
         harness.Server.Sessions.ShouldHaveSingleItem();
 
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users WHERE id = 1").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users WHERE id = 1").Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Server guardrails: connections beyond MaxSessions are rejected with Unavailable")]
@@ -344,17 +346,17 @@ public class SqlDatabaseServerTests
         var passes = harness.Engine.Workers.Select(worker => worker.RunIteration(TestTimeout.Token())).ToArray();
         await using var client = await harness.DialAsync();
         await client.HandshakeAsync();
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("INSERT INTO users (id, name) VALUES (3, 'lin')").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users ORDER BY id").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("INSERT INTO users (id, name) VALUES (3, 'lin')").Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users ORDER BY id").Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
         var ids = new List<object?>();
         for (int row = 0; row < 3; row++)
         {
-            ids.Add(DecodeRow((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.ToArray()).ShouldHaveSingleItem());
+            ids.Add(DecodeRow((await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow)).Payload.ToArray()).ShouldHaveSingleItem());
         }
 
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
 
         // Assert
         passes.ShouldAllBe(passed => passed);

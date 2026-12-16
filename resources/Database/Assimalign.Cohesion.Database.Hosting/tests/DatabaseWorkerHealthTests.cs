@@ -176,10 +176,11 @@ public sealed class DatabaseWorkerHealthTests
         degraded.Status.ShouldBe(HealthStatus.Degraded);
         degraded.Description.ShouldNotBeNull().ShouldContain("blob/probe");
         degraded.Description.ShouldContain("IOException");
-        served.ShouldBe((ProtocolMessageType.Ready, (ProtocolErrorCode?)null, (string?)null, (long?)0));
+        served.ShouldBe((ProtocolMessageType.Ready, (ProtocolErrorCode?)null, (string?)null, (string?)null, (long?)0));
         refused.Type.ShouldBe(ProtocolMessageType.Error);
         refused.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        refused.Message.ShouldNotBeNull().ShouldStartWith("CB06003", Case.Sensitive);
+        refused.DiagnosticCode.ShouldBe("CB06003");
+        refused.Message.ShouldNotBeNull().ShouldNotContain("CB06003", Case.Sensitive);
         refused.Listed.ShouldBeNull();
     }
 
@@ -278,7 +279,7 @@ public sealed class DatabaseWorkerHealthTests
     // Starts a session of the database on the Blob server behind the listener, and lists its
     // container "files" once it is ready: the frame that ends the handshake, the error it carries,
     // and the count the listing completed with.
-    private static async Task<(ProtocolMessageType Type, ProtocolErrorCode? Code, string? Message, long? Listed)> HandshakeAsync(
+    private static async Task<(ProtocolMessageType Type, ProtocolErrorCode? Code, string? Message, string? DiagnosticCode, long? Listed)> HandshakeAsync(
         InMemoryConnectionListener listener, string database, bool listContainer, CancellationToken token)
     {
         await using IDuplexConnection connection = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
@@ -289,10 +290,16 @@ public sealed class DatabaseWorkerHealthTests
         await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty), token);
         await channel.Writer.FlushAsync(token);
         var ended = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+        string? diagnosticCode = null;
+        if (ended.Type == ProtocolMessageType.Diagnostics)
+        {
+            diagnosticCode = ProtocolDiagnosticsMessage.Decode(ended.Payload.Span).Entries.ShouldHaveSingleItem().Code;
+            ended = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+        }
         if (ended.Type == ProtocolMessageType.Error)
         {
             var error = ProtocolErrorMessage.Decode(ended.Payload.Span);
-            return (ended.Type, error.Code, error.Message, null);
+            return (ended.Type, error.Code, error.Message, diagnosticCode, null);
         }
 
         long? listed = null;
@@ -304,7 +311,7 @@ public sealed class DatabaseWorkerHealthTests
             listed = BlobOperationCompleteMessage.Decode(complete.Payload.Span).Count;
         }
 
-        return (ended.Type, null, null, listed);
+        return (ended.Type, null, null, diagnosticCode, listed);
     }
 
     /// <summary>

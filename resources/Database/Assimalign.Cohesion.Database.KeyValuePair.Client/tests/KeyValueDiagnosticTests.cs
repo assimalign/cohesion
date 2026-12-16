@@ -48,8 +48,8 @@ public sealed class KeyValueDiagnosticTests
         var error = await Should.ThrowAsync<DatabaseClientException>(async () => await connection.ExecuteAsync(new KeyValueExecuteExchange(statement, parameters), KeyValueClientTestHarness.Timeout()));
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldStartWith(code + ": ", Case.Sensitive);
-        error.Diagnostics.ShouldBeEmpty();
+        error.Diagnostics.ShouldContain(item => item.Code == code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
         connection.ServerVersion.ShouldBe(ProtocolVersion.Current);
         connection.Capabilities.ShouldBeEmpty();
         await connection.ExecuteAsync(new KeyValueExecuteExchange("KEYSPACES", null), KeyValueClientTestHarness.Timeout());

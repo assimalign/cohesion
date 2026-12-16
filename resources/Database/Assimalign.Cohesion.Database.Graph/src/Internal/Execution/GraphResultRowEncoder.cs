@@ -33,7 +33,10 @@ internal sealed class GraphResultRowEncoder : IDisposable
         _scalarWriter.Reset();
         if (_stream is null)
         {
-            for (int i = 0; i < row.FieldCount; i++) { DatabaseValueCodec.Append(_scalarWriter, row.GetValue(i)); }
+            for (int i = 0; i < row.FieldCount; i++)
+            {
+                GraphCompositeEncoding.AppendScalar(_scalarWriter, row.GetValue(i));
+            }
             return _scalarWriter.ToArray();
         }
         _stream.SetLength(0); _stream.Position = 0;
@@ -53,7 +56,7 @@ internal sealed class GraphResultRowEncoder : IDisposable
             else
             {
                 if (tagged) { _writer!.Write((byte)0); }
-                _scalarWriter.Reset(); DatabaseValueCodec.Append(_scalarWriter, value);
+                _scalarWriter.Reset(); GraphCompositeEncoding.AppendScalar(_scalarWriter, value);
                 _writer!.Write(_scalarWriter.WrittenSpan);
             }
         }

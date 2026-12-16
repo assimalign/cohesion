@@ -302,30 +302,31 @@ public sealed class SqlInsertValuesValidationTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ShouldStartWithMessage($"{columnReferenceNotAllowed}: Column reference '", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(columnReferenceNotAllowed);
+        error.Message.ShouldStartWith("Column reference '", Case.Sensitive);
         error.Message.ShouldEndWith(" is not allowed in INSERT ... VALUES, which has no columns in scope. " +
             "Use literals, parameters and expressions over them, or INSERT ... SELECT to read values from a table.", Case.Sensitive);
         harness.Server.Sessions.Count.ShouldBe(1);
         (await QueryAsync(client, "SELECT 1 FROM users")).ShouldBe([[1L], [1L]]);
         (await QueryAsync(client, "SELECT COUNT(*) FROM users")).ShouldBe([[2L]]);
 
-        await client.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage(
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, new ProtocolExecuteMessage(
             "INSERT INTO users (id, name) VALUES (@id + 1, UPPER(@name))",
             new Dictionary<string, byte[]>
             {
                 ["id"] = DatabaseValueCodec.EncodeComponent(2),
                 ["name"] = DatabaseValueCodec.EncodeComponent("lin"),
             }).Encode());
-        ProtocolResultCompleteMessage.Decode((await client.ExpectAsync(ProtocolMessageType.ResultComplete)).Payload.Span)
+        ProtocolResultCompleteMessage.Decode((await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete)).Payload.Span)
             .AffectedCount.ShouldBe(1);
-        await client.SendAsync(ProtocolMessageType.Execute,
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute,
             ProtocolExecuteMessage.Create("INSERT INTO users (id, name) VALUES (4, 'kay')").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         (await QueryAsync(client, "SELECT id, name FROM users ORDER BY id")).ShouldBe([[1, "ada"], [2, "grace"], [3, "LIN"], [4, "kay"]]);
         harness.Server.Sessions.Count.ShouldBe(1);
     }
@@ -358,17 +359,17 @@ public sealed class SqlInsertValuesValidationTests
 
     private static async Task<List<object?[]>> QueryAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
         var rows = new List<object?[]>();
         while (true)
         {
             var frame = (await client.ReadAsync()).ShouldNotBeNull();
-            if (frame.Type == ProtocolMessageType.ResultComplete)
+            if (frame.Type == (ProtocolMessageType)SqlProtocolMessageType.ResultComplete)
             {
                 return rows;
             }
-            frame.Type.ShouldBe(ProtocolMessageType.ResultRow);
+            frame.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
             var values = new List<object?>();
             var reader = new DatabaseKeyReader(frame.Payload.ToArray());
             while (!reader.IsAtEnd)

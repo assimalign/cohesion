@@ -267,15 +267,11 @@ particular a request-body rate fault (408) or response-rate abort remains a tran
 even if its cancellation is wrapped or swallowed while the request timer expires. No request
 timeout event or counter duplicates those rate faults.
 
-Compared with 10.0.0-preview.1, event delivery and counters are additive. The new entries are a
-diagnostic behavior break for applications forwarding the Web provider prefix into configured
-sinks, on program decision 15's terms. The attribution
-correction is a behavior change under program decision 15: a latched client fault now wins
-over a simultaneous application timer even when downstream wraps it in an
-`OperationCanceledException` without cancelling the original transport token. It is no longer
-converted into a timeout response. Existing public interfaces and timeout policy defaults are
-unchanged. A queued callback from an older arm now respects a replacement deadline instead
-of cancelling it early. NativeAOT listeners require `EventSourceSupport=true` in the application.
+A latched client fault takes precedence even when downstream wraps it in an
+`OperationCanceledException` without cancelling the original transport token. A queued callback
+from an earlier timer respects the replacement deadline. Applications forwarding the Web
+provider prefix can receive timeout events in their configured sinks. NativeAOT listeners
+require `EventSourceSupport=true` in the application.
 
 ## Exception messages (#1467, #1471)
 
@@ -288,5 +284,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

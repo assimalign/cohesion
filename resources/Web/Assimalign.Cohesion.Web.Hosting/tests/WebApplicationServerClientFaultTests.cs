@@ -11,6 +11,7 @@ using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 using Assimalign.Cohesion.Web.Testing;
 
 using Shouldly;
@@ -68,7 +69,7 @@ public class WebApplicationServerClientFaultTests
 
         // Assert
         observed.ReadFailure.ShouldBeAssignableTo<IOException>();
-        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.RequestEntityTooLarge);
+        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.ContentTooLarge);
         response.ShouldStartWith("HTTP/1.1 413");
     }
 
@@ -211,7 +212,7 @@ public class WebApplicationServerClientFaultTests
         // Assert — the transport's 413 is the stream's only response.
         observed.FeaturePresent.ShouldBeTrue();
         observed.ReadFailure.ShouldBeAssignableTo<IOException>();
-        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.RequestEntityTooLarge);
+        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.ContentTooLarge);
         answer.EndStream.ShouldBeTrue();
     }
 
@@ -298,7 +299,7 @@ public class WebApplicationServerClientFaultTests
         // Assert
         observed.FeaturePresent.ShouldBeTrue();
         observed.ReadFailure.ShouldBeAssignableTo<IOException>();
-        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.RequestEntityTooLarge);
+        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.ContentTooLarge);
         resetCode.ShouldBeNull();
         statuses.ShouldBe([413]);
     }

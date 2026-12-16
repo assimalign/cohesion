@@ -52,10 +52,10 @@ internal static class SqlIndexKeyEncoding
             ReadOnlySpan<byte> component = descending ? reversed[offset..] : key[offset..];
             DatabaseType type = column.Type.Type;
             var collation = column.Collation ?? defaultCollation;
-            DatabaseType expected = type switch
+            DatabaseType expected = column.Enum is not null ? DatabaseType.Binary : type switch
             {
                 DatabaseType.Character or DatabaseType.Json => DatabaseType.String,
-                DatabaseType.JsonBinary => DatabaseType.Binary,
+                DatabaseType.Array or DatabaseType.JsonBinary => DatabaseType.Binary,
                 _ => type,
             };
             if (component[0] != (byte)expected || expected == DatabaseType.String &&
@@ -64,7 +64,8 @@ internal static class SqlIndexKeyEncoding
 
             int length = i == keyOrdinals.Length - 1 ? component.Length : SqlRowCodec.ComponentLength(component);
             var reader = new DatabaseKeyReader(component[..length]);
-            if (CanReconstruct(type, collation)) { values[ordinal] = SqlRowCodec.ReadValue(ref reader, type); }
+            if (column.Enum is { } definition) { values[ordinal] = definition.ReadKey(reader.ReadBinary()); }
+            else if (CanReconstruct(type, collation)) { values[ordinal] = SqlRowCodec.ReadValue(ref reader, type); }
             else { reader.Skip(); }
             if (!reader.IsAtEnd) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
             offset += length;

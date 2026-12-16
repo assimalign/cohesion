@@ -12,7 +12,7 @@ public class IdentityHubRecordKeyTests
     [InlineData("0")]
     [InlineData("Alice@Example.com")]
     [InlineData("tenant-1/users/42")]
-    [InlineData("urn:cohesion:client:web")]
+    [InlineData("urn:cohesion:app:web")]
     [InlineData(" leading and trailing spaces ")]
     [InlineData("ключ")]
     [InlineData("鍵")]

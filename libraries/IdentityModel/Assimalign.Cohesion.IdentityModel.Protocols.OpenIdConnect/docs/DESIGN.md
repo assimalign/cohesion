@@ -48,10 +48,6 @@ policy for stale authentication. Null removes the age requirement; zero keeps
 the existing immediate-authentication check, with the configured clock skew.
 The descriptor contracts continue to preserve protocol evidence for validation.
 
-This is a behavioral breaking change from `10.0.0-preview.1`: assigning a
-negative maximum age now throws instead of retaining the value and later
-reporting `MaxAgeExceeded` for even a newly authenticated token.
-
 ## AOT posture
 
 `<IsAotCompatible>true</IsAotCompatible>`. No reflection or serializers on any

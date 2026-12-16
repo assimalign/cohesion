@@ -238,7 +238,7 @@ internal sealed partial class SqlPlanner
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (outputs?.ContainsKey(expression) == true) { return; } // Output dependencies were captured at projection binding.
-        if (expression is SqlCastExpression cast && SqlDefinitionBinder.ResolveType(cast.TargetType, _functions, cast.Location) is { IsDomain: true } domain)
+        if (expression is SqlCastExpression cast && SqlDefinitionBinder.ResolveExpressionType(cast, _functions) is { IsDomain: true } domain)
         { ViewDefinitionBinding!.Dependencies.Add(SqlDefinitionBinder.DomainKey(domain.Name)); }
         if (expression is SqlJsonFunctionExpression json && scope.JsonReturning(json) is { IsDomain: true } jsonDomain)
         { ViewDefinitionBinding!.Dependencies.Add(SqlDefinitionBinder.DomainKey(jsonDomain.Name)); }
@@ -349,8 +349,7 @@ internal sealed partial class SqlPlanner
     }
 
     private static bool SameViewOutput(SqlCatalogColumn left, SqlCatalogColumn right)
-        => left.Type.Type == right.Type.Type && left.Type.MaxLength == right.Type.MaxLength &&
-            left.Type.Precision == right.Type.Precision && left.Type.Scale == right.Type.Scale &&
+        => SqlExpressionEvaluator.SameOutputTypeInfo(left.Type, right.Type) &&
             left.Collation == right.Collation && string.Equals(left.DomainName, right.DomainName, StringComparison.OrdinalIgnoreCase);
 
     private static SqlPlanningException ViewError(string message) => new("CS03033", message);

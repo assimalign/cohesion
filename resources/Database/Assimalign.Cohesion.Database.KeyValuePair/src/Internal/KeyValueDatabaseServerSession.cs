@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,13 +19,11 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 /// <summary>
 /// One server-side session pump: drives the protocol state machine
 /// (connected → startup → authenticating → ready ⇄ executing → terminated)
-/// over a single connection and delegates command execution to the bound
-/// engine session's internal command entry
-/// (<see cref="KeyValueDatabaseSession.ExecuteCommandTextAsync"/>): the
-/// command grammar (<c>docs/COMMANDS.md</c>), the wire encoding of the typed
-/// requests, riding the protocol's existing Execute message. A command that fails
-/// to parse never reaches the session's typed member, so the server writes
-/// <c>StatementParseFailed</c> for it.
+/// over a single connection and delegates requests to the bound engine session.
+/// The existing Execute message carries the command grammar (<c>docs/COMMANDS.md</c>)
+/// to <see cref="KeyValueDatabaseSession.ExecuteCommandTextAsync"/>. Dedicated request
+/// messages use the typed session entry directly. The server writes <c>StatementParseFailed</c>
+/// for grammar failures before they reach the typed entry.
 /// </summary>
 /// <remarks>
 /// An internal sealed leaf of the root <see cref="DatabaseServerSession"/> (concrete-types plan,
@@ -250,9 +249,7 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            ProtocolStartupMessage startup = ProtocolStartupMessage.Decode(frame.Value.Payload.Span);
-
-            if (!ProtocolVersion.TryNegotiate(startup.Version, out var negotiatedVersion))
+            if (!DatabaseWire.TryReadStartup(frame.Value.Payload.Span, out var startup, out var negotiatedVersion))
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.UnsupportedVersion, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProtocolVersionUnsupported, startup.Version.Major, ProtocolVersion.Current), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -311,7 +308,8 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
             {
                 // The database went offline after a failed durable flush (#1243): every session is
                 // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionFormatErrorValueTask, exception.Code, exception.Message), startup.Database, startup.Principal).ConfigureAwait(false);
+                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal,
+                    DatabaseWire.PrepareDiagnostics(exception.Diagnostics)).ConfigureAwait(false);
                 return false;
             }
 
@@ -372,6 +370,8 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
             switch (frame.Value.Type)
             {
                 case (ProtocolMessageType)KeyValueProtocolMessageType.Execute:
+                case (ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions:
+                case (ProtocolMessageType)KeyValueProtocolMessageType.Statistics:
                     // Executions run on the session lifetime token, not the soft-stop
                     // token: a drain lets in-flight statements finish.
                     await ExecuteAsync(frame.Value, rowWriter, _lifetimeSource.Token).ConfigureAwait(false);
@@ -394,37 +394,24 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
 
     private async Task ExecuteAsync(ProtocolFrame frame, DatabaseKeyWriter rowWriter, CancellationToken cancellationToken)
     {
-        ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(frame.Payload.Span);
-        Dictionary<string, object?>? parameters = null;
-
-        if (message.Parameters.Count > 0)
-        {
-            parameters = new Dictionary<string, object?>(message.Parameters.Count);
-
-            foreach ((string name, byte[] encoded) in message.Parameters)
-            {
-                try
-                {
-                    parameters[name] = DatabaseValueCodec.DecodeComponent(encoded);
-                }
-                catch (DatabaseTypeException exception)
-                {
-                    // A malformed parameter component is a wire violation, not a
-                    // statement failure.
-                    throw new ProtocolException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncProtocol, name), exception);
-                }
-            }
-        }
-
         DatabaseResult result;
 
         try
         {
-            // The wire reports empty text as a coded statement parse failure. The internal text
-            // entry retains its existing argument-validation and cancellation precedence.
-            result = string.IsNullOrWhiteSpace(message.Statement)
-                ? await _databaseSession!.ExecuteAsync(KeyValueCommandParser.Parse(message.Statement, parameters), cancellationToken).ConfigureAwait(false)
-                : await _databaseSession!.ExecuteCommandTextAsync(message.Statement, parameters, cancellationToken).ConfigureAwait(false);
+            if (frame.Type == (ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions)
+            {
+                KeyValueListFunctionsMessage.Decode(frame.Payload.Span);
+                result = await _databaseSession!.ExecuteAsync(new KeyValueFunctionsRequest(), cancellationToken).ConfigureAwait(false);
+            }
+            else if (frame.Type == (ProtocolMessageType)KeyValueProtocolMessageType.Statistics)
+            {
+                KeyValueStatisticsMessage.Decode(frame.Payload.Span);
+                result = await _databaseSession!.ExecuteAsync(new KeyValueStatisticsRequest(), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                result = await ExecuteCommandTextAsync(frame.Payload, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (DatabaseParseException exception)
         {
@@ -433,19 +420,19 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
             KeyValueDatabaseEventSource.Log.StatementParseFailed(this, _databaseSession!.Database.Name, exception);
 
             // Statement-level failures keep the session in the ready state.
-            await WriteErrorAsync(ProtocolErrorCode.ParseFailure, FormatError(exception.Diagnostics, exception.Message), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.ParseFailure, exception.Message, cancellationToken, exception.Diagnostics).ConfigureAwait(false);
             return;
         }
         catch (DatabaseOfflineException exception)
         {
             // The database is offline (#1243): every command is refused, with the coded reason,
             // until it is reopened; the session stays ready to report it.
-            await WriteErrorAsync(ProtocolErrorCode.Unavailable, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionFormatErrorValueTask, exception.Code, exception.Message), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.Unavailable, exception.Message, cancellationToken, exception.Diagnostics).ConfigureAwait(false);
             return;
         }
         catch (DatabaseException exception)
         {
-            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, FormatError(exception.Diagnostics, exception.Message), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken, exception.Diagnostics).ConfigureAwait(false);
             return;
         }
 
@@ -468,7 +455,10 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
 
                     for (int ordinal = 0; ordinal < row.FieldCount; ordinal++)
                     {
-                        DatabaseValueCodec.Append(rowWriter, row.GetValue(ordinal));
+                        var value = row.GetValue(ordinal);
+                        if (value is Array and not byte[]) { throw DatabaseException.CreateKeyValueVectorFailure(); }
+                        if (value is byte[] bytes) { rowWriter.AppendBinary(bytes); }
+                        else { DatabaseValueCodec.Append(rowWriter, value); }
                     }
 
                     await WriteFrameAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow, rowWriter.ToArray(), cancellationToken).ConfigureAwait(false);
@@ -486,14 +476,47 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
         if (result.Status != DatabaseResultStatus.Success)
         {
             string detail = result.Diagnostics is { Count: > 0 } diagnostics && diagnostics[0].Message is { } diagnosticMessage
-                ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionFormatErrorValueTask, diagnostics[0].Code ?? "CV04019", diagnosticMessage)
+                ? diagnosticMessage
                 : string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, result.Status);
 
-            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, detail, cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, detail, cancellationToken, result.Diagnostics).ConfigureAwait(false);
             return;
         }
 
         await WriteFrameAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete, new ProtocolResultCompleteMessage(result.AffectedCount).Encode(), cancellationToken).ConfigureAwait(false);
+    }
+
+    private ValueTask<DatabaseResult> ExecuteCommandTextAsync(ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    {
+        ProtocolExecuteMessage message = ProtocolExecuteMessage.Decode(payload.Span);
+        Dictionary<string, object?>? parameters = null;
+        bool containsArray = false;
+
+        if (message.Parameters.Count > 0)
+        {
+            parameters = new Dictionary<string, object?>(message.Parameters.Count);
+
+            foreach ((string name, byte[] encoded) in message.Parameters)
+            {
+                try
+                {
+                    parameters[name] = DatabaseValueCodec.DecodeComponent(encoded);
+                    containsArray |= encoded[0] == (byte)DatabaseType.Array;
+                }
+                catch (DatabaseTypeException exception)
+                {
+                    throw new ProtocolException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncProtocol, name), exception);
+                }
+            }
+        }
+
+        // The wire type is forbidden even when the command never binds this name.
+        if (containsArray) { throw DatabaseException.CreateKeyValueVectorFailure(); }
+
+        // Blank text gets the command parser's coded statement failure.
+        return string.IsNullOrWhiteSpace(message.Statement)
+            ? _databaseSession!.ExecuteAsync(KeyValueCommandParser.Parse(message.Statement, parameters), cancellationToken)
+            : _databaseSession!.ExecuteCommandTextAsync(message.Statement, parameters, cancellationToken);
     }
 
     /// <summary>
@@ -532,25 +555,28 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
         await _writer.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static string FormatError(IReadOnlyList<Diagnostic> diagnostics, string message)
+    private async ValueTask WriteErrorAsync(ProtocolErrorCode code, string message, CancellationToken cancellationToken,
+        IReadOnlyList<Diagnostic>? diagnostics = null)
     {
-        foreach (var diagnostic in diagnostics)
+        if (diagnostics is not null)
         {
-            if (diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Code is { } code)
+            byte[]? payload = DatabaseWire.PrepareDiagnostics(diagnostics);
+            if (!diagnostics.Any(item => item.Severity == DiagnosticSeverity.Error && item.Code is not null))
             {
-                return message.StartsWith(code + ":", StringComparison.Ordinal) ? message : string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionFormatErrorValueTask, code, message);
+                payload = DatabaseWire.ErrorDiagnostic("CV04019", message);
+            }
+            if (payload is not null)
+            {
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken).ConfigureAwait(false);
             }
         }
-        return string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionFormatErrorValueTask2, message);
+        await WriteFrameAsync(ProtocolMessageType.Error, new ProtocolErrorMessage(code, message).Encode(), cancellationToken).ConfigureAwait(false);
     }
-
-    private ValueTask WriteErrorAsync(ProtocolErrorCode code, string message, CancellationToken cancellationToken)
-        => WriteFrameAsync(ProtocolMessageType.Error, new ProtocolErrorMessage(code, message).Encode(), cancellationToken);
 
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
     /// </summary>
-    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message)
+    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
     {
         try
         {
@@ -562,6 +588,10 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
                 _terminalDrainSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, _terminalDeadlineSource.Token);
                 _terminalDrainRegistration = _terminalDeadlineSource.Token.Register(static state => ((KeyValueDatabaseServerSession)state!).OnTerminalDrainDeadline(), this);
                 _terminalDeadlineSource.CancelAfter(_options.ShutdownDrainTimeout);
+            }
+            if (diagnostics is not null)
+            {
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token).ConfigureAwait(false);
             }
             await WriteErrorAsync(code, message, _terminalDrainSource.Token).ConfigureAwait(false);
             _terminalResponseWritten = true;
@@ -575,11 +605,11 @@ internal sealed class KeyValueDatabaseServerSession : DatabaseServerSession
     /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
     /// event, and sends the coded error frame (best effort).
     /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
+    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal, byte[]? diagnostics = null)
     {
         _closeReason = KeyValueDatabaseEventSource.CloseReason.HandshakeRefused;
         KeyValueDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail);
+        return TryWriteErrorAsync(code, detail, diagnostics);
     }
 
     /// <summary>

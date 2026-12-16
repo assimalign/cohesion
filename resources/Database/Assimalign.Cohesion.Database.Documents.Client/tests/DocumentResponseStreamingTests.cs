@@ -41,9 +41,9 @@ public sealed class DocumentResponseStreamingTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Documents.Client] - Large query responses bound formatter allocations before the header")]
-    [InlineData("SELECT * FROM items", DocumentProtocolMessageType.Document)]
-    [InlineData("SELECT text, marker FROM items", DocumentProtocolMessageType.Document)]
-    public async Task QueryAsync_LargeResult_ShouldBoundFormatterAllocationsBeforeHeader(string statement, DocumentProtocolMessageType rowType)
+    [InlineData("SELECT * FROM items", true)]
+    [InlineData("SELECT text, marker FROM items", false)]
+    public async Task QueryAsync_LargeResult_ShouldBoundFormatterAllocationsBeforeHeader(string statement, bool wholeDocuments)
     {
         // Arrange: 32 MiB of encoded rows exceeds the 8 MiB pre-header allocation budget.
         // DocumentRowWriterTests separately measures peak backing-buffer capacity directly.
@@ -76,14 +76,20 @@ public sealed class DocumentResponseStreamingTests
 
         // Act
         await WriteAsync((ProtocolMessageType)DocumentProtocolMessageType.Execute, new DocumentProtocolExecuteMessage(statement, "{}"u8.ToArray()).Encode());
-        (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull().Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.ResultHeader);
+        var header = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
+        header.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.ResultHeader);
+        DocumentProtocolResultHeaderMessage.Decode(header.Payload.Span).WholeDocuments.ShouldBe(wholeDocuments);
         for (int index = 0; index < rowCount; index++)
         {
             var frame = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
-            frame.Type.ShouldBe((ProtocolMessageType)rowType);
-            ReadMarker(frame.Payload.Span, rowType == DocumentProtocolMessageType.Document).ShouldBe(index);
+            frame.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Document);
+            ReadMarker(frame.Payload.Span).ShouldBe(index);
         }
         var complete = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
+        complete.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
+        var status = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
+        status.Type.ShouldBe(ProtocolMessageType.Ready);
+        ProtocolTransactionStatusMessage.Decode(status.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Idle);
         await WriteAsync(ProtocolMessageType.Ping, []);
         (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Pong);
 
@@ -103,16 +109,9 @@ public sealed class DocumentResponseStreamingTests
         }
     }
 
-    private static int ReadMarker(ReadOnlySpan<byte> payload, bool wholeDocument)
+    private static int ReadMarker(ReadOnlySpan<byte> payload)
     {
         var reader = new Utf8JsonReader(payload, new JsonReaderOptions { MaxDepth = 256 });
-        if (!wholeDocument)
-        {
-            reader.Read(); // Array.
-            reader.Read(); // Text.
-            reader.Read(); // Marker.
-            return reader.GetInt32();
-        }
         while (reader.Read())
         {
             if (reader.TokenType == JsonTokenType.PropertyName && reader.ValueTextEquals("marker"))

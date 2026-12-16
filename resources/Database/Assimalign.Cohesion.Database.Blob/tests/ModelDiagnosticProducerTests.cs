@@ -111,7 +111,8 @@ public sealed class ModelDiagnosticProducerTests
         await client.SendAsync(BlobProtocolMessageType.Read, new BlobReadMessage(BlobServerHarness.ContainerName, "missing").Encode());
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldBe("CB01002: Blob 'missing' does not exist.");
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB01002");
+        error.Message.ShouldBe("Blob 'missing' does not exist.");
     }
 
     [Fact(DisplayName = "Cohesion Test [Blob] - Diagnostics: snapshot conflicts retain their concrete exception and message")]

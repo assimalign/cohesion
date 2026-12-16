@@ -39,19 +39,9 @@ public enum SqlBinaryOperator
     GreaterOrEqual,
 
     /// <summary>
-    /// Logical AND. The parser no longer builds a binary node with this operator: every
-    /// <c>AND</c> chain is a <see cref="SqlLogicalExpression"/> (#1151).
+    /// <c>||</c> concatenates strings or arrays, or forms the disjunction of two full-text queries.
     /// </summary>
-    And,
-
-    /// <summary>
-    /// Logical OR. The parser no longer builds a binary node with this operator: every
-    /// <c>OR</c> chain is a <see cref="SqlLogicalExpression"/> (#1151).
-    /// </summary>
-    Or,
-
-    /// <summary>String concatenation (<c>||</c>).</summary>
-    Concat,
+    DoublePipe,
 
     /// <summary>Integer bitwise AND (<c>&amp;</c>).</summary>
     BitwiseAnd,
@@ -85,4 +75,44 @@ public enum SqlBinaryOperator
 
     /// <summary>Negated case-insensitive regular-expression match (<c>!~*</c>).</summary>
     RegexNotMatchInsensitive,
+
+    /// <summary>
+    /// For JSONB values or arrays, <c>@&gt;</c> tests whether the left operand contains the right operand.
+    /// </summary>
+    Contains,
+
+    /// <summary>
+    /// For JSONB values or arrays, <c>&lt;@</c> tests whether the left operand is contained in the right operand.
+    /// </summary>
+    ContainedBy,
+
+    /// <summary>
+    /// JSONB top-level string or key existence (<c>?</c>).
+    /// </summary>
+    JsonExists,
+
+    /// <summary>
+    /// JSONB existence of any supplied string or key (<c>?|</c>).
+    /// </summary>
+    JsonExistsAny,
+
+    /// <summary>
+    /// JSONB existence of all supplied strings or keys (<c>?&amp;</c>).
+    /// </summary>
+    JsonExistsAll,
+
+    /// <summary>
+    /// <c>&amp;&amp;</c> tests two arrays for overlap or forms the conjunction of two full-text queries.
+    /// </summary>
+    DoubleAmpersand,
+
+    /// <summary>
+    /// Full-text match (@@).
+    /// </summary>
+    TextMatch,
+
+    /// <summary>
+    /// Query phrase (&lt;-&gt;).
+    /// </summary>
+    QueryPhrase,
 }

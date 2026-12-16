@@ -711,7 +711,6 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Nesting: both LIKE collations match long patterns on a small thread")]
     [InlineData("binary", "%a")]
-    [InlineData("invariant", "%a")]
     public void LikeMatches_DeepPattern_ShouldCompleteWithoutRecursion(string collation, string step)
     {
         // Arrange
@@ -978,19 +977,19 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
             : $"SELECT {Open(hostile)}1{Close(hostile)} FROM users";
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
 
         // Assert: a chain is parsed in a loop and always reaches the limit.
         if (statement == "chain" || error.Code == ProtocolErrorCode.ParseFailure)
         {
             error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-            error.Message.ShouldContain("CS00006", Case.Sensitive);
+            client.Diagnostics.ShouldContain(item => item.Code == "CS00006");
         }
         else
         {
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.ShouldStartWithMessage(statementTooComplex + ":", Case.Sensitive);
+            client.Diagnostics.ShouldContain(item => item.Code == statementTooComplex);
         }
         harness.Server.Sessions.Count.ShouldBe(1);
         (await ScalarAsync(client, "SELECT 1 FROM users WHERE id = 1")).ShouldBe(1L);
@@ -1035,7 +1034,7 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute,
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute,
             ProtocolExecuteMessage.Create($"SELECT {Open(4_000)}1{Close(4_000)} FROM users WHERE id = 1").Encode());
         var reply = (await client.ReadAsync(timeoutSeconds: 30)).ShouldNotBeNull();
 
@@ -1044,13 +1043,14 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
         {
             var error = ProtocolErrorMessage.Decode(reply.Payload.Span);
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.ShouldStartWithMessage(statementTooComplex + ": Statement too complex", Case.Sensitive);
+            client.Diagnostics.ShouldContain(item => item.Code == statementTooComplex);
+            error.Message.ShouldStartWith("Statement too complex", Case.Sensitive);
         }
         else
         {
-            reply.Type.ShouldBe(ProtocolMessageType.ResultHeader);
-            DatabaseValueCodec.DecodeComponent((await client.ExpectAsync(ProtocolMessageType.ResultRow)).Payload.Span).ShouldBe(1L);
-            await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+            reply.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+            DatabaseValueCodec.DecodeComponent((await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow)).Payload.Span).ShouldBe(1L);
+            await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         }
         (await ScalarAsync(client, "SELECT COUNT(*) FROM users")).ShouldBe(2L);
     }
@@ -1261,11 +1261,11 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
 
     private static async Task<object?> ScalarAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        var row = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        var row = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         object? value = DatabaseValueCodec.DecodeComponent(row.Payload.Span);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         return value;
     }
 

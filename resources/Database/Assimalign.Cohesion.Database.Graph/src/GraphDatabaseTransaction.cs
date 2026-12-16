@@ -171,16 +171,11 @@ public sealed class GraphDatabaseTransaction : DatabaseTransaction
     /// <inheritdoc />
     protected override DatabaseException CreateAbortedException(Exception? cause, bool commit)
     {
-        // The cause travels in the message as well: the wire carries message text, not inner exceptions.
-        var diagnostic = cause is DatabaseException failure && failure.Diagnostics.Count > 0 ? failure.Diagnostics[0] : null;
-        string causeText = diagnostic?.Code is { } code && !cause!.Message.StartsWith(code + ":", StringComparison.Ordinal)
-            ? $"{code}: {cause.Message}" : cause?.Message ?? string.Empty;
-        // The transaction's own code lives in Diagnostics only; the wire writer adds the prefix
-        // (Database DESIGN.md). The cause's code stays in the cause text, which is all the wire keeps of it.
-        string reason = cause is null ? string.Empty : string.Format(CultureInfo.CurrentCulture, _failureCause, causeText);
+        string? detail = cause is DatabaseParseException parse ? DatabaseWire.ParseMessage(parse) : cause?.Message;
+        string reason = detail is null ? string.Empty : string.Format(CultureInfo.CurrentCulture, _failureCause, detail);
         string message = (commit ? _commitAborted : _operationsAborted) + reason;
-        return new DatabaseException(message, [new Types.Diagnostic
-        { Code = "CG04007", Message = message, Severity = Types.DiagnosticSeverity.Error }], cause);
+        var aborted = new Types.Diagnostic { Code = "CG04007", Message = message, Severity = Types.DiagnosticSeverity.Error };
+        return new DatabaseException(message, [aborted], cause);
     }
 
     // A failure the offline storage caused is the database's coded refusal (#1243), checked first:

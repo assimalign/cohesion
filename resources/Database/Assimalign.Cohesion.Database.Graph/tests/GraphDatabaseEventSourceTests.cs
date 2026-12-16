@@ -156,7 +156,6 @@ public sealed class GraphDatabaseEventSourceTests
         await using var client = await harness.DialAsync();
         // A name the area's name rule refuses (#1392) names no database, so it is not found either.
         string database = refusal switch { "DatabaseNotFound" => "no-such-db", "InvalidDatabaseName" => "CON", _ => GraphServerHarness.DatabaseName };
-        var version = refusal == "UnsupportedVersion" ? new ProtocolVersion(99, 0) : ProtocolVersion.Current;
 
         // Act
         if (refusal == "StartupExpected")
@@ -165,7 +164,9 @@ public sealed class GraphDatabaseEventSourceTests
         }
         else
         {
-            await client.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(version, database, "mallory").Encode());
+            var startup = new ProtocolStartupMessage(ProtocolVersion.Current, database, "mallory").Encode();
+            if (refusal == "UnsupportedVersion") { startup[1] = 99; }
+            await client.SendAsync(ProtocolMessageType.Startup, startup);
             if (refusal is "AuthenticateResponseExpected" or "AuthenticationFailed" or "DatabaseOffline")
             {
                 await client.ExpectAsync(ProtocolMessageType.Authenticate);
@@ -258,7 +259,9 @@ public sealed class GraphDatabaseEventSourceTests
         await using var client = await harness.DialAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(new ProtocolVersion(99, 0), new string('d', 100_000), new string('p', 100_000)).Encode());
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, new string('d', 100_000), new string('p', 100_000)).Encode();
+        startup[1] = 99;
+        await client.SendAsync(ProtocolMessageType.Startup, startup);
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         (await client.ReadAsync()).ShouldBeNull();
         Guid sessionId = await AcceptedSessionAsync(recorder, engineName);

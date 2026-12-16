@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,7 +24,6 @@ public sealed class SqlIlikeCastTests
     [InlineData("binary")]
     [InlineData("case_insensitive")]
     [InlineData("case_accent_insensitive")]
-    [InlineData("invariant")]
     public void Match_InsensitivePatterns_ShouldAgreeWithOracle(string name)
     {
         // Arrange: token lists make the oracle independent of the production pattern compiler.
@@ -70,7 +68,6 @@ public sealed class SqlIlikeCastTests
         bool Equal(string left, string right) => name switch
         {
             "binary" => collation.Compare(left.ToLowerInvariant(), right.ToLowerInvariant()) == 0,
-            "invariant" => CultureInfo.InvariantCulture.CompareInfo.Compare(left, right, CompareOptions.IgnoreCase) == 0,
             _ => collation.Compare(left, right) == 0,
         };
     }
@@ -79,7 +76,7 @@ public sealed class SqlIlikeCastTests
     [InlineData("'A%' ILIKE 'aX%' ESCAPE 'X'", true)]
     [InlineData("'É' COLLATE binary ILIKE 'e'", false)]
     [InlineData("'É' COLLATE case_accent_insensitive ILIKE 'e'", true)]
-    [InlineData("'A' COLLATE invariant NOT ILIKE 'b'", true)]
+    [InlineData("'A' COLLATE case_insensitive NOT ILIKE 'b'", true)]
     [InlineData("'' ILIKE ''", true)]
     [InlineData("'' ILIKE '%'", true)]
     [InlineData("NULL ILIKE '%'", null)]
@@ -163,26 +160,16 @@ public sealed class SqlIlikeCastTests
         await SqlConstraintAssertions.ThrowAsync(() => SqlPredicateExecutionTests.ExecuteAsync(reader, "INSERT INTO t(s) VALUES('bob')"));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - ILIKE: invariant work and admission cancellation retain LIKE protections (#1721)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - ILIKE: the matcher observes cancellation on entry")]
     [InlineData("binary")]
     [InlineData("case_insensitive")]
     [InlineData("case_accent_insensitive")]
-    [InlineData("invariant")]
-    public void Match_InsensitiveWork_ShouldRemainBoundedAndCancellable(string name)
+    public void Match_InsensitiveWork_ShouldObserveCancellation(string name)
     {
         // Arrange
         var collation = Collation.FromName(name);
         var pattern = SqlLikePattern.Compile(string.Concat(Enumerable.Repeat("%เก", 32)) + "ข", "!", CancellationToken.None);
         string input = string.Concat(Enumerable.Repeat("เก", 128));
-        long work = 0;
-        // Act / Assert
-        if (name == "invariant")
-        {
-            var error = Should.Throw<DatabaseException>(() => pattern.Match(input, collation, CancellationToken.None, out work, ignoreCase: true));
-            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05040");
-            work.ShouldBeGreaterThan(0);
-            work.ShouldBeLessThanOrEqualTo(pattern.WorkLimit(input.Length));
-        }
         using var cancellation = new CancellationTokenSource();
         int entries = 0;
         Should.Throw<OperationCanceledException>(() => pattern.Match(input, collation, cancellation.Token, out _,
@@ -194,7 +181,6 @@ public sealed class SqlIlikeCastTests
     [InlineData("binary", "case_insensitive", 1048576)]
     [InlineData("case_insensitive", "case_insensitive", 1048576)]
     [InlineData("case_accent_insensitive", "case_accent_insensitive", 8388608)]
-    [InlineData("invariant", "invariant", 4194304)]
     public void Match_InsensitiveResources_ShouldRetainLikeWork(string name, string baselineName, long allocationLimit)
     {
         // Arrange
@@ -217,7 +203,7 @@ public sealed class SqlIlikeCastTests
         }
         // Assert
         work.ShouldBe(beforeWork);
-        work.ShouldBeLessThanOrEqualTo(pattern.WorkLimit(length));
+        work.ShouldBeLessThanOrEqualTo(16L * (length + 1) * (wildcards + 1));
         allocated.ShouldBeLessThanOrEqualTo(allocationLimit);
         _output.WriteLine($"{name}: before work={beforeWork}; after work={work}; minimum allocation={allocated} bytes (3 rounds).");
     }

@@ -288,8 +288,6 @@ public sealed class SqlDatabaseTransaction : DatabaseTransaction
     /// <inheritdoc />
     protected override DatabaseException CreateAbortedException(Exception? cause, bool commit)
     {
-        // The cause travels in the message as well: the wire carries message text, not inner exceptions.
-        // The code lives in Diagnostics only; the wire writer adds the prefix (Database DESIGN.md).
         string reason = cause is null ? string.Empty : string.Format(CultureInfo.CurrentCulture, _failureCause, cause.Message);
         string message = (commit ? _commitAborted : _operationsAborted) + reason;
         return new DatabaseException(message, [new Types.Diagnostic

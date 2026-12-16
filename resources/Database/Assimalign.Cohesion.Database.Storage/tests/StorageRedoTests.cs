@@ -14,7 +14,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 namespace Assimalign.Cohesion.Database.Storage.Tests;
 
 /// <summary>
-/// Storage format 3 (#1253): a full page image on a page's first change since the checkpoint, a
+/// Storage format 5 records a full page image on a page's first change since the checkpoint, a
 /// byte-range delta (or a committed full image) at commit, and ordered, redo-only recovery that
 /// chains every delta onto the LSN the page carried. Each crash case runs over write-through data
 /// streams, so every page write the pool makes — a steal included — is on the media at once.

@@ -65,10 +65,7 @@ The concrete builder's `AddHealthEndpoint(Uri)` configures an owned HTTP health 
 last call supplies the bind address. The listener binds before model servers start and stays
 available until they drain. Each model server requires its own configured listener.
 
-The `admin` endpoint accepts `/cohesion/v1` only from transport
-peers at `127.0.0.1`, `::1`, or IPv4-mapped `127.0.0.1`; other peers receive 403 regardless of
-forwarded headers. This restricts remote standalone access supported by 10.0.0-preview.1 (#1431).
-Bare `/healthz`, `/readyz`, and `/livez` stay open.
+The health listener serves only `/healthz`, `/readyz` and `/livez`. Other paths return 404.
 
 The model server options take `IDuplexConnectionListener`; client composition supplies an `IDuplexConnectionFactory` for the shared database pool.
 

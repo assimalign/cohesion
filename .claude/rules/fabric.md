@@ -91,9 +91,6 @@ name, which catches a transitive, package or `HintPath` copy. Harness folders (`
 COHFAB002 puts no limit on an area's `Fabric.ResourceManager.<Area>` project: it may reference any
 fabric project that COHFAB003 allows.
 
-Comments in `Build.Rules.targets` still cite older labels: F1 is COHLIB001 as it applies to
-`fabric/`, F3 is COHRES005 and F6 is COHFAB002.
-
 **The two standing exemptions.** Fabric.ResourceManager.Hosting may reference the shared host and
 dependency injection, as Fabric.Application.Hosting does. It is the resource manager's composition
 root and runs on the shared host (decided 2026-12-07). Fabric.ResourceManager.Hosting.InProcess

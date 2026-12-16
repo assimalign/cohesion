@@ -264,9 +264,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            ProtocolStartupMessage startup = ProtocolStartupMessage.Decode(frame.Value.Payload.Span);
-
-            if (!ProtocolVersion.TryNegotiate(startup.Version, out var negotiated))
+            if (!DatabaseWire.TryReadStartup(frame.Value.Payload.Span, out var startup, out var negotiated))
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.UnsupportedVersion, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProtocolVersionUnsupported, startup.Version.Major, ProtocolVersion.Current), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -325,7 +323,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             {
                 // The database went offline after a failed durable flush (#1243): every session is
                 // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, exception.Code, exception.Message), startup.Database, startup.Principal).ConfigureAwait(false);
+                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal,
+                    DatabaseWire.PrepareDiagnostics(exception.Diagnostics)).ConfigureAwait(false);
                 return false;
             }
 
@@ -390,15 +389,12 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
                     // Executions run on the session lifetime token, not the soft-stop
                     // token: a drain lets in-flight statements finish.
                     await ExecuteAsync(frame.Value, rowWriter, _lifetimeSource.Token).ConfigureAwait(false);
-                    if (_channel!.Capabilities.Contains(ProtocolCapability.TransactionStatus.Name))
-                    {
-                        var transaction = _databaseSession!.CurrentTransaction;
-                        var status = transaction is null ? ProtocolTransactionStatus.Idle
-                            : transaction.State == Assimalign.Cohesion.Database.Transactions.TransactionState.Faulted
-                                ? ProtocolTransactionStatus.Failed : ProtocolTransactionStatus.Active;
-                        await WriteFrameAsync(ProtocolMessageType.Ready,
-                            new ProtocolTransactionStatusMessage(status, false).Encode(), _lifetimeSource.Token).ConfigureAwait(false);
-                    }
+                    var transaction = _databaseSession!.CurrentTransaction;
+                    var status = transaction is null ? ProtocolTransactionStatus.Idle
+                        : transaction.State == Assimalign.Cohesion.Database.Transactions.TransactionState.Faulted
+                            ? ProtocolTransactionStatus.Failed : ProtocolTransactionStatus.Active;
+                    await WriteFrameAsync(ProtocolMessageType.Ready,
+                        new ProtocolTransactionStatusMessage(status, false).Encode(), _lifetimeSource.Token).ConfigureAwait(false);
                     break;
 
                 case ProtocolMessageType.Ping:
@@ -422,6 +418,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         // Result-shape validation has no AST of its own; retain this exchange's complete text span.
         _statementLocation = Location.Create(1, 1 + message.Statement.Count(character => character == '\n'), 0, message.Statement.Length);
         Dictionary<string, object?>? parameters = null;
+        bool containsArray = false;
 
         if (message.Parameters.Count > 0)
         {
@@ -431,8 +428,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             {
                 try
                 {
-                    parameters[name] = _channel!.Capabilities.Contains(GraphProtocol.CompositeValues.Name)
-                        ? GraphCompositeEncoding.DecodeParameter(encoded) : DatabaseValueCodec.DecodeComponent(encoded);
+                    parameters[name] = GraphCompositeEncoding.DecodeParameter(encoded, ref containsArray);
                 }
                 catch (DatabaseTypeException exception)
                 {
@@ -465,18 +461,18 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             }
             // The engine session parses and validates the statement, so a statement that fails
             // here aborts an explicit transaction exactly as one that fails in process (#1188).
-            // Negotiated warnings precede scalar or path completion.
+            // Warnings precede scalar or path completion.
             // The parse delegates write StatementParseFailed for a statement that fails to parse:
             // it fails before the root session sees it, so the root's statement events do not.
             long executeStarted = Stopwatch.GetTimestamp();
             DatabaseResult result;
             try
             {
-                result = paths
-                ? await _databaseSession!.ExecuteStatementAsync(
-                    () => ParsePathsRequest(message.Statement, parameters), cancellationToken).ConfigureAwait(false)
-                : await _databaseSession!.ExecuteStatementAsync(
-                    () => ParseScalarRequest(message.Statement, parameters), cancellationToken).ConfigureAwait(false);
+                result = await _databaseSession!.ExecuteStatementAsync(() =>
+                {
+                    if (containsArray) { throw new GraphPlanningException("CG03003", ErrorMessages.VectorUnsupported); }
+                    return paths ? ParsePathsRequest(message.Statement, parameters) : ParseScalarRequest(message.Statement, parameters);
+                }, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -510,27 +506,34 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         catch (DatabaseParseException exception)
         {
             // Statement-level failures keep the session in the ready state.
-            var diagnostic = exception.Diagnostics.FirstOrDefault(item => item.Severity == DiagnosticSeverity.Error);
-            string errorText = diagnostic?.Code is { } code && !exception.Message.Contains(code + ":", StringComparison.Ordinal)
-                ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, code, exception.Message) : exception.Message;
-            await WriteDiagnosticsAsync(PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
-            await WriteErrorAsync(ProtocolErrorCode.ParseFailure, errorText, cancellationToken).ConfigureAwait(false);
+            await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.ParseFailure, DatabaseWire.ParseMessage(exception), cancellationToken).ConfigureAwait(false);
             return;
         }
         catch (DatabaseOfflineException exception)
         {
             // The database is offline (#1243): every statement is refused, with the coded
             // reason, until it is reopened; the session stays ready to report it.
-            await WriteDiagnosticsAsync(PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
-            await WriteErrorAsync(ProtocolErrorCode.Unavailable, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, exception.Code, exception.Message), cancellationToken).ConfigureAwait(false);
+            await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.Unavailable, exception.Message, cancellationToken).ConfigureAwait(false);
             return;
         }
         catch (DatabaseException exception)
         {
-            var diagnostic = exception.Diagnostics.FirstOrDefault(item => item.Severity == DiagnosticSeverity.Error);
-            string errorText = diagnostic?.Code is { } code && !exception.Message.StartsWith(code + ":", StringComparison.Ordinal) ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, code, exception.Message) : exception.Message;
-            await WriteDiagnosticsAsync(PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
-            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, errorText, cancellationToken).ConfigureAwait(false);
+            var diagnostics = exception.Diagnostics;
+            // The cause belongs to an earlier statement. Repeating its offsets would
+            // point into the wrong query and sort it ahead of the transaction refusal.
+            if (diagnostics is [{ Code: "CG04007" }] && exception.InnerException is DatabaseException cause)
+            {
+                diagnostics = [.. diagnostics, .. cause.Diagnostics.Select(item => new Diagnostic
+                {
+                    Code = item.Code,
+                    Message = item.Message,
+                    Severity = item.Severity,
+                })];
+            }
+            await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(diagnostics), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, exception.Message, cancellationToken).ConfigureAwait(false);
             return;
         }
         catch (ObjectDisposedException exception) when (!_transportDisposed)
@@ -538,8 +541,8 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             // Early session/database guards precede the engine's statement bracket. Preserve
             // their direct-API contract while answering a disposed wire statement with a code.
             var reported = (DatabaseException)_databaseSession!.Database.TranslateKernelFailure(exception);
-            await WriteDiagnosticsAsync(PrepareDiagnostics(reported.Diagnostics), cancellationToken).ConfigureAwait(false);
-            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask2, reported.Message), cancellationToken).ConfigureAwait(false);
+            await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(reported.Diagnostics), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.ExecutionFailure, reported.Message, cancellationToken).ConfigureAwait(false);
             return;
         }
         catch (DatabaseTypeException exception)
@@ -548,7 +551,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
     }
 
-    // The Execute exchange carries scalar and negotiated composite rows; entity and path projections use ExecutePaths.
+    // The Execute exchange carries scalar and composite rows; entity and path projections use ExecutePaths.
     // A parse or validation failure is written and propagates unchanged. The filter takes the
     // failures ExecuteAsync answers as statement failures; anything else is an unexpected fault,
     // which the pump reports once, as SessionFaulted.
@@ -557,7 +560,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         try
         {
             var request = GraphQueryRequest.FromGql(statement, parameters);
-            return new GraphQueryRequest(request.Statement, parameters) { ScalarsOnly = true, CompositeValues = _channel!.Capabilities.Contains(GraphProtocol.CompositeValues.Name) };
+            return new GraphQueryRequest(request.Statement, parameters) { ScalarsOnly = true };
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException)
         {
@@ -587,7 +590,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         {
             throw new GraphPlanningException("CG05001", ErrorMessages.SessionWritePathsAsyncGraphPlanning, _statementLocation);
         }
-        byte[]? diagnosticPayload = PrepareDiagnostics(paths.Diagnostics);
+        byte[]? diagnosticPayload = DatabaseWire.PrepareDiagnostics(paths.Diagnostics);
         long batchStarted = Stopwatch.GetTimestamp();
         foreach (GraphPath path in paths.Paths)
         {
@@ -632,7 +635,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
 
     private async Task WriteResultAsync(DatabaseResult result, DatabaseKeyWriter rowWriter, CancellationToken cancellationToken)
     {
-        byte[]? diagnosticPayload = PrepareDiagnostics(result.Diagnostics);
+        byte[]? diagnosticPayload = DatabaseWire.PrepareDiagnostics(result.Diagnostics);
         if (result is DatabaseResultSet resultSet)
         {
             await using (resultSet.ConfigureAwait(false))
@@ -706,53 +709,6 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         return null;
     }
 
-    // Prepare the complete bounded payload before any result or Error reaches the wire.
-    private byte[]? PrepareDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
-    {
-        if (diagnostics.Count == 0 ||
-            !_channel!.Capabilities.Contains(ProtocolCapability.Diagnostics.Name)) { return null; }
-        var entries = new List<ProtocolDiagnostic>();
-        int size = sizeof(int);
-        int total = 0;
-        bool overflow = false;
-        foreach (Diagnostic item in diagnostics)
-        {
-            if (item.Severity is not (DiagnosticSeverity.Warning or DiagnosticSeverity.Error)) { continue; }
-            total++;
-            long entrySize = DiagnosticSize(item.Code, item.Message);
-            if (overflow || entries.Count == ProtocolDiagnosticsMessage.MaxEntryCount ||
-                entrySize > ProtocolDiagnosticsMessage.MaxPayloadLength - size)
-            {
-                overflow = true;
-                continue;
-            }
-            entries.Add(new ProtocolDiagnostic(
-                item.Severity == DiagnosticSeverity.Warning ? ProtocolDiagnosticSeverity.Warning : ProtocolDiagnosticSeverity.Error,
-                item.Code, item.Message, item.Start, item.End, item.Line));
-            size += (int)entrySize;
-        }
-        if (overflow)
-        {
-            while (true)
-            {
-                string notice = string.Format(System.Globalization.CultureInfo.InvariantCulture, ErrorMessages.DiagnosticsOverflow, entries.Count, total, total - entries.Count);
-                if (entries.Count < ProtocolDiagnosticsMessage.MaxEntryCount &&
-                    DiagnosticSize("CK07001", notice) <= ProtocolDiagnosticsMessage.MaxPayloadLength - size)
-                {
-                    entries.Add(new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Warning, "CK07001", notice, null, null, 1));
-                    break;
-                }
-                ProtocolDiagnostic last = entries[^1];
-                size -= (int)DiagnosticSize(last.Code, last.Message);
-                entries.RemoveAt(entries.Count - 1);
-            }
-        }
-        return entries.Count == 0 ? null : new ProtocolDiagnosticsMessage(entries).Encode();
-    }
-
-    private static long DiagnosticSize(string? code, string? message)
-        => 21L + System.Text.Encoding.UTF8.GetByteCount(code ?? string.Empty) + System.Text.Encoding.UTF8.GetByteCount(message ?? string.Empty);
-
     private ValueTask WriteDiagnosticsAsync(byte[]? payload, CancellationToken cancellationToken)
         => payload is null ? ValueTask.CompletedTask : WriteFrameAsync(ProtocolMessageType.Diagnostics, payload, cancellationToken);
 
@@ -794,7 +750,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
     /// </summary>
-    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message)
+    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
     {
         try
         {
@@ -806,6 +762,10 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
                 _terminalDrainSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, _terminalDeadlineSource.Token);
                 _terminalDrainRegistration = _terminalDeadlineSource.Token.Register(static state => ((GraphDatabaseServerSession)state!).OnTerminalDrainDeadline(), this);
                 _terminalDeadlineSource.CancelAfter(_options.ShutdownDrainTimeout);
+            }
+            if (diagnostics is not null)
+            {
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token).ConfigureAwait(false);
             }
             await WriteErrorAsync(code, message, _terminalDrainSource.Token).ConfigureAwait(false);
             _terminalResponseWritten = true;
@@ -819,11 +779,11 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
     /// event, and sends the coded error frame (best effort).
     /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
+    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal, byte[]? diagnostics = null)
     {
         _closeReason = GraphDatabaseEventSource.CloseReason.HandshakeRefused;
         GraphDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail);
+        return TryWriteErrorAsync(code, detail, diagnostics);
     }
 
     /// <summary>

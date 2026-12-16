@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 internal static partial class GraphPlanExecutor
 {
     internal static async ValueTask<DatabaseResult> ExecuteAsync(GraphDatabase database, GraphOperation operation,
-        GqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths = false, bool scalarsOnly = false, bool compositeValues = true)
+        GqlQueryStatement statement, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths = false, bool scalarsOnly = false)
     {
         operation.EnsureActive();
         var error = statement.Diagnostics.FirstOrDefault(item => item.Severity == DiagnosticSeverity.Error);
@@ -30,7 +30,7 @@ internal static partial class GraphPlanExecutor
         if (statement.GqlExpression.Composite is not null)
         {
             var composite = new GraphPlanner(database, operation.Context.Snapshot).PlanComposite(statement.GqlExpression, parameters, paths, token);
-            return await ExecuteCompositeAsync(database, operation, composite, token, paths, scalarsOnly, compositeValues).ConfigureAwait(false);
+            return await ExecuteCompositeAsync(database, operation, composite, token, paths, scalarsOnly).ConfigureAwait(false);
         }
         if (paths && statement.GqlExpression.CatalogSurface is not null)
         { throw new GraphPlanningException("CG05001", ErrorMessages.PathProjectionRequired, statement.GqlExpression.Location); }
@@ -45,13 +45,10 @@ internal static partial class GraphPlanExecutor
         var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token);
         parameters = plan.Parameters;
         // Validate result shape before locking a writer, expanding a MATCH or applying mutations.
-        var compositeColumns = plan.Projections.Select(projection => projection.MayBeComposite).ToArray();
         long headerLength = 4;
         foreach (var projection in plan.Projections) { headerLength += 5L + System.Text.Encoding.UTF8.GetByteCount(projection.Name); }
         if (headerLength > GraphValueCodec.MaxPayloadLength)
         { throw new GraphPlanningException("CG02013", ErrorMessages.CompositeLimit, plan.Query.Location); }
-        if (!compositeValues && compositeColumns.Any(value => value))
-        { throw new GraphPlanningException("CG07016", ErrorMessages.CompositeCapabilityRequired, plan.Query.Location); }
         if (scalarsOnly && plan.Projections.Any(projection => projection.Kind == GraphProjectionKind.EntityValue && projection.MayBeComposite))
         { throw new GraphPlanningException("CG05001", ErrorMessages.EntityListWireUnsupported, plan.Query.Location); }
         if (scalarsOnly && plan.Projections.Any(projection => projection.Kind != GraphProjectionKind.Scalar))
@@ -75,7 +72,7 @@ internal static partial class GraphPlanExecutor
         if (!plan.Writes)
         {
             return await ExecuteReadAsync(database, operation, plan, parameters, token,
-                paths, scalarsOnly, compositeValues).ConfigureAwait(false);
+                paths, scalarsOnly).ConfigureAwait(false);
         }
         var budget = operation.QueryBudget ??= new ExpansionBudget();
         using var executionMemory = budget.Memory.Reserve(512);
@@ -88,7 +85,7 @@ internal static partial class GraphPlanExecutor
         affected += await operation.Updates.PublishAsync(token).ConfigureAwait(false);
         if (plan.Projections.Count == 0) { return new GraphMutationResult(affected, plan.Warnings); }
         return await ProjectResultAsync(database, operation, plan, StreamBindingsAsync(table.Bindings, token),
-            parameters, token, paths, scalarsOnly, compositeValues, affected).ConfigureAwait(false);
+            parameters, token, paths, scalarsOnly, affected).ConfigureAwait(false);
     }
 
     private static bool HasWritingCall(GraphPlan plan)

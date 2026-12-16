@@ -93,7 +93,8 @@ internal sealed class SqlFunctionResultSet
         var type = SqlDefinitionBinder.ResolveType(name, environment, location);
         // pg_proc stores type identities. A typmod belongs to a call's record
         // descriptor or a domain, and is discarded in a function declaration.
-        return type.IsDomain ? type : SqlType.ForStorage(new DatabaseTypeInfo(type.Storage.Type));
+        return type.IsDomain ? type : SqlType.ForStorage(new DatabaseTypeInfo(type.Storage.Type,
+            elementType: type.Storage.ElementType is { } element ? new DatabaseTypeInfo(element.Type) : null));
     }
 
     internal SqlBoundCast[] BindOutputs(string name, IReadOnlyList<SqlProjection> projections,
@@ -115,34 +116,18 @@ internal sealed class SqlFunctionResultSet
             var domain = projection.Metadata?.DomainName is { } sourceName ? environment.Types.Find(sourceName) : null;
             var source = projection.Type == DatabaseType.Null ? DatabaseType.String : projection.Type;
             var casts = environment.Types.ResolveCasts(domain, target);
-            var cast = casts[(int)source];
-            if (cast?.Context == SqlCastContext.Explicit || cast is null && source != target.Storage.Type)
+            var cast = source == DatabaseType.Array ? null : casts[(int)source];
+            if (!SqlPlanner.CanAssign(source, projection.ElementType, target.Storage, casts))
             {
                 throw new SqlPlanningException(code, string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.FunctionOutputType, name, i + 1, SqlType.NameOf(source), target.Name), location);
             }
-            // Each ResolveCasts array belongs to this output. Preserve custom casts
-            // and the general evaluator's semantics. PostgreSQL numeric.c rounds a
-            // result to an integer before checking its range. float.c uses rint.
-            if (cast is not null && SqlStandardCasts.Contains(cast))
+            // Relational outputs and array elements share integer rounding
+            // and Boolean text spelling. Keep TINYINT's scalar range contract.
+            if (cast is not null && source is DatabaseType.Decimal or DatabaseType.Float32 or DatabaseType.Float64 or DatabaseType.Boolean &&
+                target.Storage.Type != DatabaseType.Int8)
             {
-                if (source is DatabaseType.Decimal or DatabaseType.Float32 or DatabaseType.Float64 &&
-                    target.Storage.Type is DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64)
-                {
-                    casts[(int)source] = new SqlCast(cast.Source, cast.Target, cast.Context, value =>
-                        cast.Apply(value switch
-                        {
-                            decimal number => decimal.Round(number, MidpointRounding.AwayFromZero),
-                            float number => MathF.Round(number),
-                            double number => Math.Round(number),
-                            _ => value,
-                        }));
-                }
-                else if (source == DatabaseType.Boolean && target.Storage.Type is DatabaseType.String or DatabaseType.Character)
-                {
-                    casts[(int)source] = new SqlCast(cast.Source, cast.Target, cast.Context,
-                        static value => (bool)value ? "true" : "false");
-                }
+                casts[(int)source] = SqlStandardCasts.ElementCast(source, target.Storage.Type, cast);
             }
             outputs[i] = new SqlBoundCast(new SqlBoundColumn(i), target.Name, target, casts,
                 environment.Database, collation, location, source, assignment: true);

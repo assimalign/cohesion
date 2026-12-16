@@ -61,8 +61,7 @@ public abstract class Host<TContext> : IHost, IHostRunDispatcher where TContext 
     {
         ObjectDisposedException.ThrowIf(_isDisposed, this);
 
-        // Check if the host is already running
-        if (Context.State.IsAny(HostState.Running!, HostState.Starting!))
+        if (Context.State is HostState.Starting or HostState.Started)
         {
             return;
         }

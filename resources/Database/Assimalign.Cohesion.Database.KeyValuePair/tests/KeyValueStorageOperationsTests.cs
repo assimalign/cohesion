@@ -120,7 +120,7 @@ public sealed class KeyValueStorageOperationsTests
         };
 
         // Over the wire: a command on a session opened before the failure, and a new session.
-        await wire.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage("SCAN", new Dictionary<string, byte[]>()).Encode());
+        await wire.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("SCAN", new Dictionary<string, byte[]>()).Encode());
         var commandError = ProtocolErrorMessage.Decode((await wire.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         await using var late = await harness.DialAsync();
         await late.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, name, "late").Encode());
@@ -154,9 +154,9 @@ public sealed class KeyValueStorageOperationsTests
         canceledCalls.ShouldAllBe(refusal => refusal.CancellationToken == canceled.Token);
         closedState.ShouldBe(TransactionState.Faulted);
         commandError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        commandError.Message.ShouldStartWith("CV06102", Case.Sensitive);
+        wire.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06102");
         handshakeError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        handshakeError.Message.ShouldStartWith("CV06102", Case.Sensitive);
+        late.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06102");
         harness.Engine.State.ShouldBe(EngineState.Running);
 
         // Assert: nothing reached either file set after the failure, from the workers or the close.
@@ -174,6 +174,7 @@ public sealed class KeyValueStorageOperationsTests
         reopened.ShouldNotBeSameAs(database);
         reopened.IsOffline.ShouldBeFalse();
         keys.Order(StringComparer.Ordinal).ShouldBe(recordSurvives ? ["kept", "unconfirmed"] : ["kept"]);
+        await KeyValueStatisticsTests.AssertMatchesScanAsync(observer, CancellationToken.None);
     }
 
     /// <summary>

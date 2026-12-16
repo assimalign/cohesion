@@ -39,10 +39,9 @@ public sealed class GraphOrdinaryWriteAllocationTests
 
     private static void CheckTypedCeilings(long[] minima)
     {
-        // .NET 11.0.0 x64 re-measure (.NET 10: 39,896 / 67,272 / 49,568).
-        minima[0].ShouldBeLessThanOrEqualTo(39_776 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(67_104 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(49_456 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(39_720 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(67_048 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(49_400 + 128);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Closed graph type CREATE and SET retain exact allocation minima")]
@@ -52,7 +51,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
     public async Task Execute_ClosedWrites_ShouldRetainExactAllocationMinimaAsync(int injectedKind)
     {
         // Arrange
-        long[] expected = [39_080, 66_448];
+        long[] expected = [39_024, 66_392];
 
         // Act
         var minima = await MeasureAsync(injectedKind, 129, closed: true);
@@ -76,13 +75,13 @@ public sealed class GraphOrdinaryWriteAllocationTests
     {
         // Arrange / Act
         var minima = await MeasureAsync(injectedKind, injectedBytes, removeLabels: true);
-        // Assert: 9973a4e36 measured 63,480 B in ten fresh Release children; retain exactly 128 B headroom.
+        // Keep exactly 128 bytes above the fresh-process minimum.
         _output.WriteLine($"untyped label REMOVE bytes/statement={minima[0]}");
         if (injectedKind >= 0) { Should.Throw<ShouldAssertException>(() => CheckRemovalCeiling(minima)); }
         else { CheckRemovalCeiling(minima); }
     }
 
-    private static void CheckRemovalCeiling(long[] minima) => minima[0].ShouldBeLessThanOrEqualTo(63_344 + 128); // .NET 11.0.0 x64 re-measure (.NET 10: 63,480).
+    private static void CheckRemovalCeiling(long[] minima) => minima[0].ShouldBeLessThanOrEqualTo(63_288 + 128);
 
     [Fact(DisplayName = "Cohesion Test [Graph] - ordinary CREATE SET DELETE retain strict-codec allocation minima (#1735, #1806)")]
     public async Task Execute_OrdinaryWrites_ShouldRetainBaseAllocations()
@@ -126,12 +125,11 @@ public sealed class GraphOrdinaryWriteAllocationTests
 
     private static void CheckCeilings(long[] minima)
     {
-        // Native ARM64 and --arch x64 agree; each fixture takes the minimum over five
-        // warmed 100-statement rounds. Keep exactly 128 B above those baselines. Re-measured on
-        // .NET 11.0.0 x64 (.NET 10: 38,552 / 65,944 / 49,568).
-        minima[0].ShouldBeLessThanOrEqualTo(38_432 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(65_776 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(49_456 + 128);
+        // Each fixture takes the minimum over five warmed 100-statement rounds.
+        // Keep exactly 128 bytes above the .NET 11 x64 measurements.
+        minima[0].ShouldBeLessThanOrEqualTo(38_376 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(65_720 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(49_400 + 128);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Exact-index write allocations retain measured minima (#1644)")]
@@ -161,18 +159,16 @@ public sealed class GraphOrdinaryWriteAllocationTests
 
     private static void CheckTextIndexedCeilings(long[] minima)
     {
-        // .NET 11.0.0 x64 re-measure (.NET 10: 43,784 / 73,320 / 54,136).
-        minima[0].ShouldBeLessThanOrEqualTo(43_640 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(73_128 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(53_992 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(43_584 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(73_072 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(53_936 + 128);
     }
 
     private static void CheckIndexedCeilings(long[] minima)
     {
-        // .NET 11.0.0 x64 re-measure (.NET 10: 42,256 / 71,760 / 53,264).
-        minima[0].ShouldBeLessThanOrEqualTo(42_136 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(71_592 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(53_152 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(42_080 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(71_536 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(53_096 + 128);
     }
 
     private async Task<long[]> MeasureAsync(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false, bool closed = false)

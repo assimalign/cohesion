@@ -600,30 +600,9 @@ public sealed class SqlLanguageConformanceTests
     [Theory(DisplayName = "Cohesion Test [Sql] - Conformance: LIKE ESCAPE executes without adding clauses")]
     [InlineData("'a%' LIKE 'a!%' ESCAPE '!'", true)]
     [InlineData("'abc' NOT LIKE 'a!%' ESCAPE '!'", true)]
-    [InlineData("RPAD('a', 200000, 'a') COLLATE invariant LIKE RPAD('a', 200000, 'a')", true)]
+    [InlineData("RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE RPAD('a', 200000, 'a')", true)]
     public async Task Execute_LikeEscape_ShouldReturnBooleanAsync(string expression, bool expected)
         => await VerifyPredicateAsync(expression, expected);
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - Conformance: invariant LIKE budget refusal is located and leaves the session usable")]
-    [InlineData("LIKE")]
-    [InlineData("NOT LIKE")]
-    public async Task ExecuteAsync_LikeWorkLimit_ShouldReturnLocatedErrorAsync(string predicate)
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("like-conformance", new());
-        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        string sql = "SELECT RPAD('เก', 1024, 'เก') COLLATE invariant " + predicate + " RPAD('%เก', 96, '%เก') || 'ข' FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = 'dbo'";
-        // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None));
-        // Assert
-        var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
-        diagnostic.Code.ShouldBe("CS05040");
-        diagnostic.Location.ShouldBe(DiagnosticLocation.Absolute);
-        diagnostic.Start.ShouldNotBeNull();
-        diagnostic.End.ShouldNotBeNull();
-        (await RowsAsync(session, "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = 'dbo'")).ShouldHaveSingleItem()[0].ShouldBe("dbo");
-    }
 
     private static async Task VerifyPredicateAsync(string expression, bool expected)
     {
@@ -1000,6 +979,12 @@ public sealed class SqlLanguageConformanceTests
         var cases = new Dictionary<string, FunctionCase>(StringComparer.OrdinalIgnoreCase)
         {
             ["GENERATE_SERIES"] = new("g", 1, Source: "generate_series(1,1) g"),
+            ["UNNEST"] = new("v", 2, Source: "unnest(ARRAY[2]) AS u(v)"),
+            ["ARRAY_AGG"] = new("array_agg(v ORDER BY n)::TEXT", "{2,NULL}", Source: "unnest(ARRAY[2,NULL]) WITH ORDINALITY u(v,n)"),
+            ["REGEXP_MATCH"] = new("regexp_match('Ada','(d)a')::TEXT", "{d}"),
+            ["REGEXP_MATCHES"] = new("v::TEXT", "{d}", Source: "regexp_matches('Ada','(d)a') u(v)"),
+            ["REGEXP_SPLIT_TO_ARRAY"] = new("regexp_split_to_array('Ada','d')::TEXT", "{A,a}"),
+            ["REGEXP_SPLIT_TO_TABLE"] = new("v", "Ada", Source: "regexp_split_to_table('Ada',',') u(v)"),
             ["COUNT"] = new("COUNT(*)", 3L),
             ["SUM"] = new("SUM(age)", 122m),
             ["AVG"] = new("AVG(age)", 122m / 3m),
@@ -1018,6 +1003,26 @@ public sealed class SqlLanguageConformanceTests
             ["MAX"] = new("MAX(age)", 45),
             ["STRING_AGG"] = new("STRING_AGG(name, ',' ORDER BY id)", "Ada,Grace,Alan"),
             ["LISTAGG"] = new("LISTAGG(name, ',') WITHIN GROUP (ORDER BY id)", "Ada,Grace,Alan"),
+            ["TO_TSVECTOR"] = new("to_tsvector('Cats')", "'cat':1"),
+            ["TO_TSQUERY"] = new("to_tsquery('Cats')", "'cat'"),
+            ["PLAINTO_TSQUERY"] = new("plainto_tsquery('Cats run')", "'cat' & 'run'"),
+            ["PHRASETO_TSQUERY"] = new("phraseto_tsquery('Cats run')", "'cat' <-> 'run'"),
+            ["WEBSEARCH_TO_TSQUERY"] = new("websearch_to_tsquery('Cats OR dogs')", "'cat' | 'dog'"),
+            ["TS_RANK"] = new("ts_rank(to_tsvector('cat'),to_tsquery('cat'))", 0.06079271f),
+            ["TS_RANK_CD"] = new("ts_rank_cd(to_tsvector('cat'),to_tsquery('cat'))", 0.1f),
+            ["ENUM_FIRST"] = new("enum_first(NULL::direction)", "north"),
+            ["ENUM_LAST"] = new("enum_last(NULL::direction)", "east"),
+            ["TO_JSON"] = new("TO_JSON(7)", "7", DatabaseType.Json),
+            ["ARRAY_TO_JSON"] = new("ARRAY_TO_JSON(ARRAY[1,NULL])", "[1,null]", DatabaseType.Json),
+            ["TO_JSONB"] = new("TO_JSONB(7)", "7"u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSONB_BUILD_OBJECT"] = new("JSONB_BUILD_OBJECT('n', 7)", """{"n": 7}"""u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSONB_BUILD_ARRAY"] = new("JSONB_BUILD_ARRAY(7, NULL)", "[7, null]"u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSON_OBJECT"] = new("JSON_OBJECT('n' VALUE 7)", """{"n" : 7}""", DatabaseType.Json),
+            ["JSON_ARRAY"] = new("JSON_ARRAY(7, NULL)", "[7]", DatabaseType.Json),
+            ["JSONB_AGG"] = new("JSONB_AGG(age ORDER BY id)", "[36, 45, 41]"u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSONB_OBJECT_AGG"] = new("JSONB_OBJECT_AGG(id, age)", """{"1": 36, "2": 45, "3": 41}"""u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSON_OBJECTAGG"] = new("JSON_OBJECTAGG(id : age WITH UNIQUE KEYS RETURNING JSONB)", """{"1": 36, "2": 45, "3": 41}"""u8.ToArray(), DatabaseType.JsonBinary),
+            ["JSON_ARRAYAGG"] = new("JSON_ARRAYAGG(age ORDER BY id)", "[36, 45, 41]", DatabaseType.Json),
             ["NEXTVAL"] = new("nextval('function_sequence')", 100L, DatabaseType.Int64, "scalar_rows"),
             ["CURRVAL"] = new("currval('function_sequence')", 100L, DatabaseType.Int64, "scalar_rows"),
             ["SETVAL"] = new("setval('function_sequence', 200)", 200L, DatabaseType.Int64, "scalar_rows"),
@@ -1034,16 +1039,29 @@ public sealed class SqlLanguageConformanceTests
             ["LAST_VALUE"] = new("LAST_VALUE(i) OVER()", -2L, DatabaseType.Int64, "scalar_rows"),
             ["NTH_VALUE"] = new("NTH_VALUE(i,1) OVER()", -2L, DatabaseType.Int64, "scalar_rows"),
             ["COALESCE"] = new("COALESCE(NULL, 7)", 7L),
+            ["GREATEST"] = new("GREATEST(NULL, 3, 7)", 7),
+            ["LEAST"] = new("LEAST(3, NULL, 7)", 3),
             ["CAST"] = new("CAST('42' AS INT)", 42),
             ["UPPER"] = new("UPPER('Ada')", "ADA"),
             ["LOWER"] = new("LOWER('Ada')", "ada"),
-            ["LENGTH"] = new("LENGTH('Ada')", 3L),
+            ["LENGTH"] = new("LENGTH('Ada')", 3),
             ["REGEXP_LIKE"] = new("regexp_like('Ada', '^a', 'i')", true),
             ["REGEXP_COUNT"] = new("regexp_count('Ada', 'a', 1, 'i')", 2),
             ["REGEXP_INSTR"] = new("regexp_instr('Ada', 'd')", 2),
             ["REGEXP_REPLACE"] = new("regexp_replace('Ada', 'a', '!', 'ig')", "!d!"),
             ["REGEXP_SUBSTR"] = new("regexp_substr('Ada', '(d)a', 1, 1, '', 1)", "d"),
-            ["ABS"] = new("ABS(-2)", 2L),
+            ["CARDINALITY"] = new("cardinality(ARRAY[1,NULL])", 2),
+            ["ARRAY_LENGTH"] = new("array_length(ARRAY[1,2],1)", 2),
+            ["ARRAY_POSITION"] = new("array_position(ARRAY[2,1,2],2,2)", 3),
+            ["ARRAY_POSITIONS"] = new("array_positions(ARRAY[2,1,2],2)::TEXT", "{1,3}"),
+            ["ARRAY_APPEND"] = new("array_append(ARRAY[1],2)::TEXT", "{1,2}"),
+            ["ARRAY_PREPEND"] = new("array_prepend(1,ARRAY[2])::TEXT", "{1,2}"),
+            ["ARRAY_CAT"] = new("array_cat(ARRAY[1],ARRAY[2])::TEXT", "{1,2}"),
+            ["ARRAY_REMOVE"] = new("array_remove(ARRAY[1,NULL,2],NULL)::TEXT", "{1,2}"),
+            ["ARRAY_REPLACE"] = new("array_replace(ARRAY[1,NULL],NULL,2)::TEXT", "{1,2}"),
+            ["ARRAY_TO_STRING"] = new("array_to_string(ARRAY[1,NULL,2],',','-')", "1,-,2"),
+            ["STRING_TO_ARRAY"] = new("string_to_array('a,b',',')::TEXT", "{a,b}"),
+            ["ABS"] = new("ABS(-2)", 2),
         };
         foreach (var item in SqlT1ScalarTests.Cases())
         {
@@ -1062,6 +1080,7 @@ public sealed class SqlLanguageConformanceTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string setup in _seed) { await ExecuteAsync(session, setup); }
 
+        await ExecuteAsync(session, "CREATE TYPE direction AS ENUM ('north', 'east');");
         await ExecuteAsync(session, "CREATE SEQUENCE function_sequence START 100;");
         await ExecuteAsync(session, "CREATE TABLE scalar_rows (s TEXT, i BIGINT, n DECIMAL, d DATE);");
         await ExecuteAsync(session, "INSERT INTO scalar_rows VALUES ('A😀b', -2, 2.5, DATE '2024-03-04');");
@@ -1074,7 +1093,11 @@ public sealed class SqlLanguageConformanceTests
             result.Columns[0].Type.ShouldBe(execution.Type ?? SqlValue.FromObject(execution.Expected).Type, name);
             var rows = await ReadRowsAsync(result);
             rows.ShouldNotBeEmpty(name);
-            foreach (var row in rows) { SqlT1ScalarTests.VerifyValue(row[0], execution.Expected); }
+            foreach (var row in rows)
+            {
+                if (execution.Expected is byte[] bytes) { row[0].ShouldBeOfType<byte[]>().ShouldBe(bytes); }
+                else { SqlT1ScalarTests.VerifyValue(row[0], execution.Expected); }
+            }
         }
     }
 

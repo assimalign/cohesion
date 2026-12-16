@@ -6,7 +6,7 @@ DatabaseInstance.IsJournalAdmissionPaused folds pure reads of live per-storage a
 health reads do not create pauses. The checkpoint worker and admission paths observe thresholds.
 Health is Degraded while paused, with journalAdmissionPauseCode=CK06006,
 journalAdmissionPausedDatabaseCount and journalAdmissionPausedDatabases. Existing health
-transition events 16/17 use reason JournalAdmissionPaused:CK06006. Worker faults can also
+transition events 14/15 use reason JournalAdmissionPaused:CK06006. Worker faults can also
 degrade health; offline storage keeps its Unhealthy priority. A successful checkpoint clears
 the pause without reopen inside the failure window. Persistent worker failures retain the
 100-second default offline window while paused; that fence wakes all parked writers, and reopen
@@ -17,8 +17,8 @@ paused writers before cleanup, including raw catalog callers.
 
 Hosting keeps its model-neutral Provisioning observation: every unpublished deferred SQL job is Degraded
 while pending/running; CS03402 leaves health Degraded with the database online at its old schema.
-Successful explicit retry restores Healthy. SQ-A5 (#1778) supersedes decision 49a's CS03104 offline
-step failure for every deferred job and adds no Hosting model reference or automatic retry.
+Successful explicit retry restores Healthy. Hosting has no model dependency and does not retry
+failed jobs automatically.
 Constraint scans report an unknown total until completion; health omits totalRows while unknown.
 Provisioning remains the observed reason after a preparation failure, so health tracing deduplicates
 that continuing Degraded condition while health data carries CS03402.
@@ -64,7 +64,7 @@ after every application lifecycle service, before the reopen service and model s
 Web host and awaits its bind, so a bind failure fails the outer start and rolls back prior services.
 Socket bind failures carry structured CK07102 on DatabaseException and retain the original Web
 HostStartupException with its SocketException cause; cancellation still propagates unchanged.
-Event 15 still reports the original Web host failure exactly once.
+Event 13 still reports the original Web host failure exactly once.
 Shutdown drains model servers before stopping health; async disposal owns the private Web host.
 The Web.Hosting/Web.Health dependencies and their App.Database assemblies remain private.
 
@@ -72,12 +72,9 @@ The Web.Hosting/Web.Health dependencies and their App.Database assemblies remain
 | --- | --- | --- |
 | CK07102 | HTTP health listener socket bind failed | DatabaseException.Diagnostics; original Web host failure and socket cause retained |
 
-The existing /healthz, /readyz and /livez routes and /cohesion/v1 aliases retain their health and
-transport-peer policies: namespaced routes admit loopback peers only; bare routes admit remote
-probes; forwarded headers never grant access. Readiness remains unavailable until the outer host
-is Started, after every model server confirmed accept. Liveness omits that readiness-only gate.
-Other /cohesion/v1 paths remain forbidden. Endpoint binding preserves existing event identities,
-wire messages and store formats. The observations below supplied the old model's instance health contributors (#1790) until #1869 removed that integration.
+The health listener serves only `/healthz`, `/readyz` and `/livez`. Other paths return 404.
+Readiness requires a started host and every model server accepting connections.
+Liveness omits the readiness gate.
 
 ## Transport-neutral health observations (#1790)
 
@@ -290,7 +287,8 @@ characters outside `[A-Za-z0-9._-]` with `_` and keeps the first 64 characters b
 any sequence suffix. The snapshot records the process start in UTC, the environment and
 the Hosting informational version without build metadata when available. Each engine
 with an IP listener contributes its name, model, ordered `cohesion-db://` endpoints and
-the names in `OpenDatabases` at publication. Wildcards become loopback addresses
+the names in `OpenDatabases` at publication. The version 1 file uses `KeyValueStore`
+for `EngineModel.KeyValuePair`, the spelling the IDE reads. Wildcards become loopback addresses
 (`127.0.0.1` or `[::1]`), and IPv6 literals use brackets.
 
 The file contains no credentials, principals, connection strings or authenticator details.
@@ -487,21 +485,17 @@ The module raises its own events through one internal event source, named for th
 | 10 | `ApplicationStartFailed` | Error | `hostId`, `exceptionType`, `exceptionMessage` |
 | 11 | `ApplicationStopped` | Informational | `hostId`, `durationMilliseconds` |
 | 12 | `ApplicationDisposeFailed` | Error | `hostId`, `failureCount`, `exceptionType`, `exceptionMessage` (first collected failure) |
-| 15 | `AdminEndpointFailed` | Error | `endpoint` (scheme and authority only), `operation` (`Start`, `Stop`, `Dispose`), `exceptionType`, `exceptionMessage` |
-| 16 | `HealthDegraded` | Warning | `hostId`, `engineName`, `database`, `reason` (`Provisioning`/`Offline`/`Open failed`), `cause` (offline cause or empty), `operation`, `objectName`, `position`, `stepCount`, `rowsProcessed`, `totalRows`, `failureCode`, `detail` (4,096 characters) |
-| 17 | `HealthRestored` | Informational | same as 16; the condition and last observed progress that cleared |
-| 20 | `ConnectionFilePublished` | Informational | `fileName`, `resourceCount` |
-| 21 | `ConnectionFileRemoved` | Informational | `fileName` |
-| 22 | `ConnectionFileFailed` | Warning | `operation` (`publish`, `remove` or `sweep`), `exceptionType`, `exceptionMessage` with directory paths removed |
-
-IDs 13 (`ResourceCommandHandled`) and 14 (`ResourceCommandRejected`) are retired along with
-resource command dispatch. IDs 18 and 19 were retired with implicit health endpoint binding.
-These IDs remain unavailable for reuse.
+| 13 | `AdminEndpointFailed` | Error | `endpoint` (scheme and authority only), `operation` (`Start`, `Stop`, `Dispose`), `exceptionType`, `exceptionMessage` |
+| 14 | `HealthDegraded` | Warning | `hostId`, `engineName`, `database`, `reason` (`Provisioning`/`Offline`/`Open failed`), `cause` (offline cause or empty), `operation`, `objectName`, `position`, `stepCount`, `rowsProcessed`, `totalRows`, `failureCode`, `detail` (4,096 characters) |
+| 15 | `HealthRestored` | Informational | same as 14; the condition and last observed progress that cleared |
+| 16 | `ConnectionFilePublished` | Informational | `fileName`, `resourceCount` |
+| 17 | `ConnectionFileRemoved` | Informational | `fileName` |
+| 18 | `ConnectionFileFailed` | Warning | `operation` (`publish`, `remove` or `sweep`), `exceptionType`, `exceptionMessage` with directory paths removed |
 
 Health transition tracing (#1349, #1790) observes database health through the open-instance inventory,
 failed-open records and provisioning state, with no SQL dependency or new public seam. The first enabled observation
-of an unhealthy condition writes 16. Later observations write only on a change of reason or
-offline cause or database instance, or write 17 when the database is observed healthy again.
+of an unhealthy condition writes 14. Later observations write only on a change of reason or
+offline cause or database instance, or write 15 when the database is observed healthy again.
 Pending-to-running,
 step changes and row progress alone do not repeat a degraded transition. Offline has precedence
 over provisioning. Failed joint preparation keeps the old schema online with a failed
@@ -509,8 +503,8 @@ Provisioning observation (CS03402). Independent storage-safety latches retain Of
 `ProvisioningFailure` denotes only an in-memory publication fault after the catalog commit.
 Joint row counts restart at each table and phase. Operation, object name and position retain the
 job's first operation throughout preparation and do not identify later table work. Reopen-service pending entries
-remain Offline through recovery. A failed-open record writes 16 with reason "Open failed" and
-empty cause/progress fields, using the existing payload. Its clearing writes 17 on the next
+remain Offline through recovery. A failed-open record writes 14 with reason "Open failed" and
+empty cause/progress fields, using the existing payload. Its clearing writes 15 on the next
 observation, including after drop, absence or disposal. Other dropped/closed databases or disposed
 engines are forgotten, never reported as restored. Healthy first observations write nothing.
 
@@ -574,20 +568,6 @@ tiered compilation in Debug and Release so paired measurements use one JIT tier 
 CPU pressure; time-based warmup cannot ensure the background compiler has finished.
 
 The public static `CreateBuilder(name)` on each model engine provides deferred standalone composition and the bridge for hosting-aware engine factories that also need nested servers. It returns the model's sealed engine builder (`SqlDatabaseEngineBuilder`, …), whose `AddServer` and `AddWorker` factories receive the model's engine typed, since phase 4 of the concrete-types plan, and whose `Options` and `AddDatabase` are the same on every model since B3. Configuration and service reads still occur in the hosting callback, outside the model package.
-
-## Standalone admin control plane (#1431)
-
-The admin listener serves `/cohesion/v1` and every path below it only
-for transport peers at `127.0.0.1`, `::1`, or IPv4-mapped `127.0.0.1`. Other, absent, and non-IP
-remote endpoints receive 403; the status makes the development-only restriction explicit. Forwarded
-headers do not establish locality. The guard precedes Database's own namespaced health mappings.
-
-Bare `/healthz`, `/readyz`, and `/livez` remain open for orchestrators and load balancers. Loopback
-probes keep the Database health report and its server-accepting readiness gate.
-
-This is a behavioral breaking change from 10.0.0-preview.1 (owner decision 46, accepted on
-decision 15's preview terms): a reachable
-standalone admin listener previously accepted remote control-plane requests without credentials.
 
 Model server factories supply `IDuplexConnectionListener` instances to their model options. Each server owns accepted `IDuplexConnection` sessions and closes them during its drain; listener disposal does not transfer connection ownership to the hosting module.
 

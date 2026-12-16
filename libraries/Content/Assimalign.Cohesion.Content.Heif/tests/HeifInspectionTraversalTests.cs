@@ -32,4 +32,30 @@ public sealed class HeifInspectionTraversalTests
         document.First(FourCC.Parse("ispe")).ShouldBeOfType<ImageSpatialExtentsBox>();
         document.First<Av1ConfigurationBox>().IsLeaf.ShouldBeTrue();
     }
+
+    /// <summary>
+    /// Checks typed item entries and profile properties in the same AVIF document.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Content.Heif] - Accept uses the typed overload for infe and the fallback for ispe (ISO 23008-12)")]
+    public void Accept_AvifDocument_DispatchesItemAndPropertyByModel()
+    {
+        // Arrange
+        using var source = new MemoryStream(HeifFixtures.Create("avif"));
+        using var document = BmffDocument.Load(source, registry: HeifBoxRegistry.Default);
+        var visitor = new ItemTypeVisitor();
+
+        // Act
+        var itemType = document.First<ItemInfoEntryBox>().Accept(visitor);
+        var propertyType = document.First<ImageSpatialExtentsBox>().Accept(visitor);
+
+        // Assert
+        itemType.ShouldBe(FourCC.Parse("av01"));
+        propertyType.ShouldBe(FourCC.Parse("ispe"));
+    }
+
+    private sealed class ItemTypeVisitor : BmffBoxVisitor<FourCC>
+    {
+        public override FourCC Visit(ItemInfoEntryBox box) => box.ItemType;
+        public override FourCC Visit(BmffBox box) => box.BoxType.ToFourCC();
+    }
 }

@@ -130,9 +130,11 @@ public sealed class SqlStorageOperationsTests
         StorageOfflineException.Find(unconfirmed).ShouldNotBeNull();
         refusals.ShouldAllBe(refusal => refusal.Code == "CS04004" && refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CS04004" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
         statementError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        statementError.Message.ShouldStartWith("CS04004", Case.Sensitive);
+        wire.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
+        statementError.Message.ShouldStartWith("Database", Case.Sensitive);
         handshakeError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        handshakeError.Message.ShouldStartWith("CS04004", Case.Sensitive);
+        late.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
+        handshakeError.Message.ShouldStartWith("Database", Case.Sensitive);
         harness.Engine.State.ShouldBe(EngineState.Running);
 
         staleCommit.Code.ShouldBe("CS04004");

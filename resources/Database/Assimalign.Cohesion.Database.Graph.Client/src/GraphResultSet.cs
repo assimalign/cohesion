@@ -34,7 +34,7 @@ public sealed class GraphResultSet : IReadOnlyList<GraphRow>
     /// <summary>Gets columns in projection order.</summary>
     public IReadOnlyList<GraphColumn> Columns { get; }
 
-    /// <summary>Gets the negotiated warning and error diagnostics.</summary>
+    /// <summary>Gets the statement warnings and errors.</summary>
     public IReadOnlyList<ProtocolDiagnostic> Diagnostics { get; }
 
     /// <summary>Gets the mutation count, including mutations returning rows, or -1 for a read-only statement.</summary>

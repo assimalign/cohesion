@@ -15,7 +15,8 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.Client.Internal.KeyValueExecuteExchange.DebugView))]
 internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValueProtocolResult>
 {
-    private readonly ProtocolExecuteMessage _request;
+    private readonly ProtocolExecuteMessage? _command;
+    private readonly ProtocolFrame _request;
 
     internal KeyValueExecuteExchange(string statement, IReadOnlyDictionary<string, object?>? parameters)
         : base(KeyValueProtocol.Family)
@@ -27,17 +28,32 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
         {
             foreach ((string name, object? value) in parameters)
             {
+                if (value is Array and not byte[])
+                {
+                    throw new KeyValueClientException(KeyValueClientErrorKind.ExecutionFailure,
+                        ProtocolErrorCode.ExecutionFailure, ErrorMessages.ArrayUnsupported);
+                }
                 parameterWriter.Reset();
-                DatabaseValueCodec.Append(parameterWriter, value);
+                if (value is byte[] bytes) { parameterWriter.AppendBinary(bytes); }
+                else { DatabaseValueCodec.Append(parameterWriter, value); }
                 encoded[name] = parameterWriter.ToArray();
             }
         }
-        _request = new ProtocolExecuteMessage(statement, encoded);
+        _command = new ProtocolExecuteMessage(statement, encoded);
+    }
+
+    internal KeyValueExecuteExchange(ProtocolFrame request)
+        : base(KeyValueProtocol.Family)
+    {
+        _request = request;
     }
 
     protected override async ValueTask<KeyValueProtocolResult> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken cancellationToken)
     {
-        await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.Execute, _request.Encode()), cancellationToken).ConfigureAwait(false);
+        ProtocolFrame request = _command is null
+            ? _request
+            : new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.Execute, _command.Encode());
+        await writer.WriteFrameAsync(request, cancellationToken).ConfigureAwait(false);
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
 
         IReadOnlyList<KeyValueProtocolColumn> columns = [];
@@ -47,6 +63,14 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
         {
             ProtocolFrame frame = await reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false)
                 ?? throw new DatabaseClientException(ProtocolErrorCode.Internal, ErrorMessages.ExecuteCoreAsyncDatabaseClient);
+            IReadOnlyList<ProtocolDiagnostic> diagnostics = [];
+            if (frame.Type == ProtocolMessageType.Diagnostics)
+            {
+                diagnostics = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries;
+                frame = await reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false)
+                    ?? throw new ProtocolException(ErrorMessages.DiagnosticErrorExpected);
+                if (frame.Type != ProtocolMessageType.Error) { throw new ProtocolException(ErrorMessages.DiagnosticErrorExpected); }
+            }
             switch ((byte)frame.Type)
             {
                 case (byte)KeyValueProtocolMessageType.ResultHeader:
@@ -56,6 +80,7 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
                     var decoded = new List<KeyValueProtocolColumn>(header.Columns.Count);
                     foreach ((string name, byte type) in header.Columns)
                     {
+                        if ((DatabaseType)type is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
                         decoded.Add(new KeyValueProtocolColumn(name, (DatabaseType)type));
                     }
                     columns = decoded;
@@ -81,7 +106,7 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
                     {
                         MarkResponseComplete();
                     }
-                    throw new DatabaseClientException(error.Code, error.Message);
+                    throw new DatabaseClientException(error.Code, error.Message, diagnostics, null);
                 }
                 default:
                     throw new DatabaseClientException(ProtocolErrorCode.ProtocolViolation, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExecuteCoreAsyncDatabaseClient2, frame.Type));
@@ -95,6 +120,7 @@ internal sealed class KeyValueExecuteExchange : DatabaseProtocolExchange<KeyValu
         var reader = new DatabaseKeyReader(payload);
         while (!reader.IsAtEnd)
         {
+            if (reader.PeekType() is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
             values.Add(DatabaseValueCodec.Read(ref reader));
         }
         return [.. values];

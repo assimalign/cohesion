@@ -178,7 +178,7 @@ public sealed class SqlColumnBoundsTests
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         error.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-        error.ShouldStartWithMessage(code + ":", Case.Sensitive);
+        error.ShouldHaveDiagnostic(code);
         error.ConnectionUsable.ShouldBeTrue();
         (await connection.QueryAsync("SELECT id FROM bounded_values", cancellationToken: TestTimeout.Token()))
             .ShouldHaveSingleItem()["id"].ShouldBe(1);

@@ -83,6 +83,11 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
         }
         switch (Name)
         {
+            case "TO_TSVECTOR" or "TO_TSQUERY" or "PLAINTO_TSQUERY" or "PHRASETO_TSQUERY" or "WEBSEARCH_TO_TSQUERY" or "TS_RANK" or "TS_RANK_CD":
+                return SqlTextSearch.Invoke(Name, in args);
+            // Only SQL binding supplies the enum descriptor, including for typed NULL.
+            case "ENUM_FIRST": case "ENUM_LAST":
+                throw SqlEvaluationException.FunctionArgumentTypeMismatch(Name, SqlType.NameOf(args[0].Type), Name + "(enum)");
             case "CURRENT_DATE": return DateOnly.FromDateTime(args.Context.TransactionStart!.Value.UtcDateTime);
             case "CURRENT_TIME": case "LOCALTIME": return TimeOnly.FromDateTime(args.Context.TransactionStart!.Value.UtcDateTime);
             case "CURRENT_TIMESTAMP": case "NOW": return args.Context.TransactionStart!.Value.ToUniversalTime();
@@ -113,7 +118,24 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
                     }
                 }
                 return string.Join(separator, pieces);
-            case "CHAR_LENGTH": case "CHARACTER_LENGTH": return (long)SqlLengthFunction.CountCharacters(args.GetString(0), args.Context.CancellationToken);
+            case "UPPER": case "LOWER":
+                string input = args.GetString(0);
+                CheckLength(input.Length);
+                return Name == "UPPER" ? input.ToUpperInvariant() : input.ToLowerInvariant();
+            case "LENGTH": case "CHAR_LENGTH": case "CHARACTER_LENGTH":
+                return CountCharacters(args.GetString(0), args.Context.CancellationToken);
+            case "ABS":
+                return ReturnType.Storage.Type switch
+                {
+                    DatabaseType.Int8 => Math.Abs(args.GetSByte(0)),
+                    DatabaseType.Int16 => Math.Abs(args.GetInt16(0)),
+                    DatabaseType.Int32 => Math.Abs(args.GetInt32(0)),
+                    DatabaseType.Int64 => Math.Abs(args.GetInt64(0)),
+                    DatabaseType.Float32 => Math.Abs(args.GetSingle(0)),
+                    DatabaseType.Float64 => Math.Abs(args.GetDouble(0)),
+                    DatabaseType.Decimal => Math.Abs(args.GetDecimal(0)),
+                    _ => throw new InvalidOperationException(),
+                };
             case "LTRIM": case "RTRIM": case "TRIM":
                 var text = Runes(args.GetString(0), args.Context.CancellationToken);
                 var trim = Runes(args.Count > 1 ? args.GetString(1) : " ", args.Context.CancellationToken).ToHashSet();
@@ -266,20 +288,15 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
     private static double Finite(double value) => double.IsFinite(value) ? value
         : throw SqlEvaluationException.NumericValueOutOfRange(ErrorMessages.ScalarFunctionFiniteSqlEvaluation);
 
-    internal static SqlValue ChangeCase(scoped in SqlArguments arguments, bool upper)
+    internal static int CountCharacters(ReadOnlySpan<char> text, CancellationToken cancellationToken)
     {
-        try
+        cancellationToken.ThrowIfCancellationRequested();
+        int count = 0;
+        foreach (var rune in text.EnumerateRunes())
         {
-            arguments.Context.CancellationToken.ThrowIfCancellationRequested();
-            var value = arguments[0];
-            if (value.Type is not (DatabaseType.String or DatabaseType.Character)) { return value; }
-            string text = value.AsString();
-            CheckLength(text.Length);
-            if (value.Type == DatabaseType.Character) { text = text.TrimEnd(' '); }
-            return SqlValue.FromString(upper ? text.ToUpperInvariant() : text.ToLowerInvariant());
+            ObserveCancellation(++count, cancellationToken);
         }
-        catch (OutOfMemoryException exception)
-        { throw SqlEvaluationException.NumericValueOutOfRange(ErrorMessages.ScalarFunctionChangeCaseSqlEvaluation, exception); }
+        return count;
     }
 
     internal static void CheckLength(long length)
@@ -354,14 +371,14 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
         return builder.ToString();
     }
 
-    private static long Position(string text, string pattern, CancellationToken cancellationToken)
+    private static int Position(string text, string pattern, CancellationToken cancellationToken)
     {
         var source = Runes(text, cancellationToken);
         var search = Runes(pattern, cancellationToken);
         for (int index = 0; index <= source.Length - search.Length; index++)
         {
             ObserveCancellation(index, cancellationToken);
-            if (source.AsSpan(index, search.Length).SequenceEqual(search)) { return (long)index + 1; }
+            if (source.AsSpan(index, search.Length).SequenceEqual(search)) { return index + 1; }
         }
         return 0;
     }

@@ -132,7 +132,7 @@ public sealed class SqlProgramLimitReviewTests
         transaction.State.ShouldBe(TransactionState.Active);
         (await ReadAsync(session, "SELECT id FROM p", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
         (await ReadAsync(session, "SELECT pid, LENGTH(v), LENGTH(tail) FROM c", timeout.Token)).ShouldHaveSingleItem()
-            .ShouldBe(new object?[] { 1, 7300L, 900L });
+            .ShouldBe(new object?[] { 1, 7300, 900 });
         await session.ExecuteAsync("UPDATE c SET v = 'ok'", cancellationToken: timeout.Token);
         await session.ExecuteAsync("DELETE FROM p WHERE id = 1", cancellationToken: timeout.Token);
         await transaction.CommitAsync(timeout.Token);

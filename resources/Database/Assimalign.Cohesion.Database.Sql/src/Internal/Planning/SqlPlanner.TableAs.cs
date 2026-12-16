@@ -43,13 +43,16 @@ internal sealed partial class SqlPlanner
             var columns = BindDerivedOutput(child, create.Table.TableName, create.Columns, create.Query).Columns
                 .Select(column =>
                 {
+                    if (column.SearchValue != SqlSearchValue.None)
+                    { throw new SqlPlanningException("CS05100", ErrorMessages.TextExpressionOnly, create.Location); }
                     string? defaultLiteral = column.DomainName is { } domain ? _functions.Types.Find(domain)?.DefaultLiteral : null;
                     var domainDefinition = column.DomainName is null ? null : _catalog.Domains.FirstOrDefault(domain =>
                         domain.Name.Equals(column.DomainName, StringComparison.OrdinalIgnoreCase));
                     return new SqlCatalogColumn(column.Name,
                         column.Type.Type == DatabaseType.Null ? new DatabaseTypeInfo(DatabaseType.String) : column.Type,
                         defaultLiteral: defaultLiteral, collation: column.Collation, domainName: column.DomainName,
-                        defaultFunctionCalls: domainDefinition?.DefaultFunctionCalls ?? DefaultCalls(defaultLiteral));
+                        defaultFunctionCalls: domainDefinition?.DefaultFunctionCalls ?? DefaultCalls(defaultLiteral))
+                        { Enum = column.DomainName is { } name ? _functions.Types.Find(name)?.Enum : null };
                 }).ToArray();
             return new(schema, create.Table.TableName, columns, child, create.WithData, create.IfNotExists);
         }

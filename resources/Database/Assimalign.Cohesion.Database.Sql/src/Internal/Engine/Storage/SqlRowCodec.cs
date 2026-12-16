@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Storage.Units;
@@ -55,53 +54,10 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 internal static class SqlRowCodec
 {
     /// <summary>
-    /// The format version of the database's data storage (rows and the index
-    /// trees that share its file set) this engine reads and writes, persisted in
-    /// the catalog. Format 41 records ordered INCLUDE columns and their leaf payload tuple.
-    /// Format 43 stores generation kinds, expressions and resolved calls in table extension 10.
-    /// Format 42 introduced canonical JSONB text and indexes its structural comparison key.
-    /// Format 40 stores foreign-key timing in table extension 9.
-    /// Format 39 added physical index owners. Format 38 added hash-only applied-schema history (kind 20, #1779);
-    /// 37 requires joint publication for every deferred migration (#1778);
-    /// 36 makes zero key order ASC NULLS FIRST, matching ORDER BY (#1787);
-    /// 35 separates joint index tree ownership from its logical table (#1777);
-    /// 34 distinguishes Joint/ kind-9 intents from per-step 49a jobs (#1447);
-    /// 33 fences the SQL/JSON contextual function names and their quoted ordinary-call rendering (#1722); 32 adds directed index keys (#1631); 31 adds partial predicates (#1630); 30 adds ON UPDATE (#1723); 29 adds owned identities (#1717); 28 adds standalone sequences and shared durable allocation (#1717);
-    /// 27 records TYPE default assignment coercion separately from ordinary defaults (#1447);
-    /// 26 fences changed temporal DEFAULT and frozen missing-value text (#1422);
-    /// 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted SQL (#1111);
-    /// 24 admits explicit NULL placement in persisted view query text (#1112);
-    /// 23 adds persisted read-only views (#1124);
-    /// 22 quotes STRING_AGG and LISTAGG identifiers in persisted SQL (#1115);
-    /// 21 adds first-class SQL namespaces (catalog kind 15, #1030);
-    /// 20 admits the three additional persisted referential delete actions (#1121);
-    /// 19 quotes PERCENT and TIES identifiers in persisted canonical SQL (#1107);
-    /// 18 quotes newly executable T1 function names and BOTH/LEADING/TRAILING in persisted canonical SQL (#1120);
-    /// 17 freezes ADD COLUMN missing values separately from insert defaults (table extension 6, #1122);
-    /// 16 quotes SEARCH and MATERIALIZED identifiers in persisted canonical SQL (#1116);
-    /// 15 adds identity metadata and durable identity counter records (#1123);
-    /// 14 gates the FROM join-tree canonical definition shape (#1109); 13 gates the expanded built-in type-name vocabulary (#1108), which
-    /// takes precedence over same-named domains; 12 gives CHAR its own catalog identity and trims its index keys;
-    /// 11 added durable table reclamation intents and owner-tagged index pages;
-    /// 10 adds SQL definitions and script receipts; 9 adds durable pending migration intents (49a) to generation-stamped format 8, with
-    /// format 7's row and index layout unchanged. Format 7 = format 6's rows, index trees and physical column layout, with
-    /// each column's domain name in its table's catalog record (table-record extension
-    /// version 4, phase E3): a column of a domain stores its base type, and the name lets
-    /// an opening engine bind the domain again. Earlier versions — 6 (each table's
-    /// physical column layout in its catalog record, table-record extension version 3:
-    /// a dropped column keeps its physical ordinal, rows are decoded through that
-    /// layout, and DROP COLUMN rewrites no row, #1241), 5 (DROP COLUMN spliced the column out of every stored version, so
-    /// the catalog recorded no dropped columns; index keys encode the temporal
-    /// identity, <see cref="ToKeyIdentity"/>, in index trees of B-tree page format 2,
-    /// which order entries by key, entry reference and writer, #1194), 4 (the same
-    /// rows, with index trees of B-tree page format 1, ordered by key alone), 3 (the
-    /// kind and offset inside temporal keys), 2 (records in the shared page stream)
-    /// and 1 (pre-MVCC unstamped records) — are history: a database is created on
-    /// this version, and an existing one on any other version is refused at open.
-    /// There is no upgrade path (owner decisions of 2026-10-01 and 2026-10-02;
-    /// upgrades are #1152).
+    /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
+    /// row layouts and physical index registrations, including posting trees and analyzers.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 43;
+    internal const int RecordSpaceFormatVersion = 48;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
@@ -140,6 +96,10 @@ internal static class SqlRowCodec
             }
 
             if (table.Columns[column].IsVirtual) { writerCodec.AppendNull(); }
+            else if (table.Columns[column].Enum is { } type && values[column] is { } value)
+            {
+                writerCodec.AppendInt32(type.Convert(value).Label.Id);
+            }
             else { AppendValue(writerCodec, table.Columns[column].Type.Type, values[column]); }
             column++;
         }
@@ -243,11 +203,13 @@ internal static class SqlRowCodec
                 if (next < dropped.Count && dropped[next] == physical)
                 {
                     next++;
+                    ValidateStorageType(reader.PeekType());
                     reader.Skip();
                     continue;
                 }
 
-                values[storedColumnCount] = ReadValue(ref reader, table.Columns[storedColumnCount].Type.Type);
+                var column = table.Columns[storedColumnCount];
+                values[storedColumnCount] = ReadColumn(ref reader, column);
                 storedColumnCount++;
             }
 
@@ -274,6 +236,16 @@ internal static class SqlRowCodec
     /// </summary>
     internal static void AppendKeyValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation collation)
     {
+        if (value is SqlEnumValue label)
+        {
+            writer.AppendBinary(label.Label.Key.Span);
+            return;
+        }
+        if (type == DatabaseType.Array && value is SqlArray array)
+        {
+            Types.Internal.ArrayElements.AppendKey(writer, array.Values, array.Element.Type, collation, AppendKeyValue);
+            return;
+        }
         if (type == DatabaseType.Character && value is not null)
         {
             writer.AppendString(value is SqlCharacter character ? character.Text : ((string)value).TrimEnd(' '), collation);
@@ -298,7 +270,7 @@ internal static class SqlRowCodec
         length = 0;
         if (type.Type is DatabaseType.String or DatabaseType.Character)
         {
-            if (type.MaxLength is not > 0 || !collation.IsIndexBacked) { return false; }
+            if (type.MaxLength is not > 0) { return false; }
             // SQL widths count Unicode scalars. Binary/simple case folding emits at
             // most one four-byte scalar; accent folding's longest output is
             // U+16D6A's three four-byte scalars in Unicode 17. U+0000's two-byte
@@ -370,6 +342,7 @@ internal static class SqlRowCodec
     /// </summary>
     internal static void AppendValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation? collation = null)
     {
+        ValidateStorageType(type);
         if (value is null)
         {
             writer.AppendNull();
@@ -378,6 +351,8 @@ internal static class SqlRowCodec
 
         switch (type)
         {
+            case DatabaseType.String when value is SqlEnumValue label: writer.AppendInt32(label.Label.Id); break;
+            case DatabaseType.Array: DatabaseValueCodec.Append(writer, ((SqlArray)value).ToClr()); break;
             case DatabaseType.Boolean: writer.AppendBoolean((bool)value); break;
             case DatabaseType.Int8: writer.AppendInt8((sbyte)value); break;
             case DatabaseType.Int16: writer.AppendInt16((short)value); break;
@@ -411,10 +386,28 @@ internal static class SqlRowCodec
         _ => 0,
     };
 
+    // The shared reader understands spatial components. The SQL variable-width
+    // length walk only knows scalar terminators and must never scan an EWKB body.
+    private static void ValidateStorageType(DatabaseType type)
+    {
+        if (type is DatabaseType.Geometry or DatabaseType.Geography)
+        {
+            throw new SqlExecutionException(SqlExecutionException.UnsupportedCode,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, type));
+        }
+    }
+
     internal static int ComponentLength(ReadOnlySpan<byte> source)
     {
         var reader = new DatabaseKeyReader(source);
         var type = reader.PeekType();
+        ValidateStorageType(type);
+        if (type == DatabaseType.Array)
+        {
+            // Joint rewrite sizing can encounter arrays in dropped positions.
+            // The scalar length walk below assumes one tag per payload.
+            return DatabaseValueCodec.EncodeComponent(DatabaseValueCodec.Read(ref reader)).Length;
+        }
         reader.Skip(); // Validate geometry/terminators before the length-only walk.
         int fixedWidth = FixedColumnWidth(type);
         if (fixedWidth != 0) { return fixedWidth; }
@@ -429,9 +422,23 @@ internal static class SqlRowCodec
             position += source[position..].IndexOf((byte)0) + 1;
             if (source[position++] == 0) { break; }
         }
-        if (type == DatabaseType.String && !Collation.FromId(source[1]).IsIndexBacked)
-        { position += 4 + BinaryPrimitives.ReadInt32BigEndian(source[position..]); }
         return position;
+    }
+
+    private static SqlArray ReadArray(ref DatabaseKeyReader reader, DatabaseTypeInfo element)
+    {
+        if (reader.PeekType() != DatabaseType.Array || DatabaseValueCodec.Read(ref reader) is not Array values)
+        {
+            throw new DatabaseTypeException(ErrorMessages.InvalidArray);
+        }
+        var expected = element.Type switch
+        {
+            DatabaseType.Character or DatabaseType.Json => DatabaseType.String,
+            DatabaseType.JsonBinary => DatabaseType.Binary,
+            _ => element.Type,
+        };
+        if (Types.Internal.ArrayElements.Identify(values) != expected) { throw new DatabaseTypeException(ErrorMessages.InvalidArray); }
+        return SqlArray.Create(element, values);
     }
 
     private static byte[] ReadBinary(ref DatabaseKeyReader reader)
@@ -440,6 +447,10 @@ internal static class SqlRowCodec
         // ReadEscaped owns nonempty payloads; its empty List.ToArray uses Array.Empty<byte>().
         return value.Length == 0 ? new byte[0] : value;
     }
+
+    internal static object? ReadColumn(ref DatabaseKeyReader reader, SqlCatalogColumn column)
+        => column.Enum is { } type && reader.PeekType() != DatabaseType.Null
+            ? type.Read(reader.ReadInt32()) : ReadValue(ref reader, column.Type.Type, column.Type.ElementType);
 
     /// <summary>
     /// Reads one live column's component: NULL, or a value of the column's storage type, which
@@ -450,8 +461,9 @@ internal static class SqlRowCodec
     /// <param name="type">The column's type.</param>
     /// <returns>The value.</returns>
     /// <exception cref="DatabaseTypeException">The component is malformed, truncated, or of another type.</exception>
-    internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type)
+    internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type, DatabaseTypeInfo? element = null)
     {
+        ValidateStorageType(type);
         if (reader.PeekType() == DatabaseType.Null)
         {
             return reader.ReadNull();
@@ -459,6 +471,7 @@ internal static class SqlRowCodec
 
         return type switch
         {
+            DatabaseType.Array when element is not null => ReadArray(ref reader, element),
             DatabaseType.Boolean => reader.ReadBoolean(),
             DatabaseType.Int8 => reader.ReadInt8(),
             DatabaseType.Int16 => reader.ReadInt16(),

@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -119,23 +117,6 @@ public sealed class SqlJsonbExecutionTests
         Encoding.UTF8.GetString(output.ToArray()).ShouldBe(canonical + "\n");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A format 41 JSONB heap and primary index are refused before any writes")]
-    public async Task OpenDatabaseAsync_PreviousJsonbFormat_ShouldRefuse()
-    {
-        string directory = Path.Combine(Path.GetTempPath(), "sql-jsonb-format-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            ZipFile.ExtractToDirectory(Path.Combine(TestDirectory(), "TestObjects", "JsonbFormat41.zip"), directory);
-            var before = FormatProbeCrash.Snapshot(directory);
-            await using var engine = SqlDatabaseEngine.Create("jsonb-refusal", new() { RootPath = directory });
-            var error = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("legacy"));
-            error.Diagnostics.ShouldContain(d => d.Code == "CS06041");
-            error.Message.ShouldContain("uses data-storage format 41, but this engine supports only format 43");
-            FormatProbeCrash.AssertUnchanged(directory, before);
-        }
-        finally { if (Directory.Exists(directory)) { Directory.Delete(directory, true); } }
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sql] - JSONB scale equivalence survives grouping, distinct, joins and set operations")]
     public async Task ExecuteAsync_ScaleVariants_ShouldShareEqualityClass()
     {
@@ -244,7 +225,6 @@ public sealed class SqlJsonbExecutionTests
         }
     }
 
-    private static string TestDirectory([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
 
     private sealed class RawJsonFunction : SqlScalarFunction
     {

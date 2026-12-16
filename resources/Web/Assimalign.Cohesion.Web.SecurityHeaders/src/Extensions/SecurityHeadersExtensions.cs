@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 
 using Assimalign.Cohesion.Web.SecurityHeaders.Internal;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.SecurityHeaders;
 

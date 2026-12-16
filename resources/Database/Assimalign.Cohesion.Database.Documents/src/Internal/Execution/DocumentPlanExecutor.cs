@@ -103,9 +103,11 @@ internal static partial class DocumentPlanExecutor
     }
 
     private static ValueTask<IReadOnlyList<DocumentCatalogEntry>> ReadCandidatesAsync(DocumentDatabase database,
-        DocumentOperation operation, DocumentCollectionMetadata collection, DocumentAccessPath access, CancellationToken cancellationToken)
+        DocumentOperation operation, DocumentCollectionMetadata collection, DocumentAccessPath access, CancellationToken cancellationToken,
+        DocumentNestedExecutionContext? nested = null)
         => access switch
         {
+            DocumentSearchPath search => nested!.SearchAsync(search, collection.Id, cancellationToken),
             DocumentIndexPath seek => database.Catalog.SearchIndexAsync(collection.Id, seek.Index.Name, seek.EqualityPrefix ?? [],
                 seek.Lower?.Value, seek.Lower?.Inclusive ?? false, seek.Upper?.Value, seek.Upper?.Inclusive ?? false,
                 operation.Context.Snapshot, cancellationToken),
@@ -458,7 +460,7 @@ internal static partial class DocumentPlanExecutor
         if (plan.IfNotExists && database.Catalog.GetIndexes(plan.Collection.Id, operation.Context.Snapshot).Any(index => index.Name == plan.IndexName))
         { return DocumentCommandResult.Success; }
         await database.Catalog.CreateIndexAsync(plan.Collection.Id, plan.IndexName, plan.Keys, plan.IsUnique,
-            plan.IncludeMissing, operation.Context, cancellationToken).ConfigureAwait(false);
+            plan.IncludeMissing, plan.AnalyzerId, operation.Context, cancellationToken).ConfigureAwait(false);
         return DocumentCommandResult.Success;
     }
 

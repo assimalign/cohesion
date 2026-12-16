@@ -81,7 +81,10 @@ public sealed class BlobClientProcessTests
 
             // Assert
             (await connection.GetPropertiesAsync("objects", "incomplete", timeout.Token)).ShouldBeNull();
-            (await connection.GetPropertiesAsync("objects", "committed", timeout.Token))!.Value.Length.ShouldBe(17);
+            var committed = (await connection.GetPropertiesAsync("objects", "committed", timeout.Token)).ShouldNotBeNull();
+            committed.Length.ShouldBe(17);
+            var statistics = await connection.GetContainerStatisticsAsync("objects", timeout.Token);
+            (statistics.BlobCount, statistics.TotalBytes, statistics.LastModified).ShouldBe((1L, 17L, (DateTimeOffset?)committed.ModifiedAt));
             await using var download = await connection.DownloadAsync("objects", "committed", timeout.Token);
             using var content = new MemoryStream();
             await download.CopyToAsync(content, timeout.Token);

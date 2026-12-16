@@ -8,10 +8,10 @@ public static class BlobProtocol
     /// <summary>The largest content chunk, in bytes, in the version 1 Blob family.</summary>
     public const int MaxChunkLength = 64 * 1024;
 
-    /// <summary>The immutable family selected when accepting or opening a Blob connection.</summary>
+    /// <summary>
+    /// Gets the message family for this endpoint.
+    /// </summary>
     public static ProtocolMessageFamily Family { get; } = new("Blob",
-        [new ProtocolCapability("blob.container-list", (byte)BlobProtocolMessageType.ListContainers,
-            (byte)BlobProtocolMessageType.ContainerProperties)], null,
         (byte)BlobProtocolMessageType.Read,
         (byte)BlobProtocolMessageType.Write,
         (byte)BlobProtocolMessageType.TransferStart,
@@ -24,5 +24,7 @@ public static class BlobProtocol
         (byte)BlobProtocolMessageType.Properties,
         (byte)BlobProtocolMessageType.OperationComplete,
         (byte)BlobProtocolMessageType.ListContainers,
-        (byte)BlobProtocolMessageType.ContainerProperties);
+        (byte)BlobProtocolMessageType.ContainerProperties,
+        (byte)BlobProtocolMessageType.GetContainerStatistics,
+        (byte)BlobProtocolMessageType.ContainerStatistics);
 }

@@ -118,8 +118,7 @@ internal sealed partial class SqlExpressionEvaluator
         SqlRelationReference? relation = null,
         SqlCorrelationScope? outerScope = null,
         HashSet<int>? outerDependencies = null,
-        bool foldConstants = true,
-        bool groupedOutput = false)
+        bool foldConstants = true)
     {
         _columns = columns;
         _bindingContext = bindingContext;
@@ -137,7 +136,7 @@ internal sealed partial class SqlExpressionEvaluator
         _foldConstants = foldConstants && !_functions.IsView;
         _typing = slotScope is null && outerScope is null ? null : new SqlTypingMemory(slotScope)
         {
-            OuterScope = outerScope, OuterDependencies = outerDependencies, GroupedOutput = groupedOutput,
+            OuterScope = outerScope, OuterDependencies = outerDependencies,
         };
     }
 
@@ -170,9 +169,6 @@ internal sealed partial class SqlExpressionEvaluator
 
     /// <summary>Gets the engine's function catalog and the database that calls in this scope bind against.</summary>
     internal SqlFunctionEnvironment Functions => _functions;
-
-    /// <summary>The source scope aggregate inputs bind in, before grouped output normalization.</summary>
-    internal SqlExpressionEvaluator GroupInputScope => _typing?.GroupedOutput == true ? _typing.SlotScope! : this;
 
     // Grouping and ordering already resolved these nodes to completed value slots.
     internal bool IsBoundValue(SqlExpression expression) => _valueOrdinals?.ContainsKey(expression) == true;
@@ -216,7 +212,7 @@ internal sealed partial class SqlExpressionEvaluator
         return new SqlExpressionEvaluator(_columns, _parameters, _relations as IReadOnlyList<SqlRelationBinding>, ordinals,
             _defaultCollation, sources, _subquerySlots, _subqueryValues, _functions, _cancellationToken, _typing?.SlotScope, _bindingContext,
             relation: _relations as SqlRelationReference, outerScope: _typing?.OuterScope,
-            outerDependencies: _typing?.OuterDependencies, foldConstants: _foldConstants, groupedOutput: _typing?.GroupedOutput == true);
+            outerDependencies: _typing?.OuterDependencies, foldConstants: _foldConstants);
     }
 
     /// <summary>
@@ -382,6 +378,14 @@ internal sealed partial class SqlExpressionEvaluator
                 return EvaluateLike((SqlBoundLike)expression, row);
             case SqlBoundExpressionKind.Case:
                 return EvaluateCase((SqlBoundCase)expression, row, copySharedBinary);
+            case SqlBoundExpressionKind.Array:
+                return EvaluateArray((SqlBoundArray)expression, row);
+            case SqlBoundExpressionKind.ArraySubscript:
+                return EvaluateArraySubscript((SqlBoundArraySubscript)expression, row, copySharedBinary);
+            case SqlBoundExpressionKind.ArrayCall:
+                return EvaluateArrayCall((SqlBoundArrayCall)expression, row);
+            case SqlBoundExpressionKind.QuantifiedArrayComparison:
+                return EvaluateQuantifiedArrayComparison((SqlBoundQuantifiedArrayComparison)expression, row);
             case SqlBoundExpressionKind.Cast:
                 return EvaluateCast((SqlBoundCast)expression, row, copySharedBinary);
             case SqlBoundExpressionKind.DomainArgument:
@@ -599,7 +603,7 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlCollationCandidate FindCollation(SqlExpression? expression, bool bound)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (expression is null || expression is SqlQuantifiedComparisonExpression)
+        if (expression is null || expression is SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression)
         {
             return default;
         }
@@ -618,6 +622,10 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (expression is SqlJsonFunctionExpression) { return new SqlCollationCandidate(_defaultCollation, 1); }
         if (expression is SqlIsJsonExpression) { return default; }
+        if (expression is SqlArraySubscriptExpression subscript) { return FindCollation(subscript.Operand, bound); }
+        if (expression is SqlBinaryExpression binary && IsContainmentOrDoubleAmpersand(binary.Operator)) { return default; }
+        if (expression is SqlFunctionCallExpression arrayCall && SqlArrayFunction.IsName(arrayCall.FunctionName) &&
+            StaticCallType(arrayCall) is not (DatabaseType.Array or DatabaseType.String)) { return default; }
         if (expression is SqlBinaryExpression json && SqlJsonAccess.IsOperator(json.Operator))
         { return json.Operator == SqlBinaryOperator.JsonTextAccess ? FindCollation(json.Right, bound) : default; }
         if (expression is SqlWindowExpression window)
@@ -671,7 +679,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// </param>
     private static SqlCollationCandidate SubqueryCollation(SqlSubquerySlot slot, SqlCollationCandidate unmaterialized) => slot.Kind switch
     {
-        SqlSubqueryKind.Scalar => new(slot.Collation, 2),
+        SqlSubqueryKind.Scalar or SqlSubqueryKind.Array => new(slot.Collation, 2),
         SqlSubqueryKind.Exists => default,
         _ => SqlCollationCandidate.Deferred(new SqlCollationSubqueryTerm(slot.Id, slot.Collation, unmaterialized)),
     };
@@ -947,6 +955,12 @@ internal sealed partial class SqlExpressionEvaluator
 
         try
         {
+            if (IsContainmentOrDoubleAmpersand(binary.Operator) && leftValue is SqlArray first && rightValue is SqlArray second)
+            {
+                bool reversed = binary.Operator == SqlBinaryOperator.ContainedBy;
+                return Box(SqlArrayOperations.Contains(reversed ? second : first, reversed ? first : second,
+                    binary.Operator == SqlBinaryOperator.DoubleAmpersand, collation, SqlJsonPathExecution.ForExpression(_cancellationToken)));
+            }
             return binary.Operator switch
             {
                 SqlBinaryOperator.Equal => Box(Compare(leftValue, rightValue, collation) == 0),
@@ -957,7 +971,10 @@ internal sealed partial class SqlExpressionEvaluator
                 SqlBinaryOperator.GreaterOrEqual => Box(Compare(leftValue, rightValue, collation) >= 0),
                 SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                     or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo => Arithmetic(binary.Operator, leftValue, rightValue),
-                SqlBinaryOperator.Concat => SqlCastText.Format(leftValue) + SqlCastText.Format(rightValue),
+                SqlBinaryOperator.DoublePipe => SqlCastText.Format(leftValue) + SqlCastText.Format(rightValue),
+                SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy or SqlBinaryOperator.JsonExists
+                    or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll => Box(SqlJsonbOperators.Evaluate(
+                        binary.Operator, leftValue, rightValue, binary.Location, SqlJsonPathExecution.ForExpression(_cancellationToken))),
                 _ => throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EvaluatorEvaluateBinarySqlPlanning, binary.Operator), binary.Location),
             };
         }
@@ -1067,14 +1084,13 @@ internal sealed partial class SqlExpressionEvaluator
         object? lower = EvaluateCore(expression.Low, row);
         object? upper = EvaluateCore(expression.High, row);
 
-        if (lowValue is null || highValue is null || lower is null || upper is null)
-        {
-            return null;
-        }
-
-        bool between = Compare(lowValue, lower, expression.LowCollation.Resolve(_subqueryValues)) >= 0
-            && Compare(highValue, upper, expression.HighCollation.Resolve(_subqueryValues)) <= 0;
-        return Box(between != expression.IsNegated);
+        // A false comparison decides the conjunction even if its peer is unknown.
+        bool? aboveLow = lowValue is null || lower is null ? null
+            : Compare(lowValue, lower, expression.LowCollation.Resolve(_subqueryValues)) >= 0;
+        if (aboveLow is false) { return Box(expression.IsNegated); }
+        bool? belowHigh = highValue is null || upper is null ? null
+            : Compare(highValue, upper, expression.HighCollation.Resolve(_subqueryValues)) <= 0;
+        return (aboveLow & belowHigh) is bool between ? Box(between != expression.IsNegated) : null;
     }
 
     private object? EvaluateIn(SqlBoundIn expression, object?[] row)
@@ -1131,21 +1147,23 @@ internal sealed partial class SqlExpressionEvaluator
             _cancellationToken.ThrowIfCancellationRequested();
             if (candidate is null) { unknown = true; continue; }
             int comparison = Compare(value, candidate, expression.Collation.Resolve(_subqueryValues));
-            bool matches = expression.Operator switch
-            {
-                SqlBinaryOperator.Equal => comparison == 0,
-                SqlBinaryOperator.NotEqual => comparison != 0,
-                SqlBinaryOperator.LessThan => comparison < 0,
-                SqlBinaryOperator.LessOrEqual => comparison <= 0,
-                SqlBinaryOperator.GreaterThan => comparison > 0,
-                SqlBinaryOperator.GreaterOrEqual => comparison >= 0,
-                _ => throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.EvaluatorEvaluateBinarySqlPlanning, expression.Operator), expression.Location),
-            };
+            bool matches = ComparisonMatches(expression.Operator, comparison, expression.Location);
             if (matches != expression.All) { return Box(matches); }
         }
         return unknown ? null : Box(expression.All);
     }
+
+    private static bool ComparisonMatches(SqlBinaryOperator op, int comparison, Location? location) => op switch
+    {
+        SqlBinaryOperator.Equal => comparison == 0,
+        SqlBinaryOperator.NotEqual => comparison != 0,
+        SqlBinaryOperator.LessThan => comparison < 0,
+        SqlBinaryOperator.LessOrEqual => comparison <= 0,
+        SqlBinaryOperator.GreaterThan => comparison > 0,
+        SqlBinaryOperator.GreaterOrEqual => comparison >= 0,
+        _ => throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.EvaluatorEvaluateBinarySqlPlanning, op), location),
+    };
 
     private object? EvaluateInSubquery(SqlBoundInSubquery expression, object?[] row)
     {
@@ -1420,9 +1438,9 @@ internal sealed partial class SqlExpressionEvaluator
         for (int index = 0; index < values.Length; index++)
         {
             ref var argument = ref arguments[index];
-            argument = SqlValue.FromObject(values[index]);
+            argument = SqlValue.FromArgument(values[index], call.Function, index);
             if (targets is not null && targets[index] != DatabaseType.Null
-                && (targets[index] != argument.Type || targets[index] == DatabaseType.Character))
+                && (targets[index] != argument.Type || targets[index] is DatabaseType.Character or DatabaseType.Array))
             {
                 argument = SqlFunctionResolver.Coerce(argument, targets[index], call.Function, index);
             }

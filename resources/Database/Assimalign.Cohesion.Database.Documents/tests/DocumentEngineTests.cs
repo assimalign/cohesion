@@ -6,17 +6,17 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Shouldly;
+using Xunit;
+
 using Assimalign.Cohesion.Database.Documents.Catalog;
+using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
-using Shouldly;
-using Xunit;
-
-using Assimalign.Cohesion.Database.Documents.Protocol;
 
 namespace Assimalign.Cohesion.Database.Documents.Tests;
 
@@ -299,13 +299,15 @@ public sealed class DocumentEngineTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Documents] - Format: earlier index records refuse the constructor recheck without writes and dispose the coordinator (#1530)")]
+    [InlineData((byte)4, (byte)4)]
+    [InlineData((byte)5, (byte)4)]
     [InlineData((byte)4, (byte)1)]
     [InlineData((byte)5, (byte)1)]
     [InlineData((byte)4, (byte)2)]
     [InlineData((byte)5, (byte)2)]
     public async Task Constructor_EarlierIndexRecord_ShouldRefuseWithoutWritesAndDisposeCoordinator(byte kind, byte version)
     {
-        // Arrange: hand-build the complete v1 layout, independently of the current catalog codec.
+        // Construct each earlier layout independently of the current codec.
         string root = Path.Combine(Path.GetTempPath(), "cohesion-documents-catalog-format-" + Guid.NewGuid().ToString("N"));
         if (OperatingSystem.IsWindows()) { Directory.CreateDirectory(root); }
         else { Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
@@ -327,17 +329,18 @@ public sealed class DocumentEngineTests
                 {
                     writer.Write(Guid.NewGuid().ToByteArray());
                     writer.Write(2); writer.Write("ix"u8);
-                    if (version == 2) { writer.Write(1); }
+                    if (version >= 2) { writer.Write(1); }
+                    if (version >= 3) { writer.Write((byte)0); }
                     writer.Write(1); writer.Write("a"u8);
-                    if (version == 2) { writer.Write(false); }
-                    writer.Write(1UL);
+                    if (version >= 2) { writer.Write(false); }
+                    writer.Write(43UL);
                 }
                 else
                 {
-                    writer.Write(1UL);
+                    writer.Write(43UL);
                     writer.Write(1L);
                     writer.Write(2); writer.Write("ix"u8);
-                    if (version == 2) { writer.Write(false); }
+                    if (version >= 2) { writer.Write(false); }
                 }
                 using var bracket = storage.BeginTransaction();
                 if (kind == 4) { storage.InsertEntry(bracket, record.ToArray()); }
@@ -356,7 +359,7 @@ public sealed class DocumentEngineTests
             var failure = Should.Throw<DatabaseException>(() => new DocumentDatabase("legacy", engine, openedStorage, recover: true));
 
             // Assert: the manager's disposed guard must fire, even though storage has also closed.
-            failure.Message.ShouldStartWith($"Database 'legacy' cannot be opened. Document catalog kind {kind} format: found {version}, supported 4.", Case.Sensitive);
+            failure.Message.ShouldStartWith($"Database 'legacy' cannot be opened. Document catalog kind {kind} format: found {version}, supported 5.", Case.Sensitive);
             failure.Message.ShouldContain("Recreate the database", Case.Sensitive);
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
             var refused = failure.InnerException.ShouldBeOfType<DocumentCatalogException>();
@@ -379,14 +382,14 @@ public sealed class DocumentEngineTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Documents] - Format: a database in storage format 2 (the format before #1253) is refused at open with CK06001 naming it, its files untouched (#1251, #1253)")]
-    public async Task Open_StorageFormatTwo_ShouldBeRefusedNamingTheDatabase()
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - Format: a database in storage format 4 is refused at open with CK06001 naming it, its files untouched (#1251, #1253)")]
+    public async Task Open_PreviousStorageFormat_ShouldBeRefusedNamingTheDatabase()
     {
         string root = Path.Combine(Path.GetTempPath(), "cohesion-documents-storage-format-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
-            // Arrange: a closed database whose page 0 names storage format 2, the format before #1253.
+            // Arrange: a closed database whose page 0 names storage format 4.
             await using (var engine = DocumentDatabaseEngine.Create("document-engine", new() { RootPath = root }))
             {
                 var database = await engine.CreateDatabaseAsync("legacy");
@@ -395,7 +398,7 @@ public sealed class DocumentEngineTests
                 await collection.PutAsync(session, "a", Encoding.UTF8.GetBytes("{\"score\":1}"));
             }
 
-            StorageFormatFiles.WriteVersion(Path.Combine(root, "legacy", "document.dat"), version: 2);
+            StorageFormatFiles.WriteVersion(Path.Combine(root, "legacy", "document.dat"), version: 4);
             var before = Directory.GetFiles(root, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
 
             // Act
@@ -404,8 +407,8 @@ public sealed class DocumentEngineTests
 
             // Assert: the storage's coded refusal, named for the database; nothing written.
             failure.Message.ShouldStartWith("Database 'legacy' cannot be opened. " + StorageFormatException.ErrorCode + ": ", Case.Sensitive);
-            failure.Message.ShouldContain("uses storage format 2, but this engine supports only storage format 4", Case.Sensitive);
-            failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(2);
+            failure.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
+            failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
             reopened.TryGetDatabase("legacy", out _).ShouldBeFalse();
             await reopened.DisposeAsync();
 

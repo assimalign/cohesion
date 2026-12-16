@@ -37,7 +37,7 @@ endpoints, environment helpers, glob support, and low-level extensions shared ac
 
 Set `AdaptiveMemoryPoolPressurePolicy.PeakRetentionRatio` to a finite fraction from zero to one,
 inclusive. Invalid assignments throw `ArgumentOutOfRangeException` and preserve the previous
-value. NaN is rejected starting with the #1490 fix; preview.1 accepted it.
+value.
 
 ## ULID parsing
 
@@ -49,9 +49,7 @@ Invalid text returns false from `TryParse` and throws `FormatException` from `Pa
 ULID value objects use the same validation, including JSON values and dictionary keys. Valid
 lowercase input remains accepted and encoding remains canonical uppercase.
 
-This intentionally breaks compatibility with 10.0.0-preview.1 for malformed and overflowing text,
-which previously decoded silently. Wrong-length input now throws `FormatException` instead of
-`ArgumentException`. See [the design](DESIGN.md#generated-value-type-conformance)
+See [the design](DESIGN.md#generated-value-type-conformance)
 for the parsing and generated JSON contract.
 
 ## Source Layout

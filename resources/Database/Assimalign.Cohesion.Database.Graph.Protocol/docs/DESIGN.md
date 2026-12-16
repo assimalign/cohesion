@@ -1,6 +1,10 @@
 # Assimalign.Cohesion.Database.Graph.Protocol design
 
-The existing scalar envelope can carry a shared vector to statement admission, while a vector in a result is a protocol violation.
+The Graph encoder writes `IList` values, including typed CLR arrays, with
+list tag 1. Values assignable to `byte[]` use the binary scalar encoding.
+A peer that sends SQL array tag 21 or a vector in a scalar envelope receives
+`CG03003` at statement admission, even inside a list or map. Either scalar
+type in a result is a protocol violation.
 
 This independently consumable contract library owns Graph framing payloads, validation and transferred values. Its direct contract references are Database.Protocol and Database.Types for scalar and diagnostic values. The engine and client use the same CLR DTO types and family singleton; there are no duplicate DTOs or type forwarders. Model request, planner, executor, catalog, storage and server state remain engine-owned.
 
@@ -34,27 +38,19 @@ ceilings of 256 MiB and 1,000,000 units by default. It is an in-process request 
 Execute payload, capability, wire version or disk format changes. See the engine DESIGN for ownership,
 CG05020/CG08021 and the preserved 64-hop trail limit.
 
-## Execute transaction status (#1540, D5)
+## Statement status
 
-SQL and Graph advertise the shared `transaction-status` capability in protocol 2.1. Startup Ready
-keeps its version/capability payload. When negotiated, each Execute (also Graph ExecutePaths)
-ends with an existing Ready frame (byte 4) after ResultComplete/PathsComplete or a statement Error.
-Its payload is exactly two bytes: ASCII `I` idle, `T` explicit transaction active or `E` explicit
-transaction failed, then a retained-session-state byte (`0` clean, `1` requires reset). Other
-lengths and retained-state bytes are malformed (CK07002). This replaces the former one-byte
-payload and public record without a compatibility reader (#1717). The existing transaction-status
-capability gates it; no new identifier, protocol version or on-disk format is introduced.
-Unnegotiated peers retain their original bytes. Ping/Pong and terminal connection errors have no
-postamble. Malformed status payloads use CK07002 and are protocol violations.
+SQL Execute and CopyTo, Graph Execute and ExecutePaths, and Documents Execute and Command
+end with Ready (4) after completion or a statement failure. Its two bytes report
+transaction state (ASCII `I` idle, `T` active or `E` failed) and retained state (0 clean or
+1 requires reset). Invalid payloads are protocol violations (CK07002). Ping, Pong
+and terminal connection failures have no statement status.
 
-The capability also defines parameterless reset: Execute byte 5 carries the usual length-prefixed
-UTF-8 `ROLLBACK` followed by a zero Int32 parameter count. Success is ResultComplete byte 8 with
-an Int64 affected count of zero, then Ready `I`. An error or any other completion/status discards
-the connector. Clients never determine transaction state by recognizing user command text.
-
-PostgreSQL reports the same idle/active/failed distinction after a command cycle in
-`src/backend/tcop/dest.c:268-281` and `src/backend/access/transam/xact.c:5058-5090` (local PostgreSQL
-clone). This copies the state contract only; no source code is copied.
+Pool return rolls back active or failed transactions. SQL and Graph use Execute (64)
+with ROLLBACK and an empty parameter list, then ResultComplete (67) with a zero
+Int64. Documents uses Execute (64) with ROLLBACK and an empty JSON object, then
+Complete (66) with two zero Int64 counts. The client checks Ready after cleanup
+and reuses a connector only when it reports idle with no retained state.
 
 ## Graph diagnostic conventions (#1470)
 
@@ -80,5 +76,4 @@ Documents always report zero retained state. ProtocolMessageFamily declares Rese
 (SQL: DISCARD ALL; Graph/Documents: null). Pool return sends ROLLBACK only when needed, then
 rechecks the new Ready before sending the declared reset only for retained state. Reuse requires
 Idle plus zero retained state. A clean idle return performs no exchange. A failed, malformed or
-timed-out reset discards the connector. Startup Ready, Ping/Pong and unnegotiated framing stay
-unchanged. The strict two-byte payload is covered by codec and scripted/live transport counters.
+timed-out reset discards the connector. The strict two-byte payload is covered by codec and scripted/live transport counters.

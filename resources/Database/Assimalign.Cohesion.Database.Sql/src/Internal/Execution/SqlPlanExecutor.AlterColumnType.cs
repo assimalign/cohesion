@@ -39,15 +39,15 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var index in _catalog.GetIndexes(plan.Table.ObjectId))
         {
+            if (index.Analyzer is not null)
+            {
+                if (index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase) &&
+                    column.Type.Type is not (DatabaseType.String or DatabaseType.Character))
+                { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns); }
+                continue;
+            }
             if (index.PredicateColumns.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             { throw new SqlPlanningException("CS03083", string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateTypeChange, column.Name, index.Name)); }
-            if (index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase) &&
-                column.Type.Type is DatabaseType.String or DatabaseType.Character &&
-                !(column.Collation ?? _catalog.DefaultCollation).IsIndexBacked)
-            {
-                throw new SqlExecutionException(SqlExecutionException.UnsupportedCode,
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConstraintCollationUnsupported, column.Name));
-            }
         }
 
         // Lock/latch order for inline TYPE: session schema/metadata admission -> source
@@ -82,7 +82,7 @@ internal sealed partial class SqlPlanExecutor
         {
             var value = i == ordinal ? column : columns[i];
             columns[i] = new SqlCatalogColumn(value.Name, value.Type, value.IsNullable, value.DefaultLiteral,
-                value.Collation, value.DomainName, value.DefaultFunctionCalls, value.Identity) { RecastDefault = value.RecastDefault, Generation = value.Generation };
+                value.Collation, value.DomainName, value.DefaultFunctionCalls, value.Identity) { RecastDefault = value.RecastDefault, Generation = value.Generation, Enum = value.Enum };
         }
         var definition = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema, plan.Table.Name, columns,
             plan.Table.PrimaryKeyColumns, plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints);
@@ -136,18 +136,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     var source = child.Columns[FindColumnOrdinal(child, constraint.Columns[i])];
                     var target = parent.Columns[FindColumnOrdinal(parent, constraint.ReferencedColumns![i])];
-                    // Match the engine's FK declaration compatibility contract.
-                    if (source.Type.Type != target.Type.Type)
-                    {
-                        throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode,
-                            string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyColumnTypes, constraint.Name));
-                    }
-                    if (source.Type.Type is DatabaseType.String or DatabaseType.Character &&
-                        (source.Collation ?? _catalog.DefaultCollation) != (target.Collation ?? _catalog.DefaultCollation))
-                    {
-                        throw new SqlExecutionException(SqlExecutionException.CollationMismatchCode,
-                            string.Format(CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyColumnCollations, constraint.Name));
-                    }
+                    ValidateReferenceTypes(source, target, constraint.Name);
                 }
             }
         }

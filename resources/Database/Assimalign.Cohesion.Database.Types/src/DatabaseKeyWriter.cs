@@ -207,14 +207,13 @@ public sealed class DatabaseKeyWriter
     /// original spelling. Collation-equal strings encode identically. The original
     /// value belongs in row storage; appending it here would break unique equality.
     /// </remarks>
-    /// <exception cref="DatabaseTypeException">The collation is not index-backed.</exception>
+    /// <exception cref="DatabaseTypeException">The string contains invalid UTF-16.</exception>
     public DatabaseKeyWriter AppendString(string value, Collation collation)
     {
         ArgumentNullException.ThrowIfNull(value);
         ArgumentNullException.ThrowIfNull(collation);
 
-        // Transform before changing writer state, so an unsupported collation or
-        // malformed Unicode leaves a reusable writer intact.
+        // Validate the text before changing writer state.
         byte[] transformed = collation.GetSortKey(value);
         WriteByte((byte)DatabaseType.String);
         WriteByte(collation.Id);
@@ -350,6 +349,38 @@ public sealed class DatabaseKeyWriter
         _buffer[_length] = (byte)DatabaseType.Vector;
         VectorComponentEncoding.Write(_buffer.AsSpan(_length + 1, length), value.Components);
         _length = end;
+        return this;
+    }
+
+    /// <summary>
+    /// Appends a geometry component with its SRID.
+    /// </summary>
+    /// <param name="value">The planar value.</param>
+    /// <returns>This writer.</returns>
+    /// <exception cref="ArgumentNullException">The value is null.</exception>
+    /// <exception cref="DatabaseTypeException">A line or ring is structurally incomplete.</exception>
+    public DatabaseKeyWriter AppendGeometry(DatabaseGeometry value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var bytes = value.ToWkb(true);
+        WriteByte((byte)DatabaseType.Geometry);
+        WriteBytes(bytes);
+        return this;
+    }
+
+    /// <summary>
+    /// Appends a geography component with its SRID.
+    /// </summary>
+    /// <param name="value">The geographic value.</param>
+    /// <returns>This writer.</returns>
+    /// <exception cref="ArgumentNullException">The value is null.</exception>
+    /// <exception cref="DatabaseTypeException">A line or ring is structurally incomplete.</exception>
+    public DatabaseKeyWriter AppendGeography(DatabaseGeography value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var bytes = value.ToWkb(true);
+        WriteByte((byte)DatabaseType.Geography);
+        WriteBytes(bytes);
         return this;
     }
 

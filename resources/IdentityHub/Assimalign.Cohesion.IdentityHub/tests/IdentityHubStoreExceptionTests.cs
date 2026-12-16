@@ -16,8 +16,8 @@ public class IdentityHubStoreExceptionTests
         // Act
         var exception = new IdentityHubStoreException(IdentityHubErrorCode.StoreUnavailable, "The store timed out.", cause)
         {
-            Set = "clients",
-            Key = "client-1",
+            Set = "apps",
+            Key = "app-1",
         };
         var bare = new IdentityHubStoreException(IdentityHubErrorCode.Unknown, "The store failed.");
 
@@ -26,8 +26,8 @@ public class IdentityHubStoreExceptionTests
         exception.Code.ShouldBe(IdentityHubErrorCode.StoreUnavailable);
         exception.Message.ShouldBe("The store timed out.");
         exception.InnerException.ShouldBeSameAs(cause);
-        exception.Set.ShouldBe(new IdentityHubRecordSetName("clients"));
-        exception.Key.ShouldBe(new IdentityHubRecordKey("client-1"));
+        exception.Set.ShouldBe(new IdentityHubRecordSetName("apps"));
+        exception.Key.ShouldBe(new IdentityHubRecordKey("app-1"));
         bare.Code.ShouldBe(IdentityHubErrorCode.Unknown);
         bare.InnerException.ShouldBeNull();
         bare.Set.ShouldBeNull();
@@ -41,12 +41,12 @@ public class IdentityHubStoreExceptionTests
         var cause = new FormatException();
 
         // Act
-        IdentityHubStoreException exception = IdentityHubStoreException.ContinuationInvalid("clients", cause);
+        IdentityHubStoreException exception = IdentityHubStoreException.ContinuationInvalid("apps", cause);
         IdentityHubStoreException bare = IdentityHubStoreException.ContinuationInvalid(default);
 
         // Assert
         exception.Code.ShouldBe(IdentityHubErrorCode.StoreContinuationInvalid);
-        exception.Set.ShouldBe(new IdentityHubRecordSetName("clients"));
+        exception.Set.ShouldBe(new IdentityHubRecordSetName("apps"));
         exception.Key.ShouldBeNull();
         exception.InnerException.ShouldBeSameAs(cause);
         exception.Message.ShouldNotBeNullOrWhiteSpace();
@@ -62,16 +62,16 @@ public class IdentityHubStoreExceptionTests
         var cause = new FormatException();
 
         // Act
-        IdentityHubStoreException exception = IdentityHubStoreException.RecordCorrupt("clients", "client-1", cause);
+        IdentityHubStoreException exception = IdentityHubStoreException.RecordCorrupt("apps", "app-1", cause);
         IdentityHubStoreException bare = IdentityHubStoreException.RecordCorrupt(default, default);
 
         // Assert
         exception.Code.ShouldBe(IdentityHubErrorCode.StoreRecordCorrupt);
-        exception.Set.ShouldBe(new IdentityHubRecordSetName("clients"));
-        exception.Key.ShouldBe(new IdentityHubRecordKey("client-1"));
+        exception.Set.ShouldBe(new IdentityHubRecordSetName("apps"));
+        exception.Key.ShouldBe(new IdentityHubRecordKey("app-1"));
         exception.InnerException.ShouldBeSameAs(cause);
-        exception.Message.ShouldContain("'clients'", Case.Sensitive);
-        exception.Message.ShouldContain("'client-1'", Case.Sensitive);
+        exception.Message.ShouldContain("'apps'", Case.Sensitive);
+        exception.Message.ShouldContain("'app-1'", Case.Sensitive);
         bare.Code.ShouldBe(IdentityHubErrorCode.StoreRecordCorrupt);
         bare.Set.ShouldBeNull();
         bare.Key.ShouldBeNull();

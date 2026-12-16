@@ -32,8 +32,8 @@ public sealed class SqlDeferredForeignKeyWireTests
         IDuplexConnectionFactory factory = tcp ? new TcpConnectionFactory() : ((InMemoryConnectionListener)harness.Listener).CreateFactory();
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        var wire = new SavepointWireControl(channel, ProtocolMessageType.Execute, ProtocolMessageType.Error,
-            sql => ProtocolExecuteMessage.Create(sql).Encode(), frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
+        var wire = new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
+            sql => ProtocolExecuteMessage.Create(sql).Encode(), frame => (ProtocolErrorMessage.Decode(frame.Payload.Span).Message, null), token);
         await wire.StartAsync(SqlClientTestHarness.DatabaseName);
         (await wire.ExecuteAsync(createParentKey, ProtocolTransactionStatus.Idle)).ShouldBeTrue();
         (await wire.ExecuteAsync(createChild, ProtocolTransactionStatus.Idle)).ShouldBeTrue();
@@ -47,7 +47,8 @@ public sealed class SqlDeferredForeignKeyWireTests
 
         // Assert
         var message = wire.LastFailure.ShouldNotBeNull();
-        message.ShouldStartWith("CS03039:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CS03039");
+        message.ShouldNotContain("CS03039:", Case.Sensitive);
         message.ShouldContain("fk_child", Case.Sensitive);
         (await wire.ExecuteAsync("BEGIN", ProtocolTransactionStatus.Active)).ShouldBeTrue();
         (await wire.ExecuteAsync("INSERT INTO users(id) VALUES(7)", ProtocolTransactionStatus.Active)).ShouldBeTrue();

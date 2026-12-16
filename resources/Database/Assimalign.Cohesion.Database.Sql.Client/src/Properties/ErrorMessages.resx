@@ -4,7 +4,6 @@
 <resheader name="version"><value>2.0</value></resheader>
 <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
 <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="CopyCapabilityRequired" xml:space="preserve"><value>COPY TO requires the negotiated sql.outbound-window capability.</value></data>
   <data name="CopyDeliveryFailed" xml:space="preserve"><value>COPY destination delivery failed.</value></data>
   <data name="CopyDestinationInvalid" xml:space="preserve"><value>The COPY destination must be writable.</value></data>
   <data name="CopyStreamInvalid" xml:space="preserve"><value>CK07005: The SQL export stream order, payload or terminal counters are invalid.</value></data>
@@ -16,5 +15,6 @@
   <data name="SqlRowFieldSqlClient2" xml:space="preserve"><value>The value at ordinal {0} of runtime type {1} cannot be read as {2}.</value></data>
   <data name="ExecuteCoreAsyncDatabaseClient" xml:space="preserve"><value>The server closed the connection mid-exchange.</value></data>
   <data name="ExecuteCoreAsyncDatabaseClient2" xml:space="preserve"><value>Unexpected {0} frame in a Sql execute exchange.</value></data>
-  <data name="VectorResultUnsupported" xml:space="preserve"><value>The SQL server returned an unsupported vector result.</value></data>
+  <data name="VectorResultUnsupported" xml:space="preserve"><value>The SQL server returned an unsupported vector or spatial result.</value></data>
+  <data name="InvalidRow" xml:space="preserve"><value>CK02008: Invalid SQL result row or array element type.</value></data>
 </root>

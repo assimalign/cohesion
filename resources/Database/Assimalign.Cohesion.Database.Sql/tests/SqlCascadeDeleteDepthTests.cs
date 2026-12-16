@@ -364,12 +364,12 @@ public sealed class SqlCascadeDeleteDepthTests
         await client.HandshakeAsync();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("DELETE FROM chain WHERE id = 1").Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("DELETE FROM chain WHERE id = 1").Encode());
         var frame = await client.ReadAsync(timeoutSeconds);
 
         // Assert
         frame.ShouldNotBeNull();
-        frame.Value.Type.ShouldBe(ProtocolMessageType.ResultComplete);
+        frame.Value.Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         ProtocolResultCompleteMessage.Decode(frame.Value.Payload.Span).AffectedCount.ShouldBe(1);
         harness.Server.Sessions.Count.ShouldBe(1);
         (await ScalarAsync(client, "SELECT COUNT(*) FROM chain")).ShouldBe(0L);
@@ -455,11 +455,11 @@ public sealed class SqlCascadeDeleteDepthTests
 
     private static async Task<object?> ScalarAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        var row = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        var row = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         object? value = DatabaseValueCodec.DecodeComponent(row.Payload.Span);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         return value;
     }
 }

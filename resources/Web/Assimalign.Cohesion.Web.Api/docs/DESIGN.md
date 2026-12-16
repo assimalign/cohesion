@@ -8,6 +8,12 @@ Binding is delivered by an interceptor-style Roslyn source generator (`Assimalig
 so the framework never reflects over handler signatures or compiles expressions at run time — the
 standing NativeAOT requirement.
 
+The assembly pins `Assimalign.Cohesion.Web.Api` as its root namespace. The mapping extensions,
+binding attributes and endpoint metadata share that namespace so one import brings the
+endpoint API into scope (owner decision, 2026-12-16). The generator identifies the mapping
+methods and binding attributes by that namespace. The `EndpointMapping` helper lives in
+`Assimalign.Cohesion.Web.Api.Internal`.
+
 This package is the concrete, middleware-first delivery of the source-generated binding tracked by
 issue #796. The originally-filed scope (result unions, `Web.Results`, `Web.Functions`,
 `IEndpointFilter`) predates the 2026-07-10 middleware-first direction and does not apply: there are
@@ -152,33 +158,22 @@ element, and an empty nullable value-type element becomes null. Every element is
 the scalar rules, and any invalid element produces 400 without invoking the handler. Collection
 metadata describes the declared collection type, the Query source, and `IsRequired = false`.
 
-**Breaking behavior relative to 10.0.0-preview.1:** scalar query reads change from last-wins to
-first-wins. Inferred scalar collections bind from the query instead of the body; use `[FromBody]`
-to retain a collection body. Explicit `[FromQuery]` collections now bind every value; preview.1
-left them ungenerated, reaching the throwing mapping placeholder, while the later diagnostic work
-rejected them at compile time. No runtime reflection or contract-interface member is added: the generated
-thunk uses the core `HttpQueryValue` multi-value view.
+Use `[FromBody]` for a collection in the request body. The generated query binding reads
+`HttpQueryValue` directly without reflection.
 
 **The form is read once**, through `context.ReadFormAsync`, for every form field and file a handler
 binds, so fields and files come from the same parse — the one `UseAntiforgery` or `UseForms` already
 cached, when either ran. A repeated scalar `[FromForm]` field binds its first submitted value,
 including an empty string, for both multipart and urlencoded bodies (#1211, owner decision 31).
 The parsed form collection retains every occurrence; generated scalar binding reads its `.Value`.
-This breaks preview.1 behavior: multipart selected the last value, while urlencoded comma-joined
-values (so a repeated numeric field could fail parsing). The same submitted values now bind the
-same way regardless of encoding.
 
-The read honors the Http.Forms limits (`HttpFormOptions`) of the exchange's
-`IHttpFormFeature`: the defaults (a 128 MB multipart section, 4 MB values, 1,024 entries), or the limits
-an application sets by installing `new HttpFormFeature(context.Request, options)` ahead of the
-endpoint. A form over a limit is answered `413 Content Too Large` (RFC 9110 §15.5.14), recognized by
-the `HttpFormLimitExceededException` the parse records as its `InvalidDataException`'s cause, not by its
-message; any other unreadable form is a `400` (`errors` keyed `$form`). Before #1061 both reached the
-exception boundary as a `500`. A body over the transport's own cap is answered `413` by the transport,
-and an over-limit decompressed body by `Web.Compression`; the thunk does not catch either. `UseForms()`
-parses every request eagerly, ahead of the endpoint, so a form it cannot read never reaches the thunk:
-the middleware answers it with the same `413` or `400` payload and the endpoint does not run (#1210,
-Web.Forms DESIGN).
+The read honors the `HttpFormOptions` of the exchange's `IHttpFormFeature`. Applications can
+override the defaults by installing `new HttpFormFeature(context.Request, options)` ahead of the
+endpoint. The generated binding catches `HttpFormLimitExceededException` and answers
+`413 Content Too Large` (RFC 9110 §15.5.14). It catches `InvalidDataException` for a malformed
+form and answers `400` with `errors` keyed `$form`. The transport and `Web.Compression` handle
+their own body limits. When `UseForms()` parses the form first, it returns the same `413` or
+`400` payload and stops the pipeline before the endpoint runs (#1210, Web.Forms DESIGN).
 
 ## Return Values (#1059)
 
@@ -197,7 +192,7 @@ The thunk's path from binding to the written response:
 
 ```mermaid
 flowchart TD
-    Bind["Bind parameters"] -->|"binding failure"| Problem["400 or 415 problem+json"]
+    Bind["Bind parameters"] -->|"binding failure"| Problem["400, 413 or 415 problem+json"]
     Bind -->|"body: no registry or no contract"| Fault
     Bind --> Invoke["Invoke the handler, awaiting Task or ValueTask"]
     Invoke -->|"void, Task, ValueTask"| Done["The handler wrote the response"]
@@ -263,8 +258,8 @@ Binding failures are outcomes the thunk writes imperatively as RFC 9457 `applica
 | --- | --- | --- |
 | Unparseable/missing-required route, query, header, or form scalar | 400 | `errors` extension keyed by the parameter |
 | A required `IHttpFormFile` is missing | 400 | `errors` extension keyed by the field name |
-| The form exceeds an Http.Forms limit (`HttpFormLimitExceededException` as the parse's cause) | 413 | problem+json |
-| The form is otherwise unreadable (a malformed multipart or urlencoded body) | 400 | `errors` extension keyed `$form` |
+| The form exceeds a configured limit (`HttpFormLimitExceededException`) | 413 | problem+json |
+| The form is malformed (`InvalidDataException`) | 400 | `errors` extension keyed `$form` |
 | The request carries no parseable Content-Type, or the registry has no reader for it (an empty registry included) | 415 | problem+json |
 | `System.Text.Json.JsonException` while deserializing the body | 400 | `errors` extension keyed `$body` |
 | `InvalidDataException` while reading the body: a malformed message framing, which the HTTP/1.1 transport also answers `400` (#1340) | 400 | `errors` extension keyed `$body` |
@@ -338,14 +333,16 @@ OpenAPI adapter (#152) first. Every typed endpoint it maps carries, as route-lev
 
 | Concern | Decision |
 | --- | --- |
-| Home | `Web.Api` (`src/Metadata/`, namespace `Assimalign.Cohesion.Web`), beside the `Map*` verbs that produce it. No OpenApi reference: the adapter maps these onto `OpenApiOperationMetadata` itself, so the dependency arrow stays OpenApi adapter → Web. |
+| Home | `Web.Api` (`src/Metadata/`, namespace `Assimalign.Cohesion.Web.Api`), beside the `Map*` verbs that produce it. The OpenApi adapter references Web.Api and maps these items to `OpenApiOperationMetadata`. |
 | Shape | Sealed carriers with no interface, per the Web.Routing endpoint-metadata family rule. One carrier per concept: parameters and responses are read separately and compose separately. |
 | Reading | `route.Metadata.GetOrderedMetadata<EndpointParameterMetadata>()` and `GetOrderedMetadata<EndpointResponseMetadata>()` on a built `IRouterRoute` — an adapter enumerates `IRouter.Routes` — or through `context.GetEndpointMetadata()` during a request. Responses are a set, so read them in order; a last-wins read returns whichever response was attached last. |
 | Types | `typeof(...)` values the generator writes; nothing inspects members. An adapter produces a schema from the application's source-generated `JsonTypeInfo` for the type (System.Text.Json's `JsonSchemaExporter` over the resolver the application registered, which is NativeAOT-safe) and maps scalars such as `long` or `Guid` to primitive schemas. |
 | `RouteOrQuery` | Described when the call site could not see the whole template (a group endpoint, a non-literal pattern). Resolve it against the built route's composed template, `IRouterRoute.Pattern`: a name the template contains is a path parameter, any other a query parameter. |
 | The 204 | Listed when the compiler's nullability analysis says the result may be `null`: an annotated declared return (a method group's, or a lambda's explicit return type such as `Order? (long id) => ...`), a `Nullable<T>`, or — for an implicitly typed lambda, whose inferred return type is nullable-oblivious — a returned value whose null-state is maybe-null. Nullable-oblivious code lists no 204, though the thunk still answers 204 for a `null` at run time. |
 | Not described | The outcomes the thunk produces on its own: 400, 413 and 415 binding problems and the negotiated 406. An adapter adds them by policy (a required parameter can produce 400, a form or file 413, a body 415, a negotiated response 406). |
-| Extending | New sources are appended to `EndpointParameterSource`, never renumbered: `FormFile` (#1061) follows `Body`. A file parameter is described with its declared type — `IHttpFormFile` (required unless nullable), a file sequence, or `IHttpFormFileCollection` (named for the handler parameter, since it holds every file) — so an adapter maps it to a binary part of a `multipart/form-data` request body. An application describes further responses with `WithMetadata(new EndpointResponseMetadata(...))` on an endpoint or a group; they compose group items first, then the generated items, then the endpoint's own chain. |
+| Unknown sources | If an adapter does not recognize an `EndpointParameterSource` value, it should treat that parameter as undescribed and continue describing the endpoint. |
+| `FormFile` (#1061) | A file parameter is described with its declared type — `IHttpFormFile` (required unless nullable), a file sequence, or `IHttpFormFileCollection` (named for the handler parameter, since it holds every file) — so an adapter maps it to a binary part of a `multipart/form-data` request body. |
+| Additional responses | An application describes further responses with `WithMetadata(new EndpointResponseMetadata(...))` on an endpoint or a group. Group items come first, followed by the generated items and then the endpoint's own chain. |
 
 #152 closed the one gap this left: an adapter needs the `JsonTypeInfo` the JSON writer serializes a
 described type with, and `Web.Serialization` keeps the writer's options internal. `Web.Serialization`
@@ -458,5 +455,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

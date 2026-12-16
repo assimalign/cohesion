@@ -103,7 +103,7 @@ public sealed partial class SqlJointTypeMigrationTests
 
                 // Assert.
                 database.DataStorage.GetOwnerIndexPages(owner).ShouldBe(pages);
-                events.Events.ShouldContain(item => item.EventId == 27 && Equals(item.Payload![2], owner));
+                events.Events.ShouldContain(item => item.EventId == 26 && Equals(item.Payload![2], owner));
             }
             engine.CheckpointNeededSignal.Reset(); database.DataStorage.CheckpointJournalSize = 0;
             database.Coordinator.Checkpoint(guard.Token);

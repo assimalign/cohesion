@@ -33,7 +33,7 @@ public sealed class HnswScanTests
         var expected = await ExactVectorSearch.FindNearestAsync(metric, query, candidates.Length, candidates.ToAsyncEnumerable());
 
         await using var scan = graph.OpenScan(PostingTestModel.View(), query, maxVisits: 2048, efSearch: candidates.Length);
-        var actual = new List<(ulong, double)>();
+        var actual = new List<VectorMatch>();
         foreach (int size in new[] { 1, 7, 3, int.MaxValue })
         {
             var batch = await scan.ReadBatchAsync(size);
@@ -66,7 +66,7 @@ public sealed class HnswScanTests
         var batch = await scan.ReadBatchAsync(int.MaxValue);
 
         // 32-byte row, two int buckets and two int heap indices, plus one
-        // caller-owned (ulong reference, double distance) batch slot per visit.
+        // caller-owned VectorMatch slot per visit.
         HnswIndex.ScanBytesPerVisit.ShouldBe(64);
         scan.ReservedBytes.ShouldBe(64 * expected);
         scan.ReservedBytes.ShouldBeLessThanOrEqualTo(memoryBudget);
@@ -123,14 +123,16 @@ public sealed class HnswScanTests
         graph.Pages.ReadLatest(1).ShouldBe(victimSlot);
         var rest = await DrainAsync(scan);
 
-        first.ToArray().ShouldBe(new[] { (0UL, 0d) });
-        rest.ShouldBe(new[] { (2UL, 2d), (3UL, 3d), (4UL, 4d) });
+        first.ToArray().ShouldBe(new VectorMatch[] { new(0, 0) });
+        rest.ShouldBe(new VectorMatch[] { new(2, 2), new(3, 3), new(4, 4) });
         (await scan.ReadBatchAsync(1)).IsEmpty.ShouldBeTrue();
         scan.StoppedAtBound.ShouldBeFalse();
         await harness.Manager.CommitAsync(reader);
         await using var current = graph.OpenScan(PostingTestModel.View(), query);
-        (await DrainAsync(current)).ShouldBe(new[] { (0UL, 0d), (99UL, 0d), (100UL, 0.125d), (3UL, 3d), (4UL, 4d),
-            (1UL, (double)Math.Abs(replacementCoordinate)) }.OrderBy(item => item.Item2).ThenBy(item => item.Item1));
+        (await DrainAsync(current)).ShouldBe(new VectorMatch[]
+        {
+            new(0, 0), new(99, 0), new(100, 0.125), new(3, 3), new(4, 4), new(1, Math.Abs(replacementCoordinate))
+        }.OrderBy(item => item.Distance).ThenBy(item => item.EntryReference));
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: opening and per-read cancellation release a scan and preserve prior batches")]
@@ -154,7 +156,7 @@ public sealed class HnswScanTests
         await Should.ThrowAsync<ObjectDisposedException>(async () => await scan.ReadBatchAsync(1));
         await scan.DisposeAsync();
 
-        owned.ToArray().ShouldBe(new[] { (4UL, 0d) });
+        owned.ToArray().ShouldBe(new VectorMatch[] { new(4, 0) });
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: removing the only pending route still reaches the snapshot-visible endpoint")]
@@ -188,7 +190,7 @@ public sealed class HnswScanTests
         await harness.CommitAsync(deleted);
         var reader = await harness.Manager.BeginAsync();
         await using var scan = graph.OpenScan(reader.Snapshot, query, maxVisits: maxVisits, efSearch: 1);
-        if (!entireOpeningInvisible) { (await scan.ReadBatchAsync(1)).ToArray().ShouldBe(new[] { (0UL, 0d) }); }
+        if (!entireOpeningInvisible) { (await scan.ReadBatchAsync(1)).ToArray().ShouldBe(new VectorMatch[] { new(0, 0) }); }
         // Opening expands only zero, leaving one invisible position queued. The
         // live far endpoint has never been scored and is visible to this reader.
         scan.Steps.ShouldBe(1);
@@ -213,7 +215,7 @@ public sealed class HnswScanTests
         }
         else
         {
-            remaining.ShouldBe(new[] { (last, (double)last) });
+            remaining.ShouldBe(new VectorMatch[] { new(last, last) });
             scan.StoppedAtBound.ShouldBeFalse();
             if (!entireOpeningInvisible) { scan.RepairRevisits.ShouldBeGreaterThan(0); }
         }
@@ -261,7 +263,7 @@ public sealed class HnswScanTests
         scan.UpperVisited.ShouldBe(1);
         scan.BaseVisited.ShouldBe(0);
         scan.StoppedAtBound.ShouldBeTrue();
-        (await DrainAsync(scan)).ShouldBe(new[] { (6UL, 0d) });
+        (await DrainAsync(scan)).ShouldBe(new VectorMatch[] { new(6, 0) });
         scan.Visited.ShouldBe(1);
     }
 
@@ -328,7 +330,7 @@ public sealed class HnswScanTests
         await using var scan = graph.OpenScan(PostingTestModel.View(), query, efSearch: 1);
         var actual = await DrainAsync(scan);
 
-        actual.ShouldBe(new[] { (0UL, 0d), (1UL, 40d), (2UL, 60d) });
+        actual.ShouldBe(new VectorMatch[] { new(0, 0), new(1, 40), new(2, 60) });
         scan.LateDrops.ShouldBe(1);
         scan.Yielded.ShouldBe(3);
         scan.Visited.ShouldBe(coordinates.Length);
@@ -355,7 +357,7 @@ public sealed class HnswScanTests
         // The pinned reader can route through this writer's provisional insert.
         // It sees only the committed entry and the other committed reference.
         await using var scan = graph.OpenScan(reader.Snapshot, query, efSearch: 1);
-        (await scan.ReadBatchAsync(1)).ToArray().ShouldBe(new[] { (6UL, 0d) });
+        (await scan.ReadBatchAsync(1)).ToArray().ShouldBe(new VectorMatch[] { new(6, 0) });
         scan.Steps.ShouldBe(1);
         scan.BaseVisited.ShouldBe(3);
         attempt.Rollback();
@@ -383,12 +385,12 @@ public sealed class HnswScanTests
 
         var resumed = await scan.ReadBatchAsync(1);
 
-        resumed.ToArray().ShouldBe(new[] { (1UL, 20d) });
+        resumed.ToArray().ShouldBe(new VectorMatch[] { new(1, 20) });
         // Check this first resumed step: subsequent exploration of a fresh edge
         // from reference one may legitimately remeasure the replacement.
         scan.BaseVisited.ShouldBe(3);
         (await DrainAsync(scan)).ShouldBeEmpty();
-        graph.Search(writer.Snapshot, query, 4).ToArray().ShouldContain((2UL, (double)newCoordinate));
+        graph.Search(writer.Snapshot, query, 4).ToArray().ShouldContain(new VectorMatch(2, newCoordinate));
         await harness.Manager.CommitAsync(reader);
         await harness.Manager.CommitAsync(writer);
     }
@@ -412,7 +414,7 @@ public sealed class HnswScanTests
         var unseen = await graph.InsertAsync(change, 2, DatabaseVector.Create(values));
         var reader = await harness.Manager.BeginAsync();
         await using var scan = graph.OpenScan(reader.Snapshot, query, efSearch: 1);
-        (await scan.ReadBatchAsync(1)).ToArray().ShouldBe(new[] { (6UL, 0d) });
+        (await scan.ReadBatchAsync(1)).ToArray().ShouldBe(new VectorMatch[] { new(6, 0) });
         scan.BaseVisited.ShouldBe(3);
 
         await harness.RollbackAsync(change);
@@ -431,13 +433,13 @@ public sealed class HnswScanTests
             var failure = await Should.ThrowAsync<IndexCorruptionException>(async () => await DrainAsync(scan));
             failure.PageId.ShouldBe(unseen.Element);
         }
-        else { (await DrainAsync(scan)).ShouldBe(new[] { (1UL, 20d) }); }
+        else { (await DrainAsync(scan)).ShouldBe(new VectorMatch[] { new(1, 20) }); }
         await harness.Manager.CommitAsync(reader);
     }
 
-    private static async Task<List<(ulong EntryReference, double Distance)>> DrainAsync(HnswScan scan)
+    private static async Task<List<VectorMatch>> DrainAsync(HnswScan scan)
     {
-        var result = new List<(ulong, double)>();
+        var result = new List<VectorMatch>();
         while (true)
         {
             var batch = await scan.ReadBatchAsync(8);

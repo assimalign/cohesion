@@ -68,7 +68,9 @@ internal static class SqlMigrationDefaultLiteral
             return false;
         }
 
-        if (statement is not SqlQueryStatement { SqlExpression: SqlSelectExpression select } ||
+        // Type DDL statements have no scalar children in a DEFAULT expression.
+        if (statement is SqlQueryStatement { SqlExpression: SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression } ||
+            statement is not SqlQueryStatement { SqlExpression: SqlSelectExpression select } ||
             select.Where is null || select.IsDistinct || select.Columns.Count != 1 ||
             select.Columns[0] is not { Expression: SqlStarExpression, Alias: null } ||
             select.From is not [{ Table: SqlTableReference { TableName: carrierTable, SchemaName: null, Alias: null }, Joins.Count: 0 }] ||
@@ -87,7 +89,7 @@ internal static class SqlMigrationDefaultLiteral
     // The migration assembly has no SQL engine reference. Supply the registry
     // predicate locally to the shared walk. DEFAULT still rejects subqueries.
     private static Func<string, bool> IsBuiltinTableFunction =>
-        static name => string.Equals(name, "generate_series", StringComparison.OrdinalIgnoreCase);
+        static name => name.ToUpperInvariant() is "GENERATE_SERIES" or "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE";
 
     // One deterministic traversal for persisted calls, including CTEs, set operands,
     // derived bodies and scalar/set/EXISTS subqueries.
@@ -113,7 +115,7 @@ internal static class SqlMigrationDefaultLiteral
                     // overload of the same name in an argument still needs its slot.
                     foreach (var node in Nodes(function.Call))
                     {
-                        if (!ReferenceEquals(node, function.Call) || !IsBuiltinTableFunction(function.Call.FunctionName))
+                        if (!ReferenceEquals(node, function.Call) || function.JsonTable is null && !IsBuiltinTableFunction(function.Call.FunctionName))
                         { yield return node; }
                     }
                 }
@@ -212,6 +214,7 @@ internal static class SqlMigrationDefaultLiteral
     {
         SqlJsonFunctionExpression json => json.GetOperands(),
         SqlWindowExpression window => WindowChildren(window),
+        SqlArrayExpression array => array.Elements,
         SqlGroupingSetExpression grouping => grouping.Items,
         SqlLogicalExpression logical => logical.Operands,
         SqlFunctionCallExpression { Filter: not null } function => FilterOperands(function),
@@ -219,6 +222,14 @@ internal static class SqlMigrationDefaultLiteral
             function.Arguments.Concat(function.OrderBy.Select(key => key.Expression)),
         SqlCollateExpression or SqlBinaryExpression or SqlUnaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
             or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlCaseExpression or SqlCastExpression => Operands(expression),
+        SqlArraySubscriptExpression subscript => (subscript.LowerBound, subscript.UpperBound) switch
+        {
+            ({ } lower, { } upper) => new[] { subscript.Operand, lower, upper },
+            ({ } lower, null) => new[] { subscript.Operand, lower },
+            (null, { } upper) => new[] { subscript.Operand, upper },
+            _ => new[] { subscript.Operand },
+        },
+        SqlQuantifiedArrayComparisonExpression quantified => new[] { quantified.Operand, quantified.Array },
         _ => [],
     };
 

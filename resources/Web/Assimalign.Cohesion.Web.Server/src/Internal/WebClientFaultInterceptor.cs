@@ -1,6 +1,6 @@
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>
 /// The default server's interceptor that publishes the transport's client-fault report
@@ -44,10 +44,6 @@ internal sealed class WebClientFaultInterceptor : HttpExchangeInterceptor
     /// <inheritdoc />
     public override void BeforeResponse(HttpExchangeInterceptorResponseContext context)
     {
-        // A hand-built context without a transport behind it carries no control: nothing reports a fault.
-        if (context.Control is { } control)
-        {
-            context.Features.Set(new WebClientFaultFeature(control));
-        }
+        context.Features.Set(new WebClientFaultFeature(context.Control));
     }
 }

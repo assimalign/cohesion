@@ -14,10 +14,23 @@ namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 
 public sealed class GraphFunctionWireTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph.Client] - The server refuses vector parameters and reuses the connection")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - A list function receives CLR arrays as GQL lists")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task QueryAsync_VectorParameter_ShouldRefuseScalarAndNestedValues(bool tcp)
+    public async Task QueryAsync_ListFunction_ShouldReceiveArrayElements(bool tcp)
+    {
+        await using var harness = await GraphClientTestHarness.StartAsync(tcp, functions =>
+            functions.Add(GraphScalarFunction.Create<object?[], long>("list_count", items => items.Length)));
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        var parameters = new Dictionary<string, object?> { ["p"] = new int?[] { 1, null, 2 } };
+        var row = (await connection.QueryAsync("RETURN list_count($p), size($p)", parameters, harness.Token)).ShouldHaveSingleItem();
+        row.ToArray().ShouldBe(new object?[] { 3L, 3L });
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - The server refuses vector and spatial parameters and reuses the connection")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_UnsupportedParameter_ShouldRefuseScalarAndNestedValues(bool tcp)
     {
         await using var harness = await GraphClientTestHarness.StartAsync(tcp, functions =>
         {
@@ -33,7 +46,9 @@ public sealed class GraphFunctionWireTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
         var vector = DatabaseVector.Create([1f, 2f]);
-        foreach (object value in new object[] { vector, new object[] { new Dictionary<string, object?> { ["x"] = vector } } })
+        foreach (object value in new object[] { vector, DatabaseGeometry.Parse("POINT(1 2)"), DatabaseGeography.Parse("POINT(1 2)"),
+            new object[] { new Dictionary<string, object?> { ["x"] = vector } },
+            new object[] { new Dictionary<string, object?> { ["x"] = DatabaseGeometry.Parse("POINT EMPTY") } } })
         {
             var parameters = new Dictionary<string, object?> { ["v"] = value };
             foreach (string query in new[] { "RETURN $v", "RETURN 1" })
@@ -133,7 +148,7 @@ public sealed class GraphFunctionWireTests
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Functions: unnegotiated composite calls and value errors send Error before ResultHeader")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Functions: value errors send Error before ResultHeader")]
     public async Task Execute_FunctionErrors_ShouldPrecedeResultHeaderAsync()
     {
         // Arrange
@@ -148,20 +163,30 @@ public sealed class GraphFunctionWireTests
         channel.SetAgreement(ProtocolReadyMessage.Decode((await ReadAsync()).Payload.Span));
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
         // Act / Assert
+        foreach (string source in new[] { "MATCH (a:P) RETURN labels(a)", "MATCH (a:P) RETURN keys(a)", "MATCH (a:P) RETURN properties(a)", "RETURN properties({nested:{x:1}}).nested" })
+        {
+            await ExecuteAsync(source);
+            (await ReadAsync()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);
+            (await ReadAsync()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultRow);
+            (await ReadAsync()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultComplete);
+            (await ReadAsync()).Type.ShouldBe(ProtocolMessageType.Ready);
+        }
         foreach (var (source, code) in new[]
         {
-            ("MATCH (a:P) RETURN labels(a)", "CG07016"),
-            ("MATCH (a:P) RETURN keys(a)", "CG07016"),
-            ("MATCH (a:P) RETURN properties(a)", "CG07016"),
-            ("RETURN properties({nested:{x:1}}).nested", "CG07016"),
             ("MATCH (a:P) RETURN upper(a.age)", "CG02013"),
             ("RETURN sqrt(-1)", "CG02013"),
         })
         {
             await ExecuteAsync(source);
-            var frame = await ReadAsync(); frame.Type.ShouldBe(ProtocolMessageType.Error);
+            var diagnostics = await ReadAsync();
+            diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldContain(item => item.Code == code);
+            var frame = await ReadAsync();
+            frame.Type.ShouldBe(ProtocolMessageType.Error);
             var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
-            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure); error.Message.ShouldStartWith(code + ": ", Case.Sensitive);
+            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+            error.Message.ShouldNotContain(code + ":", Case.Sensitive);
+            (await ReadAsync()).Type.ShouldBe(ProtocolMessageType.Ready);
         }
         await ExecuteAsync("RETURN CURRENT_TIMESTAMP AS t");
         (await ReadAsync()).Type.ShouldBe((ProtocolMessageType)GraphProtocolMessageType.ResultHeader);

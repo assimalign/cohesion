@@ -292,7 +292,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     /// statement unchanged. Either way the session stays usable.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: a throwing function fails the statement as CS05007 naming it")]
-    public async Task ExecuteAsync_ThrowingFunction_ShouldFailAsCohsqle007()
+    public async Task ExecuteAsync_ThrowingFunction_ShouldFailAsCS05007()
     {
         // Arrange
         await using var engine = await BuildAsync(functions => functions
@@ -394,7 +394,7 @@ public sealed partial class SqlFunctionExtensibilityTests
 
     /// <summary>An aggregate that throws while it accumulates fails the statement as <c>CS05007</c>.</summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: a throwing aggregate fails the statement as CS05007")]
-    public async Task ExecuteAsync_ThrowingAggregate_ShouldFailAsCohsqle007()
+    public async Task ExecuteAsync_ThrowingAggregate_ShouldFailAsCS05007()
     {
         // Arrange
         await using var engine = await BuildAsync(functions => functions.Add(SqlAggregateFunction.Create<long, long, long>("product",
@@ -467,9 +467,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     }
 
     /// <summary>
-    /// Registration refuses a name that is not an identifier, a special form or a keyword, an exact
-    /// duplicate (a built-in's included: the standard library cannot be replaced), and a scalar and
-    /// an aggregate under one name; a new overload of a built-in's name is accepted.
+    /// Registration rejects invalid and reserved names, duplicate signatures and mixed kinds.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: registration refuses bad names, duplicates and mixed kinds")]
     public void Add_InvalidRegistration_ShouldBeRefused()
@@ -485,8 +483,8 @@ public sealed partial class SqlFunctionExtensibilityTests
         Should.Throw<ArgumentException>(() => functions.Add(SqlScalarFunction.Create("NULLIF", static (long value) => value)));
         Should.Throw<ArgumentException>(() => functions.Add(SqlScalarFunction.Create("select", static (long value) => value)))
             .Message.ShouldContain("keyword");
-        Should.Throw<InvalidOperationException>(() => functions.Add(new ReplacementUpperFunction()))
-            .Message.ShouldContain("standard library");
+        Should.Throw<ArgumentException>(() => functions.Add(new ReplacementUpperFunction()))
+            .Message.ShouldContain("reserved for a SQL built-in function");
         Should.Throw<InvalidOperationException>(() => functions.Add(SqlScalarFunction.Create("count", static (long value) => value)))
             .Message.ShouldContain("aggregate");
         var twice = SqlScalarFunction.Create("twice", static (long value) => value * 2);
@@ -495,7 +493,7 @@ public sealed partial class SqlFunctionExtensibilityTests
         Should.Throw<InvalidOperationException>(() => functions.Add(SqlScalarFunction.Create("TWICE", static (long value) => value + value)))
             .Message.ShouldContain("cannot be replaced");
         functions.Add(SqlScalarFunction.Create("TWICE", static (int value) => value * 2L));
-        functions.Add(SqlScalarFunction.Create("upper", static (string value, long times) => string.Concat(Enumerable.Repeat(value, (int)times))));
+        Should.Throw<ArgumentException>(() => functions.Add(SqlScalarFunction.Create("upper", static (string value, long times) => string.Concat(Enumerable.Repeat(value, (int)times)))));
         functions.Count(function => function.Name.Equals("twice", StringComparison.OrdinalIgnoreCase)).ShouldBe(2);
         Should.Throw<NotSupportedException>(() => SqlScalarFunction.Create("unsupported", static (Uri value) => value.Host));
         Should.Throw<ArgumentException>(() => new PolymorphicResultFunction());
@@ -640,7 +638,7 @@ public sealed partial class SqlFunctionExtensibilityTests
             => SqlValue.FromString($"{arguments.Context.Database}/{arguments.Context.Collation.Name}");
     }
 
-    /// <summary>An exact duplicate of the standard library's <c>UPPER(ANYELEMENT)</c>.</summary>
+    /// <summary>A polymorphic signature under a reserved name.</summary>
     private sealed class ReplacementUpperFunction : SqlScalarFunction
     {
         public ReplacementUpperFunction()

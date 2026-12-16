@@ -117,7 +117,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         // Act
         var result = await app.Context.CheckAsync(guard.Token);
         string healthDetail = result.Data!["engine.0.provisioning.0.detail"].ShouldBeOfType<string>();
-        string eventDetail = recorder.Events.Single(entry => entry.EventId == 16).Payload![12].ShouldBeOfType<string>();
+        string eventDetail = recorder.Events.Single(entry => entry.EventId == 14).Payload![12].ShouldBeOfType<string>();
 
         // Assert
         char.IsHighSurrogate(eventDetail[^4]).ShouldBeFalse();

@@ -87,8 +87,9 @@ public sealed class KeyValueDatabase : DatabaseInstance
         }
 
         _catalog = catalog ?? KeyValueCatalog.Open(catalogStorage);
-        _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, new KeyValueTransactionRecordSpace(storage),
-            PruneIndexesAsync);
+        var records = new KeyValueTransactionRecordSpace(storage, (bracket, page, slot, record, direction) =>
+            KeyValueStatisticsRecord.Adjust(storage, bracket, page, slot, record, direction));
+        _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, records, PruneIndexesAsync);
 
         // A wait for a lock of the database ends when it goes offline (#1268 review): an offline
         // database undoes nothing, so a writer that holds a lock keeps it until the reopen, and a
@@ -174,6 +175,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
         {
             ReclaimAbandonedIndexes(cancellationToken);
             _primaryIndex = EnsurePrimaryIndex();
+            Statistics = new KeyValueStatistics(KeyValueStatisticsRecord.Read(_storage));
         }
         catch
         {
@@ -251,10 +253,12 @@ public sealed class KeyValueDatabase : DatabaseInstance
             {
                 index = _coordinator.ApplyStatementAsync(
                     context,
-                    bracket => _indexManager.CreateIndexAsync(
-                        context,
-                        owner,
-                        new IndexDefinition(KeyValueOperationExecutor.PrimaryIndexName, IndexKind.BTree, IsUnique: true)),
+                    bracket =>
+                    {
+                        KeyValueStatisticsRecord.Initialize(_storage, bracket);
+                        return _indexManager.CreateIndexAsync(context, owner,
+                            new IndexDefinition(KeyValueOperationExecutor.PrimaryIndexName, IndexKind.BTree, IsUnique: true));
+                    },
                     durable: true).AsTask().GetAwaiter().GetResult();
 
                 _coordinator.CommitAsync(context).AsTask().GetAwaiter().GetResult();
@@ -298,6 +302,8 @@ public sealed class KeyValueDatabase : DatabaseInstance
                     root.Page.OwnerId != registration.ObjectId || !registration.Definition.IsUnique ||
                     registration.Definition.Name != KeyValueOperationExecutor.PrimaryIndexName)
                 { throw new StorageCorruptionException(root.Id, ErrorMessages.PrimaryIndexRegistrationInvalid); }
+
+                KeyValueStatisticsRecord.Read(storage);
             }
         }
         catch (IndexFormatException exception)
@@ -309,27 +315,16 @@ public sealed class KeyValueDatabase : DatabaseInstance
     }
 
     /// <summary>
-    /// The format gate: refuses a database whose catalog marker is not this engine's
-    /// entry-space format (<see cref="KeyValueRecordCodec.EntrySpaceFormatVersion"/>),
-    /// before the primary index is attached or recovery writes anything. An engine
-    /// before #1194 refuses this engine's databases the same way, because it rejects a
-    /// marker newer than its own.
+    /// Checks the entry-space marker before attaching the primary index or replaying data.
+    /// Only a new catalog with neither a marker nor a registration can bootstrap unstamped.
     /// </summary>
-    /// <remarks>
-    /// A catalog that registers no primary index describes a creation interrupted
-    /// before the registration persisted. Nothing can have been written through such
-    /// a database, since every write goes through the primary index, so the open goes
-    /// on to bootstrap the index and stamp the current marker, whatever older or absent
-    /// marker it read (an absent marker reads as 1). Every other database must carry
-    /// exactly the current marker: this engine stamps it before it registers the index.
-    /// </remarks>
     /// <exception cref="DatabaseException">The database is on another entry-space format.</exception>
     internal static void ThrowIfFormatIsNotCurrent(string name, KeyValueCatalog catalog)
     {
         int version = catalog.EntrySpaceFormatVersion;
         int current = KeyValueRecordCodec.EntrySpaceFormatVersion;
 
-        if (version == current || (version < current && catalog.GetIndexRegistrations().Count == 0))
+        if (version == current || (!catalog.HasFormatMarker && catalog.GetIndexRegistrations().Count == 0))
         {
             return;
         }
@@ -373,6 +368,8 @@ public sealed class KeyValueDatabase : DatabaseInstance
     /// bind to), for the engine's background workers and tests.
     /// </summary>
     internal TransactionCoordinator Coordinator => _coordinator;
+
+    internal KeyValueStatistics Statistics { get; }
 
     /// <summary>
     /// Persists the index manager's current registrations when they differ from
@@ -593,7 +590,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
     {
         ThrowIfOffline();
 
-        var executor = new KeyValueOperationExecutor(Name, _catalog, _storage, _primaryIndex, _engine.Functions);
+        var executor = new KeyValueOperationExecutor(Name, _catalog, _storage, _primaryIndex, _engine.Functions, Statistics);
         var session = new KeyValueDatabaseSession(this, _coordinator, executor);
 
         return new ValueTask<DatabaseSession>(session);

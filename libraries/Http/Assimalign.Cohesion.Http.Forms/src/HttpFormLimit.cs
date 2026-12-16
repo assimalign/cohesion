@@ -7,13 +7,6 @@ namespace Assimalign.Cohesion.Http;
 public enum HttpFormLimit
 {
     /// <summary>
-    /// No limit was specified, as with the message-only
-    /// <see cref="HttpFormLimitExceededException"/> constructor.
-    /// Framework parsers always report a specific limit.
-    /// </summary>
-    Unspecified = 0,
-
-    /// <summary>
     /// The number of urlencoded values exceeded <see cref="HttpFormOptions.ValueCountLimit"/>.
     /// </summary>
     ValueCount = 1,

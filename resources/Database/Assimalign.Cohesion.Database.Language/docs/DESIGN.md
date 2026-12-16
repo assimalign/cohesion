@@ -82,6 +82,11 @@ Types; model-neutral execution results can expose diagnostics without depending 
 
 ## Parameter contract (#1102)
 
+The lexer returns `@@` as a single punctuation token of kind `Parameter`
+so SQL can recognize a match even in `v@@q`. Immediately after `<`, the first
+`@` stands alone in `<@@q`. This leaves a complete `@q` parameter after
+SQL inverse containment. A single `@q` always stays together in `v<@q`.
+
 SQL, OQL and GQL share this contract. Sigils are presentation: `$name` and `@name`
 refer to the same bare name. `@name` is a Cohesion extension in every language,
 including GQL; it is not an ISO GQL or openCypher spelling.
@@ -286,8 +291,7 @@ first-error Message and carry every diagnostic on `DatabaseParseException`. A se
 the same parsed typed statement with the identical exception contract; no error AST executes.
 The documented SQL/GQL parser-out-of-stack translations remain engine complexity failures.
 Planner rejections carry stable codes and AST offsets where available; codes are separate from
-the in-process message. SQL and Graph compose `CODE: message` for ExecutionFailure;
-[negotiated diagnostics](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105) add structured delivery.
+the in-process message. The wire carries the same codes in structured diagnostic fields.
 
 `QueryLanguageProfile.Functions` is the executable built-in set. Recognized non-executing
 functions live in each language's unsupported vocabulary and report CK00001 at parse time.

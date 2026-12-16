@@ -1,6 +1,6 @@
 # Assimalign.Cohesion.Database.Sql.Client
 
-SqlConnection.CopyToAsync streams negotiated text/CSV exports of tables and queries to a caller-owned Stream with bounded buffering and a verified data-row count (#1724).
+SqlConnection.CopyToAsync streams text/CSV exports of tables and queries to a caller-owned Stream with bounded buffering and a verified data-row count (#1724).
 
 The typed SQL client: a relational surface — commands, typed result sets, a
 SQL-scoped error taxonomy, and a telemetry hook — layered over the shared
@@ -45,7 +45,7 @@ nor `Sql.Language`.
 For a constraint failure, catch `SqlClientException` and read
 `exception.Diagnostics[0].Code`: CS03037 (unique), CS03038 (CHECK/domain),
 CS03039 (foreign key), or CS03024 (NOT NULL). `exception.Code` is the protocol
-category; the engine code also prefixes the message when diagnostics are not negotiated.
+category. Diagnostics carries the engine code.
 
 ## Dependencies
 
@@ -92,7 +92,7 @@ See `docs/DESIGN.md` for the design decisions behind the surface.
 
 Deadline-dependent peers and busy test drivers use the linked Storage test helper's LongRunning threads. Ordinary async driver continuations stay on their actor scheduler, without changing SynchronizationContext. Existing deadlines of 25 seconds or more are hang guards. Runner settings impose no parallel-thread cap. See the [scheduling audit](../../Assimalign.Cohesion.Database.Storage/docs/TEST-HYGIENE-AUDIT.md) for every original Task.Run site, the exact journal counters and the physical index-work guards.
 
-Pool return now rolls back unfinished SQL/Graph transactions using negotiated server status before reusing a session; uncertified sessions are discarded (#1540).
+Pool return now rolls back unfinished SQL/Graph transactions using server status before reusing a session; uncertified sessions are discarded (#1540).
 
 ## Sql diagnostic conventions (#1470)
 

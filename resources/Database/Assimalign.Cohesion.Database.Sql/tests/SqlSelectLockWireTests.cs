@@ -154,10 +154,11 @@ public sealed class SqlSelectLockWireTests
             await writer.ExecuteAsync("COMMIT", cancellationToken: token);
         }
 
-        // Assert. This peer negotiates no diagnostics or transaction status frames.
+        // Assert.
         var error = ProtocolErrorMessage.Decode((await peer.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith(code + ":", Case.Sensitive);
+        peer.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
         session.ExecuteResultOverride = null;
         var metrics = session.DatabaseSession!.LastStatementMetrics.ShouldNotBeNull();
         metrics.ResultPreparation.ShouldBeNull();
@@ -200,6 +201,9 @@ public sealed class SqlSelectLockWireTests
         var session = (SqlDatabaseServerSession)server.Sessions.ShouldHaveSingleItem();
         await SendAsync("BEGIN");
         (await reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
+        var ready = (await reader.ReadFrameAsync(token)).ShouldNotBeNull();
+        ready.Type.ShouldBe(ProtocolMessageType.Ready);
+        ProtocolTransactionStatusMessage.Decode(ready.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Active);
         var transaction = session.DatabaseSession!.CurrentTransaction.ShouldNotBeNull();
         using var waits = new LockWaitListener(database.Name);
         var queued = ObserveWaitAsync(waits);
@@ -280,9 +284,9 @@ public sealed class SqlSelectLockWireTests
         protected override async ValueTask<IDuplexConnection> AcceptCoreAsync(CancellationToken cancellationToken = default)
         {
             // Each write flushes the pipe twice. Hold the explicit flush after the first row
-            // (Authenticate, Ready, BEGIN completion, header, row) until the TCP close cancels it.
+            // (Authenticate, Ready, BEGIN completion, Ready, header, row) until the TCP close cancels it.
             return Accepted = new BlockingOutputListener.BlockingConnection(
-                await _listener.AcceptAsync(cancellationToken), blockedFlush: -10, holdOutputAfterAbort: false);
+                await _listener.AcceptAsync(cancellationToken), blockedFlush: -12, holdOutputAfterAbort: false);
         }
     }
 }

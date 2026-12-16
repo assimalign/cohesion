@@ -15,19 +15,15 @@ contract (owner decision 33, #1379).
   inline `Use(...)` adapter, the `UseWhen(predicate, segment)` segment that rejoins the pipeline,
   and `Run(terminal)` terminal middleware (#1056).
 
-What used to live here and where it went (#1379):
+Each import brings the corresponding pipeline contracts and helpers into scope.
 
-| Moved | New home | Namespace |
-|---|---|---|
-| `IRouterEndpointFeature`, `WebApplicationTerminal` | `Assimalign.Cohesion.Web.Routing` | `Assimalign.Cohesion.Web.Routing` |
-| `IRouterPathBaseFeature`, `Map(path, branch)`, `MapWhen`, `GetPathBase()`, `GetEffectivePath()` | `Assimalign.Cohesion.Web.Routing` | `Assimalign.Cohesion.Web.Routing` |
-| `IWebRequestIdFeature`, `IWebResponseCompletionFeature`, `IWebServerDrainFeature` | `Assimalign.Cohesion.Web.Server` | `Assimalign.Cohesion.Web` (unchanged) |
-| `UseWhen`, `Run` (class `WebApplicationBranchingExtensions`) | this package, class `WebApplicationExtensions` | `Assimalign.Cohesion.Web` (unchanged) |
-
-Extension-form calls (`app.UseWhen(...)`, `app.Run(...)`) compile unchanged. A static-form call
-(`WebApplicationBranchingExtensions.UseWhen(app, ...)`) must name `WebApplicationExtensions`, because
-`WebApplicationBranchingExtensions` is now `Web.Routing`'s branching type, and every binary that
-used a moved member must be rebuilt.
+| Namespace | Examples |
+|---|---|
+| `Assimalign.Cohesion.Web` | `IWebApplicationServer`, `Use`, `UseWhen`, `Run` |
+| `Assimalign.Cohesion.Web.Routing` | `IRouterEndpointFeature`, `WebApplicationTerminal`, `IRouterPathBaseFeature`, `Map(path, branch)`, `MapWhen`, `GetPathBase()`, `GetEffectivePath()` |
+| `Assimalign.Cohesion.Web.Server` | `WebApplicationServer`, `IWebRequestIdFeature`, `IWebResponseCompletionFeature`, `IWebServerDrainFeature` |
+| `Assimalign.Cohesion.Web.Api` | `MapGet`, `MapPost`, `FromQueryAttribute`, `EndpointParameterMetadata` |
+| `Assimalign.Cohesion.Web.Forms` | `UseForms` |
 
 Feature libraries (`Assimalign.Cohesion.Web.<Feature>`) reference this root and ship their
 registration verbs as `builder.Services.Add<Feature>` component integrations (#1380) and their

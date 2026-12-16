@@ -148,7 +148,8 @@ must remain open and unchanged, and the destination must use separate storage.
 
 ## Validation and limits
 
-Strict mode throws `ContentFormatException` with an error code and byte position.
+Strict EBML validation throws `EbmlDataFormatException`, a `ContentFormatException` with a
+required `ErrorCode` and absolute byte `Position`.
 `EbmlReaderOptions.Lenient` records recoverable schema violations in `Diagnostics`; corrupt scalar
 values can be retained as binary in the document model. Framing failures, truncation, unsafe unknown
 sizes and safety limits still throw. Strongly typed read methods also throw if a malformed value

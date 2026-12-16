@@ -333,6 +333,19 @@ public class EndpointSelectionTests
 
     // ------------------------------------------------------------------ route template (telemetry)
 
+    /// <summary>
+    /// Verifies that each endpoint selector must supply a template or explicitly report its absence.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Web.Routing] - RouteTemplate: Every endpoint feature must implement the getter")]
+    public void RouteTemplate_EndpointFeatureInterface_ShouldRequireGetter()
+    {
+        // Arrange / Act
+        var property = typeof(IRouterEndpointFeature).GetProperty(nameof(IRouterEndpointFeature.RouteTemplate));
+
+        // Assert
+        property!.GetMethod!.IsAbstract.ShouldBeTrue();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Web.Routing] - Endpoint: A grouped route publishes its composed template with a leading '/'")]
     public async Task UseRouting_OnGroupedRoute_ShouldPublishTheComposedTemplate()
     {

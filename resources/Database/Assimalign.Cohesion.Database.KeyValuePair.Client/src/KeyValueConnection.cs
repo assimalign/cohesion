@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -285,6 +286,144 @@ public sealed class KeyValueConnection : IAsyncDisposable
         return entries;
     }
 
+    /// <summary>
+    /// Lists the connected database's key spaces and their primary index metadata.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>The materialized rows of the existing <c>KEYSPACES</c> command.</returns>
+    /// <exception cref="ObjectDisposedException">This connection was disposed.</exception>
+    /// <exception cref="InvalidOperationException">Another command is active on the connection.</exception>
+    /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+    /// <exception cref="KeyValueClientException">The exchange failed or returned malformed key-space metadata.</exception>
+    public async ValueTask<IReadOnlyList<KeyValueClientKeySpace>> GetKeySpacesAsync(CancellationToken cancellationToken = default)
+    {
+        const string command = "KEYSPACES";
+        var result = await ExecuteCoreAsync(command, null, cancellationToken).ConfigureAwait(false);
+
+        if (result.AffectedCount != -1 || result.Columns is not
+            [
+                { Name: "database_name", Type: DatabaseType.String },
+                { Name: "keyspace_id", Type: DatabaseType.Int64 },
+                { Name: "entry_space_format_version", Type: DatabaseType.Int32 },
+                { Name: "primary_index_name", Type: DatabaseType.String },
+                { Name: "index_kind", Type: DatabaseType.String },
+                { Name: "is_unique", Type: DatabaseType.Boolean },
+            ])
+        {
+            throw MalformedResult(command, ErrorMessages.KeySpacesResultInvalid);
+        }
+
+        var keySpaces = new KeyValueClientKeySpace[result.Rows.Count];
+        for (int index = 0; index < keySpaces.Length; index++)
+        {
+            if (result.Rows[index] is not [string databaseName, long keySpaceId, int formatVersion,
+                string indexName, string indexKind, bool isUnique])
+            {
+                throw MalformedResult(command, ErrorMessages.KeySpacesResultInvalid);
+            }
+
+            keySpaces[index] = new KeyValueClientKeySpace(databaseName, keySpaceId, formatVersion, indexName, indexKind, isUnique);
+        }
+
+        return keySpaces;
+    }
+
+    /// <summary>
+    /// Lists the scalar function signatures registered for the connected database.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>One materialized row per registered overload, in registration order. The list is empty when there are no registrations.</returns>
+    /// <exception cref="ObjectDisposedException">This connection was disposed.</exception>
+    /// <exception cref="InvalidOperationException">Another command is active on the connection.</exception>
+    /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+    /// <exception cref="KeyValueClientException">
+    /// The exchange failed or the results are malformed.
+    /// </exception>
+    public async ValueTask<IReadOnlyList<KeyValueClientFunction>> GetFunctionsAsync(CancellationToken cancellationToken = default)
+    {
+        const string operation = nameof(KeyValueProtocolMessageType.ListFunctions);
+
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var request = new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions,
+            new KeyValueListFunctionsMessage().Encode());
+        var result = await ExecuteCoreAsync(operation, null, cancellationToken, request).ConfigureAwait(false);
+
+        if (result.AffectedCount != -1 || result.Columns is not
+            [
+                { Name: "name", Type: DatabaseType.String },
+                { Name: "parameter_types", Type: DatabaseType.Binary },
+                { Name: "return_type", Type: DatabaseType.Int8 },
+                { Name: "called_on_null_input", Type: DatabaseType.Boolean },
+            ])
+        {
+            throw MalformedResult(operation, ErrorMessages.FunctionListResultInvalid);
+        }
+
+        var functions = new KeyValueClientFunction[result.Rows.Count];
+        for (int index = 0; index < functions.Length; index++)
+        {
+            if (result.Rows[index] is not [string name, byte[] parameterTypes, sbyte returnType, bool calledOnNullInput]
+                || !KeyValueFunctionName.TryCreate(name, out var functionName)
+                || returnType is < 0 or > (sbyte)DatabaseType.Guid)
+            {
+                throw MalformedResult(operation, ErrorMessages.FunctionListResultInvalid);
+            }
+
+            var signature = new DatabaseType[parameterTypes.Length];
+            for (int parameter = 0; parameter < signature.Length; parameter++)
+            {
+                byte type = parameterTypes[parameter];
+                if (type > (byte)DatabaseType.Guid)
+                {
+                    throw MalformedResult(operation, ErrorMessages.FunctionListResultInvalid);
+                }
+
+                signature[parameter] = (DatabaseType)type;
+            }
+
+            functions[index] = new KeyValueClientFunction(functionName, signature, (DatabaseType)returnType, calledOnNullInput);
+        }
+
+        return functions;
+    }
+
+    /// <summary>
+    /// Reads the live entry count and combined key and value lengths for the connected database.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token for the operation.</param>
+    /// <returns>The statistics captured for this request.</returns>
+    /// <exception cref="ObjectDisposedException">This connection was disposed.</exception>
+    /// <exception cref="InvalidOperationException">Another command is active on the connection.</exception>
+    /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+    /// <exception cref="KeyValueClientException">
+    /// The exchange failed or returned malformed statistics.
+    /// </exception>
+    public async ValueTask<KeyValueClientStatistics> GetStatisticsAsync(CancellationToken cancellationToken = default)
+    {
+        const string operation = nameof(KeyValueProtocolMessageType.Statistics);
+
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var request = new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.Statistics,
+            new KeyValueStatisticsMessage().Encode());
+        var result = await ExecuteCoreAsync(operation, null, cancellationToken, request).ConfigureAwait(false);
+
+        if (result.AffectedCount != -1 || result.Columns is not
+            [
+                { Name: "entry_count", Type: DatabaseType.Int64 },
+                { Name: "approximate_bytes", Type: DatabaseType.Int64 },
+            ] || result.Rows is not [[long entryCount, long approximateBytes]]
+            || entryCount < 0 || approximateBytes < 0)
+        {
+            throw MalformedResult(operation, ErrorMessages.StatisticsResultInvalid);
+        }
+
+        return new KeyValueClientStatistics(entryCount, approximateBytes);
+    }
+
     /// <summary>Invokes a registered scalar over the existing Execute/result frames.</summary>
     /// <param name="name">The function identifier, matched ignoring case; default is refused.</param>
     /// <param name="arguments">Native primitive arguments in order; NULL is permitted and binary bytes are copied.</param>
@@ -311,8 +450,13 @@ public sealed class KeyValueConnection : IAsyncDisposable
         {
             string parameter = "p" + index.ToString(CultureInfo.InvariantCulture);
             object? value = arguments[index];
-            // Encodable vectors receive the model's coded refusal from the server.
-            if (value is not DatabaseVector && !TryGetFunctionType(value, out _))
+            // Vectors and spatial values receive the model's coded refusal from the server.
+            if (value is Array and not byte[])
+            {
+                throw new KeyValueClientException(KeyValueClientErrorKind.ExecutionFailure,
+                    ProtocolErrorCode.ExecutionFailure, ErrorMessages.ArrayUnsupported);
+            }
+            if (value is not (DatabaseVector or DatabaseGeometry or DatabaseGeography) && !TryGetFunctionType(value, out _))
             {
                 throw new ArgumentException(ErrorMessages.FunctionArgumentUnsupported, nameof(arguments));
             }
@@ -414,7 +558,8 @@ public sealed class KeyValueConnection : IAsyncDisposable
     /// Runs one command on the shared connection, wrapping it in telemetry and
     /// mapping core failures onto the key-value error surface.
     /// </summary>
-    private async ValueTask<KeyValueProtocolResult> ExecuteCoreAsync(string commandText, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
+    private async ValueTask<KeyValueProtocolResult> ExecuteCoreAsync(string commandText, IReadOnlyDictionary<string, object?>? parameters,
+        CancellationToken cancellationToken, ProtocolFrame? request = null)
     {
         // The pooled connection may already serve another caller's rental; never reach it.
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
@@ -433,7 +578,8 @@ public sealed class KeyValueConnection : IAsyncDisposable
         Exception? failure = null;
         try
         {
-            result = await _connection.ExecuteAsync(new KeyValueExecuteExchange(commandText, parameters), cancellationToken).ConfigureAwait(false);
+            var exchange = request is { } frame ? new KeyValueExecuteExchange(frame) : new KeyValueExecuteExchange(commandText, parameters);
+            result = await _connection.ExecuteAsync(exchange, cancellationToken).ConfigureAwait(false);
         }
         catch (DatabaseClientException exception)
         {

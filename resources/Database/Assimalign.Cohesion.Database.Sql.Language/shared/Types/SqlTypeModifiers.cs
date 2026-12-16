@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Frozen;
 using System.Globalization;
+using System.Linq;
 
 using Assimalign.Cohesion.Database.Types;
 
@@ -11,42 +13,56 @@ namespace Assimalign.Cohesion.Database.Sql.Language.Internal;
 internal static class SqlTypeModifiers
 {
     internal const string DiagnosticCode = "CS00005";
+    // PostgreSQL validates declaration lengths in src/backend/utils/adt/varchar.c:33-57;
+    // MaxAttrSize is 10 Mi characters (src/include/access/htup_details.h:620-626). Binary uses
+    // the same explicit ceiling here. Omitted bounds stay unbounded, and a bound allocates nothing.
     internal const int MaximumLength = 10_485_760;
     internal const int MaximumPrecision = 28;
     internal static string ArgumentShape => SqlTypeModifierErrorMessages.TypeArgumentShape;
 
+    private static readonly (DatabaseType Type, string[] Names)[] _typeNames =
+    [
+        (DatabaseType.Boolean, ["BOOLEAN", "BOOL"]),
+        (DatabaseType.Int8, ["TINYINT"]),
+        (DatabaseType.Int16, ["SMALLINT", "INT2"]),
+        (DatabaseType.Int32, ["INTEGER", "INT", "INT4"]),
+        (DatabaseType.Int64, ["BIGINT", "INT8"]),
+        (DatabaseType.Float32, ["REAL", "FLOAT4"]),
+        (DatabaseType.Float64, ["DOUBLE", "FLOAT", "FLOAT8", "DOUBLE PRECISION"]),
+        (DatabaseType.Decimal, ["NUMERIC", "DECIMAL"]),
+        (DatabaseType.Character, ["CHAR", "CHARACTER", "NCHAR", "NATIONAL CHAR", "NATIONAL CHARACTER"]),
+        (DatabaseType.String, ["TEXT", "VARCHAR", "NVARCHAR", "CHARACTER VARYING", "CHAR VARYING",
+            "NCHAR VARYING", "NATIONAL CHAR VARYING", "NATIONAL CHARACTER VARYING"]),
+        (DatabaseType.Binary, ["BINARY", "VARBINARY", "BLOB", "BYTEA", "BINARY VARYING"]),
+        (DatabaseType.Date, ["DATE"]),
+        (DatabaseType.Time, ["TIME", "TIME WITHOUT TIME ZONE"]),
+        (DatabaseType.DateTime, ["TIMESTAMP", "DATETIME", "DATETIME2", "TIMESTAMP WITHOUT TIME ZONE"]),
+        (DatabaseType.DateTimeOffset, ["TIMESTAMPTZ", "DATETIMEOFFSET", "TIMESTAMP WITH TIME ZONE"]),
+        (DatabaseType.TimeSpan, ["INTERVAL"]),
+        (DatabaseType.Guid, ["UUID", "GUID", "UNIQUEIDENTIFIER"]),
+        (DatabaseType.Json, ["JSON"]),
+        (DatabaseType.JsonBinary, ["JSONB"]),
+    ];
+
+    private static readonly FrozenDictionary<string, DatabaseType> _storageTypes = _typeNames
+        .SelectMany(entry => entry.Names.Select(name => (Name: name, entry.Type)))
+        .ToFrozenDictionary(entry => entry.Name, entry => entry.Type, StringComparer.Ordinal);
+
+    internal static DatabaseType? StorageType(string name)
+        => _storageTypes.TryGetValue(name.ToUpperInvariant(), out var type) ? type : null;
+
+    internal static ReadOnlySpan<string> TypeNames(DatabaseType type)
+    {
+        foreach (var entry in _typeNames)
+        {
+            if (entry.Type == type) { return entry.Names; }
+        }
+        return [];
+    }
+
     // A bare decimal is unconstrained; an explicit precision implies scale zero everywhere.
     internal static int? NormalizeScale(DatabaseType? type, int? precision, int? scale)
         => type == DatabaseType.Decimal && precision is not null ? scale ?? 0 : scale;
-
-    // PostgreSQL validates declaration lengths in src/backend/utils/adt/varchar.c:33-57;
-    // MaxAttrSize is 10 Mi characters (src/include/access/htup_details.h:620-626). Binary uses
-    // the same explicit ceiling here. Omitted bounds stay unbounded; a bound allocates nothing.
-    internal static DatabaseType? StorageType(string name)
-        => name.ToUpperInvariant() switch
-        {
-            "BOOLEAN" or "BOOL" => DatabaseType.Boolean,
-            "TINYINT" => DatabaseType.Int8,
-            "SMALLINT" or "INT2" => DatabaseType.Int16,
-            "INT" or "INTEGER" or "INT4" => DatabaseType.Int32,
-            "BIGINT" or "INT8" => DatabaseType.Int64,
-            "REAL" or "FLOAT4" => DatabaseType.Float32,
-            "FLOAT" or "FLOAT8" or "DOUBLE" or "DOUBLE PRECISION" => DatabaseType.Float64,
-            "DECIMAL" or "NUMERIC" => DatabaseType.Decimal,
-            "CHAR" or "CHARACTER" or "NCHAR" or "NATIONAL CHAR" or "NATIONAL CHARACTER" => DatabaseType.Character,
-            "VARCHAR" or "TEXT" or "NVARCHAR" or "CHARACTER VARYING" or "CHAR VARYING" or
-                "NCHAR VARYING" or "NATIONAL CHAR VARYING" or "NATIONAL CHARACTER VARYING" => DatabaseType.String,
-            "BINARY" or "VARBINARY" or "BLOB" or "BYTEA" or "BINARY VARYING" => DatabaseType.Binary,
-            "DATE" => DatabaseType.Date,
-            "TIME" or "TIME WITHOUT TIME ZONE" => DatabaseType.Time,
-            "TIMESTAMP" or "DATETIME" or "DATETIME2" or "TIMESTAMP WITHOUT TIME ZONE" => DatabaseType.DateTime,
-            "TIMESTAMPTZ" or "DATETIMEOFFSET" or "TIMESTAMP WITH TIME ZONE" => DatabaseType.DateTimeOffset,
-            "INTERVAL" => DatabaseType.TimeSpan,
-            "UUID" or "GUID" or "UNIQUEIDENTIFIER" => DatabaseType.Guid,
-            "JSON" => DatabaseType.Json,
-            "JSONB" => DatabaseType.JsonBinary,
-            _ => null,
-        };
 
     internal static bool AllowsMax(string name)
         => name.ToUpperInvariant() is "VARCHAR" or "NVARCHAR" or "VARBINARY";

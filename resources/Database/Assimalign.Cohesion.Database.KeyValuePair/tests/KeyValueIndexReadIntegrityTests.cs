@@ -62,6 +62,9 @@ public sealed class KeyValueIndexReadIntegrityTests
                 return wrapper == 1 ? coded : new AggregateException(new InvalidOperationException("Cleanup failed."), coded);
             };
         }
+        // Reading the totals must not fetch the evicted entry page.
+        (await KeyValueStatisticsTests.ReadAsync(session, TestTimeout.Token())).ShouldBe((2L, 16L));
+        faults.RottenPageReads.ShouldBe(0);
         var failure = await Should.ThrowAsync<DatabaseCorruptionException>(() => database.GetAsync(session, Bytes("bravo"), TestTimeout.Token()).AsTask());
         long rottenReads = faults.RottenPageReads;
         faults.RottenPage = null;
@@ -225,12 +228,12 @@ public sealed class KeyValueIndexReadIntegrityTests
         try
         {
             // Act
-            await client.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage("GET @key", new Dictionary<string, byte[]> { ["key"] = DatabaseValueCodec.EncodeComponent(Bytes("alpha")) }).Encode());
+            await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("GET @key", new Dictionary<string, byte[]> { ["key"] = DatabaseValueCodec.EncodeComponent(Bytes("alpha")) }).Encode());
             var failure = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
 
             // Assert
             failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            failure.Message.ShouldStartWith(failureKind == 0 ? "CK06003: " : "CV06105: ", Case.Sensitive);
+            client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(failureKind == 0 ? "CK06003" : "CV06105");
             faults.RottenPageReads.ShouldBeGreaterThan(0);
             if (transaction is not null)
             {
@@ -243,10 +246,10 @@ public sealed class KeyValueIndexReadIntegrityTests
         }
         finally { faults.Clear(); }
         if (transaction is not null) { await transaction.RollbackAsync(CancellationToken.None); }
-        await client.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage("GET @key", new Dictionary<string, byte[]> { ["key"] = DatabaseValueCodec.EncodeComponent(Bytes("alpha")) }).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("GET @key", new Dictionary<string, byte[]> { ["key"] = DatabaseValueCodec.EncodeComponent(Bytes("alpha")) }).Encode());
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultComplete);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(serverSession.Id);
     }
 

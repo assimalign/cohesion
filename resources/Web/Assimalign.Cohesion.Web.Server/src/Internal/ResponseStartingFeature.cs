@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>Callback registrations driven by the transport's existing head-commit hook.</summary>
 [global::System.Diagnostics.DebuggerDisplay("ResponseStartingFeature")]
@@ -39,15 +39,17 @@ internal sealed class ResponseStartingFeature : IWebResponseStartingFeature, IWe
 
     public string Name => nameof(IWebResponseStartingFeature);
 
-    public bool ResponseAbortedByClient => _context.Control?.ResponseAbortedByClient == true;
+    /// <inheritdoc />
+    public bool ResponseAbortedByClient => _context.Control.ResponseAbortedByClient;
 
     internal bool HasFailed { get; private set; }
 
+    /// <inheritdoc />
     public void OnStarting(Func<object?, Task> callback, object? state,
         IReadOnlyCollection<HttpHeaderKey>? preservedHeaders = null)
     {
         ArgumentNullException.ThrowIfNull(callback);
-        InvalidOperationException.ThrowIf(_registrationClosed || _context.Control is { HasResponseStarted: true },
+        InvalidOperationException.ThrowIf(_registrationClosed || _context.Control.HasResponseStarted,
             "Response-starting callbacks cannot be registered after response starting has begun.");
         (_callbacks ??= []).Add((callback, state));
         if (preservedHeaders is not null)
@@ -154,7 +156,7 @@ internal sealed class ResponseStartingFeature : IWebResponseStartingFeature, IWe
 
     internal void RestoreHeaders()
     {
-        if (_context.Control is { HasResponseStarted: true } || _headerChanges is null)
+        if (_context.Control.HasResponseStarted || _headerChanges is null)
         {
             return;
         }

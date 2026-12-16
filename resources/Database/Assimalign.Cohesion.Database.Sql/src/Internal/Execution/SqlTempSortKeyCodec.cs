@@ -61,8 +61,14 @@ internal static class SqlTempSortKeyCodec
         {
             case sbyte or short or int or long or float or double or decimal:
                 AppendNumber(writer, value); return true;
+            case SqlArray array:
+                var component = new DatabaseKeyWriter();
+                SqlRowCodec.AppendKeyValue(component, DatabaseType.Array, array, collation);
+                writer.Write(component.WrittenSpan);
+                return true;
             case string text: return TryAppendText(writer, text, collation);
             case SqlCharacter character: return TryAppendText(writer, character.Text, collation);
+            case SqlEnumValue label: AppendEscaped(writer, label.Label.Key.Span); return true;
             case SqlJsonbValue jsonb: AppendEscaped(writer, jsonb.Key); return true;
             case byte[] binary:
                 if (SqlBinaryValue.IsApplicationValue(binary)) { return false; }
@@ -87,7 +93,7 @@ internal static class SqlTempSortKeyCodec
 
     private static bool TryAppendText(ArrayBufferWriter<byte> writer, string text, Collation collation)
     {
-        if (collation is null || !collation.IsIndexBacked) { return false; }
+        if (collation is null) { return false; }
         // The row codec preserves arbitrary UTF-16. The comparator and stable collations
         // reject malformed UTF-16; never replace surrogates to manufacture a sortable key.
         ReadOnlySpan<char> remaining = text;

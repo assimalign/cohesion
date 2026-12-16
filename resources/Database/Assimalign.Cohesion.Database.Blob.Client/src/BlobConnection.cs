@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
@@ -32,9 +31,7 @@ public sealed class BlobConnection : IAsyncDisposable
     private const string getPropertiesOperation = "GetProperties";
     private const string listOperation = "List";
     private const string listContainersOperation = "ListContainers";
-
-    private static readonly string _containerListCapability = BlobProtocol.Family.Capabilities
-        .Single(capability => capability.MessageTypes.Contains((byte)BlobProtocolMessageType.ListContainers)).Name;
+    private const string getContainerStatisticsOperation = "GetContainerStatistics";
 
     private readonly DatabaseConnection _connection;
     // Diagnostics finish after a failed stream has returned its shared lease.
@@ -242,14 +239,45 @@ public sealed class BlobConnection : IAsyncDisposable
     /// <exception cref="InvalidOperationException">Another exchange is active.</exception>
     /// <exception cref="ObjectDisposedException">The connection is disposed or unusable.</exception>
     /// <remarks>
-    /// Early disposal aborts an unfinished exchange and closes its connection. If the server lacks
-    /// the listing capability, the call fails locally with <c>CB07001</c> and the connection stays usable.
+    /// Early disposal aborts an unfinished exchange and closes its connection.
     /// </remarks>
     public IAsyncEnumerable<BlobContainerProperties> GetContainersAsync(CancellationToken cancellationToken = default)
         => ListAsync(listContainersOperation, string.Empty,
             static () => new ProtocolFrame((ProtocolMessageType)BlobProtocolMessageType.ListContainers, new BlobListContainersMessage().Encode()),
             BlobProtocolMessageType.ContainerProperties, static payload => BlobContainerPropertiesMessage.Decode(payload.Span).Properties,
             cancellationToken);
+
+    /// <summary>
+    /// Reads aggregate statistics for one container using the server session's snapshot.
+    /// </summary>
+    /// <param name="container">The ordinal, case-sensitive container name within this connection's database.</param>
+    /// <param name="cancellationToken">Cancellation token for the exchange.</param>
+    /// <returns>The blob count, total content bytes, and latest modification time of the visible blobs.</returns>
+    /// <exception cref="BlobClientException">The server rejects the operation, or the exchange fails.</exception>
+    /// <exception cref="OperationCanceledException">The operation is canceled.</exception>
+    /// <exception cref="InvalidOperationException">Another exchange is active.</exception>
+    /// <exception cref="ObjectDisposedException">The connection is disposed or unusable.</exception>
+    /// <remarks>
+    /// The request walks catalog metadata.
+    /// </remarks>
+    public ValueTask<BlobContainerStatistics> GetContainerStatisticsAsync(string container, CancellationToken cancellationToken = default)
+        => ExecuteAsync<BlobContainerStatistics>(getContainerStatisticsOperation, container, async (reader, writer, token) =>
+        {
+            await WriteAsync(writer, BlobProtocolMessageType.GetContainerStatistics,
+                new BlobGetContainerStatisticsMessage(container).Encode(), token).ConfigureAwait(false);
+            ProtocolFrame frame = await ExpectAsync(reader, token).ConfigureAwait(false);
+            if (frame.Type != (ProtocolMessageType)BlobProtocolMessageType.ContainerStatistics)
+            {
+                throw new ProtocolException(ErrorMessages.ContainerStatisticsExpected);
+            }
+
+            BlobContainerStatistics statistics = BlobContainerStatisticsMessage.Decode(frame.Payload.Span).Statistics;
+            if (await ReadCountAsync(reader, token).ConfigureAwait(false) != 1)
+            {
+                throw new ProtocolException(ErrorMessages.ContainerStatisticsCountInvalid);
+            }
+            return statistics;
+        }, cancellationToken);
 
     private async IAsyncEnumerable<T> ListAsync<T>(string operation, string container, Func<ProtocolFrame> createRequest,
         BlobProtocolMessageType rowType, Func<ReadOnlyMemory<byte>, T> decodeRow, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -363,12 +391,6 @@ public sealed class BlobConnection : IAsyncDisposable
         Exception? failure = null;
         try
         {
-            if (operation == listContainersOperation && !_connection.Capabilities.Contains(_containerListCapability))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                throw new BlobClientException(ProtocolErrorCode.ExecutionFailure, ErrorMessages.ContainerListingCapabilityRequired);
-            }
-
             try
             {
                 TResult result = await _connection.ExecuteAsync(new BlobExchange<TResult>(action), cancellationToken).ConfigureAwait(false);
@@ -512,12 +534,19 @@ public sealed class BlobConnection : IAsyncDisposable
                 throw new DatabaseClientException(ProtocolErrorCode.Internal,
                     ErrorMessages.ReadFrameCoreAsyncDatabaseClient, exception);
             }
+            IReadOnlyList<ProtocolDiagnostic> diagnostics = [];
+            if (frame is { Type: ProtocolMessageType.Diagnostics } diagnosticFrame)
+            {
+                diagnostics = ProtocolDiagnosticsMessage.Decode(diagnosticFrame.Payload.Span).Entries;
+                frame = await _reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false);
+                if (frame is not { Type: ProtocolMessageType.Error }) { throw new ProtocolException(ErrorMessages.DiagnosticErrorExpected); }
+            }
             if (frame is { Type: ProtocolMessageType.Error } errorFrame)
             {
                 ProtocolErrorMessage error = ProtocolErrorMessage.Decode(errorFrame.Payload.Span);
                 // BlobProtocolTransfer otherwise flattens shared errors into ProtocolException.
                 // Preserve diagnostics; shared exchange completion alone determines pool health.
-                throw new DatabaseClientException(error.Code, error.Message);
+                throw new DatabaseClientException(error.Code, error.Message, diagnostics, null);
             }
             return frame;
         }

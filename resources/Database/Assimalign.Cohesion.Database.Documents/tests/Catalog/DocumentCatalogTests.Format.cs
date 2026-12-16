@@ -2,22 +2,25 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
-using Assimalign.Cohesion.Database.Indexing;
-using Assimalign.Cohesion.Database.Storage;
-using Assimalign.Cohesion.Database.Types;
 using System.Linq;
 using System.Threading.Tasks;
-using Assimalign.Cohesion.Database.Transactions;
+
 using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 
 public sealed partial class DocumentCatalogTests
 {
     [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Earlier index records are refused before recovery writes (#1530)")]
+    [InlineData((byte)4, (byte)4)]
+    [InlineData((byte)5, (byte)4)]
     [InlineData((byte)4, (byte)1)]
     [InlineData((byte)5, (byte)1)]
     [InlineData((byte)4, (byte)2)]
@@ -69,7 +72,7 @@ public sealed partial class DocumentCatalogTests
         var error = Should.Throw<DocumentCatalogException>(() => DocumentCatalog.EnsureIndexFormat(fixture.Storage));
 
         // Assert.
-        error.Message.ShouldContain($"found {version}, supported 4");
+        error.Message.ShouldContain($"found {version}, supported 5");
         error.Message.ShouldContain("Recreate");
         fixture.Data.ToArray().ShouldBe(before);
         fixture.Journal.ToArray().ShouldBe(journal);
@@ -111,8 +114,26 @@ public sealed partial class DocumentCatalogTests
         metadata.GetHashCode().ShouldBe(default(DocumentIndexMetadata).GetHashCode());
     }
 
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - The catalog preserves an unquoted property name with punctuation")]
+    public async Task Open_UnquotedPropertyName_ShouldPreserveIndexPathAsync()
+    {
+        // Arrange
+        await using var fixture = await Fixture.Create();
+        await fixture.CreateIndex("by_code", "postal-code");
+
+        // Act
+        DocumentCatalog.EnsureIndexFormat(fixture.Storage);
+        var reopened = DocumentCatalog.Open(fixture.Storage, fixture.Coordinator);
+        var reader = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+
+        // Assert
+        var index = reopened.GetIndexes(fixture.Collection.Id, reader.Snapshot).ShouldHaveSingleItem();
+        index.Paths.ShouldBe(["postal-code"]);
+        await fixture.Coordinator.CommitAsync(reader);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Composite UNIQUE records round trip on reopen (#1135)")]
-    public async Task Open_CompositeUniqueIndex_ShouldRoundTripV4RecordsAsync()
+    public async Task Open_CompositeUniqueIndex_ShouldRoundTripV5RecordsAsync()
     {
         // Arrange.
         await using var fixture = await Fixture.Create();
@@ -131,7 +152,7 @@ public sealed partial class DocumentCatalogTests
         actual.Paths.ShouldBe(["a", "b[0]", "['x.y']"]);
         using var registrations = fixture.Storage.GetUnitIterator(1);
         registrations.MoveNext().ShouldBeTrue();
-        registrations.Current.Data.Span[17].ShouldBe((byte)4);
+        registrations.Current.Data.Span[17].ShouldBe((byte)5);
         registrations.Current.Data.Span[^1].ShouldBe((byte)1);
         await fixture.Coordinator.CommitAsync(reader);
     }

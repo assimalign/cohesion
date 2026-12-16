@@ -7,6 +7,7 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -95,8 +96,12 @@ internal static class SqlPredicateImplication
         }
         return expression switch
         {
-            SqlBoundBinary binary when IsStrictComparison(binary.Operator) => IsColumn(binary.Left) || IsColumn(binary.Right),
-            SqlBoundIsNull { IsNegated: true } test => IsColumn(test.Operand),
+            SqlBoundBinary binary when IsStrictComparison(binary.Operator) ||
+                SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) || binary.Operator == SqlBinaryOperator.DoubleAmpersand
+                => IsNull(binary.Left) || IsNull(binary.Right),
+            SqlBoundQuantifiedArrayComparison quantified => IsNull(quantified.Array) ||
+                quantified.Quantifier != SqlComparisonQuantifier.All && IsNull(quantified.Operand),
+            SqlBoundIsNull { IsNegated: true } test => IsNull(test.Operand),
             SqlBoundIn { IsNegated: false } member => IsColumn(member.Operand),
             SqlBoundBetween { IsNegated: false } range => IsColumn(range.LowOperand) && IsColumn(range.HighOperand),
             SqlBoundLike { IsNegated: false } like => IsColumn(like.Operand),
@@ -105,6 +110,20 @@ internal static class SqlPredicateImplication
         };
 
         bool IsColumn(SqlBoundExpression operand) => operand is SqlBoundColumn column && column.Ordinal == ordinal;
+        bool IsNull(SqlBoundExpression? operand)
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            return operand switch
+            {
+                SqlBoundArraySubscript slice => IsNull(slice.Operand) || IsNull(slice.LowerBound) || IsNull(slice.UpperBound),
+                SqlBoundArrayCall { IsConcat: true, Name: "ARRAY_CAT" } cat => IsNull(cat.Arguments[0]) && IsNull(cat.Arguments[1]),
+                SqlBoundBinary binary when SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) ||
+                    binary.Operator == SqlBinaryOperator.DoubleAmpersand
+                    => IsNull(binary.Left) || IsNull(binary.Right),
+                SqlBoundQuantifiedArrayComparison quantified => IsNull(quantified.Array),
+                _ => operand is not null && IsColumn(operand),
+            };
+        }
     }
 
     private static bool IsStrictComparison(SqlBinaryOperator op) => op is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or
@@ -147,7 +166,9 @@ internal static class SqlPredicateImplication
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (query is SqlBoundParameterConstant || predicate is SqlBoundParameterConstant) { return false; }
-        if (Constant(query, out var qvalue) && Constant(predicate, out var pvalue))
+        if (query is not SqlBoundCast { Target.Storage.Type: DatabaseType.Array } &&
+            predicate is not SqlBoundCast { Target.Storage.Type: DatabaseType.Array } &&
+            Constant(query, out var qvalue) && Constant(predicate, out var pvalue))
         { return SameConstant(qvalue, pvalue); }
         return (query, predicate) switch
         {
@@ -156,6 +177,15 @@ internal static class SqlPredicateImplication
             (SqlBoundLogical q, SqlBoundLogical p) => !q.IsOr && !p.IsOr && SameList(q.Operands, p.Operands, offset),
             (SqlBoundBinary q, SqlBoundBinary p) => q.Operator == p.Operator && SameCollation(q.Collation, p.Collation) &&
                 Same(q.Left, p.Left, offset) && Same(q.Right, p.Right, offset),
+            (SqlBoundArray q, SqlBoundArray p) => SqlExpressionEvaluator.SameOutputTypeInfo(q.Element, p.Element) && q.ExplicitCast == p.ExplicitCast &&
+                SameList(q.Items, p.Items, offset),
+            (SqlBoundArraySubscript q, SqlBoundArraySubscript p) => q.IsSlice == p.IsSlice && Same(q.Operand, p.Operand, offset) &&
+                SameOptional(q.LowerBound, p.LowerBound, offset) && SameOptional(q.UpperBound, p.UpperBound, offset),
+            (SqlBoundQuantifiedArrayComparison q, SqlBoundQuantifiedArrayComparison p) => q.Operator == p.Operator && q.Quantifier == p.Quantifier &&
+                SameCollation(q.Collation, p.Collation) && Same(q.Operand, p.Operand, offset) && Same(q.Array, p.Array, offset),
+            (SqlBoundArrayCall q, SqlBoundArrayCall p) => q.Name == p.Name && q.IsConcat == p.IsConcat &&
+                SqlExpressionEvaluator.SameOutputTypeInfo(q.Element, p.Element) &&
+                SameCollation(q.Collation, p.Collation) && SameList(q.Arguments, p.Arguments, offset),
             (SqlBoundJsonAccess q, SqlBoundJsonAccess p) => q.Source == p.Source && q.AsText == p.AsText &&
                 Same(q.Operand, p.Operand, offset) && q.Steps.Length == p.Steps.Length && q.Steps.Zip(p.Steps).All(pair =>
                     pair.First.SelectorType == pair.Second.SelectorType && pair.First.IsIndex == pair.Second.IsIndex &&
@@ -171,9 +201,12 @@ internal static class SqlPredicateImplication
             (SqlBoundIsNull q, SqlBoundIsNull p) => q.IsNegated == p.IsNegated && Same(q.Operand, p.Operand, offset),
             (SqlBoundBooleanTest q, SqlBoundBooleanTest p) => q.IsNegated == p.IsNegated && q.TruthValue == p.TruthValue && Same(q.Operand, p.Operand, offset),
             (SqlBoundUnary q, SqlBoundUnary p) => q.Operator == p.Operator && q.Operator != SqlUnaryOperator.Not && Same(q.Operand, p.Operand, offset),
+            (SqlBoundRegexpCall { Function.Name: "REGEXP_MATCH" or "REGEXP_SPLIT_TO_ARRAY" }, _) => false,
             (SqlBoundCall q, SqlBoundCall p) => ReferenceEquals(q.Function, p.Function) && q.Function.Volatility == SqlFunctionVolatility.Immutable &&
                 SameCollation(q.Collation, p.Collation) && (q.Targets ?? []).SequenceEqual(p.Targets ?? []) && SameList(q.Arguments, p.Arguments, offset),
-            (SqlBoundCast q, SqlBoundCast p) => q.Target.Storage.Equals(p.Target.Storage) && q.Target.IsDomain == p.Target.IsDomain &&
+            (SqlBoundCast q, SqlBoundCast p) => (q.Target.Storage.Type == DatabaseType.Array
+                ? SqlExpressionEvaluator.SameOutputTypeInfo(q.Target.Storage, p.Target.Storage) : q.Target.Storage.Equals(p.Target.Storage)) &&
+                q.Target.IsDomain == p.Target.IsDomain &&
                 q.Target.Name.Equals(p.Target.Name, StringComparison.OrdinalIgnoreCase) && ReferenceEquals(q.Target.Check, p.Target.Check) && q.SourceType == p.SourceType && q.Assignment == p.Assignment &&
                 q.Collation == p.Collation && q.Casts.SequenceEqual(p.Casts) && Same(q.Operand, p.Operand, offset),
             (SqlBoundCoalesce q, SqlBoundCoalesce p) => q.ResultType == p.ResultType && SameList(q.Arguments, p.Arguments, offset),
@@ -279,6 +312,11 @@ internal static class SqlPredicateImplication
             SqlBoundConstant => expression is not SqlBoundParameterConstant,
             SqlBoundLogical { IsOr: false } logical => logical.Operands.All(Local),
             SqlBoundBinary binary => Local(binary.Left) && Local(binary.Right),
+            SqlBoundArray array => array.Items.All(Local),
+            SqlBoundArrayCall call => call.Arguments.All(Local),
+            SqlBoundArraySubscript subscript => Local(subscript.Operand) &&
+                (subscript.LowerBound is null || Local(subscript.LowerBound)) && (subscript.UpperBound is null || Local(subscript.UpperBound)),
+            SqlBoundQuantifiedArrayComparison quantified => Local(quantified.Operand) && Local(quantified.Array),
             SqlBoundJsonAccess json => Local(json.Operand) && json.Steps.All(step => Local(step.Selector)),
             SqlBoundJsonFunction json => json.Syntax.Path is SqlLiteralExpression && Local(json.Context) && Local(json.Conversion) &&
                 json.Passing.All(argument => Local(argument.Value)) &&
@@ -325,6 +363,14 @@ internal static class SqlPredicateImplication
                 _ => Convert.ToString(constant.Value, CultureInfo.InvariantCulture)!,
             },
             SqlBoundBinary binary => "(" + Render(binary.Left) + " " + Operator(binary.Operator) + " " + Render(binary.Right) + ")",
+            SqlBoundArray array => "ARRAY[" + string.Join(", ", array.Items.Select(Render)) + "]",
+            SqlBoundArraySubscript subscript => "(" + Render(subscript.Operand) + ")[" +
+                (subscript.LowerBound is null ? "" : Render(subscript.LowerBound)) + (subscript.IsSlice ? ":" : "") +
+                (subscript.UpperBound is null ? "" : Render(subscript.UpperBound)) + "]",
+            SqlBoundQuantifiedArrayComparison quantified => Render(quantified.Operand) + " " + Operator(quantified.Operator) + " " +
+                quantified.Quantifier.ToString().ToUpperInvariant() + " (" + Render(quantified.Array) + ")",
+            SqlBoundArrayCall { IsConcat: true } call => "(" + Render(call.Arguments[0]) + " || " + Render(call.Arguments[1]) + ")",
+            SqlBoundArrayCall call => call.Name + "(" + string.Join(", ", call.Arguments.Select(Render)) + ")",
             SqlBoundJsonAccess json => "(" + Render(json.Operand) + string.Concat(json.Steps.Select((step, index) =>
                 (json.AsText && index == json.Steps.Length - 1 ? " ->> " : " -> ") + Render(step.Selector))) + ")",
             SqlBoundIsJson json => Render(json.Operand) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.JsonKind.ToString().ToUpperInvariant()
@@ -342,6 +388,9 @@ internal static class SqlPredicateImplication
                 (regex.Escape is null ? "" : " ESCAPE " + Render(regex.Escape)),
             SqlBoundLike like => Render(like.Operand) + (like.IsNegated ? " NOT" : "") + (like.IsCaseInsensitive ? " ILIKE " : " LIKE ") + Render(like.Pattern) + " ESCAPE " + Render(like.Escape),
             SqlBoundIn member => Render(member.Operand) + (member.IsNegated ? " NOT IN (" : " IN (") + string.Join(", ", member.Candidates.Select(Render)) + ")",
+            SqlBoundSpecialForm { Name: "@@" or "&&" or "||" or "<->" } search =>
+                "(" + Render(search.Arguments[0]) + " " + search.Name + " " + Render(search.Arguments[1]) + ")",
+            SqlBoundSpecialForm { Name: "!!" } negation => "!!(" + Render(negation.Arguments[0]) + ")",
             SqlBoundSpecialForm special => special.Name + "(" + string.Join(", ", special.Arguments.Select(Render)) + ")",
             SqlBoundCase conditional => "CASE " + (conditional.Input is null ? "" : Render(conditional.Input)) +
                 string.Join(" ", conditional.Whens.Select(when => "WHEN " + Render(when.Condition) + " THEN " + Render(when.Result))) +
@@ -355,6 +404,10 @@ internal static class SqlPredicateImplication
         SqlBinaryOperator.Equal => "=", SqlBinaryOperator.NotEqual => "<>",
         SqlBinaryOperator.GreaterThan => ">", SqlBinaryOperator.GreaterOrEqual => ">=",
         SqlBinaryOperator.LessThan => "<", SqlBinaryOperator.LessOrEqual => "<=",
+        // Only string concatenation binds || as a binary expression.
+        SqlBinaryOperator.DoublePipe => "Concat",
+        SqlBinaryOperator.DoubleAmpersand => "&&",
+        _ when SqlJsonbOperators.IsContainmentOrExistence(op) => SqlJsonbOperators.Text(op),
         _ => op.ToString(),
     };
 }

@@ -49,6 +49,11 @@ public ref struct DatabaseKeyReader
         var type = PeekType();
         _position++;
 
+        SkipPayload(type);
+    }
+
+    private void SkipPayload(DatabaseType type)
+    {
         switch (type)
         {
             case DatabaseType.Null:
@@ -84,25 +89,19 @@ public ref struct DatabaseKeyReader
                 KeyComponentEncoding.SkipDecimal(_source, ref _position);
                 break;
             case DatabaseType.String:
-                var collation = Collation.FromId(Take());
+                Collation.FromId(Take());
                 KeyComponentEncoding.SkipEscaped(_source, ref _position);
-                if (!collation.IsIndexBacked)
-                {
-                    // A legacy invariant key: the original bytes follow the sort key,
-                    // length-prefixed (see ReadString).
-                    int length = BinaryPrimitives.ReadInt32BigEndian(TakeSpan(sizeof(int)));
-                    if (length < 0 || _position + length > _source.Length)
-                    {
-                        throw new DatabaseTypeException(ErrorMessages.DatabaseKeyReaderSkipDatabaseType);
-                    }
-
-                    _position += length;
-                }
-
                 break;
             case DatabaseType.Binary:
                 KeyComponentEncoding.SkipEscaped(_source, ref _position);
                 break;
+            case DatabaseType.Array:
+                ReadArrayPayload(materialize: false);
+                break;
+            case DatabaseType.Geometry:
+            case DatabaseType.Geography:
+                GeometryBinary.Component(_source, ref _position, materialize: false, geography: type == DatabaseType.Geography);
+                return;
             case DatabaseType.Vector:
                 VectorComponentEncoding.TakeCoordinates(_source, ref _position);
                 break;
@@ -143,6 +142,11 @@ public ref struct DatabaseKeyReader
     public bool ReadBoolean()
     {
         Expect(DatabaseType.Boolean);
+        return ReadBooleanPayload();
+    }
+
+    private bool ReadBooleanPayload()
+    {
         return Take() != 0;
     }
 
@@ -153,6 +157,11 @@ public ref struct DatabaseKeyReader
     public sbyte ReadInt8()
     {
         Expect(DatabaseType.Int8);
+        return ReadInt8Payload();
+    }
+
+    private sbyte ReadInt8Payload()
+    {
         return (sbyte)((sbyte)Take() ^ sbyte.MinValue);
     }
 
@@ -163,6 +172,11 @@ public ref struct DatabaseKeyReader
     public short ReadInt16()
     {
         Expect(DatabaseType.Int16);
+        return ReadInt16Payload();
+    }
+
+    private short ReadInt16Payload()
+    {
         return (short)((short)BinaryPrimitives.ReadUInt16BigEndian(TakeSpan(sizeof(short))) ^ short.MinValue);
     }
 
@@ -173,6 +187,11 @@ public ref struct DatabaseKeyReader
     public int ReadInt32()
     {
         Expect(DatabaseType.Int32);
+        return ReadInt32Payload();
+    }
+
+    private int ReadInt32Payload()
+    {
         return (int)BinaryPrimitives.ReadUInt32BigEndian(TakeSpan(sizeof(int))) ^ int.MinValue;
     }
 
@@ -183,6 +202,11 @@ public ref struct DatabaseKeyReader
     public long ReadInt64()
     {
         Expect(DatabaseType.Int64);
+        return ReadInt64Payload();
+    }
+
+    private long ReadInt64Payload()
+    {
         return (long)BinaryPrimitives.ReadUInt64BigEndian(TakeSpan(sizeof(long))) ^ long.MinValue;
     }
 
@@ -193,6 +217,11 @@ public ref struct DatabaseKeyReader
     public float ReadFloat32()
     {
         Expect(DatabaseType.Float32);
+        return ReadFloat32Payload();
+    }
+
+    private float ReadFloat32Payload()
+    {
         return KeyComponentEncoding.UnfoldSingle(BinaryPrimitives.ReadUInt32BigEndian(TakeSpan(sizeof(uint))));
     }
 
@@ -203,6 +232,11 @@ public ref struct DatabaseKeyReader
     public double ReadFloat64()
     {
         Expect(DatabaseType.Float64);
+        return ReadFloat64Payload();
+    }
+
+    private double ReadFloat64Payload()
+    {
         return KeyComponentEncoding.UnfoldDouble(BinaryPrimitives.ReadUInt64BigEndian(TakeSpan(sizeof(ulong))));
     }
 
@@ -213,6 +247,11 @@ public ref struct DatabaseKeyReader
     public decimal ReadDecimal()
     {
         Expect(DatabaseType.Decimal);
+        return ReadDecimalPayload();
+    }
+
+    private decimal ReadDecimalPayload()
+    {
         return KeyComponentEncoding.ReadDecimal(_source, ref _position);
     }
 
@@ -224,27 +263,13 @@ public ref struct DatabaseKeyReader
     public string ReadString(out Collation collation)
     {
         Expect(DatabaseType.String);
+        return ReadStringPayload(out collation);
+    }
+
+    private string ReadStringPayload(out Collation collation)
+    {
         collation = Collation.FromId(Take());
-
-        if (collation.IsIndexBacked)
-        {
-            return Encoding.UTF8.GetString(KeyComponentEncoding.ReadEscaped(_source, ref _position));
-        }
-
-        // Compatibility decoding for previously written legacy invariant keys.
-        // New writers reject this non-index-backed collation.
-        // Skip the order-defining sort key; the original bytes follow, length-prefixed.
-        KeyComponentEncoding.ReadEscaped(_source, ref _position);
-        int length = BinaryPrimitives.ReadInt32BigEndian(TakeSpan(sizeof(int)));
-
-        if (length < 0 || _position + length > _source.Length)
-        {
-            throw new DatabaseTypeException(ErrorMessages.DatabaseKeyReaderSkipDatabaseType);
-        }
-
-        string value = Encoding.UTF8.GetString(_source.Slice(_position, length));
-        _position += length;
-        return value;
+        return Encoding.UTF8.GetString(KeyComponentEncoding.ReadEscaped(_source, ref _position));
     }
 
     /// <summary>
@@ -254,6 +279,11 @@ public ref struct DatabaseKeyReader
     public byte[] ReadBinary()
     {
         Expect(DatabaseType.Binary);
+        return ReadBinaryPayload();
+    }
+
+    private byte[] ReadBinaryPayload()
+    {
         return KeyComponentEncoding.ReadEscaped(_source, ref _position);
     }
 
@@ -264,6 +294,11 @@ public ref struct DatabaseKeyReader
     public DateOnly ReadDate()
     {
         Expect(DatabaseType.Date);
+        return ReadDatePayload();
+    }
+
+    private DateOnly ReadDatePayload()
+    {
         int dayNumber = (int)BinaryPrimitives.ReadUInt32BigEndian(TakeSpan(sizeof(int))) ^ int.MinValue;
         return DateOnly.FromDayNumber(dayNumber);
     }
@@ -275,6 +310,11 @@ public ref struct DatabaseKeyReader
     public TimeOnly ReadTime()
     {
         Expect(DatabaseType.Time);
+        return ReadTimePayload();
+    }
+
+    private TimeOnly ReadTimePayload()
+    {
         long ticks = (long)BinaryPrimitives.ReadUInt64BigEndian(TakeSpan(sizeof(long))) ^ long.MinValue;
         return new TimeOnly(ticks);
     }
@@ -286,6 +326,11 @@ public ref struct DatabaseKeyReader
     public DateTime ReadDateTime()
     {
         Expect(DatabaseType.DateTime);
+        return ReadDateTimePayload();
+    }
+
+    private DateTime ReadDateTimePayload()
+    {
         long ticks = (long)BinaryPrimitives.ReadUInt64BigEndian(TakeSpan(sizeof(long))) ^ long.MinValue;
         var kind = (DateTimeKind)Take();
         return new DateTime(ticks, kind);
@@ -298,6 +343,11 @@ public ref struct DatabaseKeyReader
     public DateTimeOffset ReadDateTimeOffset()
     {
         Expect(DatabaseType.DateTimeOffset);
+        return ReadDateTimeOffsetPayload();
+    }
+
+    private DateTimeOffset ReadDateTimeOffsetPayload()
+    {
         long utcTicks = (long)BinaryPrimitives.ReadUInt64BigEndian(TakeSpan(sizeof(long))) ^ long.MinValue;
         short offsetMinutes = (short)((short)BinaryPrimitives.ReadUInt16BigEndian(TakeSpan(sizeof(short))) ^ short.MinValue);
         var offset = TimeSpan.FromMinutes(offsetMinutes);
@@ -311,6 +361,11 @@ public ref struct DatabaseKeyReader
     public TimeSpan ReadTimeSpan()
     {
         Expect(DatabaseType.TimeSpan);
+        return ReadTimeSpanPayload();
+    }
+
+    private TimeSpan ReadTimeSpanPayload()
+    {
         long ticks = (long)BinaryPrimitives.ReadUInt64BigEndian(TakeSpan(sizeof(long))) ^ long.MinValue;
         return new TimeSpan(ticks);
     }
@@ -322,6 +377,11 @@ public ref struct DatabaseKeyReader
     public Guid ReadGuid()
     {
         Expect(DatabaseType.Guid);
+        return ReadGuidPayload();
+    }
+
+    private Guid ReadGuidPayload()
+    {
         return new Guid(TakeSpan(16), bigEndian: true);
     }
 
@@ -332,6 +392,106 @@ public ref struct DatabaseKeyReader
     {
         Expect(DatabaseType.Vector);
         return VectorComponentEncoding.Decode(VectorComponentEncoding.TakeCoordinates(_source, ref _position));
+    }
+
+    /// <summary>
+    /// Reads a planar geometry component.
+    /// </summary>
+    /// <returns>The decoded geometry.</returns>
+    /// <exception cref="DatabaseTypeException">Missing, malformed or mistyped component.</exception>
+    public DatabaseGeometry ReadGeometry()
+    {
+        Expect(DatabaseType.Geometry);
+        return GeometryBinary.Component(_source, ref _position, materialize: true, geography: false)!;
+    }
+
+    /// <summary>
+    /// Reads a geographic component.
+    /// </summary>
+    /// <returns>The validated geography.</returns>
+    /// <exception cref="DatabaseTypeException">Missing, malformed or mistyped component.</exception>
+    public DatabaseGeography ReadGeography()
+    {
+        Expect(DatabaseType.Geography);
+        return DatabaseGeography.Create(GeometryBinary.Component(_source, ref _position, materialize: true, geography: false)!);
+    }
+
+    internal Array ReadArray()
+    {
+        Expect(DatabaseType.Array);
+        return ReadArrayPayload(materialize: true)!;
+    }
+
+    private Array? ReadArrayPayload(bool materialize)
+    {
+        try
+        {
+            var element = (DatabaseType)Take();
+            if (element is < DatabaseType.Boolean or > DatabaseType.Character)
+            {
+                throw new DatabaseTypeException(ErrorMessages.ArrayElementInvalid);
+            }
+            int count = BinaryPrimitives.ReadInt32BigEndian(TakeSpan(sizeof(int)));
+            if ((uint)count > ArrayElements.MaximumCount) { throw new DatabaseTypeException(ErrorMessages.ArrayCount); }
+            var map = TakeSpan((count + 7) / 8);
+            if (count % 8 != 0 && map[^1] >> (count % 8) != 0)
+            {
+                throw new DatabaseTypeException(ErrorMessages.ArrayCellMalformed);
+            }
+
+            // Prove the complete run fits before allocating the result. This
+            // also bounds all-null arrays by the actual bitmap on the wire.
+            var payload = element switch
+            {
+                DatabaseType.Character or DatabaseType.Json => DatabaseType.String,
+                DatabaseType.JsonBinary => DatabaseType.Binary,
+                _ => element,
+            };
+            int start = _position;
+            for (int i = 0; i < count; i++)
+            {
+                if (ArrayComponentEncoding.IsNull(map, i)) { continue; }
+                if (payload == DatabaseType.String && PeekType() != (DatabaseType)Collation.Binary.Id ||
+                    payload == DatabaseType.Boolean && (byte)PeekType() > 1)
+                {
+                    throw new DatabaseTypeException(ErrorMessages.ArrayCellMalformed);
+                }
+                SkipPayload(payload);
+            }
+            if (!materialize) { return null; }
+
+            _position = start;
+            var result = ArrayElements.Create(element, count);
+            for (int i = 0; i < count; i++)
+            {
+                if (ArrayComponentEncoding.IsNull(map, i)) { continue; }
+                result[i] = payload switch
+                {
+                    DatabaseType.Boolean => ReadBooleanPayload(),
+                    DatabaseType.Int8 => ReadInt8Payload(),
+                    DatabaseType.Int16 => ReadInt16Payload(),
+                    DatabaseType.Int32 => ReadInt32Payload(),
+                    DatabaseType.Int64 => ReadInt64Payload(),
+                    DatabaseType.Float32 => ReadFloat32Payload(),
+                    DatabaseType.Float64 => ReadFloat64Payload(),
+                    DatabaseType.Decimal => ReadDecimalPayload(),
+                    DatabaseType.String => ReadStringPayload(out _),
+                    DatabaseType.Binary => ReadBinaryPayload(),
+                    DatabaseType.Date => ReadDatePayload(),
+                    DatabaseType.Time => ReadTimePayload(),
+                    DatabaseType.DateTime => ReadDateTimePayload(),
+                    DatabaseType.DateTimeOffset => ReadDateTimeOffsetPayload(),
+                    DatabaseType.TimeSpan => ReadTimeSpanPayload(),
+                    DatabaseType.Guid => ReadGuidPayload(),
+                    _ => throw new DatabaseTypeException(ErrorMessages.ArrayElementInvalid),
+                };
+            }
+            return (Array)result;
+        }
+        catch (Exception exception) when (exception is ArgumentException or OverflowException or FormatException)
+        {
+            throw new DatabaseTypeException(ErrorMessages.ArrayCellMalformed, exception);
+        }
     }
 
     private void Expect(DatabaseType expected)
@@ -358,7 +518,7 @@ public ref struct DatabaseKeyReader
 
     private ReadOnlySpan<byte> TakeSpan(int length)
     {
-        if (_position + length > _source.Length)
+        if (length > _source.Length - _position)
         {
             throw new DatabaseTypeException(ErrorMessages.DatabaseKeyReaderTakeDatabaseType);
         }

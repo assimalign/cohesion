@@ -106,17 +106,11 @@ is the member that counts a `null` result as a success; `TryGetValue(out TResult
 compiler uses for patterns, and it does not.
 
 **An empty outcome is an error at the pipeline boundary.** A strategy that returns `default(Outcome<TResult>)`
-makes `IResiliencePipeline<TResult>.ExecuteAsync` throw `InvalidOperationException` (`OutcomeEmpty`). Before
-this change the pipeline cast the empty value, which returned `null` for a reference type and threw
-`NullReferenceException` for a value type.
+makes `IResiliencePipeline<TResult>.ExecuteAsync` throw `InvalidOperationException`
+(`OutcomeEmpty`).
 
-**Removed members (source and binary breaking, preview compatibility policy).** The `IEither` implementation,
-`Match`, `Switch`, the explicit conversions to `TResult` and `Exception`, and the user-defined implicit
-conversions. The union conversion replaces the implicit ones and also covers an interface `TResult`, which a
-user-defined conversion cannot. Replace `Match` and `Switch` with a `switch` expression or statement over the
-case types, and a cast with a type pattern. `IsSuccess`, `IsFailure`, `ThrowIfException`, `Outcome.Success` and
-`Outcome.Failure` are unchanged. `IEither` itself was deleted from `Assimalign.Cohesion.Core` with the rest of
-its sum types (see that package's `DESIGN.md`).
+Union conversion supports an interface `TResult`. Use a `switch` expression or statement over
+the case types, or match a case with a type pattern.
 
 ## Build-generated resources (#1467)
 
@@ -127,11 +121,6 @@ root namespace by MSBuild's GenerateResource task through
 `dotnet build`, CI and NativeAOT publication use the same embedded resources.
 Existing message text is preserved.
 
-## Generated string value-type compatibility (#1472)
+## Operation key formatting (#1472)
 
-Regeneration removes `ToString(string?, IFormatProvider?)` from `OperationKey`. The overload
-shipped in `10.0.0-preview.1`, so its removal is a source and binary breaking change under the
-preview compatibility policy (HTTP/Web program decision 15). Replace
-`operationKey.ToString(format, provider)` with `operationKey.ToString()` and recompile consumers.
-The removed overload did not apply formatting or culture to initialized string values;
-`ToString()` preserves their text and now returns an empty string for `default`.
+`OperationKey.ToString()` returns the stored text or an empty string for `default`.

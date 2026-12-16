@@ -59,17 +59,18 @@ public sealed class SqlFunctionExtensibilityWireTests
 
     /// <summary>A function's failure, an ambiguous call and a call no overload accepts are coded execution failures on a usable connection.</summary>
     /// <param name="statement">The failing statement.</param>
+    /// <param name="code">The structured diagnostic code.</param>
     /// <param name="message">The complete failure message.</param>
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - Functions: CS01006, CS05007 and CS01008 are coded failures on a usable connection")]
     [InlineData("SELECT clamp(1, 5, 0) FROM users",
-        "CS05007: Function 'clamp' failed: '5' cannot be greater than 0.")]
+        "CS05007", "Function 'clamp' failed: '5' cannot be greater than 0.")]
     [InlineData("SELECT pick(NULL) FROM users",
-        "CS01008: Function call 'pick(unknown)' is ambiguous: pick(BIGINT) and pick(TEXT) accept it equally well. Cast an argument to choose one.")]
+        "CS01008", "Function call 'pick(unknown)' is ambiguous: pick(BIGINT) and pick(TEXT) accept it equally well. Cast an argument to choose one.")]
     [InlineData("SELECT pick(TRUE) FROM users",
-        "CS01006: Function 'pick' has no overload that accepts argument types (BOOLEAN). Accepted: pick(BIGINT) or pick(TEXT).")]
+        "CS01006", "Function 'pick' has no overload that accepts argument types (BOOLEAN). Accepted: pick(BIGINT) or pick(TEXT).")]
     [InlineData("SELECT lying(score) FROM users",
-        "CS05007: Function 'lying' failed: The function returned TEXT, but it declares BIGINT.")]
-    public async Task QueryAsync_FunctionFailure_ShouldBeCodedOnAUsableConnection(string statement, string message)
+        "CS05007", "Function 'lying' failed: The function returned TEXT, but it declares BIGINT.")]
+    public async Task QueryAsync_FunctionFailure_ShouldBeCodedOnAUsableConnection(string statement, string code, string message)
     {
         // Arrange
         await using var harness = await FunctionHarness.StartAsync(Register);
@@ -83,6 +84,7 @@ public sealed class SqlFunctionExtensibilityWireTests
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
         failure.Message.ShouldBe(message);
         (await connection.QueryAsync("SELECT slugify(name) AS s FROM users WHERE id = 2", cancellationToken: Timeout()))
             .ShouldHaveSingleItem()["s"].ShouldBe("grace");
@@ -139,7 +141,7 @@ public sealed class SqlFunctionExtensibilityWireTests
         // Assert
         refused.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         refused.ConnectionUsable.ShouldBeTrue();
-        refused.Message.ShouldStartWith("CS03059: Function 'is_email_volatile' is VOLATILE, and a CHECK admits only IMMUTABLE functions.", Case.Sensitive);
+        refused.Message.ShouldStartWith("Function 'is_email_volatile' is VOLATILE, and a CHECK admits only IMMUTABLE functions.", Case.Sensitive);
         refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03059");
         violation.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         violation.ConnectionUsable.ShouldBeTrue();
@@ -200,8 +202,9 @@ public sealed class SqlFunctionExtensibilityWireTests
             refused.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
             refused.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             refused.ConnectionUsable.ShouldBeTrue();
+            refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01009");
             refused.Message.ShouldBe(
-                "CS01009: CHECK constraint 'ck_email' on table 'dbo.contacts' calls function 'is_email(TEXT)', which this engine does not " +
+                "CHECK constraint 'ck_email' on table 'dbo.contacts' calls function 'is_email(TEXT)', which this engine does not " +
                 "register, so the constraint cannot be evaluated and the write is refused. Register the function on the engine's builder " +
                 "(SqlDatabaseEngineBuilder.Functions), or drop the constraint.");
             stillReadable.ShouldHaveSingleItem()["c"].ShouldBe(2L);

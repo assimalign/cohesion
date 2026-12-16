@@ -90,7 +90,7 @@ public sealed partial class SqlJointTypeMigrationTests
                         cause = cause.InnerException;
                     }
                     memoryRefused.ShouldBeTrue();
-                    var failureEvent = recorder.Events.Where(entry => entry.EventId == 21 && Equals(entry.Payload![0], engine.Name.ToString())).ShouldHaveSingleItem();
+                    var failureEvent = recorder.Events.Where(entry => entry.EventId == 20 && Equals(entry.Payload![0], engine.Name.ToString())).ShouldHaveSingleItem();
                     failureEvent.Payload![9].ShouldBe("CS03402");
                     failureEvent.Payload[10].ShouldBe(typeof(SqlExecutionException).FullName);
                 }
@@ -117,12 +117,12 @@ public sealed partial class SqlJointTypeMigrationTests
         await DrainReclamationAsync(current, guard.Token);
         rebuiltOwner.ShouldNotBe(0UL);
         var ownerEvents = recorder.Events.Where(entry => Equals(entry.Payload?[0], engine.Name.ToString()) && Equals(entry.Payload?[2], (long)rebuiltOwner)).ToArray();
-        ownerEvents.Where(entry => entry.EventId == 28).ShouldHaveSingleItem();
-        ownerEvents.Where(entry => entry.EventId == 29).ShouldHaveSingleItem().Payload![3].ShouldBe(fits);
+        ownerEvents.Where(entry => entry.EventId == 27).ShouldHaveSingleItem();
+        ownerEvents.Where(entry => entry.EventId == 28).ShouldHaveSingleItem().Payload![3].ShouldBe(fits);
         if (!fits)
         {
             rebuiltPages.ShouldNotBeEmpty();
-            ownerEvents.Where(entry => entry.EventId == 30).Sum(entry => (int)entry.Payload![3]!).ShouldBe(rebuiltPages.Length);
+            ownerEvents.Where(entry => entry.EventId == 29).Sum(entry => (int)entry.Payload![3]!).ShouldBe(rebuiltPages.Length);
             foreach (var page in rebuiltPages) { current.DataStorage.FreeSpaceMap.IsAllocated(page).ShouldBeFalse(); }
         }
         current.IsOffline.ShouldBeFalse();

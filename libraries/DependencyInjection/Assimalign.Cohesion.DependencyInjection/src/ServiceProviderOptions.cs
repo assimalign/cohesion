@@ -14,12 +14,12 @@ public class ServiceProviderOptions
     /// Gets or sets whether service resolvers may be compiled when the runtime supports dynamic code.
     /// </summary>
     /// <remarks>
-    /// Defaults to <c>true</c> for compatibility. When <c>false</c>, the provider uses only the
-    /// interpreted runtime resolver and never schedules expression or IL compilation. This option
-    /// does not make constructor-activation registrations reflection-free; use explicit factories
-    /// or instances when reflection-free construction is required.
+    /// Defaults to <c>false</c>. The provider interprets service call sites without scheduling
+    /// expression or IL compilation. Set this option to <c>true</c> before building the provider
+    /// to allow compilation on runtimes that support it. Constructor activation can still use
+    /// reflection. Register explicit factories or instances for reflection-free construction.
     /// </remarks>
-    public bool EnableDynamicCode { get; set; } = true;
+    public bool EnableDynamicCode { get; set; }
 
     /// <summary>
     /// <c>true</c> to perform check verifying that scoped services never gets resolved from root provider; otherwise <c>false</c>. Defaults to <c>false</c>.

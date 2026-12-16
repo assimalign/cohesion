@@ -7,10 +7,8 @@ namespace Assimalign.Cohesion.Dns;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Numeric values are stable. Adding a new code is additive; renaming or renumbering an
-/// existing code is a breaking change. <see cref="Other"/> is reserved for failures that do
-/// not fit any other category and SHOULD always carry a wrapped inner exception so callers
-/// can inspect the original failure.
+/// Reserve <see cref="Other"/> for failures that do not fit any other category. Include the
+/// original exception as the inner exception so callers can inspect the cause.
 /// </para>
 /// <para>
 /// The wire-level DNS RCODE values (NoError, FormErr, ServFail, NXDomain, etc.) live on

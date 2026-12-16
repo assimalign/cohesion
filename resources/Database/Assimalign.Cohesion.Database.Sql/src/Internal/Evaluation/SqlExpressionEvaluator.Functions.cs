@@ -97,11 +97,10 @@ internal sealed partial class SqlExpressionEvaluator
     }
 
     /// <summary>
-    /// Checks a <c>COALESCE</c>'s operands: one or more, none of them <c>*</c>, as PostgreSQL's
-    /// grammar takes them (ISO requires two; one operand is the operand itself).
+    /// Checks the argument count of a special form and rejects star arguments.
     /// </summary>
-    /// <param name="call">The call to <c>COALESCE</c>.</param>
-    /// <exception cref="SqlEvaluationException">The call passes no operand or a <c>*</c> (<c>CS01006</c>).</exception>
+    /// <param name="call">The call to check.</param>
+    /// <exception cref="SqlEvaluationException">The call has an invalid signature (<c>CS01006</c>).</exception>
     internal static void CheckEvaluatorForm(SqlFunctionCallExpression call)
     {
         var arguments = call.Arguments;
@@ -110,12 +109,14 @@ internal sealed partial class SqlExpressionEvaluator
         {
             star |= arguments[index] is SqlStarExpression;
         }
-        if (arguments.Count == 0 || star || !SqlStandardLibrary.IsCoalesce(call.FunctionName) && arguments.Count != 2)
+        bool variadic = SqlStandardLibrary.IsCommonTypeForm(call.FunctionName);
+        if (arguments.Count == 0 || star || !variadic && arguments.Count != 2)
         {
-            bool coalesce = SqlStandardLibrary.IsCoalesce(call.FunctionName);
-            throw SqlEvaluationException.FunctionSignatureMismatch(call.FunctionName, coalesce ? ErrorMessages.OneOrMoreArgumentsExpected : ErrorMessages.TwoArgumentsExpected,
-                SqlFunctionResolver.DescribeArguments(arguments), coalesce ? SqlStandardLibrary.CoalesceUsage :
-                    call.FunctionName.Equals("EXTRACT", StringComparison.OrdinalIgnoreCase) ? "EXTRACT(field FROM temporal)" : "NULLIF(value, value)");
+            string usage = variadic ? call.FunctionName.ToUpperInvariant() + "(value [, value ...])" :
+                call.FunctionName.Equals("EXTRACT", StringComparison.OrdinalIgnoreCase) ? "EXTRACT(field FROM temporal)" : "NULLIF(value, value)";
+            throw SqlEvaluationException.FunctionSignatureMismatch(call.FunctionName,
+                variadic ? ErrorMessages.OneOrMoreArgumentsExpected : ErrorMessages.TwoArgumentsExpected,
+                SqlFunctionResolver.DescribeArguments(arguments), usage);
         }
     }
 
@@ -128,7 +129,7 @@ internal sealed partial class SqlExpressionEvaluator
     /// <param name="collation">The collation the arguments' values compare under.</param>
     /// <param name="statisticsInput">Whether to normalize every numeric CASE/COALESCE boundary.</param>
     /// <param name="alternativeTypes">Resolved alternative types for NULLIF's first operand, when applicable.</param>
-    /// <param name="jsonPosition">Whether JSON's existing per-node conversions apply within grouped output.</param>
+    /// <param name="jsonPosition">Whether to report JSON operand signature errors.</param>
     /// <returns>The bound arguments.</returns>
     internal SqlBoundExpression[] BindArguments(IReadOnlyList<SqlExpression> arguments, out SqlBoundCollation collation, bool statisticsInput = false,
         Dictionary<SqlExpression, DatabaseType>? alternativeTypes = null, bool jsonPosition = false)
@@ -161,8 +162,14 @@ internal sealed partial class SqlExpressionEvaluator
 
     /// <summary>The declared character/binary length of a projected expression, if fixed.</summary>
     /// <param name="expression">The projected expression.</param>
+    /// <param name="element">The scalar element type when the expression returns an array.</param>
     /// <returns>The declared length, or null when no single modifier describes the result.</returns>
-    internal int? MaximumLengthOf(SqlExpression expression) => OutputTypeInfo(expression)?.MaxLength;
+    internal int? MaximumLengthOf(SqlExpression expression, out DatabaseType? element)
+    {
+        var info = OutputTypeInfo(expression);
+        element = info is null ? AlternativeArrayElement(expression)?.Type : info.ElementType?.Type;
+        return info?.MaxLength;
+    }
 
     /// <summary>Retains declared type facets through scalar slots, casts and function outputs.</summary>
     internal DatabaseTypeInfo? OutputTypeInfo(SqlExpression expression)
@@ -170,21 +177,34 @@ internal sealed partial class SqlExpressionEvaluator
         RuntimeHelpers.EnsureSufficientExecutionStack();
         return expression switch
         {
+            SqlWindowExpression window when window.Function.FunctionName.Equals("ARRAY_AGG", StringComparison.OrdinalIgnoreCase)
+                => OutputTypeInfo(window.Function),
             SqlWindowExpression window when window.Function.Arguments.Count > 0 &&
                 window.Function.FunctionName.ToUpperInvariant() is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE"
                 => OutputTypeInfo(window.Function.Arguments[0]),
+            SqlArrayExpression array => new DatabaseTypeInfo(DatabaseType.Array, elementType: ArrayElement(array)),
+            SqlArraySubscriptExpression subscript => ElementOf(subscript.Operand) is { } element
+                ? subscript.IsSlice ? ArrayType(element) : element : null,
+            SqlBinaryExpression { Operator: SqlBinaryOperator.DoublePipe } doublePipe when
+                StaticTypeOf(doublePipe.Left) == DatabaseType.Array || StaticTypeOf(doublePipe.Right) == DatabaseType.Array
+                => ArrayType(ArrayConcatType(doublePipe).Element),
+            SqlParameterExpression parameter when TryGetParameterValue(parameter, out var value) && value is SqlArray supplied
+                => new DatabaseTypeInfo(DatabaseType.Array, elementType: supplied.Element),
             SqlColumnReferenceExpression column => ColumnMetadata(column).Type,
             SqlCastExpression cast => TryResolveCastTarget(cast)?.Storage,
             SqlJsonFunctionExpression json => JsonReturning(json).Storage,
             SqlCollateExpression collate => OutputTypeInfo(collate.Operand),
             SqlSubqueryExpression => _subquerySlots is not null && _subquerySlots.TryGetValue(expression, out var slot) ? slot.TypeInfo : null,
             SqlCaseExpression conditional => CaseOutputTypeInfo(conditional),
-            SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName) => CommonOutputTypeInfo(call.Arguments),
+            SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName) => CommonOutputTypeInfo(call.Arguments),
             // PostgreSQL nodeFuncs.c:327-336: NULLIF returns its first argument or NULL.
             SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase)
                 => call.Arguments.Count == 0 ? null : OutputTypeInfo(call.Arguments[0]),
             SqlFunctionCallExpression call when !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName)
-                && ResolveFunction(call) is { ReturnType.IsPseudo: false } function => function.ReturnType.Storage,
+                && ResolveFunction(call) is { ReturnType.IsPseudo: false } function
+                => function is SqlArrayFunction && function.ReturnType.Storage.Type == DatabaseType.Array &&
+                    function.Name is not ("ARRAY_POSITIONS" or "STRING_TO_ARRAY")
+                    ? ArrayType(ArrayFunctionElement(call, function.Name)) : function.ReturnType.Storage,
             _ => null,
         };
     }
@@ -215,8 +235,8 @@ internal sealed partial class SqlExpressionEvaluator
         return common;
     }
 
-    private static bool SameOutputTypeInfo(DatabaseTypeInfo first, DatabaseTypeInfo? next)
-        => next is not null && first.Type == next.Type && first.MaxLength == next.MaxLength
+    internal static bool SameOutputTypeInfo(DatabaseTypeInfo? first, DatabaseTypeInfo? next)
+        => first is null ? next is null : next is not null && first.Type == next.Type && first.ElementType?.Type == next.ElementType?.Type && first.MaxLength == next.MaxLength
             && first.Precision == next.Precision && first.Scale == next.Scale;
 
     /// <summary>Preserves a domain only when every result branch has that same type identity.</summary>
@@ -230,27 +250,39 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlWindowExpression window when window.Function.Arguments.Count > 0 &&
                 window.Function.FunctionName.ToUpperInvariant() is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE":
                 return OutputDomainName(window.Function.Arguments[0]);
+            case SqlWindowExpression window when _functions.Types.HasEnums && window.Function.Arguments.Count > 0 &&
+                window.Function.FunctionName.ToUpperInvariant() is "LAG" or "LEAD":
+                var args = window.Function.Arguments;
+                return (EnumType(args[0]) ?? (args.Count == 3 ? EnumType(args[2]) : null))?.Name;
             case SqlColumnReferenceExpression column: return ColumnMetadata(column).DomainName;
             case SqlCastExpression cast: return TryResolveCastTarget(cast) is { IsDomain: true } domain ? domain.Name : null;
             case SqlJsonFunctionExpression json: return JsonReturning(json) is { IsDomain: true } jsonDomain ? jsonDomain.Name : null;
             case SqlCollateExpression collate: return OutputDomainName(collate.Operand);
             case SqlSubqueryExpression: return _subquerySlots is not null && _subquerySlots.TryGetValue(expression, out var slot) ? slot.DomainName : null;
             case SqlCaseExpression conditional:
-                if (conditional.ElseResult is null || OutputDomainName(conditional.ElseResult) is not { } name) { return null; }
-                foreach (var clause in conditional.WhenClauses)
-                {
-                    if (!string.Equals(name, OutputDomainName(clause.Result), StringComparison.OrdinalIgnoreCase)) { return null; }
-                }
+                var name = conditional.ElseResult is null ? null : OutputDomainName(conditional.ElseResult);
+                foreach (var clause in conditional.WhenClauses) { name = MergeAlternativeDomain(name, clause.Result); }
                 return name;
-            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName):
-                if (call.Arguments.Count == 0 || OutputDomainName(call.Arguments[0]) is not { } common) { return null; }
+            case SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName):
+                if (call.Arguments.Count == 0) { return null; }
+                var common = OutputDomainName(call.Arguments[0]);
                 for (int index = 1; index < call.Arguments.Count; index++)
-                {
-                    if (!string.Equals(common, OutputDomainName(call.Arguments[index]), StringComparison.OrdinalIgnoreCase)) { return null; }
-                }
+                { common = MergeAlternativeDomain(common, call.Arguments[index]); }
                 return common;
+            case SqlFunctionCallExpression call when _functions.Types.HasEnums && call.Arguments.Count == 2 &&
+                call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase):
+                return (EnumType(call.Arguments[0]) ?? EnumType(call.Arguments[1]))?.Name;
+            case SqlFunctionCallExpression call when _functions.Types.HasEnums && IsExtremum(call):
+                return EnumType(call.Arguments[0])?.Name;
+            case SqlWindowExpression window when _functions.Types.HasEnums && IsExtremum(window.Function):
+                return EnumType(window.Function.Arguments[0])?.Name;
             case SqlFunctionCallExpression call when !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName):
-                return ResolveFunction(call) is { ReturnType.IsDomain: true } function ? function.ReturnType.Name : null;
+                return ResolveFunction(call) switch
+                {
+                    SqlBuiltinScalarFunction { Name: "ENUM_FIRST" or "ENUM_LAST" } => OutputDomainName(call.Arguments[0]),
+                    { ReturnType.IsDomain: true } function => function.ReturnType.Name,
+                    _ => null,
+                };
             default: return null;
         }
     }
@@ -313,12 +345,17 @@ internal sealed partial class SqlExpressionEvaluator
                 return TryGetParameterValue(parameter, out object? value) ? ValueTypeOf(value) : DatabaseType.Null;
             case SqlCollateExpression collate:
                 return StaticTypeOf(collate.Operand);
+            case SqlArrayExpression: return DatabaseType.Array;
+            case SqlArraySubscriptExpression subscript:
+                return subscript.IsSlice ? DatabaseType.Array : ElementOf(subscript.Operand)?.Type ?? DatabaseType.Null;
             case SqlCastExpression cast:
                 return cast.TargetTypeInfo?.Type ?? TryResolveCastTarget(cast)?.Storage.Type ?? DatabaseType.Null;
             case SqlUnaryExpression { Operator: SqlUnaryOperator.Not }:
                 return DatabaseType.Boolean;
             case SqlUnaryExpression { Operator: SqlUnaryOperator.Plus or SqlUnaryOperator.BitwiseNot } plus:
                 return StaticTypeOf(plus.Operand);
+            case SqlUnaryExpression { Operator: SqlUnaryOperator.QueryNot }:
+                return DatabaseType.String;
             case SqlUnaryExpression negation:
                 return StaticTypeOf(negation.Operand) switch
                 {
@@ -326,8 +363,15 @@ internal sealed partial class SqlExpressionEvaluator
                     DatabaseType.Float32 => DatabaseType.Float64,
                     var type => type,
                 };
-            case SqlBinaryExpression { Operator: SqlBinaryOperator.Concat }:
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.QueryPhrase }:
                 return DatabaseType.String;
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.DoubleAmpersand } doubleAmpersand:
+                return StaticTypeOf(doubleAmpersand.Left) == DatabaseType.Array ||
+                    StaticTypeOf(doubleAmpersand.Right) == DatabaseType.Array
+                    ? DatabaseType.Boolean : DatabaseType.String;
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.DoublePipe } doublePipe:
+                return StaticTypeOf(doublePipe.Left) == DatabaseType.Array || StaticTypeOf(doublePipe.Right) == DatabaseType.Array
+                    ? DatabaseType.Array : DatabaseType.String;
             case SqlBinaryExpression { Operator: SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                 or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo } arithmetic:
                 return ArithmeticType(arithmetic.Operator, StaticTypeOf(arithmetic.Left), StaticTypeOf(arithmetic.Right));
@@ -337,12 +381,12 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator):
                 return SqlBitwise.ResultType(bitwise.Operator, StaticTypeOf(bitwise.Left), StaticTypeOf(bitwise.Right));
             case SqlBinaryExpression or SqlLogicalExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
-                or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlExistsExpression:
+                or SqlInExpression or SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression or SqlExistsExpression:
                 return DatabaseType.Boolean;
             case SqlSubqueryExpression:
                 return _subquerySlots is not null && _subquerySlots.TryGetValue(expression, out var slot) ? slot.Type : DatabaseType.Null;
             case SqlCaseExpression conditional:
-                return StaticAlternativeType(conditional);
+                return AlternativeResultType(conditional);
             case SqlNextValueExpression:
                 return DatabaseType.Int64;
             case SqlFunctionCallExpression call:
@@ -366,9 +410,9 @@ internal sealed partial class SqlExpressionEvaluator
         if (SqlStandardLibrary.IsGrouping(call.FunctionName)) { return DatabaseType.Int32; }
         if (call.FunctionName.Equals("EXTRACT", StringComparison.OrdinalIgnoreCase)) { return DatabaseType.Decimal; }
         if (call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase)) { return call.Arguments.Count > 0 ? StaticTypeOf(call.Arguments[0]) : DatabaseType.Null; }
-        if (SqlStandardLibrary.IsCoalesce(call.FunctionName))
+        if (SqlStandardLibrary.IsCommonTypeForm(call.FunctionName))
         {
-            return StaticAlternativeType(call);
+            return AlternativeResultType(call);
         }
 
         return ResolvedCallType(call, scalarOnly);
@@ -377,7 +421,7 @@ internal sealed partial class SqlExpressionEvaluator
     // Only application functions can supply untagged JSONB bytes. Native MIN/MAX
     // retain the original input and the scalar built-ins produce their own typed values.
     internal bool ReturnsApplicationJsonbElement(SqlFunction function, SqlFunctionCallExpression call)
-        => function.ReturnType == SqlType.AnyElement && function is not (SqlExtremumFunction or SqlAbsFunction or SqlBuiltinScalarFunction)
+        => function.ReturnType == SqlType.AnyElement && function is not (SqlExtremumFunction or SqlBuiltinScalarFunction)
             && StaticCallType(call) == DatabaseType.JsonBinary;
 
     /// <summary>Whether a call's result type depends on its arguments, using non-throwing binder resolution.</summary>
@@ -440,7 +484,7 @@ internal sealed partial class SqlExpressionEvaluator
                     TypeArguments(arguments, types, overloads);
                 }
 
-                var function = SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, needed ? types : default);
+                var function = ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, needed ? types : default, this));
                 if (!function.ReturnType.IsPseudo)
                 {
                     typed = (function, function.ReturnType.Storage.Type);
@@ -474,12 +518,12 @@ internal sealed partial class SqlExpressionEvaluator
         SqlFunctionResolver.CheckArity(call.FunctionName, overloads, arguments);
         if (!SqlFunctionResolver.NeedsArgumentTypes(overloads, arguments))
         {
-            return SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, default);
+            return ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, default, this));
         }
 
         Span<DatabaseType> types = arguments.Count <= 16 ? stackalloc DatabaseType[arguments.Count] : new DatabaseType[arguments.Count];
         TypeArguments(arguments, types, overloads);
-        return SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types);
+        return ResolveConstructorOverload(call, SqlFunctionResolver.Choose(call.FunctionName, overloads, arguments, types, this));
     }
 
     /// <summary>Types a call's arguments, each once.</summary>
@@ -488,6 +532,27 @@ internal sealed partial class SqlExpressionEvaluator
         for (int index = 0; index < types.Length; index++)
         {
             types[index] = overloads[0] is SqlStatisticsFunction ? StatisticsInputType(arguments[index]) : StaticTypeOf(arguments[index]);
+            if (types[index] != DatabaseType.Null || overloads[0] is not SqlBuiltinScalarFunction) { continue; }
+
+            // The equality in NULLIF gives an untyped NULL the other operand's
+            // type before the enclosing built-in chooses a signature.
+            if (arguments[index] is SqlFunctionCallExpression { Arguments: [SqlLiteralExpression { LiteralType: SqlLiteralType.Null }, var other] } call
+                && call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase))
+            {
+                types[index] = (IsBoundValue(call) ? _typing?.SlotScope ?? this : this).StaticTypeOf(other);
+                continue;
+            }
+
+            // A preferred numeric input can type a NULL. It cannot supply a missing
+            // type for an application result or an unsupported parameter value.
+            foreach (var overload in overloads)
+            {
+                if (overload.AcceptsCount(arguments.Count) && overload.ParameterAt(index) == SqlType.Double)
+                {
+                    ValidateAlternativeSource(arguments[index], DatabaseType.Null, jsonPosition: false, this);
+                    break;
+                }
+            }
         }
     }
 
@@ -502,7 +567,7 @@ internal sealed partial class SqlExpressionEvaluator
             foreach (var clause in conditional.WhenClauses) { type = StatisticsAlternative(type, StatisticsInputType(clause.Result)); }
             return type;
         }
-        if (expression is SqlFunctionCallExpression call && SqlStandardLibrary.IsCoalesce(call.FunctionName))
+        if (expression is SqlFunctionCallExpression call && SqlStandardLibrary.IsCommonTypeForm(call.FunctionName))
         {
             var type = DatabaseType.Null;
             foreach (var argument in call.Arguments) { type = StatisticsAlternative(type, StatisticsInputType(argument)); }
@@ -583,21 +648,36 @@ internal sealed partial class SqlExpressionEvaluator
     {
         private int _subquerySlots;
 
-        internal bool GroupedOutput { get; init; }
+        // The output scope points to its input. Only the input scope owns
+        // bound keys. Share one reference so ordinary calls and groupings
+        // keep their allocation size.
+        private object? _slots;
+
+        internal SqlBoundKey[]? SearchKeys
+        {
+            get => _slots as SqlBoundKey[];
+            set
+            {
+                System.Diagnostics.Debug.Assert(SlotScope is null);
+                _slots = value;
+            }
+        }
 
         internal Dictionary<SqlFunctionCallExpression, (string Identity, SqlFunction[] Functions)>? RecordedCalls { get; set; }
 
-        internal SqlTypingMemory(SqlExpressionEvaluator? slotScope) => SlotScope = slotScope;
+        internal SqlTypingMemory(SqlExpressionEvaluator? slotScope) => _slots = slotScope;
 
         internal SqlCorrelationScope? OuterScope { get; set; }
         internal HashSet<int>? OuterDependencies { get; set; }
         internal List<SqlOuterReference>? OuterReferences { get; set; }
 
         /// <summary>Gets the source scope of grouping or window slots; null when this scope has none.</summary>
-        internal SqlExpressionEvaluator? SlotScope { get; }
+        internal SqlExpressionEvaluator? SlotScope => _slots as SqlExpressionEvaluator;
 
-        /// <summary>Gets cached call and alternative types; null until one is remembered.</summary>
-        internal Dictionary<SqlExpression, (SqlFunction? Function, DatabaseType Type)>? Calls { get; private set; }
+        /// <summary>
+        /// Gets the call types cached in this scope, or null before the first call is remembered.
+        /// </summary>
+        internal Dictionary<SqlFunctionCallExpression, (SqlFunction? Function, DatabaseType Type)>? Calls { get; private set; }
 
         /// <summary>Whether the remembered calls were typed with the scope's current subquery slots; forgets them otherwise.</summary>
         /// <param name="subquerySlots">The scope's number of subquery slots now.</param>
@@ -615,11 +695,11 @@ internal sealed partial class SqlExpressionEvaluator
         }
 
         /// <summary>Remembers one typed call.</summary>
-        internal void Remember(SqlExpression call, (SqlFunction? Function, DatabaseType Type) typed, int subquerySlots)
+        internal void Remember(SqlFunctionCallExpression call, (SqlFunction? Function, DatabaseType Type) typed, int subquerySlots)
         {
             if (Calls is null)
             {
-                Calls = new Dictionary<SqlExpression, (SqlFunction?, DatabaseType)>(ReferenceEqualityComparer.Instance);
+                Calls = new Dictionary<SqlFunctionCallExpression, (SqlFunction?, DatabaseType)>(ReferenceEqualityComparer.Instance);
                 _subquerySlots = subquerySlots;
             }
             else

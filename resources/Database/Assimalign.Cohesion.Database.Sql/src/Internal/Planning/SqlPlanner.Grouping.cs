@@ -64,14 +64,14 @@ internal sealed partial class SqlPlanner
                 SqlFunctionCallExpression call when IsAggregate(call) => call.FunctionName.ToLowerInvariant(),
                 _ => $"column{projections.Count + 1}",
             });
-            projections.Add(new SqlProjection(name, null, column.Expression, HasAlternativeResult(column.Expression)
-                ? DatabaseType.Null : GroupExpressionType(column.Expression, columns, evaluator, grouped: true))
+            projections.Add(new SqlProjection(name, null, column.Expression, GroupExpressionType(column.Expression, columns, evaluator))
             {
                 HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression ||
                     column.Expression is SqlFunctionCallExpression namedCall && IsAggregate(namedCall),
                 HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&
                     evaluator.ColumnMetadata(inheritedName).HasSynthesizedName,
-                MaxLength = evaluator.MaximumLengthOf(column.Expression),
+                MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                ElementType = elementType,
                 // A bare COUNT never returns NULL, even over no rows; every other projection may.
                 IsNullable = !(column.Expression is SqlFunctionCallExpression projected && IsAggregate(projected)
                     && aggregates[slots[projected] - select.GroupBy.Count].Function.IsNeverNull),
@@ -118,7 +118,7 @@ internal sealed partial class SqlPlanner
         // as the same call does outside a grouping: describe(COUNT(*)) is describe(BIGINT).
         var groupScope = new SqlExpressionEvaluator(columns, _parameters, bindings, slots, _catalog.DefaultCollation,
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
-            outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, groupedOutput: true, relation: select.From.Count == 0 ? null : select.From[0].Table);
+            outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, relation: select.From.Count == 0 ? null : select.From[0].Table);
 
         var source = columns.Select((column, index) => PassThrough(column.Name, index, columns, sourceScope)).ToArray();
         var where = select.Where is null ? null : evaluator.BindPredicate(select.Where);
@@ -136,27 +136,15 @@ internal sealed partial class SqlPlanner
             var value = sourceScope.Bind(select.GroupBy[i], out SqlBoundCollation collation);
             keys[i] = new SqlBoundKey(value, collation);
         }
+        sourceScope.RememberSearchKeys(keys);
 
         var boundAggregates = new SqlGroupAggregate[aggregates.Count];
         for (int i = 0; i < boundAggregates.Length; i++)
         {
             var (call, function) = aggregates[i];
-            SqlBoundExpression[] arguments;
-            SqlBoundCollation collation;
-            if (function is SqlStringAggregateFunction)
-            {
-                arguments = new SqlBoundExpression[call.Arguments.Count];
-                arguments[0] = sourceScope.Bind(call.Arguments[0], out collation);
-                for (int j = 1; j < arguments.Length; j++) { arguments[j] = sourceScope.Bind(call.Arguments[j]); }
-            }
-            else
-            {
-                arguments = sourceScope.BindArguments(call.Arguments, out collation,
-                    statisticsInput: function is SqlStatisticsFunction);
-            }
-            sourceScope.BindParameterCoercions(function, arguments, collation);
+            var arguments = sourceScope.BindAggregateArguments(call, function, out var collation);
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
-                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope),
+                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
                 call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
             { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
@@ -167,8 +155,6 @@ internal sealed partial class SqlPlanner
         {
             var value = groupScope.Bind(projections[i].Expression!, out SqlBoundCollation collation, out var candidate);
             projections[i] = projections[i] with { Value = value, Collation = collation,
-                Type = HasAlternativeResult(projections[i].Expression!)
-                    ? GroupExpressionType(projections[i].Expression!, columns, groupScope, grouped: true) : projections[i].Type,
                 Metadata = CaptureProjectionMetadata(candidate,
                     UnwrapCollation(projections[i].Expression!) is SqlColumnReferenceExpression column ? evaluator.ColumnMetadata(column) : null,
                     projections[i].Expression, evaluator) };
@@ -248,11 +234,6 @@ internal sealed partial class SqlPlanner
                     !call.Arguments.Any(argument => SameGroupExpression(argument, key.Expression, evaluator))))
                 {
                     throw new SqlPlanningException("CS05032", ErrorMessages.DistinctOrderingArgument, call.Location);
-                }
-                if (function is SqlStringAggregateFunction && call.Arguments.Count > 1 &&
-                    call.Arguments[1] is not (SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null } or SqlParameterExpression))
-                {
-                    throw new SqlUnsupportedQueryException(ErrorMessages.StringAggregateDelimiter, location: call.Arguments[1].Location);
                 }
                 bool volatileInputs = HasVolatileAggregateInputs(call, evaluator);
                 int index = volatileInputs ? -1 : aggregates.FindIndex(candidate => SameGroupExpression(candidate.Call, call, evaluator));
@@ -415,7 +396,7 @@ internal sealed partial class SqlPlanner
             // Repeated subqueries in one scope share a group key when their complete bodies
             // match structurally. The ordinary child comparison still binds scalar operands.
             (SqlWindowExpression a, SqlWindowExpression b) => SqlPersistedExpression.AreEquivalent(a, b),
-            (SqlSubqueryExpression a, SqlSubqueryExpression b) => SqlPersistedExpression.SameQuery(a.Select, b.Select),
+            (SqlSubqueryExpression a, SqlSubqueryExpression b) => a.IsArray == b.IsArray && SqlPersistedExpression.SameQuery(a.Select, b.Select),
             (SqlExistsExpression a, SqlExistsExpression b) => a.IsNegated == b.IsNegated && SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
             (SqlQuantifiedComparisonExpression a, SqlQuantifiedComparisonExpression b) => a.Operator == b.Operator &&
                 a.Quantifier == b.Quantifier && SqlPersistedExpression.SameQuery(a.Subquery, b.Subquery),
@@ -423,18 +404,24 @@ internal sealed partial class SqlPlanner
             (SqlLiteralExpression a, SqlLiteralExpression b) => a.LiteralType == b.LiteralType && a.Value == b.Value,
             (SqlParameterExpression a, SqlParameterExpression b) => ParameterBindings.BareName(a.ParameterName) == ParameterBindings.BareName(b.ParameterName),
             (SqlStarExpression, SqlStarExpression) => true,
+            (SqlArrayExpression, SqlArrayExpression) => true,
+            (SqlArraySubscriptExpression a, SqlArraySubscriptExpression b) => a.IsSlice == b.IsSlice &&
+                (a.LowerBound is null) == (b.LowerBound is null) && (a.UpperBound is null) == (b.UpperBound is null),
+            (SqlQuantifiedArrayComparisonExpression a, SqlQuantifiedArrayComparisonExpression b) =>
+                a.Operator == b.Operator && a.Quantifier == b.Quantifier,
             // The child comparison below also requires the same number of terms.
             (SqlLogicalExpression a, SqlLogicalExpression b) => a.Operator == b.Operator,
             (SqlBinaryExpression a, SqlBinaryExpression b) => a.Operator == b.Operator,
             (SqlUnaryExpression a, SqlUnaryExpression b) => a.Operator == b.Operator,
             (SqlFunctionCallExpression a, SqlFunctionCallExpression b) => a.FunctionName.Equals(b.FunctionName, StringComparison.OrdinalIgnoreCase)
                 && (a.Quantifier == SqlSetQuantifier.Distinct) == (b.Quantifier == SqlSetQuantifier.Distinct)
-                && a.HasWithinGroupOrdering == b.HasWithinGroupOrdering
+                && a.HasWithinGroupOrdering == b.HasWithinGroupOrdering && SqlPersistedExpression.SameJsonConstructor(a.JsonConstructor, b.JsonConstructor)
                 && (a.Filter is null) == (b.Filter is null)
                 && a.Arguments.Count == b.Arguments.Count && a.OrderBy.Count == b.OrderBy.Count
                 && a.OrderBy.Select(key => (key.IsDescending, key.NullPlacement)).SequenceEqual(b.OrderBy.Select(key => (key.IsDescending, key.NullPlacement))),
             (SqlCollateExpression a, SqlCollateExpression b) => Collation.FromName(a.CollationName) == Collation.FromName(b.CollationName),
             (SqlCastExpression a, SqlCastExpression b) => a.TargetTypeInfo?.Type == b.TargetTypeInfo?.Type
+                && a.TargetTypeInfo?.ElementType?.Type == b.TargetTypeInfo?.ElementType?.Type
                 && a.TargetTypeInfo?.MaxLength == b.TargetTypeInfo?.MaxLength
                 && a.TargetTypeInfo?.Precision == b.TargetTypeInfo?.Precision && a.TargetTypeInfo?.Scale == b.TargetTypeInfo?.Scale
                 // A domain target is not a built-in type the parser resolved: the same domain is the same
@@ -458,6 +445,12 @@ internal sealed partial class SqlPlanner
         {
             var first = evaluator.Bind(a);
             var second = evaluator.Bind(b);
+            // Derived search columns restore the query or vector around their text slot.
+            if (first is SqlBoundSpecialForm { Name: "TSQUERY" or "TSVECTOR", Arguments: [SqlBoundColumn source] } search)
+            {
+                return second is SqlBoundSpecialForm { Arguments: [SqlBoundColumn other] } candidate
+                    && search.Name == candidate.Name && source.Ordinal == other.Ordinal;
+            }
             if (first is SqlBoundVirtualColumn left && second is SqlBoundVirtualColumn right)
             { return left.Ordinal == right.Ordinal; }
             return first is SqlBoundColumn x && second is SqlBoundColumn y
@@ -505,47 +498,27 @@ internal sealed partial class SqlPlanner
         }
     }
 
-    // The compatibility rule changes only nodes that contain alternatives. Avoid
-    // retyping ordinary grouped projections (and allocating aggregate type arrays).
-    private static bool HasAlternativeResult(SqlExpression expression)
-    {
-        RuntimeHelpers.EnsureSufficientExecutionStack();
-        switch (expression)
-        {
-            case SqlCaseExpression: return true;
-            case SqlFunctionCallExpression call:
-                if (SqlStandardLibrary.IsCoalesce(call.FunctionName)) { return true; }
-                for (int index = 0; index < call.Arguments.Count; index++)
-                { if (HasAlternativeResult(call.Arguments[index])) { return true; } }
-                return false;
-            case SqlCollateExpression collate: return HasAlternativeResult(collate.Operand);
-            case SqlCastExpression cast: return HasAlternativeResult(cast.Operand);
-            case SqlUnaryExpression unary: return HasAlternativeResult(unary.Operand);
-            case SqlBinaryExpression binary: return HasAlternativeResult(binary.Left) || HasAlternativeResult(binary.Right);
-            case SqlWindowExpression window: return HasAlternativeResult(window.Function);
-            default: return false;
-        }
-    }
-
     /// <summary>Declares aggregate result types even when no source rows exist.</summary>
     private DatabaseType GroupExpressionType(SqlExpression expression, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator evaluator, bool grouped = false)
+        SqlExpressionEvaluator evaluator)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         if (evaluator.IsBoundValue(expression) && (expression is not SqlFunctionCallExpression call || !IsAggregate(call)))
         { return evaluator.StaticTypeOf(expression); }
-        return GroupExpressionTypeCore(expression, columns, evaluator, grouped);
+        return GroupExpressionTypeCore(expression, columns, evaluator);
     }
 
     private DatabaseType GroupExpressionTypeCore(SqlExpression expression, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator evaluator, bool grouped) => expression switch
+        SqlExpressionEvaluator evaluator) => expression switch
     {
         SqlWindowExpression window => evaluator.WindowType(window),
         SqlColumnReferenceExpression column => evaluator.ColumnMetadata(column).Type.Type,
         SqlSubqueryExpression or SqlExistsExpression or SqlQuantifiedComparisonExpression or SqlInExpression { Subquery: not null }
             when _subqueryTypes.TryGetValue(expression, out var subqueryType) => subqueryType,
-        SqlCollateExpression collate => GroupExpressionType(collate.Operand, columns, evaluator, grouped),
+        SqlCollateExpression collate => GroupExpressionType(collate.Operand, columns, evaluator),
         SqlJsonFunctionExpression json => evaluator.JsonReturning(json).Storage.Type,
+        SqlArrayExpression => DatabaseType.Array,
+        SqlArraySubscriptExpression subscript => evaluator.StaticTypeOf(subscript),
         SqlCastExpression cast => cast.TargetTypeInfo?.Type ?? ResolveCastTarget(cast, _functions.Types).Storage.Type,
         SqlParameterExpression parameter => GroupValueType(evaluator.Evaluate(parameter, [])),
         SqlLiteralExpression literal => literal.LiteralType switch
@@ -564,51 +537,49 @@ internal sealed partial class SqlPlanner
         },
         SqlNextValueExpression => DatabaseType.Int64,
         SqlFunctionCallExpression call when SqlSequenceExecution.IsFunction(call.FunctionName) => DatabaseType.Int64,
-        SqlFunctionCallExpression call when SqlStandardLibrary.IsCoalesce(call.FunctionName)
-            => grouped ? CoalesceGroupType(call, columns, evaluator) : evaluator.StaticTypeOf(call),
         SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase)
-            => GroupExpressionType(call.Arguments[0], columns, evaluator, grouped),
+            => GroupExpressionType(call.Arguments[0], columns, evaluator),
         SqlFunctionCallExpression call when SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) => evaluator.StaticCallType(call),
         SqlFunctionCallExpression call when IsGrouping(call) => DatabaseType.Int32,
-        SqlFunctionCallExpression call => CallResultType(call, columns, evaluator, grouped),
+        SqlFunctionCallExpression call => CallResultType(call, columns, evaluator),
         SqlUnaryExpression { Operator: SqlUnaryOperator.Not } => DatabaseType.Boolean,
         // Unary plus returns its operand unchanged; only negation widens exact integers.
-        SqlUnaryExpression { Operator: SqlUnaryOperator.Plus } plus => GroupExpressionType(plus.Operand, columns, evaluator, grouped),
-        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } bitwise => evaluator.StaticTypeOf(bitwise),
-        SqlUnaryExpression unary => GroupExpressionType(unary.Operand, columns, evaluator, grouped) switch
+        SqlUnaryExpression { Operator: SqlUnaryOperator.Plus } plus => GroupExpressionType(plus.Operand, columns, evaluator),
+        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot or SqlUnaryOperator.QueryNot } unary => evaluator.StaticTypeOf(unary),
+        SqlUnaryExpression unary => GroupExpressionType(unary.Operand, columns, evaluator) switch
         {
             DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64 => DatabaseType.Int64,
             DatabaseType.Float32 => DatabaseType.Float64,
             var type => type,
         },
-        SqlBinaryExpression binary when binary.Operator == SqlBinaryOperator.Concat => DatabaseType.String,
+        SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.DoublePipe or SqlBinaryOperator.DoubleAmpersand
+            or SqlBinaryOperator.QueryPhrase => evaluator.StaticTypeOf(binary),
         SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.Add or SqlBinaryOperator.Subtract
             or SqlBinaryOperator.Multiply or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo
-            => SqlExpressionEvaluator.ArithmeticType(binary.Operator, GroupExpressionType(binary.Left, columns, evaluator, grouped), GroupExpressionType(binary.Right, columns, evaluator, grouped)),
+            => SqlExpressionEvaluator.ArithmeticType(binary.Operator, GroupExpressionType(binary.Left, columns, evaluator), GroupExpressionType(binary.Right, columns, evaluator)),
         SqlBinaryExpression json when SqlJsonAccess.IsOperator(json.Operator)
             => evaluator.StaticTypeOf(json),
         SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator)
             => evaluator.StaticTypeOf(bitwise),
         SqlLogicalExpression or SqlBinaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression
-            or SqlLikeExpression => DatabaseType.Boolean,
-        SqlCaseExpression @case => grouped ? CaseGroupType(@case, columns, evaluator) : evaluator.StaticTypeOf(@case),
+            or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression => DatabaseType.Boolean,
+        SqlCaseExpression conditional => evaluator.StaticTypeOf(conditional),
         _ => DatabaseType.Null,
     };
 
     /// <summary>
     /// A call's declared output type: the result type of the overload it resolves to, a polymorphic
     /// result typed from the arguments' output types (<c>UPPER(name)</c> is text, <c>MAX(amount)</c>
-    /// has the amount's type, <c>ABS</c> of an integer is BIGINT). A call outside the catalog keeps
+    /// has the amount's type). A call outside the catalog keeps
     /// the type of its first argument, as before.
     /// </summary>
     private DatabaseType CallResultType(SqlFunctionCallExpression call, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator evaluator, bool grouped)
+        SqlExpressionEvaluator evaluator)
     {
-        if (IsAggregate(call)) { evaluator = evaluator.GroupInputScope; grouped = false; }
         var types = new DatabaseType[call.Arguments.Count];
         for (int index = 0; index < types.Length; index++)
         {
-            types[index] = GroupExpressionType(call.Arguments[index], columns, evaluator, grouped && !IsAggregate(call));
+            types[index] = GroupExpressionType(call.Arguments[index], columns, evaluator);
         }
 
         SqlFunction? function;
@@ -625,78 +596,13 @@ internal sealed partial class SqlPlanner
             : types.Length > 0 ? types[0] : DatabaseType.Null;
     }
 
-    // CASE and COALESCE fold their alternatives in loops, not LINQ chains. A chain adds an
-    // iterator, an aggregate and a lambda frame per nesting level, and a closure on every call,
-    // so this walk ran out of stack before the parser on a statement the parser had read
-    // (SqlExpressionDepthExecutionTests: the parser limits how deeply a statement nests).
-
-    /// <summary>Finds the common type of a CASE's results: its clauses in order, then its ELSE.</summary>
-    private DatabaseType CaseGroupType(SqlCaseExpression @case, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator evaluator)
-    {
-        var resolved = evaluator.StaticTypeOf(@case);
-        // The ELSE is typed before the clauses, as the chain this replaces did, so a failure in
-        // either surfaces in the same order.
-        DatabaseType elseType = @case.ElseResult is null ? DatabaseType.Null : GroupAlternativeType(@case.ElseResult, columns, evaluator, resolved);
-        DatabaseType type = DatabaseType.Null;
-        IReadOnlyList<SqlWhenClause> clauses = @case.WhenClauses;
-        for (int index = 0; index < clauses.Count; index++)
-        {
-            type = CommonGroupType(type, GroupAlternativeType(clauses[index].Result, columns, evaluator, resolved));
-        }
-
-        return CommonGroupType(type, elseType);
-    }
-
-    /// <summary>Finds the common type of COALESCE's arguments, in order.</summary>
-    private DatabaseType CoalesceGroupType(SqlFunctionCallExpression call, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator evaluator)
-    {
-        var resolved = evaluator.StaticTypeOf(call);
-        var arguments = call.Arguments;
-        DatabaseType type = DatabaseType.Null;
-        for (int index = 0; index < arguments.Count; index++)
-        {
-            type = CommonGroupType(type, GroupAlternativeType(arguments[index], columns, evaluator, resolved));
-        }
-
-        return type;
-    }
-
-    private DatabaseType GroupAlternativeType(SqlExpression expression, IReadOnlyList<SqlCatalogColumn> columns, SqlExpressionEvaluator evaluator, DatabaseType resolved)
-    {
-        if (evaluator.IsBoundValue(expression)) { return GroupExpressionType(expression, columns, evaluator, grouped: true); }
-        while (expression is SqlCollateExpression collate) { expression = collate.Operand; }
-        return expression is SqlLiteralExpression { LiteralType: SqlLiteralType.String } && resolved is not (DatabaseType.String or DatabaseType.Character)
-            ? DatabaseType.Null : GroupExpressionType(expression, columns, evaluator, grouped: true);
-    }
-
-    /// <summary>Finds the numeric common type of alternative scalar results.</summary>
-    private static DatabaseType CommonGroupType(DatabaseType left, DatabaseType right)
-    {
-        if (left == DatabaseType.Null || left == right) { return right; }
-        if (right == DatabaseType.Null) { return left; }
-        if (left is DatabaseType.Character or DatabaseType.String && right is DatabaseType.Character or DatabaseType.String) { return DatabaseType.String; }
-        if (SqlTemporalArithmetic.IsCalendar(left) && SqlTemporalArithmetic.IsCalendar(right)) { return SqlTemporalArithmetic.CommonCalendarType(left, right); }
-        static int Rank(DatabaseType type) => type switch
-        {
-            DatabaseType.Int8 => 1, DatabaseType.Int16 => 2, DatabaseType.Int32 => 3, DatabaseType.Int64 => 4,
-            DatabaseType.Float32 => 5, DatabaseType.Float64 => 6, DatabaseType.Decimal => 7, _ => 0,
-        };
-        int a = Rank(left), b = Rank(right);
-        if (a > 0 && b > 0)
-        {
-            return a >= b ? left : right;
-        }
-        throw new SqlPlanningException("CS05017", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlPlannerCommonGroupTypeSqlPlanning, left, right));
-    }
-
     /// <summary>Preserves parameter type metadata without reflection.</summary>
     internal static DatabaseType GroupValueType(object? value) => value switch
     {
+        SqlArray => DatabaseType.Array,
         sbyte => DatabaseType.Int8, short => DatabaseType.Int16, int => DatabaseType.Int32, long => DatabaseType.Int64,
         float => DatabaseType.Float32, double => DatabaseType.Float64, decimal => DatabaseType.Decimal,
-        string => DatabaseType.String, bool => DatabaseType.Boolean, byte[] => DatabaseType.Binary,
+        string or SqlEnumValue => DatabaseType.String, bool => DatabaseType.Boolean, byte[] => DatabaseType.Binary,
         DateOnly => DatabaseType.Date, TimeOnly => DatabaseType.Time, DateTime => DatabaseType.DateTime,
         DateTimeOffset => DatabaseType.DateTimeOffset, TimeSpan => DatabaseType.TimeSpan, Guid => DatabaseType.Guid,
         _ => DatabaseType.Null,

@@ -60,10 +60,8 @@ string is a valid field value; `Id = ""` resets the client's last event id.
 `EventType = null` and assignments from nullable strings still work. Null and
 default field values are omitted; empty event types are also omitted.
 
-Consumers upgrading from 10.0.0-preview.1 must recompile for the metadata property
-type changes. Read their text with `@event.Id?.Value`, `@event.EventType?.Value`, or
-`@event.Comment?.Value`. See [DESIGN.md](DESIGN.md#breaking-changes-from-1000-preview1-1475)
-for the source migration and injection fix.
+Read metadata with `@event.Id?.Value`, `@event.EventType?.Value` or `@event.Comment?.Value`. See
+[field validation](DESIGN.md#field-validation-1475) for how the formatter prevents injection.
 
 ## Layering
 

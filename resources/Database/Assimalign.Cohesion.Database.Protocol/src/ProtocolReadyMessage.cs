@@ -26,13 +26,12 @@ public sealed record ProtocolReadyMessage(ProtocolVersion Version, IReadOnlyList
             _capabilities = value;
         }
     }
-    /// <summary>Encodes Ready; the 2.0 baseline remains empty.</summary>
+    /// <summary>Encodes the agreed version and capability list.</summary>
     /// <returns>The payload.</returns>
     /// <exception cref="ProtocolException">The capabilities are malformed or invalid for the version.</exception>
     public byte[] Encode()
     {
-        if (Version == new ProtocolVersion(2, 0) && Capabilities.Count == 0) { return []; }
-        if (Version.Major != 2 || Version.Minor < 1) { throw new ProtocolException(ErrorMessages.ReadyInvalid); }
+        if (Version != ProtocolVersion.Current) { throw new ProtocolException(ErrorMessages.ReadyInvalid); }
         var buffer = new List<byte>();
         ProtocolPayload.WriteUInt16(buffer, Version.Major);
         ProtocolPayload.WriteUInt16(buffer, Version.Minor);
@@ -40,17 +39,16 @@ public sealed record ProtocolReadyMessage(ProtocolVersion Version, IReadOnlyList
         return buffer.ToArray();
     }
 
-    /// <summary>Decodes Ready; an empty payload means 2.0 without capabilities.</summary>
+    /// <summary>Decodes the agreed version and capability list.</summary>
     /// <param name="payload">The frame payload.</param>
     /// <returns>The agreement.</returns>
     /// <exception cref="ProtocolException">The payload is malformed.</exception>
     public static ProtocolReadyMessage Decode(ReadOnlySpan<byte> payload)
     {
-        if (payload.IsEmpty) { return new(new ProtocolVersion(2, 0), Array.Empty<string>()); }
         if (payload.Length > ProtocolCapabilityCodec.MaxPayloadLength) { throw new ProtocolException(ErrorMessages.ReadyInvalid); }
         int position = 0;
         var version = new ProtocolVersion(ProtocolPayload.ReadUInt16(payload, ref position), ProtocolPayload.ReadUInt16(payload, ref position));
-        if (version.Major != 2 || version.Minor < 1) { throw new ProtocolException(ErrorMessages.ReadyInvalid); }
+        if (version != ProtocolVersion.Current) { throw new ProtocolException(ErrorMessages.ReadyInvalid); }
         return new(version, ProtocolCapabilityCodec.Read(payload, ref position));
     }
 

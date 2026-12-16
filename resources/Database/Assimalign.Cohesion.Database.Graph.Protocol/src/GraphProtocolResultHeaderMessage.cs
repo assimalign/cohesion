@@ -2,19 +2,20 @@ using System;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Protocol;
 
 /// <summary>
 /// Opens a streamed result: the column names and type identifiers of the rows that
 /// follow. Row frames (<see cref="GraphProtocolMessageType.ResultRow"/>) carry each row
-/// as shared tuple-codec bytes for scalar columns. With graph.composite-values, bit 7 of
+/// as shared tuple-codec bytes for scalar columns. Bit 7 of
 /// a column type marks possible composites: tag 0 precedes a scalar tuple component; tag 1
 /// precedes a little-endian Int32 length and GraphValueCodec component. Lists decode to
 /// object?[] and maps to read-only IReadOnlyDictionary&lt;string, object?&gt;. Values are limited
 /// to depth 64, 65,536 values and 16 MiB; each row also fits 16 MiB.
 /// </summary>
-/// <param name="Columns">The columns: name plus the shared type identity byte, with bit 7 marking negotiated composite columns.</param>
+/// <param name="Columns">The columns: name plus the shared type identity byte, with bit 7 marking composite columns.</param>
 public sealed record GraphProtocolResultHeaderMessage(IReadOnlyList<(string Name, byte Type)> Columns)
 {
     /// <summary>
@@ -28,6 +29,7 @@ public sealed record GraphProtocolResultHeaderMessage(IReadOnlyList<(string Name
 
         foreach (var (name, type) in Columns)
         {
+            ValidateType(type);
             ProtocolPayload.WriteString(buffer, name);
             buffer.Add(type);
         }
@@ -62,9 +64,16 @@ public sealed record GraphProtocolResultHeaderMessage(IReadOnlyList<(string Name
                 throw new ProtocolException(ErrorMessages.ResultHeaderMessageDecodeProtocol2);
             }
 
+            ValidateType(payload[position]);
             columns.Add((name, payload[position++]));
         }
 
         return new GraphProtocolResultHeaderMessage(columns);
+    }
+
+    // Reject SQL array and spatial result columns.
+    private static void ValidateType(byte type)
+    {
+        if ((DatabaseType)(type & 0x7f) is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
     }
 }

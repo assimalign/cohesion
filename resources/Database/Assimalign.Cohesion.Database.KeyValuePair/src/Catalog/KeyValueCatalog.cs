@@ -60,18 +60,17 @@ public sealed class KeyValueCatalog
     private (PageId PageId, int SlotIndex)? _formatLocation;
     private IReadOnlyList<BTreeIndexRegistration> _registrations = Array.Empty<BTreeIndexRegistration>();
 
+    internal bool HasFormatMarker => _formatLocation is not null;
+
     private KeyValueCatalog(KeyValueStorage storage)
     {
         _storage = storage;
     }
 
     /// <summary>
-    /// Gets the entry-space format version of the database's data storage: its entry records and
-    /// the primary index tree that shares their file set. Marker 2 = MVCC-stamped key/value entry records
-    /// in the key space's page chain; its tree must be in the current page format (#1809). 1 = the
-    /// same records over a tree of B-tree page format 1, and also the value reported when no marker
-    /// is persisted. The engine reads this at open and refuses a database with a primary index on
-    /// any version but its own.
+    /// Gets the data file set's entry-space format marker. Format 5 covers the entry
+    /// records, primary tree and database totals. An absent marker reads as 1.
+    /// A registered primary tree requires the engine's current version at open.
     /// </summary>
     public int EntrySpaceFormatVersion
     {

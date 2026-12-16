@@ -7,6 +7,11 @@ The provider is intentionally a single root: pass an absolute path, get a
 file system rooted there. No virtual mounts, no glob filters at the
 provider level — for those, use the Aggregate provider.
 
+`AddPhysicalFileSystem("content")` gives the factory key and `IFileSystem.Name`
+the same value. The optional callback controls the root and access settings.
+Two names can point to different directories or expose the same directory
+with different read-only settings.
+
 ## Positional file handles and durability
 
 `IFileSystemFile.OpenHandle(FileMode, FileAccess, FileShare)` returns an owned
@@ -90,11 +95,6 @@ fs.GetFile("../secret.txt");               // FileSystemException: PathOutsideRo
 fs.GetFile("/srv/public2/secret.txt");     // FileSystemException: PathOutsideRoot (sibling prefix)
 fs.GetFile("css/../secret.txt");           // ArgumentException: FileSystemPath.Parse refuses interior ".."
 ```
-
-Until #1180 the provider merged incoming paths onto its root with `FileSystemPath.Merge` and
-relied on it for containment, which it never provided: a leading `..` climbed out of the root and
-a prefix test without a segment boundary accepted sibling directories such as `public2/`. Shipped
-in 10.0.0-preview.1.
 
 ### Symbolic links and junctions
 

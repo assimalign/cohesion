@@ -44,10 +44,9 @@ feature. SecurityHeaders and CORS require starting callbacks and throw if the fe
 
 ## Namespace
 
-The public server, its options and the contracts declare `Assimalign.Cohesion.Web`. The contracts
-keep the namespace they used in the Web root; their earlier move here (decision 33, #1379) changed
-assembly, not namespace. The newly public server and options use the package's pinned root namespace
-(decision 57, #1458).
+Import `Assimalign.Cohesion.Web.Server` to construct the server, configure its options or read
+the exchange features. The pipeline and `IWebApplicationServer` interfaces belong to
+`Assimalign.Cohesion.Web`.
 
 ## Dependencies
 
@@ -83,6 +82,7 @@ using System.Threading.Tasks;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Server;
 
 static async Task ServeAsync(
     IWebApplicationPipeline pipeline,
@@ -127,10 +127,6 @@ The Meter publishes `http.server.request.duration` and `http.server.active_reque
 ActivitySource publishes one server span per dispatched request. Direct applications choose their
 listeners or forwarding; the entry-point host's default `Assimalign.Cohesion.Web.` prefix covers
 both Web.Server and Web.Hosting. See [DESIGN.md](DESIGN.md#diagnostics) for payloads and throttling.
-
-Making the engine public and relaxing hosted `UseServer<TServer>` to accept any
-`IWebApplicationServer` are additive changes. The three diagnostic names move from Web.Hosting;
-none shipped in 10.0.0-preview.1 (decision 15).
 
 ## Exchange feature usage
 

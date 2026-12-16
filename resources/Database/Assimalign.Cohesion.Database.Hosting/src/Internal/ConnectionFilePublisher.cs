@@ -43,7 +43,9 @@ internal sealed class ConnectionFilePublisher
                 string[] endpoints = [.. engine.Servers.Select(server => server.EndPoint).OfType<IPEndPoint>().Select(FormatEndpoint)];
                 if (endpoints.Length > 0)
                 {
-                    resources.Add(new ConnectionResource("database", engine.Name, engine.Model.ToString(), endpoints,
+                    // The version 1 connection file schema names this model KeyValueStore.
+                    string model = engine.Model == EngineModel.KeyValuePair ? "KeyValueStore" : engine.Model.ToString();
+                    resources.Add(new ConnectionResource("database", engine.Name, model, endpoints,
                         [.. engine.OpenDatabases.Select(database => database.Name.ToString())]));
                 }
             }

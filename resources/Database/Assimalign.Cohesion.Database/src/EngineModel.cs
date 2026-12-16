@@ -10,7 +10,7 @@ public enum EngineModel : byte
     Custom,
     Sql,
     Document,
-    KeyValueStore,
+    KeyValuePair,
     Blob,
     Graph
 }

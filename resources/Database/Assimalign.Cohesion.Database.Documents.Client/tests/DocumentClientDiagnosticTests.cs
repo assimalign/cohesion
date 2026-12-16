@@ -60,7 +60,7 @@ public sealed class DocumentClientDiagnosticTests
             diagnostic.End.ShouldBe(diagnostic.Start + span.Length);
             diagnostic.Line.ShouldBe(1 + statement[..diagnostic.Start!.Value].Count(character => character == '\n'));
             diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
-            failure.Message.ShouldBe($"{code}: {diagnostic.Message}");
+            failure.Message.ShouldBe(diagnostic.Message);
             connection.IsOpen.ShouldBeTrue();
             (await connection.QueryAsync("SELECT n FROM items", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(2m);
             harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
@@ -70,7 +70,7 @@ public sealed class DocumentClientDiagnosticTests
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Multiple parser diagnostics retain every field and their existing code prefixes")]
+    [Theory(DisplayName = "Cohesion Test [Documents.Client] - Multiple parser diagnostics retain every field with plain message text")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task QueryAsync_MultipleParseDiagnostics_ShouldPreserveCompleteCarrier(bool tcp)
@@ -91,7 +91,7 @@ public sealed class DocumentClientDiagnosticTests
         failure.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
         failure.Diagnostics.Count.ShouldBe(2);
         failure.Diagnostics.Select(Value).ShouldBe(original.Diagnostics.Select(Value));
-        failure.Message.ShouldBe(string.Join("; ", failure.Diagnostics.Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
+        failure.Message.ShouldBe(string.Join("; ", failure.Diagnostics.Select(diagnostic => diagnostic.Message)));
         (await connection.GetCollectionsAsync(harness.Token)).ShouldBeEmpty();
         harness.Server.Sessions.Count.ShouldBe(1);
     }
@@ -115,7 +115,8 @@ public sealed class DocumentClientDiagnosticTests
         diagnostic.Code.ShouldBe("CD04004");
         diagnostic.Start.ShouldBeNull();
         diagnostic.End.ShouldBeNull();
-        failure.Message.ShouldBe($"CD04004: {diagnostic.Message}");
+        failure.Diagnostics.ShouldContain(item => item.Code == "CD04004");
+        failure.Message.ShouldBe($"{diagnostic.Message}");
         (await connection.GetCollectionsAsync(harness.Token)).ShouldBeEmpty();
     }
 

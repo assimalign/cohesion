@@ -12,7 +12,9 @@ public sealed partial class PostingIndex
     private const TextRankNormalization lengthFlags =
         TextRankNormalization.LogDocumentLength | TextRankNormalization.DocumentLength;
 
-    /// <summary>Finds the highest ranked matches in an index written using the full-text encoding.</summary>
+    /// <summary>
+    /// Finds the highest ranked matches in an index written using the full-text encoding.
+    /// </summary>
     /// <param name="snapshot">The caller's snapshot, pinned for the whole search.</param>
     /// <param name="query">The query to match and rank.</param>
     /// <param name="k">Maximum number of returned entries. Zero skips enumeration.</param>
@@ -23,7 +25,7 @@ public sealed partial class PostingIndex
     /// <param name="normalization">Rank divisors. Unique-word divisors and cover-density document-length divisors are unavailable.</param>
     /// <param name="coverDensity">Use cover density when true, or frequency and proximity rank when false.</param>
     /// <param name="cancellationToken">Cancels during the scan and between scored entries.</param>
-    /// <returns>Exact matches ordered by descending rank and ascending unsigned reference.
+    /// <returns>A <see cref="PostingTopKResult"/> with exact matches ordered by descending rank and ascending unsigned reference.
     /// A bound stop returns the best entries scored before the stop.</returns>
     /// <remarks>Ranking uses the text library's default weights. A length-normalized index must
     /// store document lengths computed by <see cref="PostingTerm.GetDocumentLength"/>.</remarks>
@@ -33,7 +35,7 @@ public sealed partial class PostingIndex
     /// unanchored negation (CK06104), or the requested normalization is unavailable (CK06105).</exception>
     /// <exception cref="IndexCorruptionException">A visible posting contains invalid full-text data.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    public ((ulong EntryReference, float Rank, bool RequiresRecheck)[] Matches, bool StoppedAtBound) FindTopK(
+    public PostingTopKResult FindTopK(
         TransactionSnapshot snapshot, TextQuery query, int k, int visitLimit = 100_000,
         long memoryLimitBytes = 8 * 1024 * 1024, int prefixTermLimit = 128, int prefixVisitLimit = 1024,
         TextRankNormalization normalization = TextRankNormalization.None, bool coverDensity = false,
@@ -52,15 +54,15 @@ public sealed partial class PostingIndex
         {
             throw new IndexException(ErrorMessages.PostingQueryNormalization);
         }
-        if (k == 0) { return ([], false); }
+        if (k == 0) { return new([], false); }
 
         var scan = new PostingQueryScan(this, snapshot, query, visitLimit, memoryLimitBytes, prefixTermLimit,
             prefixVisitLimit, 0, ranked: true, cancellationToken);
         try
         {
-            // Reserve for heap growth, its copy at resize, and the returned tuple array.
-            if (!scan.Budget.Reserve(256L + 64L * k)) { return ([], true); }
-            var heap = new NearestNeighborHeap(k);
+            // Reserve for heap growth and trimming the result array when fewer than k entries match.
+            if (!scan.Budget.Reserve(256L + 64L * k)) { return new([], true); }
+            var heap = new TopKHeap<PostingMatch, PostingMatchComparer>(k);
             while (scan.TryMoveNext(cancellationToken))
             {
                 var vector = scan.Vector;
@@ -82,20 +84,12 @@ public sealed partial class PostingIndex
                         rank = NormalizeLength(query.Rank(vector), length, normalization);
                     }
 
-                    // Promotion of a float to double is exact. Negation allows the existing
-                    // ascending-distance heap to retain the highest rank with the same tie order.
-                    heap.Consider((scan.CurrentEntryReference, -(double)rank));
+                    heap.Consider(new(scan.CurrentEntryReference, rank, scan.RequiresRecheck));
                 }
                 finally { scan.Budget.Release(rankBytes); }
             }
             cancellationToken.ThrowIfCancellationRequested();
-            var ordered = heap.Finish().Span;
-            var matches = new (ulong EntryReference, float Rank, bool RequiresRecheck)[ordered.Length];
-            for (int i = 0; i < matches.Length; i++)
-            {
-                matches[i] = (ordered[i].EntryReference, (float)-ordered[i].Distance, false);
-            }
-            return (matches, scan.StoppedAtBound);
+            return new(heap.FinishArray(), scan.StoppedAtBound);
         }
         finally { scan.Release(); }
     }

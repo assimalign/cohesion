@@ -12,8 +12,8 @@ using Xunit.Abstractions;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
-using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.Hosting.Tests;
 
@@ -71,6 +71,7 @@ public class Http3InputCompletionAllocationTests
         options.UseHttp3(new CompletedStreamInputListener(transport, publishCompletion: true));
         await WebServerTestInterceptors.InstallAsync(options);
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(cancellationToken);
         await using Http3RawClient client = await Http3RawClient.ConnectAsync(transport, cancellationToken);
         await client.OpenControlStreamAsync(cancellationToken);
         await client.SendRequestAsync("POST", "/incomplete", [("content-length", "5")], [], endStream: true, cancellationToken);
@@ -99,6 +100,7 @@ public class Http3InputCompletionAllocationTests
         options.UseHttp3(new CompletedStreamInputListener(transport, publishCompletion));
         await WebServerTestInterceptors.InstallAsync(options);
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(cancellationToken);
         await using Http3RawClient client = await Http3RawClient.ConnectAsync(transport, cancellationToken);
         await client.OpenControlStreamAsync(cancellationToken);
 

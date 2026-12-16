@@ -11,7 +11,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web.Routing;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 [EventSource(Name = "Assimalign.Cohesion.Web.Server")]
 internal sealed class WebServerEventSource : EventSource

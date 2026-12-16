@@ -133,12 +133,12 @@ public sealed class DatabaseJournalAdmissionHealthTests
             health.Data.ShouldNotBeNull()["journalAdmissionPauseCode"].ShouldBe("CK06006");
             health.Data["journalAdmissionPausedDatabaseCount"].ShouldBe(1);
             engine.OfflineDatabases.ShouldBeEmpty();
-            recorder.Events.ShouldContain(e => e.EventId == 16 && Equals(e.Payload![3], "JournalAdmissionPaused:CK06006"));
+            recorder.Events.ShouldContain(e => e.EventId == 14 && Equals(e.Payload![3], "JournalAdmissionPaused:CK06006"));
             outside.Rollback();
         }
         Assimalign.Cohesion.Database.Transactions.TransactionCheckpointInterlock.ForStorage(storage).TryCheckpoint(TimeSpan.Zero, guard.Token).ShouldBeTrue();
         (await application.Context.CheckAsync(guard.Token)).Status.ShouldBe(HealthStatus.Healthy);
-        recorder.Events.ShouldContain(e => e.EventId == 17 && Equals(e.Payload![3], "JournalAdmissionPaused:CK06006"));
+        recorder.Events.ShouldContain(e => e.EventId == 15 && Equals(e.Payload![3], "JournalAdmissionPaused:CK06006"));
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
 

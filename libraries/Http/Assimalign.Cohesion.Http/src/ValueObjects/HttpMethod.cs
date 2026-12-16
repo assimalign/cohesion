@@ -16,12 +16,7 @@ namespace Assimalign.Cohesion.Http;
 /// extension method, not <see cref="Get"/>: a server that read it as <c>GET</c> would apply semantics a
 /// conformant intermediary in front of it does not, which lets a client step around a method-based
 /// access rule, or desynchronize response framing with <c>head</c>.
-/// </para>
-/// <para>
-/// <b>Breaking change.</b> In 10.0.0-preview.1 the constructor upper-cased the token and equality
-/// ignored case. A method built from a string that is not upper case, including through the implicit
-/// conversion from <see cref="string"/>, no longer equals the standard method it spells, and
-/// <see cref="Value"/> keeps the case it was given.
+/// Implicit conversion from <see cref="string"/> preserves the token's case.
 /// </para>
 /// </remarks>
 [DebuggerDisplay("{Value}")]

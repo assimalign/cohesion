@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -23,14 +22,11 @@ internal sealed partial class SqlDatabaseServerSession
     // Client writes are ordered, so this allowance expires at the next inbound frame.
     private long _lateCopyAcknowledgment;
 
-    private static string InvalidAcknowledgmentMessage => string.Format(CultureInfo.CurrentCulture,
-        ErrorMessages.ServerSessionExecuteAsyncValueTask, "CS07002", ErrorMessages.CopyAcknowledgmentInvalid);
-
     private void AcceptLateCopyAcknowledgment(ProtocolFrame frame)
     {
         if (_lateCopyAcknowledgment == 0 || DecodeAcknowledgment(frame) != _lateCopyAcknowledgment)
         {
-            throw new ProtocolException(InvalidAcknowledgmentMessage);
+            throw new CodedProtocolException("CS07002", ErrorMessages.CopyAcknowledgmentInvalid);
         }
         _lateCopyAcknowledgment = 0;
     }
@@ -39,12 +35,12 @@ internal sealed partial class SqlDatabaseServerSession
     {
         if (frame.Type != (ProtocolMessageType)SqlProtocolMessageType.CopyAcknowledged)
         {
-            throw new ProtocolException(InvalidAcknowledgmentMessage);
+            throw new CodedProtocolException("CS07002", ErrorMessages.CopyAcknowledgmentInvalid);
         }
         try { return ProtocolCopyAcknowledgedMessage.Decode(frame.Payload.Span).FrameCount; }
         catch (ProtocolException exception)
         {
-            throw new ProtocolException(InvalidAcknowledgmentMessage, exception);
+            throw new CodedProtocolException("CS07002", ErrorMessages.CopyAcknowledgmentInvalid, exception);
         }
     }
 
@@ -53,15 +49,15 @@ internal sealed partial class SqlDatabaseServerSession
         CopyFrameStream? sink = null;
         try
         {
-            if (!_channel!.Capabilities.Contains(SqlProtocol.OutboundWindow.Name))
+            ProtocolCopyToMessage request;
+            try { request = ProtocolCopyToMessage.Decode(frame.Payload.Span); }
+            catch (ProtocolException exception)
             {
-                throw new SqlExecutionException("CS05096", ErrorMessages.CopyStreamRequired);
+                throw new CodedProtocolException("CK07005", ErrorMessages.CopyRequestInvalid, exception);
             }
-            var request = ProtocolCopyToMessage.Decode(frame.Payload.Span);
             if (string.IsNullOrWhiteSpace(request.Statement))
             {
-                throw new DatabaseParseException(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ExecuteStatementCoreAsyncFailure, "CS00003", ErrorMessages.CopyStatementMissing),
+                throw new DatabaseParseException(ErrorMessages.CopyStatementMissing,
                     [new Diagnostic { Code = "CS00003", Message = ErrorMessages.CopyStatementMissing, Severity = DiagnosticSeverity.Error }]);
             }
             sink = new CopyFrameStream(this);
@@ -87,8 +83,8 @@ internal sealed partial class SqlDatabaseServerSession
         }
         catch (DatabaseParseException exception)
         {
-            await WriteDiagnosticsAsync(PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
-            await WriteErrorAsync(ProtocolErrorCode.ParseFailure, exception.Message, cancellationToken).ConfigureAwait(false);
+            await WriteDiagnosticsAsync(DatabaseWire.PrepareDiagnostics(exception.Diagnostics), cancellationToken).ConfigureAwait(false);
+            await WriteErrorAsync(ProtocolErrorCode.ParseFailure, DatabaseWire.ParseMessage(exception), cancellationToken).ConfigureAwait(false);
         }
         catch (DatabaseException exception)
         {
@@ -161,7 +157,7 @@ internal sealed partial class SqlDatabaseServerSession
                     long count = DecodeAcknowledgment(frame.Value);
                     if (count < _acknowledged || count > FramesSent)
                     {
-                        throw new ProtocolException(InvalidAcknowledgmentMessage);
+                        throw new CodedProtocolException("CS07002", ErrorMessages.CopyAcknowledgmentInvalid);
                     }
                     _acknowledged = count;
                 }
@@ -171,8 +167,7 @@ internal sealed partial class SqlDatabaseServerSession
             {
                 // A timed-out read may have consumed part of a frame. Terminate
                 // after the engine unwinds the export, never resume at that offset.
-                throw new ProtocolException(string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ServerSessionExecuteAsyncValueTask, "CS07001", ErrorMessages.CopyWindowExpired), exception);
+                throw new CodedProtocolException("CS07001", ErrorMessages.CopyWindowExpired, exception);
             }
         }
 

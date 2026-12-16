@@ -1,8 +1,6 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -274,26 +272,6 @@ public sealed partial class SqlStoredGenerationTests
         await RefuseAsync(session, "COPY t FROM STDIN", "CK00001");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - A format 42 table and index are refused without writing to the database")]
-    public async Task Open_PreviousFormat_ShouldRefuseWithoutMutation()
-    {
-        string root = Path.Combine(Path.GetTempPath(), "stored-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            ZipFile.ExtractToDirectory(Path.Combine(TestDirectory(), "TestObjects", "StoredFormat42.zip"), root);
-            var snapshot = FormatProbeCrash.Snapshot(root);
-            await using var engine = SqlDatabaseEngine.Create("refuse", new() { RootPath = root });
-
-            var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("legacy"));
-
-            failure.Diagnostics.ShouldContain(item => item.Code == "CS06041");
-            failure.Message.ShouldContain("uses data-storage format 42, but this engine supports only format 43");
-            FormatProbeCrash.AssertUnchanged(root, snapshot);
-        }
-        finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }
-    }
-
-    private static string TestDirectory([CallerFilePath] string file = "") => Path.GetDirectoryName(file)!;
 
     private static async Task RefuseAsync(SqlDatabaseSession session, string sql, string code)
     {

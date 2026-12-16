@@ -3,8 +3,9 @@ using System.IO;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.Web.Server;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Forms.Internal;
 
 /// <summary>
 /// The <c>UseForms()</c> middleware: installs an <see cref="IHttpFormFeature"/> when none is present,
@@ -13,15 +14,11 @@ namespace Assimalign.Cohesion.Web.Internal;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A form over a configured Http.Forms limit is answered <c>413 Content Too Large</c> (RFC 9110
-/// §15.5.14), recognized by the <see cref="HttpFormLimitExceededException"/> the parse records as its
-/// <see cref="InvalidDataException"/>'s cause; any other <see cref="InvalidDataException"/> is a
-/// malformed form body, answered <c>400 Bad Request</c>, unless the transport has already classified
-/// the failure through <see cref="IWebClientFaultFeature.StatusCode"/>. Both form rejections are written
-/// as <c>application/problem+json</c>
-/// with the payload a source-generated form-bound endpoint writes for the same failure, so a client
-/// gets one answer whether this middleware or the endpoint parsed the form. The rest of the pipeline
-/// does not run.
+/// The middleware answers <see cref="HttpFormLimitExceededException"/> with <c>413 Content Too Large</c>
+/// (RFC 9110 §15.5.14) and <see cref="InvalidDataException"/> for a malformed form with
+/// <c>400 Bad Request</c>. Both responses use the same <c>application/problem+json</c> payloads as
+/// generated form-bound endpoints and stop the pipeline. If the transport has already classified
+/// the failure through <see cref="IWebClientFaultFeature.StatusCode"/>, the exception propagates.
 /// </para>
 /// <para>
 /// Nothing else is caught. A body over the transport's own cap, an over-limit decompressed body, a
@@ -58,12 +55,11 @@ internal sealed class FormsMiddleware : IWebApplicationMiddleware
         {
             await feature.ReadFormAsync(context.RequestCancelled).ConfigureAwait(false);
         }
-        catch (InvalidDataException exception) when (features.Get<IWebClientFaultFeature>()?.StatusCode is null
-            && exception.InnerException is HttpFormLimitExceededException limit)
+        catch (HttpFormLimitExceededException exception) when (features.Get<IWebClientFaultFeature>()?.StatusCode is null)
         {
-            WebFormsEventSource.Log.FormLimitExceeded(limit, context);
+            WebFormsEventSource.Log.FormLimitExceeded(exception, context);
             // The client must send less: RFC 9110 §15.5.14.
-            rejection = HttpStatusCode.RequestEntityTooLarge;
+            rejection = HttpStatusCode.ContentTooLarge;
         }
         catch (InvalidDataException exception) when (features.Get<IWebClientFaultFeature>()?.StatusCode is null)
         {
@@ -96,7 +92,7 @@ internal sealed class FormsMiddleware : IWebApplicationMiddleware
 
         ProblemDetails problem;
 
-        if (status == HttpStatusCode.RequestEntityTooLarge)
+        if (status == HttpStatusCode.ContentTooLarge)
         {
             problem = ProblemDetails.FromStatus(status, tooLargeDetail);
         }

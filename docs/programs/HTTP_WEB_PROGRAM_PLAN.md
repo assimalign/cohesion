@@ -317,6 +317,7 @@ Project #13 has no Wave option past W06, so items in these stages keep W06. This
     - The Web root declares no `IHttpFeature` contract.
     - The endpoint feature, path base, `Map`/`MapWhen` and the pipeline terminal moved to Web.Routing, under the namespace `Assimalign.Cohesion.Web.Routing`. That is a source break: callers add a `using`.
     - Request id, response completion and drain moved to the new `Web.Server`, which keeps the `Assimalign.Cohesion.Web` namespace.
+      - **2026-12-16.** The owner moved these contracts to `Assimalign.Cohesion.Web.Server` so the import identifies the feature package that supplies them.
     - Web.Hosting references both. Web.Server and Web.Routing (with Http.Forwarded) joined the 17 area frameworks privately.
   - **#1380** (`dae986a0`, `d2d83fd9`, `10105cc8`, fixes `94f49cca`, `ad4b7fa7`, `45c19af2`):
     - The eight registration verbs, plus `AddJsonSerialization`, are `builder.Services.AddX(...)` component integrations. Three use builder templates (Authentication, ErrorHandling, ContentSerialization) and six use static factories.
@@ -902,7 +903,7 @@ The orchestrator maintains this table by reconciling merged PRs from GitHub; ses
     - #1153 `57f5e6b9`, `3f46ebe2`, `81a6f510`: cookie `Path` and `Domain` follow the RFC 6265 grammar. Session and antiforgery cookie paths are checked when the application is composed.
     - #1154 `d39cd834`: a 101 sends each `Set-Cookie` once, and Http.ProtocolUpgrade no longer depends on Http.Cookies.
     - #1185 `757114ed`, `832a8588`, `b2e0827c`: a date-form `If-Range` matches exactly against a strong `Last-Modified`. StaticFiles sends a future `Last-Modified` as the response time.
-    - #1204 `c5b72b13`, `d8cd878e`: RFC 9110 reason phrases and 226 IM Used. 306 is obsolete.
+    - #1204 `c5b72b13`, `d8cd878e`: RFC 9110 reason phrases and 226 IM Used. The owner reversed the 306 exception on 2026-12-16 (decisions 42 and 43).
     - #1298 `385eef6c`, `62940b5b`: server spans carry a redacted `url.query`. `AllowQueryValuesInTelemetry` names the keys whose values are kept.
     - #1299 `97093c30`, `5f7bc510`: traces continue from a future-version `traceparent`.
     - #1324 `ffa48b4b` … `47802c37`:
@@ -961,7 +962,7 @@ The orchestrator maintains this table by reconciling merged PRs from GitHub; ses
     - An invalid `CookiePath` fails composition.
     - A consumer of Http.ProtocolUpgrade that used `HttpCookie` through it must reference Http.Cookies.
   - **Conditional requests:** `HttpIfRange.Matches` takes the response date, a source and binary break. A date later than `Last-Modified`, or one inside the current second, gets 200, not 206.
-  - **Reason phrases:** status lines and default ProblemDetails titles change for 200, 307, 413, 414, 416, 422 and 505. 306 is `[Obsolete]`.
+  - **Reason phrases:** status lines and default ProblemDetails titles change for 200, 307, 413, 414, 416, 422 and 505. Reserved codes 306 and 418 now have empty reason phrases (see decisions 42 and 43).
   - **Redirects:** `Location` paths are percent-encoded. A host that cannot be named gets 400. `OPTIONS *` redirects to the bare authority.
   - **Telemetry:** spans carry `url.query` with its values redacted. A cancelled exchange the transport answered with a 4xx records that status without an error.
   - **Verbs (#1395):**
@@ -1425,6 +1426,7 @@ Decisions 1–4 were adopted with the lineup on 2026-09-30: the owner approved t
     - [GHSA-r9cf-3952-rg7f](https://github.com/assimalign/cohesion/security/advisories/GHSA-r9cf-3952-rg7f) for #1304 names `Assimalign.Cohesion.Http.Connections`, `.Connections` and `.Connections.Quic`.
     - [GHSA-r66x-xgrx-gh8m](https://github.com/assimalign/cohesion/security/advisories/GHSA-r66x-xgrx-gh8m) for #1308 names `Assimalign.Cohesion.Connections.Tcp`.
 15. **`IHttpConnectionContext.BeginGracefulClose()` as a required member (raised by Stage 9, adopted 2026-10-07).** Adopted: the member stays abstract, with no default implementation, and the source break for an implementer outside this repository is accepted during the previews.
+    - **2026-12-16.** The owner reversed the guidance on migration notes under this decision. Nobody received `10.0.0-preview.1`, so current documentation omits comparisons with that build.
 16. **Server WebSockets (#765, decided 2026-10-07; [Http ADR 1](../libraries/Http/DECISIONS.md#adr-1-server-websockets)).** Adopted: WebSockets on HTTP/1.1, HTTP/2 and HTTP/3.
     - **Framing:** the BCL's RFC 6455 implementation (`WebSocket.CreateFromStream`). Cohesion writes no codec, which supersedes #765's codec criteria.
     - **Packages:** `Http.WebSockets` owns the handshakes and negotiation, and `Web.WebSockets` owns the origin policy and the drain.
@@ -1451,6 +1453,7 @@ Decisions 1–4 were adopted with the lineup on 2026-09-30: the owner approved t
       - `Features.Get<IHttpTlsConnectionFeature>()` is null until something reads `context.TlsConnection`.
       - Http.ExtendedConnect becomes a private member of the 17 non-Web area frameworks, and Http.Tls a public member of App.Web.
       - An ordinary request pays 8 bytes for the new `Protocol` field. The interceptor itself allocates nothing, and an ordinary exchange still gets no response sink.
+    - **2026-12-16.** The owner reversed namespace retention for `Web.Server`, `Web.Api` and `Web.Forms` so their imports identify their assemblies (see decision 33). `Http.Tls` shares `Assimalign.Cohesion.Http` so callers can discover `context.TlsConnection` alongside the other HTTP extensions.
 21. **The extended CONNECT advertisement stays unconditional (raised by the review of #1367–#1369, adopted 2026-10-09).** The owner approved the follow-ups (#1367–#1369).
     - The HTTP/2 and HTTP/3 transports keep advertising `SETTINGS_ENABLE_CONNECT_PROTOCOL` whether or not a listener registers `HttpExtendedConnect.CreateInterceptor()`.
     - Gating the setting would need a listener option, and the only configuration it would help is a documented misconfiguration: the HTTP/1.1 upgrade interceptor registered without the extended CONNECT one.
@@ -1468,6 +1471,7 @@ Decisions 22–31 line up Stages 11–14 (2026-10-09). The integrator made them 
 26. **HTTP methods become case-sensitive (#1301).** `get` is an unknown method on every protocol, and Web.Cors compares ordinally. The break is accepted on decision 15's terms.
 27. **Response fields are checked at encode time (#1183).** Every head writer rejects CR, LF and NUL before writing a byte, the Http.ProtocolUpgrade 101 writer included. One core field rule serves #1183, #1341 and #1376. A check in the header collection alone can be bypassed by any `IHttpHeaderCollection` implementation.
 28. **How a client fault reaches the Web layer (#1340).** `IHttpExchangeControl` gets a generic report-don't-throw member with a default implementation that returns null, following decision 20's seam rule. Body streams keep throwing `IOException`/`InvalidDataException`. HTTP/1.1 lands in Stage 11, and HTTP/2 and HTTP/3 are #1378.
+    - **Reversed by the owner on 2026-12-16.** The default bodies are gone: every `IHttpExchangeControl` must implement both `ClientFaultStatusCode` and `ResponseAbortedByClient`. Decision 20 still places both reports on the control.
 29. **Content-type lookup (#1186).** It splits into a file-name lookup and an extension lookup that requires the leading dot. A name with no dot, and a bare dotfile, map to nothing. The source break is accepted during the previews.
 30. **#1080 and #1085 land whole in Stage 11.** #1080 widens to carry the connection-close code. #1084 rides #1085's session, because #1085's HTTP/3 rejections use the streamed send path that #1084 gates.
 31. **Later stages, settled now so their sessions need no gate:**
@@ -1498,6 +1502,7 @@ Decision 32 is the owner's, made on 2026-10-09 after the lineup.
     - `IWebRequestIdFeature`, `IWebResponseCompletionFeature` and `IWebServerDrainFeature` move to a new `Assimalign.Cohesion.Web.Server`.
     - Web.Hosting references both packages under decision 32. Its telemetry reads the endpoint's route template.
     - The owner chose this over one shared features package. Placing the contracts in Web.Hosting is ruled out by COHRES001.
+    - **2026-12-16.** The owner reversed retention of the Web root namespace for `Web.Server`, `Web.Api` and `Web.Forms`. Each declares its assembly name so imports identify the feature that owns each contract or extension. `Web.ProblemDetails` keeps the root namespace to avoid a collision with the `ProblemDetails` type.
 34. **Feature registration moves to `builder.Services` (owner, 2026-10-09; #1380).**
     - The eight `Add<Feature>` verbs leave `extension(IWebApplicationBuilder)` and become `builder.Services.AddX(...)`, as in other .NET hosting models. They are delivered by component integration (`.claude/rules/component-integration.md`): each feature package declares the integration, and the generator emits the verb into the application.
     - Web.Hosting needs no feature references for them.
@@ -1525,13 +1530,13 @@ Decision 32 is the owner's, made on 2026-10-09 after the lineup.
 42. **Stage 12's breaks follow decision 15 (recorded by the integrator on 2026-10-11; the owner confirms them at the Stage 12 review).** The breaks are listed in §5:
     - `HttpMinDataRate` moves to core Http;
     - `HttpIfRange.Matches` takes the response date;
-    - `HttpStatusCode.Unused` is `[Obsolete]`;
+    - Stage 12 marked `HttpStatusCode.Unused` as `[Obsolete]` and retained the reason phrase for 306. **Reversed by the owner on 2026-12-16.** The accessor and phrase were removed. The number 306 remains valid.
     - the `AddAuthorization`, `AddAntiforgery`, `AddOpenApi` and `AddValidation` callback types change, and the antiforgery provider overloads are removed;
     - Http.ProtocolUpgrade drops its Http.Cookies dependency;
     - the behavior changes on every protocol.
 
     Each is recorded in its package's DESIGN, as decisions 15 and 26 require.
-43. **Stage 12 is approved (owner, 2026-10-11).** Decision 42's breaks are confirmed, and Stage 13 opens.
+43. **Stage 12 is approved (owner, 2026-10-11).** Decision 42's breaks are confirmed, and Stage 13 opens. **On 2026-12-16 the owner reversed the approval for the 306 accessor and phrase.** The rest of the approval stands.
 44. **An h2c `:scheme https` gets 421 (owner, 2026-10-11; #1415).**
     - Cleartext HTTP/2 answers a request whose `:scheme` is `https` with 421 before dispatch, as HTTP/1.1 answers an `https` absolute-form target.
     - A listener option lets a trusted gateway forward `:scheme https` to an h2c backend. Under it, `Request.Scheme` reports what the gateway sent.
@@ -1563,6 +1568,7 @@ Decision 32 is the owner's, made on 2026-10-09 after the lineup.
 53. **StaticFiles falls back to the clock when `Date` is off (owner, 2026-10-12; #1449).** `AddDateHeader = false` removes only the header; `Last-Modified` and the date validators keep working.
 54. **Database's namespaced health routes stay unauthenticated in gateway-managed mode (owner, 2026-10-12).** They publish no exception text since #1409.
 55. **`IHttpStoredSession.IsModified` is a default interface member (owner, 2026-10-12; #1436).** It returns `true` by default, so existing custom stores keep compiling and keep committing every time. The built-in stores override it to skip the commit for an unchanged session. #1436 joins Stage 14's session 14, ahead of the Sessions source that reads it.
+    - **Reversed by the owner on 2026-12-16.** The default body is gone: every `IHttpStoredSession` must implement `IsModified` and report whether its next commit needs to write the payload.
 56. **Connection features first, then the multiplexed roots (owner, 2026-10-12; #1452, #1453; scope in [`CONNECTIONS_MULTIPLEXED_CONTRACT_SCOPE.md`](CONNECTIONS_MULTIPLEXED_CONTRACT_SCOPE.md)).**
     - **Features (#1452).** Optional per-connection capabilities move from type tests to a per-connection `IConnectionFeatureCollection` (`Features`), modeled on `IHttpFeatureCollection`. Features have a `Name`, the collection has a public `Set<TFeature>`, and a layer's collection shows the wrapped connection's features through.
       - `ITlsConnectionInfo`, `IMultiplexedStreamAbort` and `IMultiplexedConnectionStreamLimits` move into three flat packages: `Assimalign.Cohesion.Connections.Tls`, `.StreamAbort` and `.StreamLimits`, in the `Assimalign.Cohesion.Connections` namespace.
@@ -1632,6 +1638,7 @@ Decision 32 is the owner's, made on 2026-10-09 after the lineup.
       - `ResourceControlPlane` and `JsonWebTokenWriter` keep their names as public types, so Database's calls compile unchanged.
       - Web.Health's `HealthChecks.CreateBuilder()`, which Database.Hosting calls, waits.
       - #1470 records all three conventions for the Database area.
+    - **Both waits are over (2026-12-16).** The static `HealthChecks` class is gone and Database.Hosting calls `new HealthChecksBuilder()`. The owner's breaking-change audit removed the last deferral: the ES256 factories are `JsonWebTokenWriter.Create(privateKey, keyId)` and `JsonWebTokenValidator.Create(profile)` (audit row R12).
 60. **PR #1094 merged; the value-object adoption approved (owner, 2026-10-14; #1463).**
     - **The merge.** The owner squash-merged PR #1094 into main (`1ccedc73`). The value-object follow-ups continue on `feature/L03.01.01.49-value-object-adoption` and land as a new PR.
     - **Every recommendation in `VALUE_OBJECT_ADOPTION_SCOPE.md` §5 is approved:**

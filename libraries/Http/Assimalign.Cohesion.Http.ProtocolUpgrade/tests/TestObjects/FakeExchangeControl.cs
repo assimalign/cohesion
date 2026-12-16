@@ -33,6 +33,12 @@ internal sealed class FakeExchangeControl : IHttpExchangeControl
     public bool HasResponseStarted => false;
 
     /// <inheritdoc />
+    public HttpStatusCode? ClientFaultStatusCode => null;
+
+    /// <inheritdoc />
+    public bool ResponseAbortedByClient => false;
+
+    /// <inheritdoc />
     public bool CanWriteInterimResponse => false;
 
     /// <inheritdoc />

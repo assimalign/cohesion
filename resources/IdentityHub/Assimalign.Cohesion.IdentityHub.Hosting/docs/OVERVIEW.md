@@ -5,7 +5,7 @@
 Provides `IdentityHubApplication.CreateBuilder(args)` and the public concrete application, builder,
 and context for the AOT-safe OpenID Connect issuer runtime. Issuer services remain internal.
 
-The host serves discovery, persisted ES256 JWKS, client-credentials tokens, and public health probes. Configuration is code-first through `AddAudience` and `AddClient`. Only `openid` and an empty scope are accepted.
+The host serves discovery, persisted ES256 JWKS, client-credentials tokens, and public health probes. `AddAudience` declares an audience. `AddApp` takes the app ID and a callback that configures `IdentityHubAppOptions`. The token endpoint expects the same ID as `client_id` and accepts `openid` or an empty scope.
 
 The builder also defines the hub's directory in code. `AddUser` and `AddGroup` define users and groups, `AddStore` names the store that holds the ones created at run time (an in-memory store when it is not called), and the built application serves both through `Context.Directory`, the code-defined ones locked. No endpoint reads the directory yet: the issuer serves applications only.
 

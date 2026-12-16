@@ -12,7 +12,6 @@ using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
 
-using Neighbor = (ulong EntryReference, double Distance);
 using Point = (ulong EntryReference, Assimalign.Cohesion.Database.Types.DatabaseVector Vector);
 
 namespace Assimalign.Cohesion.Database.Indexing.Tests;
@@ -32,7 +31,7 @@ public sealed partial class HnswRecallTests
         {
             // The consecutive references make these exactly 50%, 10% and 1% of the corpus.
             var passing = candidates.Where(item => item.EntryReference % divisor == 0).ToArray();
-            var exact = new Neighbor[queries.Length][];
+            var exact = new VectorMatch[queries.Length][];
             long plainVisits = 0;
             int plainHits = 0, plainCount = 0;
             index.WorkMeasuredForTest = work => plainVisits += work.Visited;
@@ -64,7 +63,7 @@ public sealed partial class HnswRecallTests
     }
 
     private async Task MeasureScanSettingAsync(HnswIndex index, TransactionSnapshot snapshot, Point[] queries,
-        Neighbor[][] exact, uint divisor, int maxVisits, (string Columns, long Visits, int Hits) plain)
+        VectorMatch[][] exact, uint divisor, int maxVisits, (string Columns, long Visits, int Hits) plain)
     {
         long upperVisits = 0, baseVisits = 0, steps = 0, drops = 0, yielded = 0;
         int hits = 0, returned = 0;
@@ -75,7 +74,7 @@ public sealed partial class HnswRecallTests
             for (int i = 0; i < queries.Length; i++)
             {
                 await using var scan = index.OpenScan(snapshot, queries[i].Vector, maxVisits: maxVisits);
-                var accepted = new List<Neighbor>(10);
+                var accepted = new List<VectorMatch>(10);
                 while (accepted.Count < 10)
                 {
                     var batch = await scan.ReadBatchAsync(64, CancellationToken.None);
@@ -136,7 +135,7 @@ public sealed partial class HnswRecallTests
         var queries = samples[(samples.Length - queryCount)..];
 
         int churnPages, peakPages;
-        (ulong EntryReference, double Distance)[][] churnResults;
+        VectorMatch[][] churnResults;
         long churnVisits;
         await using (var harness = new IndexTestHarness())
         {
@@ -193,9 +192,9 @@ public sealed partial class HnswRecallTests
         peakPages.ShouldBeLessThanOrEqualTo((int)(1.5 * freshPages));
     }
 
-    private static ((ulong EntryReference, double Distance)[][] Results, long Visits) SearchQueries(HnswIndex index, Point[] queries)
+    private static (VectorMatch[][] Results, long Visits) SearchQueries(HnswIndex index, Point[] queries)
     {
-        var results = new (ulong EntryReference, double Distance)[queries.Length][];
+        var results = new VectorMatch[queries.Length][];
         long visits = 0;
         index.WorkMeasuredForTest = work =>
         {

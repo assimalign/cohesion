@@ -17,14 +17,24 @@ namespace Assimalign.Cohesion.Http.Connections.Tests;
 
 public class HttpUnregisteredStatusCodeTests
 {
-    [Theory(DisplayName = "Cohesion Test [Http.Connections] - Status codes: Every transport should send an unregistered final status without a reason phrase")]
+    /// <summary>
+    /// Verifies that each transport preserves a final status code absent from the phrase table.
+    /// </summary>
+    /// <param name="protocol">The HTTP major version.</param>
+    /// <param name="status">The numeric status code to send.</param>
+    /// <param name="streamed">Whether to stream the response body.</param>
+    /// <returns>A task that completes after the response has been verified.</returns>
+    [Theory(DisplayName = "Cohesion Test [Http.Connections] - Status codes: Every transport should send reserved and unregistered final statuses without a reason phrase")]
     [InlineData(1, 299, false)]
+    [InlineData(1, 306, false)]
     [InlineData(1, 418, false)]
     [InlineData(1, 599, false)]
     [InlineData(2, 299, false)]
+    [InlineData(2, 306, false)]
     [InlineData(2, 418, false)]
     [InlineData(2, 599, false)]
     [InlineData(3, 299, false)]
+    [InlineData(3, 306, false)]
     [InlineData(3, 418, false)]
     [InlineData(3, 599, false)]
     [InlineData(1, 299, true)]
@@ -53,6 +63,7 @@ public class HttpUnregisteredStatusCodeTests
         }
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(15));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(timeout.Token);
         await using IHttpConnection connection = await listener.AcceptAsync(timeout.Token);
         IHttpConnectionContext connectionContext = await connection.OpenAsync(timeout.Token);
         await using IAsyncEnumerator<IHttpContext> requests = connectionContext.ReceiveAsync(timeout.Token).GetAsyncEnumerator();

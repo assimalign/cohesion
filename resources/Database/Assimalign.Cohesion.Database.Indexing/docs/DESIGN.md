@@ -51,8 +51,8 @@ Cancellation passes to the enumerator and is checked before enumeration, between
 candidates and at completion. Failure or cancellation disposes the enumerator.
 
 For n candidates the scan uses O(n log(k + 1)) comparisons plus O(min(k, n) log(min(k, n) + 1))
-to sort. The heap grows on demand to at most k slots, each containing a reference number
-and a distance (16 bytes total). A caller can reserve `32L * k` bytes of array payload
+to sort. The heap grows on demand to at most k slots, each containing a 16-byte
+`VectorMatch` with the entry reference and distance. A caller can reserve `32L * k` bytes of array payload
 for both arrays during a resize, plus fixed overhead for two array headers, the heap
 and the async operation. The returned read-only memory shares the final array, whose
 payload is at most `16L * k` bytes. Candidate vectors never enter the production heap.
@@ -514,8 +514,13 @@ A separate pinned-reader case with concurrent replacements, abort and prune
 recorded 220 read holds. Its longest hold was 0.0055 ms.
 
 `FindTopK` visits all candidates within the supplied limits. A bounded heap
-keeps the best k, ordered by descending score and then ascending unsigned entry
-reference. Physical posting counts include active writes and retained versions.
+keeps the best k `PostingMatch` values and sorts them in place by descending rank
+and then ascending unsigned entry reference. Each match carries its recheck flag.
+`PostingTopKResult.Matches` holds the sorted array, trimmed to the number of
+matches when needed. If `StoppedAtBound` is true, the array covers only the
+candidates scored before the visit or memory limit stopped the search.
+
+Physical posting counts include active writes and retained versions.
 They are approximate statistics for choosing the leading operand at a snapshot.
 Neither text rank uses corpus frequency, total document count or average length.
 The visible positions and default weight scales supply the frequency/proximity
@@ -723,8 +728,9 @@ Search uses a sorted array of pending and expanded candidates. An upper layer ta
 at most m greedy expansions. The base takes at most ef_search expansions, with up to
 2m + 2 edges examined per expansion. Distance comes from `VectorDistance`, including for
 neighbor selection. The result heap considers every newly measured visible element in the
-base layer. It orders pairs exactly as `ExactVectorSearch` does, by ascending binary64
-distance and then ascending unsigned reference. Empty graphs and k=0 return empty.
+base layer. `HnswIndex.Search` and `ExactVectorSearch.FindNearestAsync` both return
+`ReadOnlyMemory<VectorMatch>` in ascending binary64 distance and then ascending
+unsigned reference order. Empty graphs and k=0 return empty.
 Dimension mismatch raises CK02005 even on an empty graph or with k=0. Negative k or
 ef_search outside 1–4,096 raises `ArgumentOutOfRangeException`. The default ef_search
 is 200. At most min(k, ef_search) results are returned. With fewer visible elements,
@@ -946,7 +952,7 @@ acquire the write latch between steps and while the caller filters a batch.
 | --- | --- |
 | `HnswIndex.OpenScan(snapshot, query, maxVisits, maxMemoryBytes, efSearch, cancellationToken)` | Opens a scan with a step breadth and lifetime resource limits. |
 | `HnswScan` | Owns the traversal state across caller-filtered batches. |
-| `HnswScan.ReadBatchAsync(maxCount, cancellationToken)` | Reads up to maxCount owned pairs and resumes traversal when more candidates are needed. |
+| `HnswScan.ReadBatchAsync(maxCount, cancellationToken)` | Returns up to maxCount matches in owned `ReadOnlyMemory<VectorMatch>` and resumes traversal when more candidates are needed. |
 | `HnswScan.StoppedAtBound` | Distinguishes a truncated traversal from exhaustion of the reachable graph. |
 | `HnswScan.DisposeAsync()` | Releases retained state when the caller stops early. |
 
@@ -1238,13 +1244,12 @@ This is the same design center as FoundationDB tuples and MySQL/InnoDB memcmp-ab
 `CaseInsensitive`, and `CaseAccentInsensitive` produce deterministic transformed
 UTF-8 keys. Equivalent spellings have identical bytes, equality, content hashes,
 and unique-lock identities; original spelling never breaks a collation tie.
-`Invariant` is explicitly not index-backed and key construction rejects it. The
-owning model must resolve index collation and seek eligibility; the B+Tree itself
+The owning model resolves index collation and seek eligibility. The B+Tree itself
 continues to compare raw bytes.
 
 ## The B+Tree implementation
 
-The legacy-page refusal fixture recomputes valid storage format-4 checksums after rewriting
+The page refusal fixture recomputes valid storage format 5 checksums after rewriting
 node bodies (#1160). It uses the public BCL CRC-32C primitive in test code, so format tests
 reach the B-tree format fence without disabling page integrity checks or granting access
 to storage internals.
@@ -1770,8 +1775,8 @@ upgrades are #1152). How each model surfaces the refusal:
 
 | Model | Where its open checks | Error |
 |---|---|---|
-| SQL | Its catalog's data-storage format marker, bumped from 4 to 5 by #1194 (current format 43 adds stored generation expressions, format 42 changed JSONB keys; format 41 added SQL INCLUDE metadata, #1739; format 37 required every deferred plan to publish jointly, #1778; format 36 changed default key order, #1787; format 35 separated tree ownership, #1777; format 32 introduced directed keys, #1631), before the data file set opens; then the attach check, before recovery | `SqlDataStorageFormatException` "uses data-storage format 4, but this engine supports only format 43"; a marker that does not describe its trees, the attach check's `CK06101` |
-| Key-value | Its catalog's entry-space format marker, current version 3 with a separate primary-tree owner (#1808), before the attach; then the attach check, before recovery | `DatabaseException` "uses entry-space format 1, but this engine supports only format 3"; a marker that does not describe its tree, "Database 'x' cannot be opened. CK06101: …" |
+| SQL | The kind-8 SQL catalog marker requires the current format 48 before the data file set opens. Attachment checks tree roots before recovery. | `SqlDataStorageFormatException` reports CS06041 for a version mismatch and includes CK06101 for an incompatible tree. |
+| Key-value | The entry-space marker requires version 5. Attachment checks the primary tree before recovery. | `DatabaseException` reports CV06107 for a version mismatch and CK06101 for an incompatible tree. |
 | Document | `DocumentCatalog.EnsureIndexFormat`, before the recovery scrub; the attach check again in the catalog's open | "Database 'x' cannot be opened. CK06101: …" |
 | Graph | `GraphStore.EnsureIndexFormat`, before the recovery scrub; the attach check again in the store's open | the same |
 

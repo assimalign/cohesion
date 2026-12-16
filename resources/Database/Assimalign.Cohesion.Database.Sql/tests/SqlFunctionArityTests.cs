@@ -54,6 +54,8 @@ public sealed class SqlFunctionArityTests : IDisposable
     [InlineData("SELECT ABS(1, 2), UPPER(), COALESCE() FROM t;", "ABS")]
     [InlineData("SELECT UPPER() FROM t;", "UPPER")]
     [InlineData("SELECT COALESCE() FROM t;", "COALESCE")]
+    [InlineData("SELECT GREATEST() FROM t;", "GREATEST")]
+    [InlineData("SELECT LEAST(*) FROM t;", "LEAST")]
     [InlineData("SELECT LOWER(name, name) FROM t;", "LOWER")]
     [InlineData("SELECT LENGTH() FROM t;", "LENGTH")]
     [InlineData("SELECT UPPER(*) FROM t;", "UPPER")]
@@ -126,7 +128,7 @@ public sealed class SqlFunctionArityTests : IDisposable
     /// <param name="sql">A statement with one wrong-arity call.</param>
     /// <param name="message">The complete message.</param>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Functions: the wrong-arity error names the function, its accepted counts and its call forms")]
-    [InlineData("SELECT ABS(1, 2) FROM t;", "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(numeric).")]
+    [InlineData("SELECT ABS(1, 2) FROM t;", "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(TINYINT) or ABS(SMALLINT) or ABS(INTEGER) or ABS(BIGINT) or ABS(REAL) or ABS(DOUBLE) or ABS(NUMERIC).")]
     [InlineData("SELECT upper() FROM t;", "CS01006: Function 'upper' takes exactly 1 argument but was called with none. Accepted: UPPER(TEXT).")]
     [InlineData("SELECT COALESCE() FROM t;", "CS01006: Function 'COALESCE' takes 1 or more arguments but was called with none. Accepted: COALESCE(value [, value ...]).")]
     [InlineData("SELECT COUNT(id, age) FROM t;", "CS01006: Function 'COUNT' takes exactly 1 argument or '*' but was called with 2. Accepted: COUNT(*) or COUNT(value).")]
@@ -196,9 +198,9 @@ public sealed class SqlFunctionArityTests : IDisposable
         // Assert
         scalars.ShouldBe(
         [
-            new object?[] { "ann", "ann", "ANN", "ann", 3L, 36L },
-            new object?[] { "bob", "bob", "BOB", "bob", 3L, 45L },
-            new object?[] { null, "z", null, null, null, 41L },
+            new object?[] { "ann", "ann", "ANN", "ann", 3, 36 },
+            new object?[] { "bob", "bob", "BOB", "bob", 3, 45 },
+            new object?[] { null, "z", null, null, null, 41 },
         ]);
         aggregates.ShouldHaveSingleItem().ShouldBe(new object?[] { 3L, 2L, 32m, 32m / 3m, "ann", 41 });
     }
@@ -248,13 +250,15 @@ public sealed class SqlFunctionArityTests : IDisposable
 
         // These names use ordinary identifier-call syntax so persisted identifiers remain bare.
         declared.UnionWith(["REGEXP_LIKE", "REGEXP_COUNT", "REGEXP_INSTR", "REGEXP_REPLACE", "REGEXP_SUBSTR"]);
+        declared.UnionWith(["CARDINALITY", "ARRAY_LENGTH", "ARRAY_POSITION", "ARRAY_POSITIONS", "ARRAY_APPEND",
+            "ARRAY_PREPEND", "ARRAY_CAT", "ARRAY_REMOVE", "ARRAY_REPLACE", "ARRAY_TO_STRING", "STRING_TO_ARRAY"]);
 
         // Act
         var functions = SqlFunctionCatalog.Standard.ToArray();
 
         // Assert
         functions.Select(function => function.Name).Distinct().ShouldBe(
-            declared.Where(name => !SqlPlanner.IsWindowFunction(name)).Except(SqlStandardLibrary.SpecialForms, StringComparer.OrdinalIgnoreCase), ignoreOrder: true);
+            declared.Where(name => !SqlPlanner.IsWindowFunction(name) && !SqlTableFunctions.IsRegistered(name)).Except(SqlStandardLibrary.SpecialForms, StringComparer.OrdinalIgnoreCase), ignoreOrder: true);
         functions.Distinct().Count().ShouldBe(functions.Length);
         SqlFunctionCatalog.Standard.GetOverloads("COALESCE").ShouldBeEmpty();
         foreach (var function in functions)
@@ -264,6 +268,13 @@ public sealed class SqlFunctionArityTests : IDisposable
             function.Usage.ShouldStartWith($"{function.Name}(", Case.Sensitive);
             if (function.Kind == SqlFunctionKind.Scalar)
             {
+                if (function.Name is "ENUM_FIRST" or "ENUM_LAST")
+                {
+                    var failure = Should.Throw<DatabaseException>(() => ((SqlScalarFunction)function).Invoke(new SqlArguments(
+                        [SqlValue.FromObject(2L)], new SqlFunctionContext(default, null, CancellationToken.None, SqlT1ScalarTests.Instant))));
+                    failure.Diagnostics.Single().Code.ShouldBe("CS01006");
+                    continue;
+                }
                 if (SqlSequenceExecution.IsFunction(function.Name))
                 {
                     var stateFailure = Should.Throw<DatabaseException>(() => ((SqlScalarFunction)function).Invoke(new SqlArguments(
@@ -271,9 +282,19 @@ public sealed class SqlFunctionArityTests : IDisposable
                     stateFailure.Diagnostics.Single().Code.ShouldBe("CS04069");
                     continue;
                 }
-                var values = function.Parameters.Select((parameter, index) => SqlValue.FromObject(
+                var values = function is SqlArrayFunction ? ArrayInputs(function) : function.Parameters.Select((parameter, index) => SqlValue.FromObject(
                     function.Name == "DATE_TRUNC" ? index == 0 ? (object)"day" : new DateOnly(2024, 1, 1) :
+                    parameter == SqlType.TsVector ? (object)"x:1" :
+                    parameter == SqlType.TsQuery ? (object)"x" :
+                    parameter == SqlType.RankWeights ? (object)SqlArray.FromParameter(new float[] { 0.1f, 0.2f, 0.4f, 1 }) :
+                    index == 0 && function.Parameters.Count == 2 &&
+                        (function.ReturnType == SqlType.TsVector || function.ReturnType == SqlType.TsQuery) ? (object)"simple" :
+                    parameter == SqlType.TinyInt ? (object)(sbyte)1 :
+                    parameter == SqlType.SmallInt ? (object)(short)1 :
                     parameter == SqlType.Integer ? (object)1 :
+                    parameter == SqlType.Real ? (object)1f :
+                    parameter == SqlType.Double ? (object)1d :
+                    parameter == SqlType.Numeric ? (object)1m :
                     parameter == SqlType.Text ? (object)"x" : 2L)).ToArray();
                 Should.NotThrow(() => ((SqlScalarFunction)function).Invoke(new SqlArguments(values,
                     new SqlFunctionContext(default, null, CancellationToken.None, SqlT1ScalarTests.Instant))), $"{function.Name}/{function.Parameters.Count}");
@@ -284,6 +305,19 @@ public sealed class SqlFunctionArityTests : IDisposable
             string arguments = string.Join(", ", Enumerable.Repeat("-1", count));
             Should.NotThrow(() => evaluator.Evaluate(ParseProjection($"COALESCE({arguments})"), []), $"COALESCE/{count}");
         }
+    }
+
+    private static SqlValue[] ArrayInputs(SqlFunction function)
+    {
+        var array = SqlArray.Create(SqlArrayFunction.IntegerElement, new int?[] { 1, null, 2 });
+        return function.Parameters.Select((_, index) => SqlValue.FromObject(function.Name switch
+        {
+            "STRING_TO_ARRAY" => index == 0 ? "a,b" : ",",
+            "ARRAY_CAT" => array,
+            "ARRAY_PREPEND" => index == 1 ? array : (object)1,
+            "ARRAY_TO_STRING" => index == 0 ? array : (object)",",
+            _ => index == 0 ? array : (object)1,
+        })).ToArray();
     }
 
     /// <summary>
@@ -307,15 +341,23 @@ public sealed class SqlFunctionArityTests : IDisposable
             {
                 "STRING_AGG" => "STRING_AGG(CAST(age AS TEXT), ',' ORDER BY age)",
                 "LISTAGG" => "LISTAGG(CAST(age AS TEXT), ',') WITHIN GROUP (ORDER BY age)",
+                "ARRAY_AGG" => "ARRAY_AGG(age ORDER BY age)::TEXT",
+                "JSONB_AGG" => "JSONB_AGG(age ORDER BY age)::TEXT",
+                "JSONB_OBJECT_AGG" => "JSONB_OBJECT_AGG(age, age)::TEXT",
+                "JSON_ARRAYAGG" => "JSON_ARRAYAGG(age ORDER BY age)",
+                "JSON_OBJECTAGG" => "JSON_OBJECTAGG(age : age RETURNING JSONB)::TEXT",
                 "BOOL_AND" or "BOOL_OR" or "EVERY" => $"{name}(age > 0)",
                 "STDDEV" or "STDDEV_POP" or "STDDEV_SAMP" or "VARIANCE" or "VAR_POP" or "VAR_SAMP" => $"{name}(1)",
                 _ => $"{name}(age)",
             }))} FROM t;")).ShouldHaveSingleItem();
 
         // Assert: AVG, COUNT, MAX, MIN, SUM over 36, -45 and 41.
-        aggregates.ShouldBe(["AVG", "BOOL_AND", "BOOL_OR", "COUNT", "EVERY", "LISTAGG", "MAX", "MIN",
+        aggregates.ShouldBe(["ARRAY_AGG", "AVG", "BOOL_AND", "BOOL_OR", "COUNT", "EVERY",
+            "JSONB_AGG", "JSONB_OBJECT_AGG", "JSON_ARRAYAGG", "JSON_OBJECTAGG", "LISTAGG", "MAX", "MIN",
             "STDDEV", "STDDEV_POP", "STDDEV_SAMP", "STRING_AGG", "SUM", "VARIANCE", "VAR_POP", "VAR_SAMP"]);
-        row.ShouldBe(new object?[] { 32m / 3m, false, true, 3L, false, "-45,36,41", 41, -45,
+        row.ShouldBe(new object?[] { "{-45,36,41}", 32m / 3m, false, true, 3L, false, "[-45, 36, 41]",
+            """{"36": 36, "41": 41, "-45": -45}""", "[-45, 36, 41]", """{"36": 36, "41": 41, "-45": -45}""",
+            "-45,36,41", 41, -45,
             0m, 0m, 0m, "-45,36,41", 32m, 0m, 0m, 0m });
     }
 
@@ -324,11 +366,8 @@ public sealed class SqlFunctionArityTests : IDisposable
     /// arguments, which never had a value. Format 4 is unreleased and has no upgrade path (#1152),
     /// so such a definition is not carried: the open fails with the coded error, naming the
     /// constraint, and points at the build that stored it rather than at a backup holding the
-    /// same definition. That holds for the special form <c>COALESCE</c>; a call of a function name
-    /// no built-in takes, such as <c>ABS(qty, 1)</c>, can only have called an application's overload
-    /// since phase E2 lets an application overload a standard-library name, so it is a function the
-    /// engine no longer registers (owner decision 65; <c>SqlFunctionExtensibilityTests</c>,
-    /// <c>Open_StoredStandardNameCallNoBuiltInTakes_ShouldOpenAndRefuseWrites</c>).
+    /// same definition. This applies to the special form <c>COALESCE</c>. Catalog functions
+    /// bind by recorded signature and follow the unavailable function rule.
     /// </summary>
     /// <param name="predicate">The persisted predicate.</param>
     /// <param name="call">The start of the coded error the open reports.</param>

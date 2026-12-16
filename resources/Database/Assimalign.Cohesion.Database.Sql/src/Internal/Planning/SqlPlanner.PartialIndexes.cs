@@ -21,9 +21,10 @@ internal sealed partial class SqlPlanner
             : _catalog.ContainsPartialIndex(tableObjectId);
 
     private string? ProvePartialIndex(SqlCatalogTable table, SqlCatalogIndex index,
-        IReadOnlyList<SqlBoundExpression> restrictions, int offset = 0)
+        IReadOnlyList<SqlBoundExpression> restrictions, out bool requiresSeparateSeekKey, int offset = 0)
     {
-        var predicate = SqlPartialIndexPredicate.Bind(table, index, _catalog.DefaultCollation, _functions, _cancellationToken);
+        var predicate = SqlPartialIndexPredicate.Bind(table, index, _catalog.DefaultCollation, _functions, _cancellationToken,
+            out requiresSeparateSeekKey);
         var proof = SqlPredicateImplication.Prove(predicate, restrictions, offset, _cancellationToken);
         return proof is null ? null : SqlPredicateImplication.Describe(proof, table.Columns, offset);
     }
@@ -100,8 +101,8 @@ internal sealed partial class SqlPlanner
                 if (!SqlPredicateImplication.Comparison(term, out var column, out var op, out var value, out var collation)) { continue; }
                 int local = column.Ordinal - binding.Offset;
                 var metadata = table.Columns[local];
-                if (metadata.Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
-                    (!collation.Resolve(null).IsIndexBacked || collation.Resolve(null) != (metadata.Collation ?? _catalog.DefaultCollation))) { continue; }
+                if ((metadata.Type.ElementType ?? metadata.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
+                    collation.Resolve(null) != (metadata.Collation ?? _catalog.DefaultCollation)) { continue; }
                 if (op != SqlBinaryOperator.Equal && !IsRangeSargable(metadata.Type.Type)) { continue; }
                 try
                 {

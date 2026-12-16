@@ -1,5 +1,121 @@
 # Assimalign.Cohesion.Database.Types — Design
 
+## Spatial values and interchange
+
+`DatabaseGeometry` is one sealed value with a `DatabaseGeometryKind`. It owns
+an ordered tree of immutable parts. Points and line strings expose a read-only
+span of `DatabaseCoordinate` pairs. A polygon's parts are its exterior line string
+followed by the interior rings. A multi-geometry restricts the kind of every
+member. A geometry collection permits any of the seven kinds. This gives
+model code one representation to traverse and one equality and encoding
+contract. The SRID belongs to every shape, including rings and empties. A
+coordinate uses the reference of its shape.
+
+Coordinates are finite binary64 numbers. Both signs of zero normalize to
+positive zero. Equality and hashing include the kind, SRID, order, all positions
+and all parts. Topologically equivalent rotations of a ring can therefore
+be distinct values. All kinds can be empty. A collection of empty members
+has `IsEmpty` true but retains its member structure. Construction copies the
+supplied spans. It checks the kind, child types, a common nonnegative signed
+32-bit SRID, and cumulative limits before admitting a tree.
+
+`DatabaseGeography` wraps this representation to keep geographic units explicit
+at call sites. Its readers default to WGS84, SRID 4326. An explicit zero means
+unspecified and is preserved. It rejects other identifiers and checks longitude
+from −180 through 180 and latitude from −90 through 90 in every part.
+It never wraps, clamps, projects or computes spherical distances.
+
+### Representation and limits
+
+| Resource | Inclusive limit for a complete tree |
+|---|---|
+| Depth | 32 levels, with the root at level one |
+| XY positions | 65,536, including repeated closing positions |
+| Parts | 4,096 descendants, including rings and empty members |
+
+Each reader validates the complete input, rejects trailing data, and checks
+the budget during descent. Geometry readers require at least two positions
+for a nonempty line and at least four, with matching endpoints, for a ring.
+Direct construction can retain a short or open path for diagnosis. The
+interchange writers and tuple encoder refuse those incomplete structures
+with `CK02009` before emitting bytes.
+[Database.Types.Spatial](../../Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md)
+owns validity, including self-intersections, containment of holes and connected
+interiors. Reading a structurally complete shape does not guarantee validity.
+
+- `Parse` and `TryParse` read case-insensitive WKT or EWKT.
+  `ToWkt(true)` writes the `SRID=...;` prefix, including zero.
+  Invariant round-trip double formatting preserves every finite ordinate.
+  The writer uses parenthesized MultiPoint positions and explicit `EMPTY`
+  members. The parser accepts both forms of MultiPoint.
+- `FromWkb` reads WKB and EWKB. Each geometry header declares its own byte
+  order. Flag `0x20000000` adds an SRID. Children inherit it and conflicting
+  child identifiers fail. `ToWkb(true)` writes the SRID only at the root.
+  Output is little-endian. Two quiet NaNs represent an empty binary point.
+  A lone NaN or any nonfinite ordinary position fails. Before allocating a
+  path, the decoder checks the remaining bytes divided by 16. Part storage
+  grows only after reading each child. Count multiplication cannot wrap.
+- `FromGeoJson` and `ToGeoJson` use `Utf8JsonReader` and `Utf8JsonWriter`
+  directly. The [RFC 7946 geometry object](https://www.rfc-editor.org/rfc/rfc7946#section-3.1)
+  has `type` and either `coordinates` or `geometries`, in either order.
+  Empty positions and shapes use empty arrays. Feature wrappers, legacy CRS
+  overrides and mismatched payloads fail. Readers accept either winding.
+  The writer emits counterclockwise exterior rings and clockwise holes.
+  When a reversal is necessary it records the zero-based ring indices in
+  the optional [foreign member](https://www.rfc-editor.org/rfc/rfc7946#section-6.1)
+  `cohesion:reversedRings`, in traversal order within the Polygon or
+  MultiPolygon. This preserves structural equality on a round trip. Readers
+  that ignore this member see the same region in standard winding order.
+  GeoJSON carries no SRID. Plain WKT, WKB and GeoJSON
+  use the caller's fallback identifier, defaulting to zero for geometry.
+
+The readers accept two ordinates only. WKT dimension suffixes, extra
+ordinates, ISO WKB offsets 1000, 2000 and 3000 and the EWKB Z and M bits
+raise `CK02010`. AOT builds require no serializer metadata.
+
+### Shared components and model admission
+
+`DatabaseType.Geometry` and `DatabaseType.Geography` use decimal tags 22
+and 23. A component consists of its tag and one self-delimiting EWKB geometry
+including the SRID. The skip path validates structure, ordinates, geographic
+ranges and limits without allocating the tree. Spatial descriptors have no
+length, precision, scale or array element. Spatial types cannot be array
+elements. The byte representation supports transport and structural identity.
+It defines no spatial ordering or index semantics.
+
+The existing admission boundaries refuse spatial storage and arguments.
+SQL uses `CS05057` for typed columns and parameters and `UnsupportedType` for
+compiled schemas. Documents uses `CD02008`, Graph `CG03003` and KeyValuePair
+`CV02017`. Blob accepts binary payloads and has no typed column declaration.
+Result readers reject spatial columns. The [error registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md)
+lists the shared type conditions.
+
+## One-dimensional arrays
+
+`DatabaseType.Array` has tag 21. Its `DatabaseTypeInfo.ElementType` holds a scalar
+descriptor with tag 1 through 19. Null, Vector, Array, Geometry and Geography are invalid element
+descriptors. Every other descriptor has a null `ElementType`. Length, precision
+and scale on the array describe its elements.
+
+A value cell starts with `15` (hex), a one-byte element tag, then a four-byte
+big-endian count from 0 through 65,535. The next `ceil(count / 8)` bytes store
+nulls. Zero-based position `i` uses bit `i % 8` of byte `i / 8`, starting at the
+least significant bit. A set bit omits that payload. Unused bits must be zero.
+The remaining payloads use the existing scalar representation in order, with
+the scalar tag omitted. Strings retain their binary collation byte. Character
+and JSON use string payloads and JSONB uses binary payloads. The reader first
+walks the null map and complete payload run before allocating a typed result.
+A null array is the ordinary single-byte NULL component. The empty INTEGER
+array is `15 04 00 00 00 00`.
+
+A B-tree component begins with Binary tag `0A`. Its unescaped body has one
+`01` and the full scalar identity component per present element, or one
+`02` per null element. The caller supplies collation and SQL equality
+normalization. The binary writer escapes each zero as `00 FF` and terminates
+the body with `00 00`. Consequently a shorter prefix sorts first, including
+the empty array, and a null element follows all present elements. The value
+cell retains the original values for delivery.
+
 ## Character identity (#1437)
 
 `DatabaseType.Character` is the shared catalog/result type byte **19**, distinct from String (9).
@@ -102,11 +218,7 @@ references makes cross-model ordering a compile-time fact rather than a conventi
   spelling tie-breaker: equal strings must have identical keys and unique-lock
   hashes. The reader returns the canonical comparison value for folding collations;
   row/value storage retains original spelling. Binary keys keep their prior bytes.
-- **Legacy `Invariant` (id 1) is not index-backed.** It retains linguistic scan
-  comparison and matching hashing for compatibility. New key encoding rejects it;
-  historical encoded keys remain readable. Only this legacy collation consults
-  `CompareInfo`, and linguistic operations reject invariant globalization explicitly
-  instead of silently becoming ordinal. SQL predicates using it must scan.
+- **Collation identifiers.** Only 0, 2 and 3 are valid. Reading or skipping a key validates its identifier.
 - **Decimal as normalized scientific notation** (sign byte, biased base-10 exponent,
   significant digits `+1`, terminator; negatives stored complemented) rather than
   scaled-integer bit tricks. `System.Decimal`'s 96-bit mantissa + scale
@@ -181,8 +293,7 @@ and attempts to encode a non-index-backed collation. Decoding is strict.
 ## AOT posture
 
 No reflection; the index-backed collations use immutable span-based Unicode tables
-with no globalization dependency. Only legacy `Invariant` scan operations use the
-runtime invariant `CompareInfo`. `DatabaseKeyReader` is a `ref struct`;
+with no globalization dependency. `DatabaseKeyReader` is a `ref struct`,
 `DatabaseKeyWriter` is reusable via `Reset()`. String transforms allocate their
 canonical text and UTF-8 payload.
 

@@ -10,7 +10,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 namespace Assimalign.Cohesion.Database.Storage.Tests;
 
 /// <summary>
-/// The byte-run encoding of the journal's page records (storage format 3, #1253): full page
+/// The byte-run encoding of the journal's page records (storage format 5): full page
 /// images are a page's non-zero runs (its free gap elided), page deltas the runs that differ from
 /// the pre-image, and neither ever carries the page LSN or checksum.
 /// </summary>

@@ -220,8 +220,8 @@ internal static class SqlCompiledSchemaValidator
                     continue;
                 }
 
-                if (constraint.OnDelete is not (CompiledSchemaReferentialAction.Restrict or CompiledSchemaReferentialAction.Cascade) ||
-                    (constraint.Kind == CompiledSchemaConstraintKind.Check && constraint.OnDelete != CompiledSchemaReferentialAction.Restrict))
+                if (constraint.OnDelete is not (CompiledSchemaReferentialAction.NoAction or CompiledSchemaReferentialAction.Restrict or CompiledSchemaReferentialAction.Cascade) ||
+                    (constraint.Kind == CompiledSchemaConstraintKind.Check && constraint.OnDelete != CompiledSchemaReferentialAction.NoAction))
                 {
                     Add(errors, SqlSchemaValidationErrorCode.InvalidDocument, $"{path}.onDelete",
                         ErrorMessages.ValidatorValidateTableConstraintsVoid4);
@@ -486,7 +486,7 @@ internal static class SqlCompiledSchemaValidator
         string path,
         List<SqlSchemaValidationError> errors)
     {
-        if (!Enum.IsDefined(type) || type is DatabaseType.Null or DatabaseType.Vector)
+        if (!Enum.IsDefined(type) || type is DatabaseType.Null or DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography or DatabaseType.Array)
         {
             Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, path,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTypeReferenceVoid, type));
@@ -532,7 +532,7 @@ internal static class SqlCompiledSchemaValidator
         string path,
         List<SqlSchemaValidationError> errors)
     {
-        if (!Enum.IsDefined(type) || type is DatabaseType.Null or DatabaseType.Vector)
+        if (!Enum.IsDefined(type) || type is DatabaseType.Null or DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography or DatabaseType.Array)
         {
             Add(errors, SqlSchemaValidationErrorCode.UnsupportedType, $"{path}.type",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidatorValidateTypeReferenceVoid, type));

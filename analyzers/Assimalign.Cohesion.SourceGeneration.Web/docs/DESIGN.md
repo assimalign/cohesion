@@ -21,8 +21,9 @@ and the static form, which is a member access on the extension class
 (`WebApplicationPipelineBuilderExtensions.MapGet(app, ...)`, `RouterGroupBuilderEndpointExtensions.MapGet(group, ...)`).
 Before #1175 the predicate matched only a member access and the transform read the receiver from it,
 so a conditional-access call was never seen and a static-form call produced an interceptor typed over
-the static class; both reached the throwing placeholder or broke the build. The semantic transform then
-keeps only the calls that resolve to a typed overload — one whose handler parameter is `System.Delegate`
+the static class; both reached the throwing placeholder or broke the build. The semantic transform
+matches the mapping methods and binding attributes in the exact `Assimalign.Cohesion.Web.Api`
+namespace. It keeps only the calls that resolve to a typed overload whose handler parameter is `System.Delegate`
 (the `WebApplicationMiddleware` overloads are registered verbatim and ignored). A static-form call binds
 the extension block's implementation method directly, so its receiver is that method's first parameter
 rather than the block's extension parameter; both resolve to the same interceptor signature.
@@ -78,13 +79,9 @@ An explicit `[FromBody]` preserves body binding. The model records the element t
 the thunk reads `HttpQueryValue.Count` and its integer indexer, converts each occurrence in order,
 and creates the declared sequence without reflection. Empty strings remain elements; empty nullable
 value-type elements become null, as for nullable scalars. Missing sequences are empty and one invalid
-element rejects the whole parameter with 400. Scalar query binding continues to use `TryGetValue`
-and `.Value`, which now return the first occurrence (owner decision 31).
-
-This changes behavior relative to 10.0.0-preview.1: scalar query binding was last-wins, an inferred
-scalar sequence was a body, and an explicit query sequence failed generation. Applications that
-intend a collection body must write `[FromBody]`. The generator's scalar runtime is emitted inline;
-there is no separate runtime binder to update.
+element rejects the whole parameter with 400. Scalar query binding uses `TryGetValue` and
+`.Value`, which return the first occurrence (owner decision 31). The generator emits the scalar
+binding code inline.
 
 ## Emission
 
@@ -109,10 +106,9 @@ Each interceptor:
   mean no registry at all or a reader with no contract for the type, a composition fault that reaches
   the exception boundary exactly as it does when a returned value is written.
 - Reads the form once (`context.ReadFormAsync`) when the handler binds form fields or files
-  (`EndpointBinding.UsesForm`), before any parameter is bound. An `InvalidDataException` whose
-  `InnerException` is Http.Forms' `HttpFormLimitExceededException` is a body over a configured limit,
-  answered `413` problem+json (emitted when the compilation can name the type,
-  `EndpointBinding.ReportsFormLimit`); any other `InvalidDataException` is a `400` with `errors` keyed
+  (`EndpointBinding.UsesForm`), before any parameter is bound. The generated code catches
+  `HttpFormLimitExceededException` for a configured limit and returns `413` problem+json.
+  It catches `InvalidDataException` for a malformed form and returns `400` with `errors` keyed
   `$form` (#1061). Files bind from that form: `__form.Files.TryGetValue(key, ...)` for an
   `IHttpFormFile` (a missing required one is a `400`), every file whose `Name` matches the key
   (case-insensitively, as the collection compares names) collected into an array for a sequence, and
@@ -151,12 +147,6 @@ through the same helper using their underlying type; enum conversion remains `En
 Nullable reference declarations retain their annotation, while the helper's type argument is the
 non-nullable parsable type so that it matches `IParsable<T>` without nullable-constraint warnings.
 
-Compatibility with 10.0.0-preview.1: scalar parsing previously called a concrete public
-`TryParse` method, which failed to compile for explicit implementations. It now invokes the
-`IParsable<T>` implementation. For a custom type with different public and explicit parser behavior,
-this is a breaking change under program decision 15: binding now follows the interface contract.
-Query sequences were unsupported in preview.1; their new parser dispatch follows the same contract.
-
 Every binding key reaches the emitted code as a C# string literal produced by
 `SymbolDisplay.FormatLiteral` — the route, query, header and form reads, the `errors` key of a 400,
 and the description name alike (#1172). Keys come from attribute `Name` values, which may hold any
@@ -192,9 +182,9 @@ requirement and before the caller's own chain:
 ```csharp
 })
 .WithMetadata(
-    new global::Assimalign.Cohesion.Web.EndpointParameterMetadata("id", global::Assimalign.Cohesion.Web.EndpointParameterSource.Route, typeof(global::System.Int64), true),
-    new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, typeof(global::Order), null),
-    new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null))
+    new global::Assimalign.Cohesion.Web.Api.EndpointParameterMetadata("id", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource.Route, typeof(global::System.Int64), true),
+    new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, typeof(global::Order), null),
+    new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null))
 ```
 
 - **Parameters.** One item per parameter whose `BindingSource` is a request source; injections are
@@ -342,14 +332,11 @@ value. The runtime's CLR-name fallback and explicit resolver registration are do
 Web.Validation's DESIGN. A recursively expanding generic such as `Node<T>.Next: Node<List<T>>`
 records the first repeated generic definition on a traversal path but stops following its members;
 deeper constructed types require an explicit `[JsonSerializable]` root or a custom resolver. Ordinary
-self-references are visited once. This additive optional generator did not ship in `10.0.0-preview.1`;
-applications without Web.Validation keep their existing generated contexts unchanged.
+self-references are visited once. The generator leaves contexts in applications without
+Web.Validation unchanged.
 
-**Preview behavior change (#1209, HTTP/Web decision 15 terms).** Discovering attributed derived
-contracts changes their validation keys from CLR spellings such as `DisplayName` to registered JSON
-spellings such as `display_name`; clients that relied on the previous spelling must update. Neither
-this generator nor Web.Validation shipped in `10.0.0-preview.1`, so this corrects the pre-release
-implementation without changing that released package surface. Web.Validation's integration tests
+Validation keys for attributed derived contracts use registered JSON names such as
+`display_name` (#1209). Web.Validation's integration tests
 compile a base-only context with the actual System.Text.Json generator and cover renamed derived
 members, further descendants, and recursive properties.
 

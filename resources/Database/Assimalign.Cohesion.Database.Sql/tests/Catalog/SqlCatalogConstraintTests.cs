@@ -55,10 +55,10 @@ public sealed class SqlCatalogConstraintTests
         SqlCatalog.Open(recoveredStorage).Tables.ShouldHaveSingleItem().Constraints.ShouldHaveSingleItem().Name.ShouldBe("fk_parent");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Legacy constraint records without format 10 identities are refused")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Table records require ownership and the complete extension")]
     [InlineData(false)]
     [InlineData(true)]
-    public void Open_OlderTableRecords_ShouldRefuseMissingFunctionIdentities(bool ownershipSuffix)
+    public void Open_TruncatedTableRecord_ShouldRefuse(bool ownershipSuffix)
     {
         // Arrange
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "legacy");
@@ -73,7 +73,7 @@ public sealed class SqlCatalogConstraintTests
             transaction.Commit();
         }
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("missing format 10 function-call identities");
+        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Diagnostics.ShouldContain(d => d.Code == "CS06059");
     }
 
     [Fact]

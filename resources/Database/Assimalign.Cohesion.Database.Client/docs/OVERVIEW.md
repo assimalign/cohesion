@@ -4,8 +4,8 @@ The shared client core of the Data Platform: the protocol client every per-model
 client (`Sql.Client`, `KeyValuePair.Client`, `Blob.Client`, …) builds on. It dials a
 `libraries/Connections` transport, runs the startup/authenticate/ready
 handshake, runs model-owned framed exchanges, and pools authenticated connections.
-SQL, Graph and Documents negotiate transaction status so pool return can roll back open or failed
-work and require Idle before reuse. Legacy transaction-capable peers without status are discarded.
+SQL, Graph and Documents report transaction status so pool return can roll back open or failed
+work and require Idle before reuse.
 
 ## Scope
 
@@ -82,7 +82,7 @@ Supply an `IDuplexConnectionFactory` through `DatabaseClientOptions.ConnectionFa
 
 Deadline-dependent peers and busy test drivers use the linked Storage test helper's LongRunning threads. Ordinary async driver continuations stay on their actor scheduler, without changing SynchronizationContext. Existing deadlines of 25 seconds or more are hang guards. Runner settings impose no parallel-thread cap. See the [scheduling audit](../../Assimalign.Cohesion.Database.Storage/docs/TEST-HYGIENE-AUDIT.md) for every original Task.Run site, the exact journal counters and the physical index-work guards.
 
-Pool return now rolls back unfinished SQL/Graph transactions using negotiated server status before reusing a session; uncertified sessions are discarded (#1540).
+Pool return now rolls back unfinished SQL/Graph transactions using server status before reusing a session; uncertified sessions are discarded (#1540).
 
 ## Error and construction conventions (#1470)
 
@@ -93,7 +93,7 @@ structured diagnostic carrier exists. Standard .NET guards retain their argument
 
 ## Explicit pool-reset construction
 
-The internal pool-reset exchange uses an explicit constructor while retaining the same negotiated status and connection-reuse behavior; see [DESIGN.md](DESIGN.md).
+The internal pool-reset exchange uses an explicit constructor while retaining the same status and connection-reuse behavior; see [DESIGN.md](DESIGN.md).
 
 
 ## Debugger inspection (#1470)

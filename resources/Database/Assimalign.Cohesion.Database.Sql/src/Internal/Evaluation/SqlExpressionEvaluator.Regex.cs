@@ -13,10 +13,10 @@ internal sealed partial class SqlExpressionEvaluator
     private SqlBoundExpression BindRegex(SqlExpression syntax, SqlExpression operandSyntax, SqlExpression patternSyntax,
         SqlExpression? escapeSyntax, bool similar, bool ignoreCase, bool negated, out SqlCollationCandidate collation, bool statisticsInput)
     {
-        var operand = BindText(operandSyntax, out var operandCollation);
-        var pattern = BindText(patternSyntax, out var patternCollation);
+        var operand = BindRegexText(operandSyntax, out var operandCollation);
+        var pattern = BindRegexText(patternSyntax, out var patternCollation);
         SqlCollationCandidate escapeCollation = default;
-        var escape = escapeSyntax is not null ? BindText(escapeSyntax, out escapeCollation)
+        var escape = escapeSyntax is not null ? BindRegexText(escapeSyntax, out escapeCollation)
             : similar ? new SqlBoundConstant("\\") : null;
         collation = CollationOf(syntax, [operandCollation, patternCollation, escapeCollation]);
         var effective = SqlBoundCollation.Of(operandCollation,
@@ -49,9 +49,9 @@ internal sealed partial class SqlExpressionEvaluator
         catch (SqlExecutionException exception) { throw exception.At(syntax.Location); }
         return new SqlBoundRegex(operand, pattern, escape, ignoreCase, negated, effective, syntax.Location);
 
-        SqlBoundExpression BindText(SqlExpression expression, out SqlCollationCandidate candidate)
+        SqlBoundExpression BindRegexText(SqlExpression expression, out SqlCollationCandidate candidate)
         {
-            var bound = Bind(expression, out candidate, statisticsInput: statisticsInput);
+            var bound = BindText(expression, out candidate, statisticsInput);
             if (StaticTypeOf(expression) is not (DatabaseType.String or DatabaseType.Character or DatabaseType.Null)
                 || bound is SqlBoundParameter { Value: not (null or string or SqlCharacter) })
             { throw new SqlPlanningException("CS02087", ErrorMessages.RegexTextRequired, syntax.Location); }
@@ -69,7 +69,8 @@ internal sealed partial class SqlExpressionEvaluator
         {
             // Fully fixed calls also check the work and output bounds before opening the scan.
             // Persisted definitions retain the call so execution uses the next statement's grant.
-            if (collation.IsFixed && Array.TrueForAll(arguments, static value => IsRegexConstant(value, scalar: true)))
+            if (function.ReturnType.Storage.Type != DatabaseType.Array &&
+                collation.IsFixed && Array.TrueForAll(arguments, static value => IsRegexConstant(value, scalar: true)))
             {
                 object? result = EvaluateCall(bound, []);
                 if (fixedArguments && (_foldConstants || _validatingIgnoredIdentityInput))
@@ -77,37 +78,64 @@ internal sealed partial class SqlExpressionEvaluator
                 return bound;
             }
 
-            var fixedValues = new object?[arguments.Length];
-            for (int index = 0; index < arguments.Length; index++)
-            {
-                if (!TryRegexConstant(arguments[index], out var value, scalar: true)) { continue; }
-                if (value is null) { return bound; }
-                fixedValues[index] = value;
-            }
-            if (collation.IsFixed) { SqlRegexCache.ValidateCollation(collation.Resolve(null)); }
-            for (int index = 2; index < arguments.Length; index++)
-            {
-                if (fixedValues[index] is { } value && function.ParameterAt(index) == SqlType.Integer)
-                { function.ValidateNumber(index, Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture)); }
-            }
-            object? flags = function.FlagsIndex < 0 ? null : fixedValues[function.FlagsIndex];
-            var options = flags is null ? default : SqlRegexOptions.Parse(RegexText(flags), function.Name);
-            if (fixedValues[1] is { } patternValue)
-            {
-                string pattern = RegexText(patternValue);
-                // A row-dependent flag string may select quoted or expanded syntax. Only
-                // the raw limit is independent of that choice.
-                if (pattern.Length > SqlRegexPattern.MaxLength) { throw SqlRegexPattern.TooComplex(); }
-                if (function.FlagsIndex < 0 || flags is not null)
-                {
-                    if (SqlJsonPathExecution.ActiveRegexCache is { } cache) { cache.GetScalar(pattern, options, function.Positions); }
-                    else { SqlRegexPattern.Compile(pattern, options.IgnoreCase, null, scalarOptions: options, positions: function.Positions); }
-                }
-            }
+            ValidateRegexArguments(function.Name, arguments, collation, function.FlagsIndex, function.Positions, function);
             return bound;
         }
         catch (SqlPlanningException exception) { throw exception.At(syntax.Location); }
         catch (SqlExecutionException exception) { throw exception.At(syntax.Location); }
+    }
+
+    internal void ValidateRegexScan(SqlFunctionCallExpression call, string name, SqlBoundExpression[] arguments,
+        SqlBoundCollation collation)
+    {
+        try { ValidateRegexArguments(name, arguments, collation, arguments.Length == 3 ? 2 : -1, true, null); }
+        catch (SqlPlanningException exception) { throw exception.At(call.Location); }
+        catch (SqlExecutionException exception) { throw exception.At(call.Location); }
+    }
+
+    private void ValidateRegexArguments(string name, SqlBoundExpression[] arguments, SqlBoundCollation collation,
+        int flagsIndex, bool positions, SqlRegexpFunction? function)
+    {
+        // Array and set functions construct their outputs using the executing statement's
+        // grant. Check literal patterns here without reading any parameter values.
+        bool deferParameters = function is null || function.ReturnType.Storage.Type == DatabaseType.Array;
+        var fixedValues = new object?[arguments.Length];
+        for (int index = 0; index < arguments.Length; index++)
+        {
+            if (deferParameters && HasRegexParameter(arguments[index])) { continue; }
+            if (!TryRegexConstant(arguments[index], out var value, scalar: true)) { continue; }
+            if (value is null) { return; }
+            fixedValues[index] = value;
+        }
+        if (collation.IsFixed) { SqlRegexCache.ValidateCollation(collation.Resolve(null)); }
+        for (int index = 2; index < arguments.Length; index++)
+        {
+            if (fixedValues[index] is { } value && function?.ParameterAt(index) == SqlType.Integer)
+            { function.ValidateNumber(index, Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture)); }
+        }
+        object? flags = flagsIndex < 0 ? null : fixedValues[flagsIndex];
+        var options = flags is null ? default : SqlRegexOptions.Parse(RegexText(flags), name);
+        if (fixedValues[1] is { } patternValue)
+        {
+            string pattern = RegexText(patternValue);
+            // A row-dependent flag string may select quoted or expanded syntax. Only
+            // the raw limit is independent of that choice.
+            if (pattern.Length > SqlRegexPattern.MaxLength) { throw SqlRegexPattern.TooComplex(); }
+            if (flagsIndex < 0 || flags is not null)
+            {
+                if (SqlJsonPathExecution.ActiveRegexCache is { } cache) { cache.GetScalar(pattern, options, positions); }
+                else { SqlRegexPattern.Compile(pattern, options.IgnoreCase, null, scalarOptions: options, positions: positions); }
+            }
+        }
+    }
+
+    private static bool HasRegexParameter(SqlBoundExpression expression)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (expression is SqlBoundParameter or SqlBoundParameterConstant) { return true; }
+        foreach (var child in SqlPlanExecutor.BoundChildren(expression))
+        { if (HasRegexParameter(child)) { return true; } }
+        return false;
     }
 
     private object? EvaluateRegexpCall(SqlBoundRegexpCall call, object?[] row)
@@ -141,7 +169,7 @@ internal sealed partial class SqlExpressionEvaluator
             case SqlBoundCall call: return SqlStandardLibrary.Contains(call.Function) &&
                 call.Function.Volatility == SqlFunctionVolatility.Immutable && All(call.Arguments, scalar);
             case SqlBoundCast cast:
-                return !cast.Target.IsDomain &&
+                return !cast.Target.IsDomain && cast.SourceType != DatabaseType.Array &&
                     (cast.Casts[(int)cast.SourceType] is not { } conversion || SqlStandardCasts.Contains(conversion)) &&
                     IsRegexConstant(cast.Operand, scalar);
             case SqlBoundCase conditional:

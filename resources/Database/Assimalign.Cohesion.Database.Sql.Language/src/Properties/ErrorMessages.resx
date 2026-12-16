@@ -26,6 +26,11 @@
   <data name="ExpressionRendererSelectNotSupported" xml:space="preserve"><value>Join type '{0}' has no SQL spelling.</value></data>
   <data name="ParserParseGroupingExpressionVoid2" xml:space="preserve"><value>SQL select-list ordinals in GROUP BY are not supported; use the source grouping expression. Ordinals are supported only in ORDER BY.</value></data>
   <data name="AddTypeModifierDiagnosticDiagnostic" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="JsonTableDuplicateName" xml:space="preserve"><value>JSON_TABLE column and path names must be unique.</value></data>
+  <data name="JsonTableOrdinality" xml:space="preserve"><value>Each JSON_TABLE path allows one FOR ORDINALITY column.</value></data>
+  <data name="JsonTablePathLiteral" xml:space="preserve"><value>JSON_TABLE paths require a string literal.</value></data>
+  <data name="JsonTablePlan" xml:space="preserve"><value>JSON_TABLE does not support PLAN or PLAN DEFAULT.</value></data>
+  <data name="JsonTableSource" xml:space="preserve"><value>JSON_TABLE requires a FROM source with its columns declared inside COLUMNS.</value></data>
   <data name="JsonBehaviorInvalid" xml:space="preserve">
     <value>Invalid SQL/JSON behavior clause.</value>
   </data>
@@ -76,7 +81,7 @@
   <data name="SqlQueryParserParseIdentityVoid2" xml:space="preserve"><value>Duplicate IDENTITY INCREMENT option.</value></data>
   <data name="SqlQueryParserParseIdentityVoid3" xml:space="preserve"><value>Expected IDENTITY START or INCREMENT option.</value></data>
   <data name="QueryParserParseIdentityIntegerVoid" xml:space="preserve"><value>IDENTITY requires a signed 64-bit integer literal.</value></data>
-  <data name="SqlQueryParserParseDefinitionTypeVoid" xml:space="preserve"><value>Array types are not supported; use a scalar type.</value></data>
+  <data name="SqlQueryParserParseDefinitionTypeVoid" xml:space="preserve"><value>Array types require one dimension and a built-in scalar element type.</value></data>
   <data name="QueryParserParseIntervalQualifierVoid" xml:space="preserve"><value>Invalid INTERVAL field range '{0} TO {1}'.</value></data>
   <data name="SqlQueryParserParseCreateFunctionVoid" xml:space="preserve"><value>Function volatility may be declared only once.</value></data>
   <data name="SqlQueryParserParseCreateFunctionVoid2" xml:space="preserve"><value>Function null behavior may be declared only once.</value></data>
@@ -222,4 +227,12 @@
   <data name="GenerationConflict" xml:space="preserve"><value>A generated column cannot specify an identity or a second generation expression.</value></data>
   <data name="GenerationDefaultConflict" xml:space="preserve"><value>A generated column cannot specify a DEFAULT.</value></data>
   <data name="GenerationSubquery" xml:space="preserve"><value>A generation expression cannot contain a subquery.</value></data>
+  <data name="ArrayClosingExpected" xml:space="preserve"><value>']' after the array elements</value></data>
+  <data name="ArraySubscriptClosingExpected" xml:space="preserve"><value>']' after the array subscript</value></data>
+  <data name="ArrayComparisonClosingExpected" xml:space="preserve"><value>')' after the comparison array</value></data>
+  <data name="JsonConstructorFormatUnsupported" xml:space="preserve">
+    <value>FORMAT JSON is not supported for JSON constructors.</value>
+  </data>
+  <data name="FullTextIndexOptions" xml:space="preserve"><value>FULLTEXT accepts only unordered columns and an optional configuration.</value></data>
+  <data name="TextExpressionOnly" xml:space="preserve"><value>TSVECTOR and TSQUERY are expression values only.</value></data>
 </root>

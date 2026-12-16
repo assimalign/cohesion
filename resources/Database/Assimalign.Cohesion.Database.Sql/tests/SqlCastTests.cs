@@ -557,12 +557,12 @@ public sealed class SqlCastTests
 
     /// <summary>Allows small signed conversion results to participate in downstream numeric operations.</summary>
     /// <param name="statement">The expression or row limit consuming a small signed target.</param>
-    /// <param name="expected">The expected widened numeric result.</param>
+    /// <param name="expected">The expected numeric result and its storage type.</param>
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - CAST: small signed targets work in numeric expressions and row limits")]
     [InlineData("SELECT -CAST('12' AS TINYINT) FROM t;", -12L)]
-    [InlineData("SELECT ABS(CAST('-12' AS SMALLINT)) FROM t;", 12L)]
+    [InlineData("SELECT ABS(CAST('-12' AS SMALLINT)) FROM t;", (short)12)]
     [InlineData("SELECT CAST('12' AS BIGINT) FROM t LIMIT CAST('1' AS SMALLINT);", 12L)]
-    public async Task Cast_SmallSignedTarget_ShouldWorkDownstream(string statement, long expected)
+    public async Task Cast_SmallSignedTarget_ShouldWorkDownstream(string statement, object expected)
     {
         await using var engine = SqlDatabaseEngine.Create("cast-small-integer", new SqlDatabaseEngineOptions());
         var database = await engine.CreateDatabaseAsync("cast");
@@ -571,7 +571,9 @@ public sealed class SqlCastTests
 
         await using var result = (await ExecuteAsync(session, statement)).ShouldBeAssignableTo<DatabaseResultSet>();
 
-        (await ReadRowsAsync(result)).ShouldHaveSingleItem()[0].ShouldBeOfType<long>().ShouldBe(expected);
+        var actual = (await ReadRowsAsync(result)).ShouldHaveSingleItem()[0];
+        if (expected is short small) { actual.ShouldBeOfType<short>().ShouldBe(small); }
+        else { actual.ShouldBeOfType<long>().ShouldBe((long)expected); }
     }
 
     /// <summary>Requires conversion before arithmetic so storage coercion cannot hide the defect.</summary>

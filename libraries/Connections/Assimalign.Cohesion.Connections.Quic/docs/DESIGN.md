@@ -21,7 +21,7 @@ correct for the protocols that run over it.
 
 | Type | Visibility | Role |
 | --- | --- | --- |
-| `QuicConnectionListener` | `public sealed` | Constructed unbound from options; async `BindAsync` acquires the endpoint and `AcceptAsync` yields server-side connections. `CreateAsync` remains the construct-and-bind convenience. |
+| `QuicConnectionListener` | `public sealed` | Constructed unbound from options. Await `BindAsync` to acquire the endpoint before accepting server-side connections. |
 | `QuicConnectionFactory` | `public sealed` | Dials outbound connections; `ConnectAsync` yields client-side connections. |
 | `QuicConnectionListenerOptions` / `QuicConnectionFactoryOptions` | `public sealed` | Endpoint, TLS/ALPN, stream limits, pipe buffer sizes, default error codes, and the bound on disposal's wait for stream delivery (`CloseDeliveryTimeout`, see "Lifecycle and teardown"). The listener also exposes `HandshakeTimeout`. Both default ALPN to HTTP/3 (see "Error model"). |
 | `QuicMultiplexedConnection` | `public sealed` | One QUIC connection; `AcceptStreamAsync` / `OpenStreamAsync` surface streams as `MultiplexedConnectionStream`s and track them for teardown. Registers `Tls` and `StreamLimits` feature objects (see below), and implements the root coded connection close (see "Application error codes"). |
@@ -48,13 +48,8 @@ Applications read `connection.Tls`, `connection.StreamLimits` and `stream.Direct
 which continue through layers that override `InnerFeatures`. Features allocate only on first
 access. Cache a discovered feature when using it repeatedly on a connection or stream.
 
-Adding `Features` to the three connection interfaces breaks implementers of 10.0.0-preview.1
-under owner decisions 15 and 56; the guided bases cover subclasses. Moving these optional
-contracts breaks no released API because they postdate preview.1. Removing
-`ITlsConnectionInfo` and `IMultiplexedConnectionStreamLimits` from the public concrete connection
-is an additional public-surface change required by the one-object, one-name rule, recorded for
-owner review under escalations. These implementations also postdate preview.1; existing public
-facts properties remain available, while consumers discover the contracts through the features.
+The guided bases implement `Features`. The concrete connection also exposes the handshake and
+stream-limit properties directly.
 
 ## Stream surfacing
 
@@ -116,10 +111,8 @@ a FIN after data is not an empty input until those bytes are consumed.
 
 The implementation uses [the runtime's completion behavior](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Net.Quic/src/System/Net/Quic/QuicStream.cs#L284-L301),
 with real-QUIC tests pinning it. There is no prefetch task, extra read buffer, or speculative read;
-late FINs remain conservative until the runtime observes them. Moving the completion fact to the
-stream root (#1453) adds no HTTP dependency: every byte-stream multiplexer supports a half-close.
-The incremental HTTP/3 body signal it improves was introduced after 10.0.0-preview.1; the root's
-stream return type changes are recorded under "Breaking changes" below.
+late FINs remain conservative until the runtime observes them. The stream root reports
+completion independently of HTTP (#1453). HTTP/3 uses it to detect the end of a streamed body.
 
 ## Inbound stream allowance (#1425)
 
@@ -146,8 +139,7 @@ references beyond the exact native limit, rather than falsely rejecting legitima
 on a long-lived connection after stream credit is replenished. `System.Net.Quic` offers no public
 getter for the local cumulative allowance; its stream-capacity callback reports the opposite
 direction. Protocols retain their own bounded storage as a backstop. No reflection, native calls,
-or HTTP-specific semantics are added. The facet is an additive API relative to
-10.0.0-preview.1; changing the bound listener's bidirectional option is now explicitly ineffective.
+or HTTP-specific semantics are required.
 
 ## Listener option ranges (#1488)
 
@@ -184,12 +176,12 @@ disposes the peer certificate after it has disposed the QUIC connection.
 
 ## Lifecycle and teardown
 
-Connections are live when produced; there is no separate open step.
-Teardown has two paths:
+Constructing a listener captures configuration without opening a socket. `BindAsync` checks platform
+support and server authentication settings, then acquires the endpoint. Repeated binds are idempotent
+while active. `AcceptAsync` throws `InvalidOperationException` until binding succeeds. `DisposeAsync`
+releases the endpoint permanently for that instance. Restart creates a new listener.
 
-The listener itself has an explicit lifecycle: construction captures configuration without opening a
-socket, `BindAsync` asynchronously acquires the endpoint and is idempotent while active, and
-`DisposeAsync` releases the endpoint terminally. Restart creates a new listener.
+Connections are live when produced. Teardown has two paths.
 
 - **`DisposeAsync` (graceful)** — wire-visible ordering is load-bearing:
   1. **Bidirectional streams complete first.** Their write halves carry
@@ -267,13 +259,8 @@ wait for the same native release instead of skipping a delivery already in progr
 The driver owns this transition rather than asking HTTP/3 to await stream
 disposal: every protocol that completes both halves needs the same release,
 and waiting in an exchange would bypass the connection's delivery bound.
-This fixes preview.1's retention of one wrapper (pipes, CTS and TCS) per
-request until connection teardown. A remote unauthenticated client can
-retain managed memory by repeatedly requesting on one opt-in HTTP/3
-connection (CWE-401; availability impact). The current-streams gauge now
-falls at release instead of remaining inflated until connection teardown;
-that diagnostic behavior change is recorded against preview.1 on decision
-15's terms.
+Releasing completed streams keeps memory use on long-lived connections bounded by active
+streams. The current-streams gauge falls at release.
 
 Close failures during teardown (`QuicException` — peer already gone,
 `ObjectDisposedException` — abort raced dispose) are swallowed: teardown
@@ -290,9 +277,9 @@ is routine for streams released after their owning connection closed.
   connection-options callback), while the listener stays usable and the failed connection is already
   disposed. `QuicConnectionListener.AcceptAsync` treats every such exception as that one connection's:
   it reports `HandshakeFailed` (see "Diagnostics") and accepts the next connection, as the contracts'
-  `AcceptAsync` requires. Only `ObjectDisposedException` (the listener's disposal, which every later
-  accept would report again) and the caller's own cancellation leave `AcceptAsync`. Before #1304 the
-  exception left `AcceptAsync`, so a single client without a required certificate stopped the HTTP/3
+  `AcceptAsync` requires. Once bound, only disposal (`ObjectDisposedException`) and the caller's
+  own cancellation interrupt that accept loop. Before #1304 the exception left `AcceptAsync`,
+  so a single client without a required certificate stopped the HTTP/3
   endpoint and, through the HTTP listener's fatal accept handling, every other endpoint of the server.
   Kestrel's QUIC transport makes the same call.
 - **Pending handshakes are bounded by `Backlog`.** It becomes `QuicListenerOptions.ListenBacklog`,
@@ -314,7 +301,7 @@ is routine for streams released after their owning connection closed.
   Web.Hosting maps `TlsServerOptions.HandshakeTimeout` into this option for its TLS-options
   overload and binds the endpoint's configured timeout. Its TLS non-positive/disabled convention
   maps to `Timeout.InfiniteTimeSpan`. A timeout still drops only the failed connection, as #1304
-  requires. This option is additive relative to 10.0.0-preview.1 and leaves default behavior intact.
+  requires.
 - Contract-level failures surface through the area's
   `ConnectionException` family where the contracts demand it; raw
   `QuicException` / `SocketException` pass through on driver-specific
@@ -443,65 +430,6 @@ Real-QUIC tests use `QuicFact` or `QuicTheory` to report a discovery-time skip w
 On supported platforms the same cases execute all their behavior assertions.
 The skip path can be checked with `DOTNET_SYSTEM_NET_DISABLEIPV6=1` for the test process:
 .NET requires IPv6 support for QUIC and returns false before loading msquic.
-This changes test infrastructure only, with no behavior change from 10.0.0-preview.1.
-
-## Breaking changes
-
-These are behavior breaks against 10.0.0-preview.1, which shipped this
-driver with stream pipes created with `leaveOpen: false`. They are
-accepted on the terms of decision 15 of the HTTP/Web program plan: a
-break is accepted during the previews and recorded here.
-
-1. **Completing `Output` no longer releases the stream or stops
-   reading (#1330).** It used to dispose the `QuicStream`, which also
-   stopped the receiving direction with `DefaultStreamErrorCode`. Now it
-   ends only the sending direction: a consumer that completes only
-   `Output` leaves the receiving direction open, so the peer may keep
-   sending up to the stream window, and the `QuicStream` stays alive
-   until `Input` is completed too or the stream is disposed.
-2. **Completing `Output` with an error sends `RESET_STREAM`, not a
-   FIN.** `Output.Complete(exception)` used to end the direction
-   gracefully, so an abnormal end looked complete. It now resets with
-   `DefaultStreamErrorCode`, and so does a completion whose final flush
-   fails.
-3. **Completing `Input` no longer ends the sending direction.** It used to
-   dispose the `QuicStream`, which ended both directions; it now stops
-   only the receiving direction (`STOP_SENDING` with
-   `DefaultStreamErrorCode`, unless it has already ended).
-4. **Disposal waits for the delivery of streams already completed.** A
-   stream whose halves were both completed is released in the
-   background, and its `DisposeAsync`, and therefore the connection's
-   `DisposeAsync`, waits for the peer to acknowledge its data and FIN.
-   Before, that wait blocked the thread that completed the pipe instead,
-   and a later disposal of the stream, or of its connection, found the
-   `QuicStream` already disposed and returned at once. The connection's
-   wait is bounded by `CloseDeliveryTimeout` (five seconds by default);
-   a single stream's is not.
-5. **The inbound bidirectional limit is fixed when the listener binds (#1425).**
-   Changing the original `MaxBidirectionalStreamCount` option after binding used to
-   change the value used by subsequent handshakes. It now leaves the bound listener's
-   allowance unchanged, keeping its handshake and generic limit facet consistent.
-6. **Multiplexed stream return types change (#1453).** The connection's typed accept/open
-   members now return `ValueTask<MultiplexedConnectionStream>` instead of `ValueTask<Connection>`;
-   the interface returns `ValueTask<IMultiplexedConnectionStream>`. Assigning the awaited stream to
-   `IConnection` still compiles, but existing binaries and implementations must migrate.
-   `Abort(long, Exception?)` is now required on the multiplexed connection root and guided
-   base. The new stream root requires whole-stream reset and `IsInputCompleted`.
-   Retired optional contracts postdate preview.1, so their removal breaks nothing released.
-7. **The first disposal selects the connection close (#1453).** A coded abort made while
-   disposal waits for stream delivery cannot replace its default close code. The abort
-   still interrupts the delivery wait and changes the state to `Aborted`, preserving bounded
-   host shutdown. Earlier code allowed the later abort to choose the wire close. The coded
-   overload postdates preview.1, so this code-selection rule changes only unreleased behavior.
-
-8. **Invalid listener limits fail at assignment (#1488).** Negative `Backlog` values and
-   either inbound stream count outside 0 through 65535 now throw `ArgumentOutOfRangeException`
-   immediately and preserve the previous option value. In 10.0.0-preview.1 these assignments
-   succeeded, deferring failure until binding or incoming connections. Valid values and defaults
-   retain their behavior; callers must fix configuration before assigning it.
-
-Completing a half also no longer blocks the completing thread until the
-peer acknowledges the FIN; that is not expected to break a consumer.
 
 ## Non-goals
 
@@ -531,9 +459,8 @@ Factory connections therefore grant one concurrent inbound unidirectional stream
 effective native unidirectional allowance of one only when both the bound bidirectional allowance
 and `MaxUnidirectionalStreamCount` are zero. With positive bidirectional credit, a configured zero
 unidirectional allowance stays zero: native accept already observes idle closure in that case.
-The bidirectional allowance is unchanged. The all-zero fallback differs from preview.1 by
-permitting one unidirectional stream. It is the smallest local way to observe idle peer closure through
-the supported runtime API; no synthetic stream or protocol bytes are sent.
+This fallback preserves the bidirectional allowance and lets the driver observe idle peer
+closure without sending synthetic streams or protocol bytes.
 The pending native accept sees loss, completes the application queue with
 the original failure, and signals `ConnectionClosed`. This includes a TLS certificate refusal
 arriving after the client finished its side of the handshake: stream acceptance receives the
@@ -555,11 +482,12 @@ flowchart LR
     Duplex --> Root
 ```
 
-## Connection hierarchy compatibility
+## Connection hierarchy
 
-Decision 58 changes the hierarchy shipped in 10.0.0-preview.1 under decision 15's accepted
-preview source and binary breaks. Listener/factory results are typed interfaces; streams are named `IMultiplexedConnectionStream`
-and `MultiplexedConnectionStream`.
+The listener and factory return typed connection interfaces. On `QuicMultiplexedConnection`,
+`AcceptStreamAsync` and `OpenStreamAsync` return `ValueTask<MultiplexedConnectionStream>`.
+Through `IMultiplexedConnection` they return `ValueTask<IMultiplexedConnectionStream>`.
+
 Every connection shares root lifecycle and features. Accepted connections stay in the live set
 until their closed token fires; listener disposal never closes handed-out connections.
 Only the code that accepted a connection reads or writes it.
@@ -573,7 +501,6 @@ Exception text lives in `src/Properties/ErrorMessages.resx`. The shared MSBuild 
 an internal `ErrorMessages` accessor in the project's root namespace during CLI and CI builds;
 its embedded resources are available under NativeAOT. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ...)`, preserving the existing text and arguments.
-EventSource templates and payload handling keep their existing behavior. This changes no public
-API or exception text relative to 10.0.0-preview.1.
+EventSource templates and payload handling keep their existing behavior.
 
 The local read-aborted message is cached in a `static readonly` field for stream cancellation.

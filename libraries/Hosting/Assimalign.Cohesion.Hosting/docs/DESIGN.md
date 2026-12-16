@@ -20,9 +20,7 @@ Startup is dependency-sensitive: serial startup stops at the first failure, whil
 concurrent startup collects failures. Either path performs best-effort reverse-order compensation,
 marks the host `Failed`, completes its run signals, and preserves the original startup exception.
 This finalization also runs when startup budget setup or rollback service resolution/enumeration
-throws. A retry executes a fresh attempt and surfaces a persistent failure again. Compared with
-10.0.0-preview.1, such retries now throw instead of silently succeeding while stuck in `Starting`
-(#1079; behavioral breaking change).
+throws. Each retry starts a fresh attempt and throws again if the failure persists (#1079).
 
 On failure, the coordinator disarms the startup timer and drains its shutdown registration before
 compensation can dispose run state or clear the shutdown callback. Reporting therefore cannot
@@ -159,7 +157,7 @@ requires `StopServicesConcurrently` to remain disabled.
 Shutdown-budget tests observe cancellation separately from completion: a child stop delegate can
 report its cancelled token before the child reaches `Stopped`. State assertions therefore await
 that state for both hosts under the test timeout, while the shorter parent budget still bounds the
-child drain. This changes only test synchronization, with no runtime change from 10.0.0-preview.1.
+child drain.
 
 Nesting is lifecycle composition, not process-policy composition. The wrapper calls only the
 child's `StartAsync` and `StopAsync`, so a nested host never registers the process's shutdown

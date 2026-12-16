@@ -4,8 +4,7 @@ Nothing registers the OTLP receiver or the query handler yet. The OTLP routes ch
 
 Query under `/cohesion/v1` accepts only transport peers
 at `127.0.0.1`, `::1`, or IPv4-mapped `127.0.0.1`; other callers receive `403 Forbidden`. Forwarded
-headers do not change this decision. This tightens standalone
-behavior from 10.0.0-preview.1.
+headers do not change this decision.
 
 ## Concrete composition (T10 / O34)
 

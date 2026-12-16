@@ -3,7 +3,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>Uses the shared buffered/streamed transport head hook without tracking another start.</summary>
 internal sealed class WebResponseStartingInterceptor : HttpExchangeInterceptor

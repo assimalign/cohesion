@@ -118,7 +118,7 @@ internal static partial class SqlMigrationLowering
     internal static DatabaseTypeInfo ResolveAlterColumnType(CompiledSchemaColumn column, out string? domain)
     {
         domain = null;
-        RefuseVectorColumn(column);
+        RefuseUnsupportedColumn(column);
         if (column.CustomType is not { } declared)
         {
             return new DatabaseTypeInfo(column.Type, column.MaxLength, column.Precision,
@@ -172,7 +172,7 @@ internal static partial class SqlMigrationLowering
 
     internal static string TypeName(CompiledSchemaColumn column)
     {
-        RefuseVectorColumn(column);
+        RefuseUnsupportedColumn(column);
         if (column.CustomType is { } declared)
         {
             // A domain's name or a built-in type name as declared, which the engine's DDL
@@ -337,7 +337,8 @@ internal static partial class SqlMigrationLowering
             DatabaseType.Decimal => "NUMERIC",
             DatabaseType.Character => "CHAR(1)",
             DatabaseType.Binary => "BINARY",
-            DatabaseType.Null or DatabaseType.Vector => "unknown",
+            DatabaseType.Null or DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography => "unknown",
+            DatabaseType.Array => "ARRAY",
             _ when !Enum.IsDefined(type) => "unknown",
             _ => TypeName(new CompiledSchemaColumn("type", type, true)),
         };

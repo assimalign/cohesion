@@ -7,6 +7,13 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
+internal enum SqlSearchValue : byte
+{
+    None,
+    Vector,
+    Query,
+}
+
 /// <summary>
 /// The catalog's description of one column: name, shared type identity, nullability,
 /// optional canonical default expression, optional collation override, and the domain it was declared
@@ -42,18 +49,18 @@ public sealed class SqlCatalogColumn
     /// <paramref name="name"/> is empty or white space, a collation is declared for a non-string
     /// column, <paramref name="domainName"/> is empty or white space, or a supplied function identity is blank.
     /// </exception>
-    /// <exception cref="SqlCatalogException">The column declares vector storage (CS05057).</exception>
+    /// <exception cref="SqlCatalogException">The column declares vector or spatial storage (CS05057).</exception>
     public SqlCatalogColumn(string name, DatabaseTypeInfo type, bool isNullable = true, string? defaultLiteral = null,
         Collation? collation = null, string? domainName = null, IReadOnlyList<string>? defaultFunctionCalls = null, SqlCatalogIdentity? identity = null, string? missingValueLiteral = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(type);
-        if (type.Type == DatabaseType.Vector)
+        if (type.Type is DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography)
         {
             throw new SqlCatalogException("CS05057",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, type.Type));
         }
-        if (collation is not null && type.Type is not (DatabaseType.String or DatabaseType.Character))
+        if (collation is not null && (type.ElementType ?? type).Type is not (DatabaseType.String or DatabaseType.Character))
         {
             throw new ArgumentException(ErrorMessages.SqlCatalogColumnArgument, nameof(collation));
         }
@@ -69,7 +76,7 @@ public sealed class SqlCatalogColumn
         _defaultOrGeneration = defaultLiteral;
         MissingValueLiteral = missingValueLiteral;
         Collation = collation;
-        DomainName = domainName;
+        _domain = domainName;
         DefaultFunctionCalls = Array.AsReadOnly((defaultFunctionCalls ?? []).ToArray());
         if (DefaultFunctionCalls.Any(string.IsNullOrWhiteSpace))
         {
@@ -98,7 +105,7 @@ public sealed class SqlCatalogColumn
     }
 
     internal SqlCatalogColumn WithGeneration(SqlStoredGeneration? generation)
-        => new(Name, Type, IsNullable, null, Collation, DomainName) { Generation = generation };
+        => new(Name, Type, IsNullable, null, Collation, DomainName) { Generation = generation, Enum = Enum };
 
     /// <summary>Gets the identity facet, or null for an ordinary column.</summary>
     public SqlCatalogIdentity? Identity { get; }
@@ -134,6 +141,9 @@ public sealed class SqlCatalogColumn
     [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
     internal bool HasSynthesizedName { get; init; }
 
+    // Derived output only. View binding recovers the type from the stored query.
+    internal SqlSearchValue SearchValue { get; init; }
+
     /// <summary>Gets the frozen ADD COLUMN value for physically absent fields, independent of the current insert default.</summary>
     public string? MissingValueLiteral { get; }
 
@@ -151,5 +161,33 @@ public sealed class SqlCatalogColumn
     /// the opening engine resolves either through its merged type environment. <see cref="Type"/>
     /// holds the base type the rows are stored as.
     /// </summary>
-    public string? DomainName { get; }
+    public string? DomainName => _domain is EnumColumn column ? column.Name : (string?)_domain;
+
+    // Share the existing slot. Transient columns for joins need no extra storage.
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+    private object? _domain;
+
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+    internal SqlEnumDefinition? Enum
+    {
+        get => (_domain as EnumColumn)?.Definition;
+        init => BindEnum(value);
+    }
+
+    internal void BindEnum(SqlEnumDefinition? definition)
+    {
+        if (definition is not null && _domain is not EnumColumn)
+        {
+            _domain = new EnumColumn(DomainName ?? definition.Name, definition);
+        }
+    }
+
+    internal SqlCatalogColumn WithEnum(SqlEnumDefinition definition)
+    {
+        var copy = (SqlCatalogColumn)MemberwiseClone();
+        copy._domain = new EnumColumn(DomainName!, definition);
+        return copy;
+    }
+
+    private sealed record EnumColumn(string Name, SqlEnumDefinition Definition);
 }

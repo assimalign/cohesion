@@ -177,7 +177,7 @@ internal sealed partial class SqlPlanner
             ValidateCallModifiers(function.Call, _functions.Catalog);
             foreach (var argument in function.Call.Arguments)
             { ValidateFunctionCalls(argument, allowNextValue: false, outer: outer.Descend()); }
-            if (!SqlTableFunctions.IsRegistered(function.Call.FunctionName)) { outer.Descend().Record(function.Call, this); }
+            if (function.JsonTable is null && !SqlTableFunctions.IsRegistered(function.Call.FunctionName)) { outer.Descend().Record(function.Call, this); }
         }
         else if (relation is SqlValuesReference values)
         {
@@ -251,8 +251,10 @@ internal sealed partial class SqlPlanner
         { throw new SqlPlanningException("CS05076", string.Format(CultureInfo.CurrentCulture, ErrorMessages.WindowRequiresOver, bare.FunctionName), expression.Location); }
         RecordSequenceUsage(expression);
         _containsLike |= expression is SqlLikeExpression;
-        if (expression is SqlLikeExpression { IsSimilar: true } ||
-            expression is SqlBinaryExpression binary && SqlBoundRegex.IsOperator(binary.Operator))
+        if (expression is SqlLikeExpression { IsSimilar: true } or SqlSubqueryExpression { IsArray: true } or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression ||
+            expression is SqlBinaryExpression binary && (SqlBoundRegex.IsOperator(binary.Operator) ||
+                SqlJsonbOperators.IsContainmentOrExistence(binary.Operator) || binary.Operator == SqlBinaryOperator.DoubleAmpersand) ||
+            expression is SqlFunctionCallExpression arrayCall && SqlArrayFunction.IsName(arrayCall.FunctionName))
         { _containsJsonPath = true; }
         if (expression is SqlJsonFunctionExpression json)
         { _containsJsonPath = true; SqlExpressionEvaluator.BindJsonPath(json, _parameters); }
@@ -344,6 +346,8 @@ internal sealed partial class SqlPlanner
             if (!SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) && !catalog.TryGetOverloads(call.FunctionName, out _) &&
                 !SqlStandardLibrary.IsDeclaredName(call.FunctionName))
             {
+                if (call.FunctionName.Equals("ENUM_RANGE", StringComparison.OrdinalIgnoreCase))
+                { throw new SqlPlanningException("CK00001", ErrorMessages.EnumRangeUnsupported, call.Location); }
                 // The likeliest cause in a declared schema: the function was not registered on this engine.
                 throw new SqlPlanningException("CS01016",
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateDeclaredCallsSqlPlanning, call.FunctionName), call.Location);
@@ -411,6 +415,14 @@ internal sealed partial class SqlPlanner
         else if (catalog.TryGetOverloads(call.FunctionName, out var overloads))
         {
             SqlFunctionResolver.CheckArity(call.FunctionName, overloads, call.Arguments);
+            if (overloads[0] is SqlJsonScalarFunction jsonScalar && SqlFunctionResolver.AcceptsShape(jsonScalar, call.Arguments))
+            { jsonScalar.Constructor.CheckCall(call); }
+            if (overloads[0] is SqlJsonAggregateFunction jsonAggregate && SqlFunctionResolver.AcceptsShape(jsonAggregate, call.Arguments))
+            { jsonAggregate.Constructor.CheckCall(call); }
+        }
+        else if (call.FunctionName.Equals("ENUM_RANGE", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new SqlPlanningException("CK00001", ErrorMessages.EnumRangeUnsupported, call.Location);
         }
         else if (!SqlStandardLibrary.IsDeclaredName(call.FunctionName))
         {

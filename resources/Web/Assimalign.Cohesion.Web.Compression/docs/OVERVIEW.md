@@ -55,8 +55,7 @@ registration wins.
 Compression size thresholds and decompressed-body limits must be nonnegative; zero is supported.
 Assignments below zero throw `ArgumentOutOfRangeException`. `MimeTypes` entries must be
 `type/subtype`, `type/*`, or `*/*`; invalid patterns, or both codings disabled, throw
-`ArgumentException` from `AddResponseCompression`. Use `*/*` instead of the formerly accepted bare `*`
-alias.
+`ArgumentException` from `AddResponseCompression`.
 
 ```csharp
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);

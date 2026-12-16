@@ -107,6 +107,21 @@ internal sealed class KeyValueOperationExecutor
         new DatabaseColumn { Name = "is_unique", Ordinal = 5, Type = DatabaseType.Boolean },
     ];
 
+    private static readonly IReadOnlyList<DatabaseColumn> _functionColumns =
+    [
+        new DatabaseColumn { Name = "name", Ordinal = 0, Type = DatabaseType.String },
+        new DatabaseColumn { Name = "parameter_types", Ordinal = 1, Type = DatabaseType.Binary },
+        new DatabaseColumn { Name = "return_type", Ordinal = 2, Type = DatabaseType.Int8 },
+        new DatabaseColumn { Name = "called_on_null_input", Ordinal = 3, Type = DatabaseType.Boolean },
+    ];
+
+    private static readonly IReadOnlyList<DatabaseColumn> _statisticsColumns =
+    [
+        new DatabaseColumn { Name = "entry_count", Ordinal = 0, Type = DatabaseType.Int64 },
+        new DatabaseColumn { Name = "approximate_bytes", Ordinal = 1, Type = DatabaseType.Int64 },
+    ];
+
+    private readonly KeyValueStatistics _statistics;
     private readonly DatabaseName _databaseName;
     private readonly KeyValueCatalog _catalog;
     private readonly KeyValueFunctionCatalog _functions;
@@ -114,8 +129,10 @@ internal sealed class KeyValueOperationExecutor
     private readonly BTreeIndex _primaryIndex;
     private readonly BTreeRecordVersionIndex _primaryIndexVersions;
 
-    internal KeyValueOperationExecutor(DatabaseName databaseName, KeyValueCatalog catalog, KeyValueStorage storage, BTreeIndex primaryIndex, KeyValueFunctionCatalog functions)
+    internal KeyValueOperationExecutor(DatabaseName databaseName, KeyValueCatalog catalog, KeyValueStorage storage, BTreeIndex primaryIndex,
+        KeyValueFunctionCatalog functions, KeyValueStatistics statistics)
     {
+        _statistics = statistics;
         _databaseName = databaseName;
         _catalog = catalog;
         _functions = functions;
@@ -132,6 +149,8 @@ internal sealed class KeyValueOperationExecutor
         return request switch
         {
             KeyValueKeySpacesRequest => ExecuteKeySpaces(cancellationToken),
+            KeyValueFunctionsRequest => ExecuteFunctions(cancellationToken),
+            KeyValueStatisticsRequest => ExecuteStatistics(context, cancellationToken),
             KeyValueFunctionRequest call => ExecuteFunction(call, cancellationToken),
             KeyValueGetRequest get => await ExecuteGetAsync(get, context, cancellationToken).ConfigureAwait(false),
             KeyValueExistsRequest exists => await ExecuteExistsAsync(exists, context, cancellationToken).ConfigureAwait(false),
@@ -155,6 +174,38 @@ internal sealed class KeyValueOperationExecutor
     }
 
     // ── Reads ──────────────────────────────────────────────────────────
+
+    private DatabaseResult ExecuteStatistics(KeyValueStatementContext context, CancellationToken cancellationToken)
+    {
+        var committed = _statistics.Capture(context.Transaction, cancellationToken);
+        var own = context.StatisticsDelta?.Value ?? default;
+        return new KeyValueMaterializedResultSet(_statisticsColumns,
+            [[committed.Entries + own.Entries, committed.Bytes + own.Bytes]]);
+    }
+
+    private DatabaseResult ExecuteFunctions(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var rows = new List<object?[]>(_functions.Count);
+
+        foreach (KeyValueFunction function in _functions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var signature = function.ParameterTypes;
+            var parameterTypes = new byte[signature.Length];
+            for (int index = 0; index < parameterTypes.Length; index++)
+            {
+                parameterTypes[index] = (byte)signature[index];
+            }
+
+            rows.Add([
+                function.Name.ToString(), parameterTypes, (sbyte)function.ReturnType,
+                function.NullBehavior == KeyValueNullBehavior.CalledOnNullInput,
+            ]);
+        }
+
+        return new KeyValueMaterializedResultSet(_functionColumns, rows);
+    }
 
     private DatabaseResult ExecuteKeySpaces(CancellationToken cancellationToken)
     {
@@ -281,6 +332,10 @@ internal sealed class KeyValueOperationExecutor
                 await _primaryIndex.InsertAsync(context.Transaction, indexKey, reference, cancellationToken).ConfigureAwait(false);
                 context.Coordinator.VersionStore.RecordIndexEntryCreated(context.Transaction.Sequence, _primaryIndexVersions, indexKey.Encoded, reference);
 
+                long entries = current is null ? 1 : 0;
+                long bytes = request.Value.Length + (current is null ? request.Key.Length : -current.Value.Value.Length);
+                KeyValueStatisticsRecord.Add(_storage, bracket, entries, bytes);
+                context.StatisticsDelta!.Add(context, entries, bytes);
                 AfterPutApplied?.Invoke();
                 return true;
             }, durable: false, cancellationToken).ConfigureAwait(false);
@@ -323,6 +378,9 @@ internal sealed class KeyValueOperationExecutor
         {
             TombstoneVersion(context, bracket, current.Value.Location);
             await TombstoneIndexEntryAsync(context, indexKey, current.Value.Location, cancellationToken).ConfigureAwait(false);
+            long bytes = -(current.Value.Key.Length + current.Value.Value.Length);
+            KeyValueStatisticsRecord.Add(_storage, bracket, -1, bytes);
+            context.StatisticsDelta!.Add(context, -1, bytes);
             return true;
         }, durable: false, cancellationToken).ConfigureAwait(false);
 

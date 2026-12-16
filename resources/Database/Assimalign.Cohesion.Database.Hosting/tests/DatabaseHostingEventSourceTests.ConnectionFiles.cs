@@ -30,13 +30,13 @@ public sealed partial class DatabaseHostingEventSourceTests
         await application.StopAsync(TestTimeout.Token());
 
         // Assert
-        recorder.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 22);
-        var published = recorder.Events.Where(entry => entry.EventId == 20).ShouldHaveSingleItem();
+        recorder.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 18);
+        var published = recorder.Events.Where(entry => entry.EventId == 16).ShouldHaveSingleItem();
         published.EventName.ShouldBe("ConnectionFilePublished");
         published.Level.ShouldBe(EventLevel.Informational);
         published.PayloadNames.ShouldBe(["fileName", "resourceCount"]);
         published.Payload.ShouldBe([name, 1]);
-        var removed = recorder.Events.Where(entry => entry.EventId == 21).ShouldHaveSingleItem();
+        var removed = recorder.Events.Where(entry => entry.EventId == 17).ShouldHaveSingleItem();
         removed.EventName.ShouldBe("ConnectionFileRemoved");
         removed.Level.ShouldBe(EventLevel.Informational);
         removed.PayloadNames.ShouldBe(["fileName"]);
@@ -58,8 +58,8 @@ public sealed partial class DatabaseHostingEventSourceTests
         // Assert
         application.Context.State.ShouldBe(HostState.Started);
         File.ReadAllText(program.RunDirectory).ShouldBe("existing");
-        recorder.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 20 || entry.EventId == 21);
-        var failed = recorder.Events.Where(entry => entry.EventId == 22).ShouldHaveSingleItem();
+        recorder.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 16 || entry.EventId == 17);
+        var failed = recorder.Events.Where(entry => entry.EventId == 18).ShouldHaveSingleItem();
         failed.EventName.ShouldBe("ConnectionFileFailed");
         failed.Level.ShouldBe(EventLevel.Warning);
         failed.PayloadNames.ShouldBe(["operation", "exceptionType", "exceptionMessage"]);
@@ -90,7 +90,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         application.Context.State.ShouldBe(HostState.Started);
         Directory.GetFiles(target).ShouldBeEmpty();
         File.GetUnixFileMode(target).HasFlag(UnixFileMode.GroupRead).ShouldBeTrue();
-        recorder.Events.ShouldHaveSingleItem().EventId.ShouldBe(22);
+        recorder.Events.ShouldHaveSingleItem().EventId.ShouldBe(18);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Connection file: removal failure warns and the host still drains")]
@@ -111,7 +111,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         // Assert
         application.Context.State.ShouldBe(HostState.Stopped);
         var failed = recorder.Events.ShouldHaveSingleItem();
-        failed.EventId.ShouldBe(22);
+        failed.EventId.ShouldBe(18);
         failed.Payload![0].ShouldBe("remove");
         failed.Payload[2].ShouldBeOfType<string>().ShouldNotContain(program.RunDirectory, Case.Sensitive);
     }
@@ -132,6 +132,6 @@ public sealed partial class DatabaseHostingEventSourceTests
         // Assert
         application.Context.State.ShouldBe(HostState.Started);
         Directory.GetFiles(program.RunDirectory).ShouldBeEmpty();
-        recorder.Events.ShouldHaveSingleItem().EventId.ShouldBe(22);
+        recorder.Events.ShouldHaveSingleItem().EventId.ShouldBe(18);
     }
 }

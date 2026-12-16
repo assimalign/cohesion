@@ -13,6 +13,11 @@ public class ProtocolFamilyTests
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
     [InlineData(10)]
     [InlineData(13)]
     [InlineData(63)]
@@ -25,7 +30,7 @@ public class ProtocolFamilyTests
     [Fact(DisplayName = "Cohesion Test [Database.Protocol] - Family: endpoint binding copies its identifier set")]
     public void Constructor_MutatedInput_ShouldKeepOriginalFamily()
     {
-        byte[] identifiers = [5, 64, 255];
+        byte[] identifiers = [66, 64, 255];
         var family = new ProtocolMessageFamily("first", identifiers);
         identifiers[1] = 65;
 
@@ -56,13 +61,13 @@ public class ProtocolFamilyTests
     public async Task Channel_KnownIdentifiers_ShouldRoundTrip()
     {
         using var stream = new MemoryStream();
-        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("model", 5, 64), leaveOpen: true);
-        await channel.Writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)5, new byte[] { 42 }), CancellationToken.None);
+        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("model", 64), leaveOpen: true);
+        await channel.Writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)64, new byte[] { 42 }), CancellationToken.None);
         await channel.Writer.WriteFrameAsync(new ProtocolFrame(ProtocolMessageType.Ping, ReadOnlyMemory<byte>.Empty), CancellationToken.None);
         await channel.Writer.FlushAsync(CancellationToken.None);
-        stream.ToArray().ShouldBe(new byte[] { 0, 0, 0, 1, 5, 42, 0, 0, 0, 0, 11 });
+        stream.ToArray().ShouldBe(new byte[] { 0, 0, 0, 1, 64, 42, 0, 0, 0, 0, 11 });
         stream.Position = 0;
-        (await channel.Reader.ReadFrameAsync(CancellationToken.None))!.Value.Type.ShouldBe((ProtocolMessageType)5);
+        (await channel.Reader.ReadFrameAsync(CancellationToken.None))!.Value.Type.ShouldBe((ProtocolMessageType)64);
         (await channel.Reader.ReadFrameAsync(CancellationToken.None))!.Value.Type.ShouldBe(ProtocolMessageType.Ping);
     }
 
@@ -70,12 +75,15 @@ public class ProtocolFamilyTests
     [InlineData(0, 0, false)]
     [InlineData(1, 0, false)]
     [InlineData(1, 99, false)]
-    [InlineData(2, 0, true)]
-    [InlineData(2, 99, true)]
-    [InlineData(3, 0, false)]
+    [InlineData(2, 0, false)]
+    [InlineData(2, 1, false)]
+    [InlineData(2, 99, false)]
+    [InlineData(3, 0, true)]
+    [InlineData(3, 99, true)]
+    [InlineData(4, 0, false)]
     public void TryNegotiate_PeerVersion_ShouldEnforceMajor(ushort major, ushort minor, bool accepted)
     {
         ProtocolVersion.TryNegotiate(new ProtocolVersion(major, minor), out var negotiated).ShouldBe(accepted);
-        negotiated.ShouldBe(accepted ? new ProtocolVersion(2, Math.Min(minor, (ushort)1)) : default);
+        negotiated.ShouldBe(accepted ? new ProtocolVersion(3, 0) : default);
     }
 }

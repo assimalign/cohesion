@@ -28,7 +28,7 @@ public sealed class SqlResultSet : IReadOnlyList<SqlRow>
         AffectedCount = affectedCount;
     }
 
-    /// <summary>Gets the negotiated warning and error diagnostics.</summary>
+    /// <summary>Gets the statement warnings and errors.</summary>
     public IReadOnlyList<ProtocolDiagnostic> Diagnostics { get; }
 
     /// <summary>
@@ -69,7 +69,7 @@ public sealed class SqlResultSet : IReadOnlyList<SqlRow>
         for (int index = 0; index < result.Columns.Count; index++)
         {
             DatabaseClientColumn column = result.Columns[index];
-            columns[index] = new SqlColumn(column.Name, index, column.Type, column.MaxLength);
+            columns[index] = new SqlColumn(column.Name, index, column.Type, column.MaxLength, column.ElementType);
 
             // First column wins on a duplicate name so name-based access is stable;
             // callers with duplicated projection names use ordinal access.

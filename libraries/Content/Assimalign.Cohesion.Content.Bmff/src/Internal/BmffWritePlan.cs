@@ -35,7 +35,7 @@ internal sealed class BmffWritePlan
     {
         if (box is null || !ancestors.Add(box))
         {
-            throw new ContentFormatException(ErrorMessages.InvalidTree, ContentFormatErrorCode.InvalidStructure);
+            throw new ContentFormatException(ErrorMessages.InvalidTree, ContentFormatErrorCode.InvalidStructure, box?.Offset);
         }
         if (depth > maxDepth)
         {

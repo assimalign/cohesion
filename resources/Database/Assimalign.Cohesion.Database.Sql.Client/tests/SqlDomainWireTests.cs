@@ -72,7 +72,7 @@ public sealed class SqlDomainWireTests
         violation.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         violation.ConnectionUsable.ShouldBeTrue();
         violation.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03038");
-        violation.Message.ShouldBe("CS03038: DOMAIN constraint 'email' on 'dbo.contacts' was violated.");
+        violation.Message.ShouldBe("DOMAIN constraint 'email' on 'dbo.contacts' was violated.");
         SqlRow row = rows.ShouldHaveSingleItem();
         (row["email"], row["balance"], row["shown"], row["parsed"]).ShouldBe(("ann@example.com", 123L, "$1.23", 456L));
     }
@@ -113,8 +113,9 @@ public sealed class SqlDomainWireTests
             refused.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
             refused.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             refused.ConnectionUsable.ShouldBeTrue();
+            refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02010");
             refused.Message.ShouldBe(
-                "CS02010: Column 'email' of table 'dbo.contacts' is of domain 'email', which this engine does not register, so the column " +
+                "Column 'email' of table 'dbo.contacts' is of domain 'email', which this engine does not register, so the column " +
                 "cannot be written and the write is refused. Register the domain on the engine's builder (SqlDatabaseEngineBuilder.Types), " +
                 "or drop the column.");
             (await reader.QueryAsync("SELECT note FROM contacts", cancellationToken: Timeout())).ShouldHaveSingleItem()["note"].ShouldBe("changed");
@@ -141,13 +142,14 @@ public sealed class SqlDomainWireTests
     /// stays usable, where a raw cancellation would have closed it.
     /// </summary>
     /// <param name="input">The text the cast is given.</param>
+    /// <param name="code">The structured diagnostic code.</param>
     /// <param name="message">The failure the client receives.</param>
     /// <returns>The asynchronous test operation.</returns>
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - Domains: application cast failures keep their wire code and the connection stays usable")]
-    [InlineData("npe", "CS05007: Cast TEXT AS points failed: npe!")]
-    [InlineData("oce", "CS05007: Cast TEXT AS points failed: not this statement")]
-    [InlineData("bad", "CS02022: CAST from TEXT to points failed: not a number of points")]
-    public async Task QueryAsync_ThrowingApplicationCast_ShouldBeCodedAndKeepTheConnection(string input, string message)
+    [InlineData("npe", "CS05007", "Cast TEXT AS points failed: npe!")]
+    [InlineData("oce", "CS05007", "Cast TEXT AS points failed: not this statement")]
+    [InlineData("bad", "CS02022", "CAST from TEXT to points failed: not a number of points")]
+    public async Task QueryAsync_ThrowingApplicationCast_ShouldBeCodedAndKeepTheConnection(string input, string code, string message)
     {
         // Arrange
         await using var harness = await DomainHarness.StartAsync(static types =>
@@ -174,6 +176,7 @@ public sealed class SqlDomainWireTests
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
         failure.Message.ShouldBe(message);
         after.ShouldHaveSingleItem()["p"].ShouldBe(7L);
     }

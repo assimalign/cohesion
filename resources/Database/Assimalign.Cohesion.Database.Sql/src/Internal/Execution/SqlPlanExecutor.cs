@@ -105,7 +105,12 @@ internal sealed partial class SqlPlanExecutor
 
     internal Task<DatabaseResult> ExecuteAsync(SqlPlan plan, SqlStatementContext statement, CancellationToken cancellationToken)
     {
-        if (plan is SqlRowScanPlan scan) { return ExecuteRowScanAsync(scan, _subqueryValues, statement, cancellationToken); }
+        if (plan is SqlRowScanPlan scan)
+        {
+            return !SqlJsonPathExecution.IsStatement(statement.Metrics) && PlanUsesJson(scan, cancellationToken)
+                ? ExecuteJsonStatementAsync(scan, statement, cancellationToken)
+                : ExecuteRowScanAsync(scan, _subqueryValues, statement, cancellationToken);
+        }
         if (statement.Session is { } owner)
         {
             if (CanExecuteSpillSelect(plan, owner, cancellationToken))
@@ -285,6 +290,13 @@ internal sealed partial class SqlPlanExecutor
     {
         if ((plan.Access is SqlCoveredIndexPath covered ? covered.Seek : plan.Access) is SqlOrderedIndexPath ordered) { return ExecuteOrderedSelect(plan, ordered, statement, cancellationToken, retentionPlan, spillOwner, hashInput); }
         var evaluator = ExecutionEvaluator(_subqueryValues, cancellationToken);
+        if (plan.Access is SqlFullTextPath { TopK: true } text && plan.Limit is { Expression: null, Count: <= int.MaxValue } limit &&
+            TryTopPostings(plan.Table, text, (int)limit.Count, evaluator, statement, cancellationToken) is { } best)
+        {
+            statement.Metrics.AccessPath = "fulltext-top:" + text.Index.Name;
+            return MaterializeSelect(best, plan.Projections, [], limit, null, false, evaluator,
+                plan.OrderByProjections, cancellationToken, retainRows: retainRows, spillOwner: spillOwner, hashInput: hashInput);
+        }
         // The access path narrows the candidate set; the full WHERE stays the
         // residual predicate for both paths, so seek results are equivalent to
         // scan results by construction.
@@ -370,6 +382,7 @@ internal sealed partial class SqlPlanExecutor
                 Name = projections[i].Name,
                 Ordinal = i,
                 Type = projections[i].Type,
+                ElementType = projections[i].ElementType,
                 MaxLength = projections[i].MaxLength,
                 IsNullable = projections[i].IsNullable,
             };
@@ -1267,6 +1280,13 @@ internal sealed partial class SqlPlanExecutor
 
         foreach (var metadata in metadataList)
         {
+            if (metadata.Analyzer is not null)
+            {
+                if (!_indexManager.TryGetPosting(table.ObjectId, metadata.Name, out var posting))
+                { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.TextIndexUnavailable); }
+                result.Add(new SqlLiveIndex(metadata, posting, _definitions.Get(table).GetKey(metadata.ColumnNames).Ordinals));
+                continue;
+            }
             if (!_indexManager.TryGetIndex(table.ObjectId, metadata.Name, out var index))
             {
                 throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.WriteIndexUnavailable, metadata.Name, table.Schema, table.Name));
@@ -1409,6 +1429,7 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var liveIndex in indexes)
         {
+            if (liveIndex.Metadata.Analyzer is not null) { continue; }
             if (!MatchesIndex(table, liveIndex.Metadata, values, cancellationToken: cancellationToken)) { continue; }
             if (liveIndex.Metadata.IsUnique && !PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
             {
@@ -1424,6 +1445,7 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var liveIndex in indexes)
         {
+            if (liveIndex.Metadata.Analyzer is not null) { continue; }
             if (!MatchesIndex(table, liveIndex.Metadata, values, cancellationToken: cancellationToken)) { continue; }
             var key = BuildIndexKey(table, liveIndex.KeyOrdinals, values, liveIndex.Metadata.KeyOrders);
             if (liveIndex.Metadata.IsUnique && !PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values)) { hashes.Add(key.Hash()); }
@@ -1481,6 +1503,11 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var liveIndex in indexes)
         {
+            if (liveIndex.Handle is PostingIndex posting)
+            {
+                await ChangePostingsAsync(statement, liveIndex, posting, values, entryReference, insert: true, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
             var key = BuildIndexKey(table, liveIndex.KeyOrdinals, values, liveIndex.Metadata.KeyOrders);
             try
@@ -1532,6 +1559,11 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var liveIndex in indexes)
         {
+            if (liveIndex.Handle is PostingIndex posting)
+            {
+                await ChangePostingsAsync(statement, liveIndex, posting, values, entryReference, insert: false, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
             var key = BuildIndexKeyUnchecked(table, liveIndex.KeyOrdinals, values, liveIndex.Metadata.KeyOrders);
             if (PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
@@ -1558,7 +1590,7 @@ internal sealed partial class SqlPlanExecutor
 
     private BTreeIndex AttachNullKeyDeleteIndex(TransactionCoordinator coordinator, ulong objectId, string name)
     {
-        var registration = _indexManager.ExportRegistrations().Single(value => value.ObjectId == objectId && value.Definition.Name == name);
+        var registration = _indexManager.Registration(objectId, name);
         var manager = BTreeIndexManager.Create(new BTreeIndexManagerOptions
         {
             Storage = _storage,
@@ -1849,7 +1881,7 @@ internal sealed partial class SqlPlanExecutor
         {
             try
             {
-                if (_indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
+                if (index.Analyzer is not null || _indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
                 {
                     await _indexManager.DropIndexAsync(statement.Transaction, index.TableObjectId, index.Name, cancellationToken).ConfigureAwait(false);
                 }
@@ -1893,7 +1925,7 @@ internal sealed partial class SqlPlanExecutor
     /// Creates a secondary index: a DDL-blocking build under the table's
     /// Exclusive lock (in-flight writers finish first; new ones wait), inside a
     /// gated, <b>durably committed</b> bracket — the self-committing DDL posture,
-    /// because the catalog's metadata+registration record commits independently
+    /// because the catalog commits the description and registration together
     /// and must never describe a tree whose pages a crash could revert. The
     /// build walks every stored version — visible or not — and inserts entries
     /// carrying the version's original stamps, so snapshots older than the index
@@ -1937,10 +1969,16 @@ internal sealed partial class SqlPlanExecutor
             statement.ProvisioningSchema, predicate: plan.PartialIndex?.Predicate,
             predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders)
         {
+            Analyzer = plan.Analyzer,
             IncludedColumns = plan.IncludedColumns,
         };
         if (metadata.Predicate is not null) { _definitions.GetIndexPredicate(plan.Table, metadata, cancellationToken); }
-        var definition = new IndexDefinition(plan.IndexName, IndexKind.BTree, plan.IsUnique);
+        if (statement.ScriptReceipt is { } receipt)
+        {
+            SqlCatalog.CheckScriptReceipt(receipt, SqlObjectIdentity.Index(plan.Table.Schema, plan.Table.Name, metadata.Name),
+                generationAdvance: 1, createsObject: true);
+        }
+        var definition = new IndexDefinition(plan.IndexName, metadata.Kind, plan.IsUnique);
         bool registered = false;
         int commitsBeforePublication = statement.Metrics.SelfCommits;
 
@@ -2023,20 +2061,10 @@ internal sealed partial class SqlPlanExecutor
         EnsureCanDropIndex(currentTable, metadata);
         EnsureSameIdentity(plan.Table, currentTable);
 
-        // The canonical (creation-time) name keyed by the catalog drives the
-        // manager lookup: catalog names are case-insensitive, directory names
-        // are exact.
-        var remaining = new List<BTreeIndexRegistration>();
-        foreach (var registration in PublishedRegistrations([]))
-        {
-            if (!(registration.ObjectId == plan.Table.ObjectId &&
-                  string.Equals(registration.Definition.Name, metadata.Name, StringComparison.Ordinal)))
-            {
-                remaining.Add(registration);
-            }
-        }
-
-        await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, remaining, cancellationToken) : _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, remaining, statement.ScriptReceipt, cancellationToken))).ConfigureAwait(false);
+        // DROP uses the current catalog slot under its publication lock.
+        await SelfCommitAsync(statement, statement.ScriptReceipt is null
+            ? _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [], cancellationToken)
+            : _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [], statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
 
         await RemoveDroppedIndexesAsync(statement, [metadata], cancellationToken: CancellationToken.None).ConfigureAwait(false);
 
@@ -2093,6 +2121,8 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
+        if (access is SqlFullTextPath text)
+        { return SearchRows(table, text, statement, cancellationToken); }
         if (access is SqlCoveredIndexPath covered)
         {
             statement.Metrics.AccessPath = $"seek:{covered.Seek.Index.Name}";
@@ -2266,7 +2296,7 @@ internal sealed partial class SqlPlanExecutor
     /// <summary>
     /// Coerces an evaluated value to a column's storage type, enforcing nullability and declared bounds.
     /// </summary>
-    internal static object? CoerceForColumn(object? value, SqlCatalogColumn column)
+    internal static object? CoerceForColumn(object? value, SqlCatalogColumn column, bool explicitCast = false)
     {
         if (value is null)
         {
@@ -2284,6 +2314,13 @@ internal sealed partial class SqlPlanExecutor
             {
                 value = column.Type.Type == DatabaseType.Character ? character.Value : character.Text;
             }
+            if (column.Enum is { } definition) { return definition.Convert(value); }
+            if (value is SqlEnumValue && column.Type.Type is not (DatabaseType.String or DatabaseType.Character))
+            {
+                throw SqlEnumOperations.Mismatch();
+            }
+            if (column.Type.Type == DatabaseType.Array) { return SqlArray.ConvertTo(value, column.Type, explicitCast); }
+            if (value is SqlArray) { throw SqlArray.Invalid(); }
             object converted = column.Type.Type switch
             {
                 DatabaseType.Boolean => Convert.ToBoolean(value, CultureInfo.InvariantCulture),
@@ -2346,7 +2383,7 @@ internal sealed partial class SqlPlanExecutor
                 },
                 _ => throw new SqlExecutionException(SqlExecutionException.UnsupportedCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, column.Type.Type)),
             };
-            return SqlCastConverter.ApplyModifiers(converted, column.Type);
+            return SqlCastConverter.ApplyModifiers(converted, column.Type, explicitCast);
         }
         catch (SqlEvaluationException exception)
         {

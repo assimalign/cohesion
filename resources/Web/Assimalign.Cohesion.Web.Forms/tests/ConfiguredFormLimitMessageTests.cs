@@ -15,8 +15,7 @@ namespace Assimalign.Cohesion.Web.Forms.Tests;
 
 public sealed class ConfiguredFormLimitMessageTests
 {
-    // These pin existing configured-only messages at all seven original throw sites, both
-    // key/value branches, and #1435's eighth site for multipart section counts.
+    // Cover all eight throw sites, including both branches of the shared key/value length check.
     [Theory(DisplayName = "Cohesion Test [Web.Forms] - ReadFormAsync: every built-in limit message contains configuration only")]
     [InlineData("boundary", HttpFormLimit.MultipartBoundaryLength, "Multipart boundary length limit 3 exceeded.")]
     [InlineData("line", HttpFormLimit.MultipartHeadersLength, "Line length limit 8 exceeded.")]
@@ -38,14 +37,13 @@ public sealed class ConfiguredFormLimitMessageTests
             var feature = new HttpFormFeature(context.Request, options);
 
             // Act
-            InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync(CancellationToken.None));
+            var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => feature.ReadFormAsync(CancellationToken.None));
 
             // Assert
-            HttpFormLimitExceededException limit = exception.InnerException.ShouldBeOfType<HttpFormLimitExceededException>();
-            limit.Limit.ShouldBe(expectedLimit);
-            limit.Message.ShouldBe(expectedMessage);
+            exception.Limit.ShouldBe(expectedLimit);
+            exception.Code.ShouldBe(HttpErrorCode.ReadingError);
             exception.Message.ShouldBe(expectedMessage);
-            limit.Message.ShouldNotContain(marker, Case.Sensitive);
+            exception.Message.ShouldNotContain(marker, Case.Sensitive);
         }
     }
 

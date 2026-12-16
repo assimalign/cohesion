@@ -30,10 +30,7 @@ comparison preserves the protocol's spelling. The generated constructor and impl
 conversion reject invalid input before HTTP, and `TryCreate` provides a non-throwing check.
 The client explicitly rejects `default`, whose null value bypasses construction.
 
-Compared with 10.0.0-preview.1, changing the parameter from `string` is a binary and implementer
-source break. Ordinary string call sites retain the implicit conversion. Malformed nonblank
-references now throw `ArgumentException` locally instead of producing a remote request and an
-eventual HTTP refusal.
+Malformed references throw `ArgumentException` locally, before the client sends a request.
 
 ## Protocol
 

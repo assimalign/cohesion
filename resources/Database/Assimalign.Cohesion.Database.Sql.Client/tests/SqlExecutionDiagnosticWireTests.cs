@@ -46,7 +46,7 @@ public sealed class SqlExecutionDiagnosticWireTests
             diagnostic.Location.ShouldBe(DiagnosticLocation.Absolute);
             diagnostic.Start.ShouldBe(3);
             diagnostic.End.ShouldBe(3 + item.Sql.Length);
-            failure.Message.ShouldBe(item.Code + ": " + diagnostic.Message);
+            failure.Message.ShouldBe(diagnostic.Message);
             diagnostic.Message!.ShouldNotContain(item.Code + ":", Case.Sensitive);
             (await connection.QueryAsync("SELECT id FROM users", cancellationToken: SqlClientTestHarness.Timeout())).Count.ShouldBe(2);
         }

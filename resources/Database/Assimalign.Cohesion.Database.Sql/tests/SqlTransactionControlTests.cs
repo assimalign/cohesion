@@ -92,14 +92,15 @@ public sealed class SqlTransactionControlTests
         var session = harness.Server.Sessions.ShouldHaveSingleItem().DatabaseSession.ShouldNotBeNull();
 
         // Act
-        await client.SendAsync(ProtocolMessageType.Execute,
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute,
             ProtocolExecuteMessage.Create("START TRANSACTION ISOLATION LEVEL READ").Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldContain("CS00012", Case.Sensitive);
+        client.Diagnostics.ShouldContain(item => item.Code == "CS00012");
+        error.Message.ShouldNotContain("CS00012", Case.Sensitive);
         session.CurrentTransaction.ShouldBeNull();
         (await CountAsync(client)).ShouldBe(2);
         session.CurrentTransaction.ShouldBeNull();
@@ -287,44 +288,46 @@ public sealed class SqlTransactionControlTests
 
         // Assert
         await client.ExpectAsync(ProtocolMessageType.Pong);
-        statement.ShouldStartWith("CS04005: The session's transaction is aborted; statements are refused until it is rolled back.", Case.Sensitive);
-        commit.ShouldStartWith("CS04005: The session's transaction is aborted and cannot commit; nothing was committed.", Case.Sensitive);
+        statement.ShouldStartWith("The session's transaction is aborted; statements are refused until it is rolled back.", Case.Sensitive);
+        commit.ShouldStartWith("The session's transaction is aborted and cannot commit; nothing was committed.", Case.Sensitive);
         transaction.State.ShouldNotBe(TransactionState.Committed);
         session.CurrentTransaction.ShouldBeNull();
     }
 
     private static async Task<string> ExpectExecutionFailureAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        client.Diagnostics.ShouldContain(item => item.Code == "CS04005");
         return error.Message;
     }
 
     private static async Task ExecuteAsync(ProtocolTestClient client, string sql)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
     private static async Task ExpectDiagnosticAsync(ProtocolTestClient client, string sql, string code)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
         var frame = await client.ExpectAsync(ProtocolMessageType.Error);
         var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.ShouldContainMessage(code);
+        client.Diagnostics.ShouldContain(item => item.Code == code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
     }
 
     private static async Task<long> CountAsync(ProtocolTestClient client, string? predicate = null)
     {
         string sql = "SELECT COUNT(*) FROM users" + (predicate is null ? "" : $" WHERE {predicate}");
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        var row = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(sql).Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        var row = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         long count = (long)DatabaseValueCodec.DecodeComponent(row.Payload.Span)!;
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         return count;
     }
 }

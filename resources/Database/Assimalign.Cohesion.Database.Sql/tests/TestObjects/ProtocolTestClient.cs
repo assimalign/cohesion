@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Database.Sql.Protocol;
 
 using Shouldly;
 
@@ -33,9 +36,30 @@ internal sealed class ProtocolTestClient : IAsyncDisposable
         await _writer.FlushAsync(TestTimeout.Token());
     }
 
-    public async Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 10)
+    internal IReadOnlyList<ProtocolDiagnostic> Diagnostics { get; private set; } = [];
+
+    public async Task<ProtocolFrame?> ReadAsync(int timeoutSeconds = 10) => await ReadResponseAsync(timeoutSeconds, false);
+
+    private async Task<ProtocolFrame?> ReadResponseAsync(int timeoutSeconds, bool expectDiagnostics)
     {
         ProtocolFrame? frame = await _reader.ReadFrameAsync(TestTimeout.Token(timeoutSeconds));
+        Diagnostics = [];
+        if (frame is { Type: ProtocolMessageType.Diagnostics } diagnosticFrame && !expectDiagnostics)
+        {
+            Diagnostics = ProtocolDiagnosticsMessage.Decode(diagnosticFrame.Payload.Span).Entries;
+            frame = await _reader.ReadFrameAsync(TestTimeout.Token(timeoutSeconds));
+            frame.ShouldNotBeNull().Type.ShouldBeOneOf(ProtocolMessageType.Error,
+                (ProtocolMessageType)SqlProtocolMessageType.ResultComplete, (ProtocolMessageType)SqlProtocolMessageType.CopyComplete);
+        }
+        if (frame is { } response && (response.Type is (ProtocolMessageType)SqlProtocolMessageType.ResultComplete
+            or (ProtocolMessageType)SqlProtocolMessageType.CopyComplete ||
+            response.Type == ProtocolMessageType.Error && ProtocolErrorMessage.Decode(response.Payload.Span).Code is
+                ProtocolErrorCode.ParseFailure or ProtocolErrorCode.ExecutionFailure))
+        {
+            var ready = (await _reader.ReadFrameAsync(TestTimeout.Token(timeoutSeconds))).ShouldNotBeNull();
+            ready.Type.ShouldBe(ProtocolMessageType.Ready);
+            ProtocolTransactionStatusMessage.Decode(ready.Payload.Span);
+        }
         // After observing the server's EOF, close the peer half so terminal drains can join.
         if (frame is null) { await _connection.Output.CompleteAsync(); }
         return frame;
@@ -46,7 +70,7 @@ internal sealed class ProtocolTestClient : IAsyncDisposable
     /// </summary>
     public async Task<ProtocolFrame> ExpectAsync(ProtocolMessageType type)
     {
-        ProtocolFrame? frame = await ReadAsync();
+        ProtocolFrame? frame = await ReadResponseAsync(10, type == ProtocolMessageType.Diagnostics);
 
         frame.ShouldNotBeNull();
         frame.Value.Type.ShouldBe(type);

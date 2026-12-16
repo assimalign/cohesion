@@ -276,6 +276,7 @@ internal sealed partial class SqlPlanExecutor
             var binding = plan.Bindings[inner];
             foreach (var index in indexes[inner - start])
             {
+                if (index.Analyzer is not null) { continue; }
                 var proven = provenPaths
                     .FirstOrDefault(path => path.InnerBinding == inner && ReferenceEquals(path.Index, index));
                 string? proof = proven?.Proof ?? (inputs[inner].Access is SqlPartialIndexSeekPath input && ReferenceEquals(input.Index, index) ? input.Proof : null);
@@ -299,7 +300,7 @@ internal sealed partial class SqlPlanExecutor
                         var column = plan.Columns[ordinal];
                         var collation = equality.Collation.Resolve(null);
                         if (column.Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
-                            (!collation.IsIndexBacked || collation != (column.Collation ?? _catalog.DefaultCollation))) { continue; }
+                            collation != (column.Collation ?? _catalog.DefaultCollation)) { continue; }
                         comparand = other;
                         break;
                     }

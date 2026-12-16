@@ -31,7 +31,7 @@ public sealed class JsonWebTokenValidator : IJsonWebTokenValidator
     /// <c>ES256</c>, and an unsecured token are rejected. The ECDSA instance is created from the selected
     /// <see cref="JsonWebKey"/> per validation and disposed before the method returns.
     /// </remarks>
-    public static JsonWebTokenValidator CreateEs256(JsonWebTokenValidationProfile profile)
+    public static JsonWebTokenValidator Create(JsonWebTokenValidationProfile profile)
         => new JsonWebTokenValidator(profile);
 
     /// <inheritdoc />

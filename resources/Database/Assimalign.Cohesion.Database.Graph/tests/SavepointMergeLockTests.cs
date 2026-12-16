@@ -60,7 +60,7 @@ public sealed class SavepointMergeLockTests
         await using var transport = factory is null ? null : await factory.ConnectAsync(listener!.EndPoint, token);
         await using var channel = transport is null ? null : new ProtocolChannel(transport.AsStream(), GraphProtocol.Family, true);
         var wire = channel is null ? null : new SavepointWireControl(channel, (ProtocolMessageType)GraphProtocolMessageType.Execute, ProtocolMessageType.Error,
-            text => GraphProtocolExecuteMessage.Create(text).Encode(), frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
+            text => GraphProtocolExecuteMessage.Create(text).Encode(), frame => (ProtocolErrorMessage.Decode(frame.Payload.Span).Message, null), token);
         if (wire is not null) { await wire.StartAsync("db"); }
         long journal = database.DataStorage.WriteAheadJournal.Length;
         int tracked = database.Coordinator.VersionStore.TrackedVersionCount;

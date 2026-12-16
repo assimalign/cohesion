@@ -156,8 +156,6 @@ public sealed class BlobDatabaseTransaction : DatabaseTransaction
     /// <inheritdoc />
     protected override DatabaseException CreateAbortedException(Exception? cause, bool commit)
     {
-        // The cause travels in the message as well, so it survives any boundary that keeps only
-        // text: the wire server reports a failure by its message.
         string reason = cause is null ? string.Empty : string.Format(CultureInfo.CurrentCulture, ErrorMessages.TransactionFailureCause, cause.Message);
         string message = commit
             ? ErrorMessages.TransactionCommitAborted + reason

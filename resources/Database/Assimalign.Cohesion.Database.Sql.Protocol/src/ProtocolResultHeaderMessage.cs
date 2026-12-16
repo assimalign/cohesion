@@ -10,10 +10,20 @@ namespace Assimalign.Cohesion.Database.Sql.Protocol;
 /// follow. Row frames (<see cref="SqlProtocolMessageType.ResultRow"/>) carry each row
 /// as shared tuple-codec bytes, one typed component per column.
 /// </summary>
-/// <param name="Columns">The columns: name, shared type identity byte and declared length (null if unbounded).</param>
-public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byte Type, int? MaxLength)> Columns)
+/// <param name="Columns">Column names, type bytes, optional lengths and array element types.</param>
+public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byte Type, int? MaxLength, byte? ElementType)> Columns)
 {
-    private const int formatMarker = -2;
+    // This framing assembly has no dependency on the type system. These are
+    // the wire identifiers for Array and its closed set of scalar types.
+    private const byte arrayTag = 21;
+
+    private static bool IsElement(byte? type) => type is >= 1 and <= 19;
+
+    // Spatial values have shared tuple tags but cannot be SQL result columns.
+    private static void ValidateType(byte type)
+    {
+        if (type is 22 or 23) { throw new ProtocolException(ErrorMessages.SpatialColumnUnsupported); }
+    }
 
     /// <summary>
     /// Encodes the message payload.
@@ -22,14 +32,20 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
     public byte[] Encode()
     {
         var buffer = new List<byte>(64);
-        ProtocolPayload.WriteInt32(buffer, formatMarker); // SQL result-header format 2; no legacy reader.
         ProtocolPayload.WriteInt32(buffer, Columns.Count);
 
-        foreach (var (name, type, maxLength) in Columns)
+        foreach (var (name, type, maxLength, elementType) in Columns)
         {
+            ValidateType(type);
             ProtocolPayload.WriteString(buffer, name);
             buffer.Add(type);
             ProtocolPayload.WriteInt32(buffer, maxLength ?? -1);
+            if (type == arrayTag)
+            {
+                if (!IsElement(elementType)) { throw new ProtocolException(ErrorMessages.ArrayHeaderInvalid); }
+                buffer.Add(elementType!.Value);
+            }
+            else if (elementType.HasValue) { throw new ProtocolException(ErrorMessages.ArrayHeaderInvalid); }
         }
 
         return buffer.ToArray();
@@ -44,10 +60,6 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
     public static ProtocolResultHeaderMessage Decode(ReadOnlySpan<byte> payload)
     {
         int position = 0;
-        if (ProtocolPayload.ReadInt32(payload, ref position) != formatMarker)
-        {
-            throw new ProtocolException(ErrorMessages.ResultHeaderMessageDecodeProtocol);
-        }
         int count = ProtocolPayload.ReadInt32(payload, ref position);
 
         if (count < 0 || count > (payload.Length - position) / 9)
@@ -55,7 +67,7 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
             throw new ProtocolException(ErrorMessages.ResultHeaderMessageDecodeProtocol2);
         }
 
-        var columns = new List<(string, byte, int?)>(count);
+        var columns = new List<(string, byte, int?, byte?)>(count);
 
         for (int i = 0; i < count; i++)
         {
@@ -67,12 +79,22 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
             }
 
             byte type = payload[position++];
+            ValidateType(type);
             int length = ProtocolPayload.ReadInt32(payload, ref position);
             if (length < -1 || length == 0)
             {
                 throw new ProtocolException(ErrorMessages.ResultHeaderMessageDecodeProtocol4);
             }
-            columns.Add((name, type, length == -1 ? null : length));
+            byte? element = null;
+            if (type == arrayTag)
+            {
+                if (position == payload.Length || !IsElement(payload[position]))
+                {
+                    throw new ProtocolException(ErrorMessages.ArrayHeaderInvalid);
+                }
+                element = payload[position++];
+            }
+            columns.Add((name, type, length == -1 ? null : length, element));
         }
 
         if (position != payload.Length)

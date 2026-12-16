@@ -18,12 +18,13 @@ internal sealed partial class SqlPlanner
     private SqlProjectionMetadata? CaptureProjectionMetadata(SqlCollationCandidate candidate, SqlCatalogColumn? source = null,
         SqlExpression? expression = null, SqlExpressionEvaluator? evaluator = null)
     {
-        bool relationOutput = ViewDefinitionBinding is not null || _inferringTableOutput || InDerivedBody ||
-            _commonTableState?.BindingOperands is not null || _queryScopes?.SetOperandDepth > 0;
+        bool relationOutput = ViewDefinitionBinding is not null || _inferringTableOutput || _inferringEnumAssignment || InDerivedBody ||
+            _commonTableState?.BindingOperands is not null || _queryScopes?.SetOperandDepth > 0 ||
+            _subqueryDepth > 0 && _functions.Types.HasEnums;
         if (!relationOutput && !_inferringCopyOutput) { return null; }
         SqlType? declared = expression is null || !relationOutput ? null : UnwrapCollation(expression) switch
         {
-            SqlCastExpression cast => SqlDefinitionBinder.ResolveType(cast.TargetType, _functions, cast.Location),
+            SqlCastExpression cast => SqlDefinitionBinder.ResolveExpressionType(cast, _functions),
             SqlJsonFunctionExpression json => evaluator!.JsonReturning(json),
             SqlFunctionCallExpression call when !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) => evaluator!.ResolveFunction(call)?.ReturnType,
             _ => null,
@@ -105,7 +106,7 @@ internal sealed partial class SqlPlanner
             if (projection.Expression is { } projected)
             {
                 var value = UnwrapCollation(projected);
-                if (value is SqlCastExpression cast) { declaredType = SqlDefinitionBinder.ResolveType(cast.TargetType, _functions, cast.Location); }
+                if (value is SqlCastExpression cast) { declaredType = SqlDefinitionBinder.ResolveExpressionType(cast, _functions); }
                 else if (value is SqlJsonFunctionExpression json) { declaredType = (scope ?? ScopelessEvaluator).JsonReturning(json); }
                 else if (value is SqlFunctionCallExpression call && !SqlStandardLibrary.IsEvaluatorForm(call.FunctionName))
                 {
@@ -124,10 +125,10 @@ internal sealed partial class SqlPlanner
                 inferredType = scope.OutputTypeInfo(resultExpression);
             }
             var type = projection.Metadata?.TypeInfo ?? inherited?.Type ?? declaredType?.Storage
-                ?? inferredType ?? (projection.Expression as SqlCastExpression)?.TargetTypeInfo ?? new DatabaseTypeInfo(projection.Type, projection.MaxLength);
+                ?? inferredType ?? (projection.Expression as SqlCastExpression)?.TargetTypeInfo ?? projection.OutputStorage();
             // PostgreSQL parse_relation.c:1715-1721 takes metadata from the projected
             // expression. Default strength must not become a declared column override.
-            var candidate = type.Type is DatabaseType.String or DatabaseType.Character
+            var candidate = (type.ElementType ?? type).Type is DatabaseType.String or DatabaseType.Character
                 ? (projection.Metadata?.Collation ?? default).Resolve(null) : default;
             string name = names.Count == 0 ? projection.Name : names[i];
             if (string.IsNullOrWhiteSpace(name))
@@ -139,6 +140,7 @@ internal sealed partial class SqlPlanner
                 collation: candidate.Priority >= 2 ? candidate.Collation : null,
                 domainName: projection.Metadata?.DomainName ?? inherited?.DomainName ?? (declaredType is { IsDomain: true } ? declaredType.Name : null))
             {
+                SearchValue = inherited?.SearchValue ?? SqlExpressionEvaluator.SearchOutput(projection.Value, declaredType),
                 HasSynthesizedName = (names.Count == 0 || storedNames && name == projection.Name) &&
                     (!projection.HasOutputName || projection.HasSynthesizedName),
             };

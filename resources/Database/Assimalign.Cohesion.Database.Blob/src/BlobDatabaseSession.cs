@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Blob.Internal;
+using Assimalign.Cohesion.Database.Blob.Protocol;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Blob;
@@ -225,6 +226,9 @@ public sealed class BlobDatabaseSession : DatabaseSession
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit operation's commit record could not be confirmed durable.</exception>
     public IAsyncEnumerable<BlobContainer> GetContainersAsync(CancellationToken cancellationToken = default)
         => _database.GetContainersAsync(this, cancellationToken);
+
+    internal ValueTask<BlobContainerStatistics> GetContainerStatisticsAsync(string container, CancellationToken cancellationToken = default)
+        => _database.GetContainerStatisticsAsync(container, this, cancellationToken);
 
     /// <summary>
     /// Holds the session for one operation and admits it into the explicit transaction, if one is

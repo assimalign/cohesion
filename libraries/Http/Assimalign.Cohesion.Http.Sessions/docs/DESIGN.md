@@ -78,10 +78,10 @@ Web session middleware installs over the configured store.
 on `IHttpSessionStore`. It validates the id and positive idle timeout, then returns
 an unloaded `IHttpStoredSession` without performing store I/O. The implementation
 remains internal; callers use the existing `IHttpSession` lifecycle and value
-operations. `IHttpStoredSession.ReassignId` is the additional capability for
-preserving buffered state under a replacement identifier. It marks the session
-modified but performs no I/O: the hosting pipeline removes the old store entry
-and delivers the new identifier to the client.
+operations. `IHttpStoredSession.ReassignId` preserves buffered state under a
+replacement identifier and marks the session modified without performing I/O.
+The hosting pipeline removes the old store entry and delivers the new identifier
+to the client.
 
 This contract is public because middleware and other HTTP hosts legitimately
 compose store-backed sessions without owning their framing or buffering logic.
@@ -112,9 +112,14 @@ unconditional overwrite), chosen because it is what distributed stores can
 implement cheaply and uniformly. Compare-and-swap / ETag concurrency is
 deliberately *not* part of this contract; a backend that offers it may expose
 stronger guarantees through a separate adapter, but the session pipeline relies
-only on last-commit-wins. `HttpSessionStoreSession.CommitAsync` writes only when
-the session was modified; an accessed-but-unmodified session instead slides the
-store's idle window.
+only on last-commit-wins.
+
+Every stored session implements `IHttpStoredSession.IsModified` to report whether
+the next commit requires a payload write. `HttpSessionStoreSession` sets its flag
+when the caller sets a value, removes an existing key, clears a nonempty session
+or reassigns the identifier. A successful load or payload write clears the flag.
+A failed write leaves it set. An unchanged loaded session refreshes its idle
+window without writing the payload.
 
 ### Sliding expiration
 
@@ -153,10 +158,7 @@ flowchart LR
     Cookies --> Http
 ```
 
-The two property types replace `string` from 10.0.0-preview.1 (#1473). This is
-a binary breaking change, and callers that depend on string-specific members
-must use `.Value`. Valid string assignments keep working through implicit
-conversion; invalid assignments now fail immediately, before composition.
+Use `.Value` to read the text of either cookie option.
 
 ## AOT posture
 
@@ -206,15 +208,6 @@ Http.Sessions owns these reports so bare HTTP hosts receive them too. Web.Sessio
 not report the same failures again. A custom replacement session that does not use
 `CreateSession` owns its own store operations and diagnostics.
 
-## Compatibility since 10.0.0-preview.1 (#1436)
-
-Owner decision 55 adds only `IHttpStoredSession.IsModified`, with a default implementation
-returning `true`. Existing custom implementations continue compiling and committing on
-every call. The built-in store-backed session overrides it with its existing mutation flag;
-an unchanged session skips payload persistence, retaining its existing idle refresh.
-This is additive, with no change to session lifetime or persistence semantics. Failure events
-and exact counters are newly observable; exceptions still propagate unchanged.
-
 ## Exception message resources (#1467)
 
 Resource keys name the failure with a short PascalCase noun phrase, at most 40 characters
@@ -226,5 +219,5 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.

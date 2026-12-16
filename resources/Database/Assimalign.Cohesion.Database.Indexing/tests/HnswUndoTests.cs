@@ -72,7 +72,7 @@ public sealed class HnswUndoTests
 
         void Check(double? distance)
         {
-            (ulong, double)[] expected = distance.HasValue ? [(reference, distance.Value)] : [];
+            VectorMatch[] expected = distance.HasValue ? [new(reference, distance.Value)] : [];
             index.Search(writer, query, 2, 8).ToArray().ShouldBe(expected);
         }
     }

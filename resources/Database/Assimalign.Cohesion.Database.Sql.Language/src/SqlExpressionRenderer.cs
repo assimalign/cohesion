@@ -33,6 +33,26 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </remarks>
 public static partial class SqlExpressionRenderer
 {
+    internal static string Render(SqlCreateEnumExpression query)
+        => "CREATE TYPE " + Identifier(query.Name) + " AS ENUM (" +
+            string.Join(", ", query.Labels.Select(EnumLabel)) + ")";
+
+    private static string EnumLabel(string label) => "'" + label.Replace("'", "''") + "'";
+
+    internal static string Render(SqlAlterEnumExpression query)
+    {
+        string prefix = "ALTER TYPE " + Identifier(query.Name);
+        if (query.OldLabel is { } old)
+        {
+            return prefix + " RENAME VALUE " + EnumLabel(old) + " TO " + EnumLabel(query.NewLabel);
+        }
+        return prefix + " ADD VALUE " + (query.IfNotExists ? "IF NOT EXISTS " : "") + EnumLabel(query.NewLabel) +
+            (query.Neighbor is { } neighbor ? (query.IsAfter ? " AFTER " : " BEFORE ") + EnumLabel(neighbor) : "");
+    }
+
+    internal static string Render(SqlDropTypeExpression query)
+        => "DROP TYPE " + (query.IfExists ? "IF EXISTS " : "") + string.Join(", ", query.Names.Select(Identifier)) + " RESTRICT";
+
     /// <summary>Renders an ALTER COLUMN TYPE, generation, identity or ADD CONSTRAINT operation as canonical SQL without a terminator.</summary>
     /// <param name="query">The parsed statement.</param>
     /// <returns>The canonical alteration.</returns>
@@ -91,13 +111,15 @@ public static partial class SqlExpressionRenderer
         ArgumentNullException.ThrowIfNull(query);
         return "CREATE " + (query.IsUnique ? "UNIQUE " : "") + "INDEX " +
             (query.IfNotExists ? "IF NOT EXISTS " : "") + Identifier(query.IndexName) +
-            " ON " + SequenceName(query.Table) + " (" + string.Join(", ", query.Columns.Select((column, i) => Identifier(column) + (query.KeyOrders[i] switch
+            " ON " + SequenceName(query.Table) + (query.FullTextConfig is null ? "" : " USING FULLTEXT") +
+            " (" + string.Join(", ", query.Columns.Select((column, i) => Identifier(column) + (query.KeyOrders[i] switch
             {
                 SqlIndexKeyOrder.AscendingNullsLast => " NULLS LAST",
                 SqlIndexKeyOrder.DescendingNullsLast => " DESC",
                 SqlIndexKeyOrder.DescendingNullsFirst => " DESC NULLS FIRST",
                 _ => "",
             }))) + ")" +
+            (query.FullTextConfig is null ? "" : " WITH (config = '" + query.FullTextConfig.Replace("'", "''", StringComparison.Ordinal) + "')") +
             (query.IncludedColumns.Count == 0 ? "" : " INCLUDE (" + string.Join(", ", query.IncludedColumns.Select(Identifier)) + ")") +
             (query.Predicate is null ? "" : " WHERE " + Render(query.Predicate));
     }
@@ -119,7 +141,7 @@ public static partial class SqlExpressionRenderer
     private const int isLevel = 4;
     private const int comparisonLevel = 5;
     private const int predicateLevel = 6;
-    private const int concatLevel = 7;
+    private const int genericOperatorLevel = 7;
     private const int additiveLevel = 8;
     private const int multiplicativeLevel = 9;
     private const int unaryLevel = 11;
@@ -390,20 +412,23 @@ public static partial class SqlExpressionRenderer
         SqlParameterExpression parameter => parameter.ParameterName,
         SqlStarExpression => "*",
         SqlQualifiedStarExpression star => (star.SchemaName is null ? string.Empty : Identifier(star.SchemaName) + ".") + Identifier(star.TableName) + ".*",
-        SqlDistinctExpression distinct => Operand(distinct.Left, concatLevel) +
+        SqlDistinctExpression distinct => Operand(distinct.Left, genericOperatorLevel) +
             (distinct.IsNegated ? " IS NOT DISTINCT FROM " : " IS DISTINCT FROM ") + Operand(distinct.Right, comparisonLevel),
-        SqlBooleanTestExpression test => Operand(test.Operand, concatLevel) + (test.IsNegated ? " IS NOT " : " IS ") + test.TruthValue.ToString().ToUpperInvariant(),
+        SqlBooleanTestExpression test => Operand(test.Operand, genericOperatorLevel) + (test.IsNegated ? " IS NOT " : " IS ") + test.TruthValue.ToString().ToUpperInvariant(),
         SqlJsonFunctionExpression json => JsonFunction(json),
-        SqlIsJsonExpression json => Operand(json.Operand, concatLevel) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.Kind.ToString().ToUpperInvariant()
+        SqlIsJsonExpression json => Operand(json.Operand, genericOperatorLevel) + (json.IsNegated ? " IS NOT JSON " : " IS JSON ") + json.Kind.ToString().ToUpperInvariant()
             + (json.WithUniqueKeys ? " WITH UNIQUE KEYS" : string.Empty),
-        SqlIsNullExpression isNull => Operand(isNull.Operand, concatLevel) + (isNull.IsNegated ? " IS NOT NULL" : " IS NULL"),
-        SqlBetweenExpression between => Operand(between.Operand, concatLevel) + (between.IsNegated ? " NOT BETWEEN " : " BETWEEN ") +
-            Operand(between.Low, concatLevel) + " AND " + Operand(between.High, concatLevel),
+        SqlIsNullExpression isNull => Operand(isNull.Operand, genericOperatorLevel) + (isNull.IsNegated ? " IS NOT NULL" : " IS NULL"),
+        SqlBetweenExpression between => Operand(between.Operand, genericOperatorLevel) + (between.IsNegated ? " NOT BETWEEN " : " BETWEEN ") +
+            Operand(between.Low, genericOperatorLevel) + " AND " + Operand(between.High, genericOperatorLevel),
         SqlInExpression inExpression => In(inExpression),
         SqlQuantifiedComparisonExpression quantified => Operand(quantified.Operand, predicateLevel) + " " +
             OperatorText(quantified.Operator) + " " + quantified.Quantifier.ToString().ToUpperInvariant() +
             " (" + Select(quantified.Subquery) + ")",
-        SqlLikeExpression like => Operand(like.Operand, concatLevel) + (like.IsSimilar
+        SqlQuantifiedArrayComparisonExpression quantified => Operand(quantified.Operand, predicateLevel) + " " +
+            OperatorText(quantified.Operator) + " " + quantified.Quantifier.ToString().ToUpperInvariant() +
+            " (" + Expression(quantified.Array) + ")",
+        SqlLikeExpression like => Operand(like.Operand, genericOperatorLevel) + (like.IsSimilar
             ? like.IsNegated ? " NOT SIMILAR TO " : " SIMILAR TO "
             : like.IsCaseInsensitive ? like.IsNegated ? " NOT ILIKE " : " ILIKE "
             : like.IsNegated ? " NOT LIKE " : " LIKE ") +
@@ -413,14 +438,19 @@ public static partial class SqlExpressionRenderer
         SqlFunctionCallExpression function when function.FunctionName.Equals("EXTRACT", StringComparison.OrdinalIgnoreCase) && function.Arguments.Count == 2 && function.Arguments[0] is SqlLiteralExpression field && function.Quantifier == SqlSetQuantifier.Default && function.OrderBy.Count == 0 && function.Filter is null
             => "EXTRACT(" + field.Value + " FROM " + Expression(function.Arguments[1]) + ")",
         SqlFunctionCallExpression function when function.FunctionName.Equals("POSITION", StringComparison.OrdinalIgnoreCase) && function.Arguments.Count == 2 && function.Quantifier == SqlSetQuantifier.Default && function.OrderBy.Count == 0 && function.Filter is null
-            => "POSITION(" + Operand(function.Arguments[0], concatLevel) + " IN " + Expression(function.Arguments[1]) + ")",
+            => "POSITION(" + Operand(function.Arguments[0], genericOperatorLevel) + " IN " + Expression(function.Arguments[1]) + ")",
         SqlWindowExpression window => AggregateCall(window.Function, window: true) + (window.NullTreatment == SqlWindowNullTreatment.Default ? "" : window.NullTreatment == SqlWindowNullTreatment.Ignore ? " IGNORE NULLS" : " RESPECT NULLS") + " OVER " +
             (window.WindowName is not null ? Identifier(window.WindowName) : "(" + WindowSpecification(window.Specification!) + ")"),
         SqlFunctionCallExpression function => AggregateCall(function),
         SqlCaseExpression caseExpression => Case(caseExpression),
+        SqlArrayExpression array => "ARRAY[" + List(array.Elements) + "]",
+        SqlArraySubscriptExpression subscript =>
+            (subscript.Operand is SqlColumnReferenceExpression ? Expression(subscript.Operand) : "(" + Expression(subscript.Operand) + ")") +
+            "[" + (subscript.LowerBound is null ? "" : Expression(subscript.LowerBound)) + (subscript.IsSlice ? ":" : "") +
+            (subscript.UpperBound is null ? "" : Expression(subscript.UpperBound)) + "]",
         SqlCastExpression cast => "CAST(" + Expression(cast.Operand) + " AS " + CastTarget(cast.TargetType) + ")",
         SqlExistsExpression exists => (exists.IsNegated ? "NOT EXISTS (" : "EXISTS (") + Select(exists.Subquery) + ")",
-        SqlSubqueryExpression subquery => "(" + Select(subquery.Select) + ")",
+        SqlSubqueryExpression subquery => (subquery.IsArray ? "ARRAY(" : "(") + Select(subquery.Select) + ")",
         _ => throw new NotSupportedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlExpressionRendererNodeNotSupported, expression.GetType().Name)),
     };
 
@@ -460,15 +490,17 @@ public static partial class SqlExpressionRenderer
         string quantifier = call.Quantifier switch { SqlSetQuantifier.Distinct => "DISTINCT ", SqlSetQuantifier.All => "ALL ", _ => "" };
         string ordering = call.OrderBy.Count == 0 ? "" : "ORDER BY " + string.Join(", ", call.OrderBy.Select(key =>
             Ordering(key)));
+        if (call.JsonConstructor is { } json) { return JsonConstructor(call, json, ordering); }
         bool listaggName = call.FunctionName.Equals("LISTAGG", StringComparison.OrdinalIgnoreCase);
         bool listagg = call.HasWithinGroupOrdering;
         // A delimited mixed/upper-case LISTAGG is an ordinary call in the parser.
         // With no WITHIN GROUP keys it must stay delimited on a round trip.
+        bool delimitedJson = call.FunctionName.ToUpperInvariant() is "JSON_OBJECT" or "JSON_ARRAY" or "JSON_OBJECTAGG" or "JSON_ARRAYAGG";
         bool specialForm = SqlUnsupportedVocabulary.IsNiladicFunction(call.FunctionName) ||
             call.FunctionName.ToUpperInvariant() is "EXTRACT" or "POSITION" or "SUBSTRING" or "TRIM";
         bool nativeWindow = window && (Contains(_windowFunctions, call.FunctionName) ||
             call.FunctionName.ToUpperInvariant() is "PERCENT_RANK" or "CUME_DIST");
-        string name = nativeWindow ? call.FunctionName.ToUpperInvariant() : (listaggName && !listagg) || (specialForm &&
+        string name = nativeWindow ? call.FunctionName.ToUpperInvariant() : delimitedJson || (listaggName && !listagg) || (specialForm &&
             (call.Quantifier != SqlSetQuantifier.Default || call.OrderBy.Count > 0 || call.Filter is not null))
             ? "\"" + call.FunctionName + "\"" : FunctionName(call.FunctionName);
         return name + "(" + quantifier + Arguments(call.Arguments) +
@@ -491,17 +523,19 @@ public static partial class SqlExpressionRenderer
                 SqlBinaryOperator.GreaterThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterOrEqual,
         } => comparisonLevel,
         SqlIsNullExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression => isLevel,
-        SqlQuantifiedComparisonExpression => comparisonLevel,
+        SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression => comparisonLevel,
         SqlBetweenExpression or SqlInExpression or SqlLikeExpression => predicateLevel,
         SqlBinaryExpression { Operator: SqlBinaryOperator.Add or SqlBinaryOperator.Subtract } => additiveLevel,
-        SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } => concatLevel,
+        SqlBinaryExpression { Operator: SqlBinaryOperator.DoublePipe or SqlBinaryOperator.QueryPhrase or SqlBinaryOperator.TextMatch } => genericOperatorLevel,
         SqlBinaryExpression { Operator: SqlBinaryOperator.Multiply or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo } => multiplicativeLevel,
         SqlBinaryExpression { Operator: SqlBinaryOperator.BitwiseAnd or SqlBinaryOperator.BitwiseOr
             or SqlBinaryOperator.BitwiseXor or SqlBinaryOperator.ShiftLeft or SqlBinaryOperator.ShiftRight
             or SqlBinaryOperator.JsonAccess or SqlBinaryOperator.JsonTextAccess or SqlBinaryOperator.RegexMatch
-            or SqlBinaryOperator.RegexMatchInsensitive or SqlBinaryOperator.RegexNotMatch or SqlBinaryOperator.RegexNotMatchInsensitive } => concatLevel,
+            or SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy or SqlBinaryOperator.JsonExists
+            or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll or SqlBinaryOperator.DoubleAmpersand
+            or SqlBinaryOperator.RegexMatchInsensitive or SqlBinaryOperator.RegexNotMatch or SqlBinaryOperator.RegexNotMatchInsensitive } => genericOperatorLevel,
         SqlBinaryExpression binary => throw new NotSupportedException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExpressionRendererLevelNotSupported, binary.Operator)),
-        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } => concatLevel,
+        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot or SqlUnaryOperator.QueryNot } => genericOperatorLevel,
         SqlUnaryExpression => unaryLevel,
         SqlCollateExpression => collateLevel,
         _ => primaryLevel,
@@ -517,8 +551,8 @@ public static partial class SqlExpressionRenderer
 
         // Arithmetic operators associate to the left, so a right operand at the operator's own
         // level needs parentheses. Comparisons do not chain at all.
-        int right = level == comparisonLevel ? concatLevel : level + 1;
-        int left = level == comparisonLevel ? concatLevel : level;
+        int right = level == comparisonLevel ? genericOperatorLevel : level + 1;
+        int left = level == comparisonLevel ? genericOperatorLevel : level;
         return Operand(binary.Left, left) + " " + OperatorText(binary.Operator) + " " + Operand(binary.Right, right);
     }
 
@@ -554,7 +588,9 @@ public static partial class SqlExpressionRenderer
         SqlBinaryOperator.Multiply => "*",
         SqlBinaryOperator.Divide => "/",
         SqlBinaryOperator.Modulo => "%",
-        SqlBinaryOperator.Concat => "||",
+        SqlBinaryOperator.TextMatch => "@@",
+        SqlBinaryOperator.QueryPhrase => "<->",
+        SqlBinaryOperator.DoublePipe => "||",
         SqlBinaryOperator.BitwiseAnd => "&",
         SqlBinaryOperator.BitwiseOr => "|",
         SqlBinaryOperator.BitwiseXor => "#",
@@ -566,6 +602,12 @@ public static partial class SqlExpressionRenderer
         SqlBinaryOperator.RegexNotMatchInsensitive => "!~*",
         SqlBinaryOperator.JsonAccess => "->",
         SqlBinaryOperator.JsonTextAccess => "->>",
+        SqlBinaryOperator.Contains => "@>",
+        SqlBinaryOperator.ContainedBy => "<@",
+        SqlBinaryOperator.DoubleAmpersand => "&&",
+        SqlBinaryOperator.JsonExists => "?",
+        SqlBinaryOperator.JsonExistsAny => "?|",
+        SqlBinaryOperator.JsonExistsAll => "?&",
         SqlBinaryOperator.Equal => "=",
         SqlBinaryOperator.NotEqual => "<>",
         SqlBinaryOperator.LessThan => "<",
@@ -586,6 +628,7 @@ public static partial class SqlExpressionRenderer
             return "NOT " + (operand.StartsWith("EXISTS (", StringComparison.Ordinal) ? "(" + operand + ")" : operand);
         }
 
+        if (unary.Operator == SqlUnaryOperator.QueryNot) { return "!!" + Operand(unary.Operand, additiveLevel); }
         if (unary.Operator == SqlUnaryOperator.BitwiseNot)
         {
             // An equal-level operand needs grouping: ~(a & b), not ~a & b.
@@ -655,7 +698,7 @@ public static partial class SqlExpressionRenderer
         string list = expression.Subquery is not null
             ? Select(expression.Subquery)
             : List(expression.Values ?? Array.Empty<SqlExpression>());
-        return Operand(expression.Operand, concatLevel) + (expression.IsNegated ? " NOT IN (" : " IN (") + list + ")";
+        return Operand(expression.Operand, genericOperatorLevel) + (expression.IsNegated ? " NOT IN (" : " IN (") + list + ")";
     }
 
     private static string Case(SqlCaseExpression expression)
@@ -896,6 +939,7 @@ public static partial class SqlExpressionRenderer
         }
         if (relation is SqlTableFunctionReference function)
         {
+            if (function.JsonTable is { } root) { return JsonTable(root) + SourceAlias(function.Alias, function.Columns); }
             string call = SourceIdentifier(function.Call.FunctionName) + "(" + Arguments(function.Call.Arguments) + ")";
             if (function.Definitions.Count > 0)
             {
@@ -1011,7 +1055,8 @@ public static partial class SqlExpressionRenderer
     private static bool IsReservedWord(string name)
     {
         if (Contains(SqlLanguageProfile.Instance.Keywords, name) || Contains(SqlLanguageProfile.Instance.Functions, name) ||
-            Contains(_positionalWords, name))
+            Contains(_positionalWords, name) || name.Equals("ANY", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("SOME", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

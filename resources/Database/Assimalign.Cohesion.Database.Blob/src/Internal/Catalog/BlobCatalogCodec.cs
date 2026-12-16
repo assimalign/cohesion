@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -62,29 +63,26 @@ internal static class BlobCatalogCodec
     {
         try
         {
-            using var stream = new MemoryStream(bytes.ToArray(), writable: false);
-            using var reader = new BinaryReader(stream, _utf8);
-            reader.ReadUInt64();
-            reader.ReadUInt64();
-            byte kind = reader.ReadByte();
-            byte version = reader.ReadByte();
+            // The storage read already owns a copy. Consume it in place, in BinaryWriter order.
+            var header = Take(ref bytes, RecordVersionStamp.HeaderSize + 2);
+            byte kind = header[^2];
+            byte version = header[^1];
             if (version != 1)
             {
                 throw new BlobCatalogException("CB06006", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.CatalogFormatUnsupported, version)) { IsFormatRefusal = true };
             }
-            byte[] identity = reader.ReadBytes(16);
-            if (identity.Length != 16)
+            if (bytes.Length < 16)
             {
                 throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecDecodeBlobCatalog);
             }
-            var id = new Guid(identity);
-            string name = ReadString(reader) ?? throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecDecodeBlobCatalog2);
+            var id = new Guid(Take(ref bytes, 16));
+            string name = ReadString(ref bytes) ?? throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecDecodeBlobCatalog2);
             CatalogRecord result;
             if (kind == 1)
             {
-                var owner = (DatabaseObjectOwner)reader.ReadByte();
-                string? schema = ReadString(reader);
+                var owner = (DatabaseObjectOwner)Take(ref bytes, 1)[0];
+                string? schema = ReadString(ref bytes);
                 if (owner is not (DatabaseObjectOwner.Adhoc or DatabaseObjectOwner.Schema)
                     || (owner == DatabaseObjectOwner.Schema && string.IsNullOrWhiteSpace(schema)))
                 {
@@ -94,13 +92,13 @@ internal static class BlobCatalogCodec
             }
             else if (kind == 2)
             {
-                long length = reader.ReadInt64();
-                string? contentType = ReadString(reader);
-                ulong etag = reader.ReadUInt64();
-                var created = ReadTime(reader);
-                var modified = ReadTime(reader);
-                uint checksum = reader.ReadUInt32();
-                ulong head = reader.ReadUInt64();
+                long length = BinaryPrimitives.ReadInt64LittleEndian(Take(ref bytes, sizeof(long)));
+                string? contentType = ReadString(ref bytes);
+                ulong etag = BinaryPrimitives.ReadUInt64LittleEndian(Take(ref bytes, sizeof(ulong)));
+                var created = ReadTime(ref bytes);
+                var modified = ReadTime(ref bytes);
+                uint checksum = BinaryPrimitives.ReadUInt32LittleEndian(Take(ref bytes, sizeof(uint)));
+                ulong head = BinaryPrimitives.ReadUInt64LittleEndian(Take(ref bytes, sizeof(ulong)));
                 if (length < 0 || ((length == 0) != (head == 0)))
                 {
                     throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecDecodeBlobCatalog4);
@@ -111,7 +109,7 @@ internal static class BlobCatalogCodec
             {
                 throw new BlobCatalogException("CB06006", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BlobCatalogCodecDecodeBlobCatalog5, kind));
             }
-            if (id == Guid.Empty || string.IsNullOrWhiteSpace(name) || stream.Position != stream.Length)
+            if (id == Guid.Empty || string.IsNullOrWhiteSpace(name) || !bytes.IsEmpty)
             {
                 throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecDecodeBlobCatalog6);
             }
@@ -135,18 +133,26 @@ internal static class BlobCatalogCodec
         writer.Write(bytes);
     }
 
-    private static string? ReadString(BinaryReader reader)
+    private static ReadOnlySpan<byte> Take(ref ReadOnlySpan<byte> bytes, int count)
     {
-        int length = reader.ReadInt32();
+        if (bytes.Length < count) { throw new EndOfStreamException(); }
+        var field = bytes[..count];
+        bytes = bytes[count..];
+        return field;
+    }
+
+    private static string? ReadString(ref ReadOnlySpan<byte> bytes)
+    {
+        int length = BinaryPrimitives.ReadInt32LittleEndian(Take(ref bytes, sizeof(int)));
         if (length == -1)
         {
             return null;
         }
-        if (length < 0 || length > reader.BaseStream.Length - reader.BaseStream.Position)
+        if (length < 0 || length > bytes.Length)
         {
             throw new BlobCatalogException("CB06006", ErrorMessages.BlobCatalogCodecReadStringBlobCatalog);
         }
-        return _utf8.GetString(reader.ReadBytes(length));
+        return _utf8.GetString(Take(ref bytes, length));
     }
 
     private static void WriteTime(BinaryWriter writer, DateTimeOffset time)
@@ -155,6 +161,10 @@ internal static class BlobCatalogCodec
         writer.Write(checked((short)time.Offset.TotalMinutes));
     }
 
-    private static DateTimeOffset ReadTime(BinaryReader reader)
-        => new DateTimeOffset(reader.ReadInt64(), TimeSpan.Zero).ToOffset(TimeSpan.FromMinutes(reader.ReadInt16()));
+    private static DateTimeOffset ReadTime(ref ReadOnlySpan<byte> bytes)
+    {
+        long ticks = BinaryPrimitives.ReadInt64LittleEndian(Take(ref bytes, sizeof(long)));
+        short minutes = BinaryPrimitives.ReadInt16LittleEndian(Take(ref bytes, sizeof(short)));
+        return new DateTimeOffset(ticks, TimeSpan.Zero).ToOffset(TimeSpan.FromMinutes(minutes));
+    }
 }

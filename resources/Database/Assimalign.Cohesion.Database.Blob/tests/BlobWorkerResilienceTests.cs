@@ -830,7 +830,7 @@ public sealed class BlobWorkerResilienceTests
             { await Task.Delay(10, guard.Token); }
             failing.IsOffline.ShouldBeFalse();
             bool heldFailure = engine.HasFailingWorker(failingDatabaseName);
-            if (recover) { failing.GetWorkerFailureRefusal().ShouldNotBeNull().ShouldContain(BlobDatabase.WorkerFailureCode); }
+            if (recover) { failing.GetWorkerFailureRefusal().ShouldNotBeNull().ShouldContain("background work keeps failing"); }
             healthy.GetWorkerFailureRefusal().ShouldBeNull();
             held.ShouldBeLessThan(options.JournalSizeLimit);
             failing.DataStorage.JournalLength.ShouldBe(held);

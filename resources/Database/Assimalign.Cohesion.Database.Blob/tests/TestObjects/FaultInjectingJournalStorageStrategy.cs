@@ -255,8 +255,10 @@ internal sealed class FaultInjectingJournalStorageStrategy : BlobStorageStrategy
         }
     }
 
+    internal Action? BeforeDataRead { get; set; }
+
     private StorageStream DataStream(Files files, string databaseName)
-        => _durable ? new StorageStream(Faults(databaseName).WrapData(new DurableMemoryHandle(files.Data, null))) : new StorageStream(files.Data);
+        => _durable ? new StorageStream(Faults(databaseName).WrapData(new DurableMemoryHandle(files.Data, null, () => BeforeDataRead?.Invoke()))) : new StorageStream(files.Data);
 
     private StorageStream JournalStream(Files files, string databaseName)
         => _durable ? new StorageStream(Faults(databaseName).WrapJournal(new DurableMemoryHandle(files.Journal, files.Journal))) : new StorageStream(files.Journal);
@@ -383,12 +385,14 @@ internal sealed class FaultInjectingJournalStorageStrategy : BlobStorageStrategy
     {
         private readonly MemoryStream _stream;
         private readonly FaultInjectingStream? _journal;
+        private readonly Action? _beforeRead;
         private readonly object _gate = new();
 
-        public DurableMemoryHandle(MemoryStream stream, FaultInjectingStream? journal)
+        public DurableMemoryHandle(MemoryStream stream, FaultInjectingStream? journal, Action? beforeRead = null)
         {
             _stream = stream;
             _journal = journal;
+            _beforeRead = beforeRead;
         }
 
         public long Length { get { lock (_gate) { return _stream.Length; } } }
@@ -397,6 +401,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : BlobStorageStrategy
 
         public int Read(Span<byte> buffer, long offset)
         {
+            _beforeRead?.Invoke();
             lock (_gate)
             {
                 _stream.Position = offset;

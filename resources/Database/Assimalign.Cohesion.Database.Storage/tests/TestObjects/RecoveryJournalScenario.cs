@@ -115,7 +115,7 @@ internal static class RecoveryJournalScenario
             BinaryPrimitives.WriteInt32LittleEndian(frame, 26 + payload.Length);
             BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), 0x324C4157);
             var body = frame.AsSpan(8, 26 + payload.Length);
-            body[0] = 4;
+            body[0] = StorageRecoveryJournal.currentVersion;
             BinaryPrimitives.WriteInt64LittleEndian(body[1..], record.Lsn);
             BinaryPrimitives.WriteInt64LittleEndian(body[9..], record.TransactionSequence);
             body[17] = (byte)record.Type;

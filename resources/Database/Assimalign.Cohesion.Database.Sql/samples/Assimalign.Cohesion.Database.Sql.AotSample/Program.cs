@@ -105,15 +105,15 @@ internal static class Program
         "1 IN (1) IN (TRUE), 1 NOT IN (2) BETWEEN FALSE AND TRUE, " +
         "1 IN (SELECT 1 FROM customers WHERE Id = 1) IN (TRUE), " +
         "1 NOT IN (SELECT 2 FROM customers WHERE Id = 1) BETWEEN FALSE AND TRUE, " +
-        "'เก' COLLATE invariant LIKE 'เก', 'ເກ' COLLATE invariant LIKE 'ເກ', " +
+        "'เก' COLLATE case_insensitive LIKE 'เก', 'ເກ' COLLATE case_insensitive LIKE 'ເກ', " +
         "CAST('a' AS CHAR(3)) IS NOT DISTINCT FROM 'a', " +
         "NOT EXISTS (SELECT Id FROM customers WHERE Id < 0) IS TRUE, " +
         "'A%' ILIKE 'aX%' ESCAPE 'X', 'É' COLLATE case_accent_insensitive ILIKE 'e', " +
-        "'A' COLLATE invariant NOT ILIKE 'b', NULL ILIKE '%', -'7'::INT, '7'::TEXT::INT FROM customers WHERE Id = 1";
+        "'A' COLLATE case_insensitive NOT ILIKE 'b', NULL ILIKE '%', -'7'::INT, '7'::TEXT::INT FROM customers WHERE Id = 1";
     private static readonly object?[][] _predicates = [[true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, null, -7L, 7]];
 
     private const string characters = "SELECT c, CAST(c AS TEXT), LENGTH(c), c || 'b', c LIKE 'a' FROM fixed_codes WHERE c = 'a'";
-    private static readonly object?[][] _characters = [["a  ", "a", 1L, "ab", false]];
+    private static readonly object?[][] _characters = [["a  ", "a", 1, "ab", false]];
 
     private const string bitwise = "SELECT 1 | 2 & 3, 5 # 3, ~1::SMALLINT, 1 << 32, (-8)::BIGINT >> 65, NULL & 1, ~1 + 2";
     private static readonly object?[][] _bitwise = [[3, 6, (short)-2, 1, -4L, null, -4L]];
@@ -434,6 +434,11 @@ internal static class Program
             [[1L,100m,100L],[2L,300m,20000L]]);
         Check("in process: persisted view with pinned call", await RowsAsync(session, "SELECT n FROM native_view"), [[5]]);
         Check("in process: VIEWS metadata", await RowsAsync(session, "SELECT CHECK_OPTION, IS_UPDATABLE FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_NAME = 'native_view'"), [["NONE", "NO"]]);
+        await session.ExecuteAsync("CREATE TABLE array_native (items INT[] PRIMARY KEY)");
+        await session.ExecuteAsync("INSERT INTO array_native VALUES (@items)",
+            new Dictionary<string, object?> { ["items"] = new int?[] { 1, null, 3 } });
+        var arrayRows = await RowsAsync(session, "SELECT items FROM array_native WHERE items = ARRAY[1,NULL,3]");
+        Check("in process array storage and lookup", arrayRows[0][0] is int?[] items && items.SequenceEqual(new int?[] { 1, null, 3 }), true);
         await session.ExecuteAsync("CREATE TABLE fixed_codes (c CHAR(3) PRIMARY KEY)");
         await session.ExecuteAsync("INSERT INTO fixed_codes VALUES ('a')");
         await session.ExecuteAsync("CREATE TABLE type_aliases (n NCHAR(3), s NVARCHAR(MAX), f DOUBLE PRECISION, d TIMESTAMP WITH TIME ZONE)");
@@ -553,17 +558,15 @@ internal static class Program
             "SELECT REGEXP_LIKE(Name, 'a', 'i'), REGEXP_COUNT(Name, '.'), REGEXP_INSTR('😀' || Name, '(.+)', 2, 1, 0, '', 1), " +
             "REGEXP_SUBSTR(Name, '(.)', 1, 1, '', 1), REGEXP_REPLACE('😀' || Name, '^(.).+', '<\\1>') " +
             "FROM customers WHERE Id = 1"), [[true, 12, 2, "A", "<😀>"]]);
-        Check("in process: ordinary invariant LIKE anchors", await RowsAsync(session,
-            "SELECT RPAD('a', 200000, 'a') COLLATE invariant LIKE '%a', " +
-            "(RPAD('z', 199997, 'z') || 'abc') COLLATE invariant LIKE '%abc%', " +
-            "(RPAD('a', 199988, 'a') || '@example.com') COLLATE invariant LIKE '%@example.com', " +
-            "('abc' || RPAD('z', 199997, 'z')) COLLATE invariant LIKE 'abc%', " +
-            "RPAD('a', 200000, 'a') COLLATE invariant LIKE 'abc%', " +
-            "RPAD('a', 200000, 'a') COLLATE invariant NOT LIKE '%b' FROM customers WHERE Id = 1"), [[true, true, true, true, false, true]]);
+        Check("in process: ordinary folded LIKE anchors", await RowsAsync(session,
+            "SELECT RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE '%a', " +
+            "(RPAD('z', 199997, 'z') || 'abc') COLLATE case_insensitive LIKE '%abc%', " +
+            "(RPAD('a', 199988, 'a') || '@example.com') COLLATE case_insensitive LIKE '%@example.com', " +
+            "('abc' || RPAD('z', 199997, 'z')) COLLATE case_insensitive LIKE 'abc%', " +
+            "RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE 'abc%', " +
+            "RPAD('a', 200000, 'a') COLLATE case_insensitive NOT LIKE '%b' FROM customers WHERE Id = 1"), [[true, true, true, true, false, true]]);
         CheckFailure("in process: invalid ESCAPE", await FailureAsync(() => RowsAsync(session,
             "SELECT Name LIKE 'x!' ESCAPE '!' FROM customers")), "CS02034");
-        CheckFailure("in process: invariant LIKE work limit", await FailureAsync(() => RowsAsync(session,
-            "SELECT RPAD('เก', 1024, 'เก') COLLATE invariant LIKE RPAD('%เก', 96, '%เก') || 'ข' FROM customers WHERE Id = 1")), "CS05040");
         Check("in process: RIGHT normalization", await RowsAsync(session, rightJoin), [[1L, 1L], [null, 2L]]);
         Check("in process: FULL coalesces both unmatched sides", await RowsAsync(session, fullJoin), [[1L, 1L, null], [2L, 2L, null], [3L, null, 3L]]);
         Check("in process: FULL merged grouping keys", await RowsAsync(session, fullGroup), [[1L, 1L], [2L, 1L], [3L, 1L]]);
@@ -777,6 +780,11 @@ internal static class Program
         });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using SqlConnection connection = await client.ConnectAsync(timeout.Token);
+        var arrayResult = await connection.QueryAsync("SELECT items, @words FROM array_native WHERE items = @items",
+            new Dictionary<string, object?> { ["items"] = new int?[] { 1, null, 3 }, ["words"] = new string?[] { "a,b", null } }, timeout.Token);
+        Check("wire array metadata", arrayResult.Columns[0].ElementType == DatabaseType.Int32, true);
+        Check("wire nullable integers", arrayResult[0].GetFieldValue<int?[]>(0)!.SequenceEqual(new int?[] { 1, null, 3 }), true);
+        Check("wire nullable strings", arrayResult[0].GetFieldValue<string?[]>(1)!.SequenceEqual(new string?[] { "a,b", null }), true);
         using var copyCsv = new MemoryStream();
         Check("over the wire: COPY row count", await connection.CopyToAsync("COPY copy_native(flag,id) TO STDOUT (FORMAT csv, HEADER, FORCE_QUOTE *)", copyCsv, timeout.Token), 2L);
         Check("over the wire: COPY CSV and header", Encoding.UTF8.GetString(copyCsv.ToArray()), "flag,id\n\"TRUE\",\"1\"\n,\"2\"\n");
@@ -871,17 +879,15 @@ internal static class Program
         Check("over the wire: SQL/JSON path clauses and coercions", await RowsAsync(connection, jsonPaths, timeout.Token), _jsonPaths);
         Check("over the wire: distinct truth tests and ESCAPE", await RowsAsync(connection, predicates, timeout.Token), _predicates);
         Check("over the wire: integer bitwise types and precedence", await RowsAsync(connection, bitwise, timeout.Token), _bitwise);
-        Check("over the wire: ordinary invariant LIKE anchors", await RowsAsync(connection,
-            "SELECT RPAD('a', 200000, 'a') COLLATE invariant LIKE '%a', " +
-            "(RPAD('z', 199997, 'z') || 'abc') COLLATE invariant LIKE '%abc%', " +
-            "(RPAD('a', 199988, 'a') || '@example.com') COLLATE invariant LIKE '%@example.com', " +
-            "('abc' || RPAD('z', 199997, 'z')) COLLATE invariant LIKE 'abc%', " +
-            "RPAD('a', 200000, 'a') COLLATE invariant LIKE 'abc%', " +
-            "RPAD('a', 200000, 'a') COLLATE invariant NOT LIKE '%b' FROM customers WHERE Id = 1", timeout.Token), [[true, true, true, true, false, true]]);
+        Check("over the wire: ordinary folded LIKE anchors", await RowsAsync(connection,
+            "SELECT RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE '%a', " +
+            "(RPAD('z', 199997, 'z') || 'abc') COLLATE case_insensitive LIKE '%abc%', " +
+            "(RPAD('a', 199988, 'a') || '@example.com') COLLATE case_insensitive LIKE '%@example.com', " +
+            "('abc' || RPAD('z', 199997, 'z')) COLLATE case_insensitive LIKE 'abc%', " +
+            "RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE 'abc%', " +
+            "RPAD('a', 200000, 'a') COLLATE case_insensitive NOT LIKE '%b' FROM customers WHERE Id = 1", timeout.Token), [[true, true, true, true, false, true]]);
         CheckFailure("over the wire: invalid ESCAPE", await FailureAsync(() => RowsAsync(connection,
             "SELECT Name LIKE 'x!' ESCAPE '!' FROM customers", timeout.Token)), "CS02034");
-        CheckFailure("over the wire: invariant LIKE work limit", await FailureAsync(() => RowsAsync(connection,
-            "SELECT RPAD('เก', 1024, 'เก') COLLATE invariant LIKE RPAD('%เก', 96, '%เก') || 'ข' FROM customers WHERE Id = 1", timeout.Token)), "CS05040");
         Check("over the wire: parameter ESCAPE", await RowsAsync(connection,
             "SELECT '50%' LIKE '50!%' ESCAPE @e FROM customers WHERE Id = 1", timeout.Token,
             new Dictionary<string, object?> { ["e"] = "!" }), [[true]]);
@@ -1013,10 +1019,14 @@ internal static class Program
         }
         catch (Exception exception) when (exception is DatabaseException or SqlClientException)
         {
-            // Exercise the plain-data diagnostics carrier under NativeAOT too. The wire client
-            // already received the server's composed text; in process the code is structured.
-            return exception is DatabaseException { Diagnostics.Count: > 0 } failure
-                ? $"{failure.Diagnostics[0].Code}: {failure.Message}" : exception.Message;
+            // Exercise the plain-data diagnostics carrier under NativeAOT too. The code travels
+            // only in the diagnostics, in process and over the wire; the message text has none.
+            return exception switch
+            {
+                DatabaseException { Diagnostics.Count: > 0 } failure => $"{failure.Diagnostics[0].Code}: {failure.Message}",
+                SqlClientException { Diagnostics.Count: > 0 } failure => $"{failure.Diagnostics[0].Code}: {failure.Message}",
+                _ => exception.Message
+            };
         }
     }
 

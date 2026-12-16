@@ -1,5 +1,7 @@
 using System;
 
+using Assimalign.Cohesion.Database.Types.Internal;
+
 namespace Assimalign.Cohesion.Database.Types;
 
 /// <summary>
@@ -15,7 +17,8 @@ namespace Assimalign.Cohesion.Database.Types;
 /// these boundaries). Supported runtime types: <c>bool</c>, <c>sbyte</c>,
 /// <c>short</c>, <c>int</c>, <c>long</c>, <c>float</c>, <c>double</c>,
 /// <c>decimal</c>, <c>string</c>, <c>byte[]</c>, <c>DateOnly</c>, <c>TimeOnly</c>,
-/// <c>DateTime</c>, <c>DateTimeOffset</c>, <c>TimeSpan</c>, <c>Guid</c>, <see cref="DatabaseVector"/>, and null.
+/// <c>DateTime</c>, <c>DateTimeOffset</c>, <c>TimeSpan</c>, <c>Guid</c>, <see cref="DatabaseVector"/>, <see cref="DatabaseGeometry"/>,
+/// <see cref="DatabaseGeography"/>, arrays of supported scalars and null.
 /// </remarks>
 public static class DatabaseValueCodec
 {
@@ -43,7 +46,7 @@ public static class DatabaseValueCodec
             case double typed: writer.AppendFloat64(typed); break;
             case decimal typed: writer.AppendDecimal(typed); break;
             case string typed: writer.AppendString(typed, Collation.Binary); break;
-            case byte[] typed: writer.AppendBinary(typed); break;
+            case byte[] typed when ArrayElements.IsBinaryScalar(typed): writer.AppendBinary(typed); break;
             case DateOnly typed: writer.AppendDate(typed); break;
             case TimeOnly typed: writer.AppendTime(typed); break;
             case DateTime typed: writer.AppendDateTime(typed); break;
@@ -51,6 +54,11 @@ public static class DatabaseValueCodec
             case TimeSpan typed: writer.AppendTimeSpan(typed); break;
             case Guid typed: writer.AppendGuid(typed); break;
             case DatabaseVector typed: writer.AppendVector(typed); break;
+            case DatabaseGeometry typed: writer.AppendGeometry(typed); break;
+            case DatabaseGeography typed: writer.AppendGeography(typed); break;
+            case Array array:
+                ArrayComponentEncoding.Append(writer, array);
+                break;
             default:
                 throw new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValueCodecAppendDatabaseType, value.GetType()));
         }
@@ -83,6 +91,9 @@ public static class DatabaseValueCodec
             DatabaseType.DateTimeOffset => reader.ReadDateTimeOffset(),
             DatabaseType.TimeSpan => reader.ReadTimeSpan(),
             DatabaseType.Guid => reader.ReadGuid(),
+            DatabaseType.Geometry => reader.ReadGeometry(),
+            DatabaseType.Geography => reader.ReadGeography(),
+            DatabaseType.Array => reader.ReadArray(),
             DatabaseType.Vector => reader.ReadVector(),
             var other => throw new DatabaseTypeException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseValueCodecReadDatabaseType, other)),
         };

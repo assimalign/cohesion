@@ -235,10 +235,11 @@ public sealed class SqlAggregateWireTests
             cancellationToken: SqlClientTestHarness.Timeout());
 
         // Assert
-        result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.Int64, DatabaseType.Int64]);
+        // ABS returns its argument's type, so the extremum of an INT column stays INT.
+        result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.Int64, DatabaseType.Int32]);
         var row = result.ShouldHaveSingleItem();
         row["minimum"].ShouldBe(-20L);
-        row["maximum"].ShouldBe(20L);
+        row["maximum"].ShouldBe(20);
     }
 
     /// <summary>Mixed integer widths in CASE use one common result type for aggregate extrema.</summary>
@@ -379,7 +380,8 @@ public sealed class SqlAggregateWireTests
         var error = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(
             statement, cancellationToken: SqlClientTestHarness.Timeout()));
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain("CK00001", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CK00001");
+        error.Message.ShouldNotContain("CK00001:", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         (await connection.QueryAsync("SELECT COUNT(*) AS rows FROM users", cancellationToken: SqlClientTestHarness.Timeout()))
             .ShouldHaveSingleItem()["rows"].ShouldBe(2L);

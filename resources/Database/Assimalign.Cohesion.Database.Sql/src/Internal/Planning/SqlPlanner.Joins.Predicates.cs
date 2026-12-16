@@ -19,6 +19,7 @@ internal sealed partial class SqlPlanner
             // Restrictions retain their written level across grouped and swapped boundaries.
             return PlanPartialJoinAccess(plan with { Inputs = plan.Bindings.Select(_ => new SqlJoinInput(SqlScanPath.Instance, null)).ToArray() });
         }
+        plan = SimplifyNullRejectingOuterJoin(plan);
         var filters = plan.Bindings.Select(_ => new List<SqlBoundExpression>()).ToArray();
         var predicates = plan.Bindings.Select(_ => new Dictionary<int, List<(SqlBinaryOperator Op, object? Value)>>()).ToArray();
         var nullable = new bool[plan.Bindings.Count];
@@ -152,8 +153,8 @@ internal sealed partial class SqlPlanner
         {
             if (value is null || plan.Bindings[binding].Source.Table is not { } table) { return false; }
             var column = table.Columns[local];
-            if (column.Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
-                (!collation.IsIndexBacked || collation != (column.Collation ?? _catalog.DefaultCollation))) { return false; }
+            if ((column.Type.ElementType ?? column.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json &&
+                collation != (column.Collation ?? _catalog.DefaultCollation)) { return false; }
             if (op != SqlBinaryOperator.Equal && !IsRangeSargable(column.Type.Type)) { return false; }
             object? stored;
             try
@@ -176,14 +177,15 @@ internal sealed partial class SqlPlanner
             if (a == b || a < 0 || b < 0) { return; }
             var leftColumn = plan.Columns[left.Ordinal];
             var rightColumn = plan.Columns[right.Ordinal];
-            if (!CanSeekJoinEquality(leftColumn.Type.Type, rightColumn.Type.Type)) { return; }
+            if (leftColumn.Type.ElementType?.Type != rightColumn.Type.ElementType?.Type ||
+                !CanSeekJoinEquality(leftColumn.Type.Type, rightColumn.Type.Type)) { return; }
             var collation = equality.Collation.Resolve(null);
-            if (leftColumn.Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json ||
-                rightColumn.Type.Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json)
+            if ((leftColumn.Type.ElementType ?? leftColumn.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json ||
+                (rightColumn.Type.ElementType ?? rightColumn.Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json)
             {
                 // CHAR/text cross-type comparison trims a comparand; it is not a transitive
                 // equivalence over text keys. Inference needs the same type and collation.
-                if (leftColumn.Type.Type != rightColumn.Type.Type || !collation.IsIndexBacked ||
+                if (leftColumn.Type.Type != rightColumn.Type.Type ||
                     collation != (leftColumn.Collation ?? _catalog.DefaultCollation) ||
                     collation != (rightColumn.Collation ?? _catalog.DefaultCollation)) { return; }
             }
@@ -198,6 +200,48 @@ internal sealed partial class SqlPlanner
                 edges.Add((right.Ordinal, left.Ordinal, collation));
             }
         }
+    }
+
+    // The two-input LEFT plan can omit its synthesized row when the entire WHERE
+    // term rejects it without executing work that could fail on that row. Keep
+    // complex operand evaluation and all later predicates at their written level.
+    private static SqlJoinPlan SimplifyNullRejectingOuterJoin(SqlJoinPlan plan)
+    {
+        if (plan.Steps.Count != 1 || plan.Steps[0] is not { Kind: SqlJoinType.LeftOuter } step)
+        { return plan; }
+        var term = plan.Where;
+        var binding = plan.Bindings[step.Binding];
+        int end = binding.Offset + binding.Source.Columns.Count;
+        for (int ordinal = binding.Offset; ordinal < end; ordinal++)
+        {
+            if (IsNullRejectionCandidate(term, ordinal) && SqlPredicateImplication.RejectsNull(term, ordinal))
+            { return plan with { Steps = [step with { Kind = SqlJoinType.Inner }] }; }
+        }
+        return plan;
+
+        static bool IsNullRejectionCandidate(SqlBoundExpression? term, int ordinal) => term switch
+        {
+            SqlBoundBinary binary when binary.Operator is SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy
+                or SqlBinaryOperator.DoubleAmpersand or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll
+                => Plain(binary.Left) && Plain(binary.Right),
+            SqlBoundQuantifiedArrayComparison quantified => Plain(quantified.Operand) && Plain(quantified.Array),
+            SqlBoundIsNull test => NullArray(test.Operand, ordinal),
+            SqlBoundBinary binary when binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or
+                SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual or SqlBinaryOperator.LessThan or SqlBinaryOperator.LessOrEqual
+                => NullArray(binary.Left, ordinal) && Plain(binary.Right) || Plain(binary.Left) && NullArray(binary.Right, ordinal),
+            _ => false,
+        };
+
+        static bool Plain(SqlBoundExpression operand) => operand is SqlBoundColumn or SqlBoundConstant or SqlBoundParameter;
+
+        static bool NullArray(SqlBoundExpression operand, int ordinal) => operand switch
+        {
+            SqlBoundArraySubscript { Operand: SqlBoundColumn column } => column.Ordinal == ordinal,
+            SqlBoundArrayCall { IsConcat: true, Name: "ARRAY_CAT" } cat =>
+                cat.Arguments[0] is SqlBoundColumn left && left.Ordinal == ordinal &&
+                cat.Arguments[1] is SqlBoundColumn right && right.Ordinal == ordinal,
+            _ => false,
+        };
     }
 
     /// <summary>Only mandatory AND terms move; OR and every lazy scalar remain intact.</summary>
@@ -234,7 +278,7 @@ internal sealed partial class SqlPlanner
             case SqlBoundCast cast:
                 var source = TypeOf(cast.Operand);
                 var target = cast.Target.Storage;
-                if (source is null || cast.Target.IsDomain || target.MaxLength is not null ||
+                if (source is null or DatabaseType.Array || cast.Target.IsDomain || target.MaxLength is not null ||
                     target.Precision is not null || target.Scale is not null || !Widening(source.Value, target.Type)) { return null; }
                 var conversion = cast.Casts[(int)source.Value];
                 return conversion is null ? source == target.Type || source == DatabaseType.Null ? target.Type : null
@@ -250,8 +294,8 @@ internal sealed partial class SqlPlanner
                 {
                     return call.Function.ReturnType.Storage.Type;
                 }
-                if ((call.Function is SqlLengthFunction || call.Function is SqlBuiltinScalarFunction { Name: "CHAR_LENGTH" or "CHARACTER_LENGTH" }) &&
-                    call.Arguments.Length == 1 && TextOrNull(TypeOf(call.Arguments[0]))) { return DatabaseType.Int64; }
+                if (call.Function is SqlBuiltinScalarFunction { Name: "LENGTH" or "CHAR_LENGTH" or "CHARACTER_LENGTH" } &&
+                    call.Arguments.Length == 1 && TextOrNull(TypeOf(call.Arguments[0]))) { return call.Function.ReturnType.Storage.Type; }
                 return null;
             case SqlBoundBinary binary when binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual
                 or SqlBinaryOperator.LessThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual:
@@ -275,7 +319,7 @@ internal sealed partial class SqlPlanner
             case SqlBoundLike like:
                 // Row-dependent patterns/escapes can be malformed. Binding validates and
                 // compiles constant/parameter patterns; only those have a safety proof.
-                return like.Compiled is not null && like.Collation.IsFixed && like.Collation.Resolve(null).IsIndexBacked &&
+                return like.Compiled is not null && like.Collation.IsFixed &&
                     TextOrNull(TypeOf(like.Operand)) && TextOrNull(TypeOf(like.Pattern)) && TextOrNull(TypeOf(like.Escape))
                     ? DatabaseType.Boolean : null;
             default: return null;
@@ -318,12 +362,12 @@ internal sealed partial class SqlPlanner
     private static bool Comparable(DatabaseType? left, DatabaseType? right, SqlBoundCollation collation)
     {
         if (left is null || right is null || !collation.IsFixed) { return false; }
-        if (TextOrNull(left) && TextOrNull(right)) { return collation.Resolve(null).IsIndexBacked; }
+        if (TextOrNull(left) && TextOrNull(right)) { return true; }
         if (left == DatabaseType.Null || right == DatabaseType.Null) { return true; }
         if (SqlFunctionResolver.IsNumeric(left.Value) && SqlFunctionResolver.IsNumeric(right.Value)) { return true; }
         if (left is DatabaseType.Date or DatabaseType.DateTime or DatabaseType.DateTimeOffset &&
             right is DatabaseType.Date or DatabaseType.DateTime or DatabaseType.DateTimeOffset) { return true; }
-        return left == right && left is DatabaseType.Boolean or DatabaseType.Binary or DatabaseType.JsonBinary
+        return left == right && left is DatabaseType.Array or DatabaseType.Boolean or DatabaseType.Binary or DatabaseType.JsonBinary
             or DatabaseType.Time or DatabaseType.TimeSpan or DatabaseType.Guid;
     }
 

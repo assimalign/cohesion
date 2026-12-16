@@ -24,6 +24,7 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
 
         foreach (var (name, type) in Columns)
         {
+            ValidateType(type);
             ProtocolPayload.WriteString(buffer, name);
             buffer.Add(type);
         }
@@ -42,7 +43,7 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
         int position = 0;
         int count = ProtocolPayload.ReadInt32(payload, ref position);
 
-        if (count < 0)
+        if (count < 0 || count > (payload.Length - position) / 5)
         {
             throw new ProtocolException(ErrorMessages.ResultHeaderMessageDecodeProtocol);
         }
@@ -58,9 +59,16 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
                 throw new ProtocolException(ErrorMessages.ResultHeaderMessageDecodeProtocol2);
             }
 
+            ValidateType(payload[position]);
             columns.Add((name, payload[position++]));
         }
 
         return new ProtocolResultHeaderMessage(columns);
+    }
+
+    // The framing assembly has no Types dependency. Tags 21 through 23 are arrays and spatial values.
+    private static void ValidateType(byte type)
+    {
+        if (type is 21 or 22 or 23) { throw new ProtocolException(ErrorMessages.ArrayUnsupported); }
     }
 }

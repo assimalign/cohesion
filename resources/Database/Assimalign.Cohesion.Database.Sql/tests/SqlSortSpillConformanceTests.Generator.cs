@@ -138,8 +138,7 @@ public sealed partial class SqlSortSpillConformanceTests
             };
             if (family == 15)
             {
-                // Invariant text is deliberately ineligible for spilling; exercise its fitting
-                // sort and calls without overflowing a staged system-view join source.
+                // Exercise a fitting sort and calls on a bounded system-view join source.
                 window = " LIMIT 1"; where += (where.Length == 0 ? " WHERE " : " AND ") + inputId + "<64";
             }
             string sql = (source == 6 ? "WITH one AS (SELECT 1 AS n) " : "")
@@ -239,7 +238,7 @@ public sealed partial class SqlSortSpillConformanceTests
             12 => $"CAST(CASE WHEN ({id})%2=0 THEN '{{\"x\":1}}' ELSE '{{\"x\":2}}' END AS JSONB)",
             13 => $"CAST(({id})%31 AS DECIMAL(10,2))",
             14 => $"CASE WHEN ({id})%2=0 THEN NULL ELSE ({id})%31 END",
-            _ => $"({text}) COLLATE invariant",
+            _ => $"({text}) COLLATE case_insensitive",
         };
     }
 }

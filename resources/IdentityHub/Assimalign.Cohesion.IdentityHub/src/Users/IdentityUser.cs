@@ -194,21 +194,21 @@ public sealed class IdentityUser
         string label = Describe(id, name);
 
         string displayName = descriptor.DisplayName is { Length: > 0 } ? descriptor.DisplayName : name.Value;
-        if (!IdentityClientGrammar.IsText(displayName, MaxDisplayNameLength, allowLineBreaks: false))
+        if (!IdentityAppGrammar.IsText(displayName, MaxDisplayNameLength, allowLineBreaks: false))
         {
             throw Refuse(ErrorMessages.UserDisplayNameInvalid, label);
         }
 
         string? givenName = descriptor.GivenName is { Length: > 0 } ? descriptor.GivenName : null;
         if (givenName is not null &&
-            !IdentityClientGrammar.IsText(givenName, MaxPersonNameLength, allowLineBreaks: false))
+            !IdentityAppGrammar.IsText(givenName, MaxPersonNameLength, allowLineBreaks: false))
         {
             throw Refuse(ErrorMessages.UserGivenNameInvalid, label);
         }
 
         string? familyName = descriptor.FamilyName is { Length: > 0 } ? descriptor.FamilyName : null;
         if (familyName is not null &&
-            !IdentityClientGrammar.IsText(familyName, MaxPersonNameLength, allowLineBreaks: false))
+            !IdentityAppGrammar.IsText(familyName, MaxPersonNameLength, allowLineBreaks: false))
         {
             throw Refuse(ErrorMessages.UserFamilyNameInvalid, label);
         }

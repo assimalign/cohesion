@@ -39,6 +39,10 @@ internal sealed partial class SqlPlanner
             SqlBetweenExpression x => ContainsWindow(x.Operand) || ContainsWindow(x.Low) || ContainsWindow(x.High),
             SqlLikeExpression x => ContainsWindow(x.Operand) || ContainsWindow(x.Pattern) || x.Escape is not null && ContainsWindow(x.Escape),
             SqlQuantifiedComparisonExpression x => ContainsWindow(x.Operand),
+            SqlQuantifiedArrayComparisonExpression x => ContainsWindow(x.Operand) || ContainsWindow(x.Array),
+            SqlArraySubscriptExpression x => ContainsWindow(x.Operand) ||
+                x.LowerBound is not null && ContainsWindow(x.LowerBound) || x.UpperBound is not null && ContainsWindow(x.UpperBound),
+            SqlArrayExpression x => Any(x.Elements),
             SqlInExpression x => ContainsWindow(x.Operand) || Any(x.Values),
             SqlLogicalExpression x => Any(x.Operands),
             SqlFunctionCallExpression x => Any(x.Arguments) || AnyOrder(x.OrderBy) || x.Filter is not null && ContainsWindow(x.Filter),
@@ -142,7 +146,6 @@ internal sealed partial class SqlPlanner
         var names = NamedWindows(select);
         var groups = new List<SqlWindowGroup>();
         var frames = new Dictionary<SqlWindowFrame, SqlWindowFrameBinding>();
-        var argumentScope = scope.ForWindowArguments();
         foreach (var window in WindowExpressions(select).Distinct())
         {
             var keys = WindowKeysOf(window, names);
@@ -157,7 +160,7 @@ internal sealed partial class SqlPlanner
             if (window.NullTreatment != SqlWindowNullTreatment.Default && name is not ("LAG" or "LEAD" or "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE"))
             { throw new SqlPlanningException("CS05088", ErrorMessages.WindowNullTreatment, window.Location); }
             SqlGroupAggregate? aggregate = null;
-            if (_functions.Catalog.IsAggregate(name)) { aggregate = BindWindowAggregate(call, argumentScope); }
+            if (_functions.Catalog.IsAggregate(name)) { aggregate = BindWindowAggregate(call, scope); }
             else
             {
                 if (!IsWindowFunction(name))
@@ -166,10 +169,10 @@ internal sealed partial class SqlPlanner
                     call.Arguments.Any(argument => argument is SqlStarExpression) ||
                     (name is "LAG" or "LEAD" ? count < 1 || count > 3 : name is "NTILE" or "FIRST_VALUE" or "LAST_VALUE" ? count != 1 : name == "NTH_VALUE" ? count != 2 : count != 0))
                 { throw new SqlPlanningException("CS00011", ErrorMessages.WindowSignature, window.Location); }
-                foreach (var argument in call.Arguments) { ValidateExpression(argument, argumentScope, _subqueryTypes); }
+                foreach (var argument in call.Arguments) { ValidateExpression(argument, scope, _subqueryTypes); }
             }
             int integerArgument = name == "NTILE" ? 0 : name == "NTH_VALUE" || name is "LAG" or "LEAD" && count > 1 ? 1 : -1;
-            if (integerArgument >= 0 && argumentScope.StaticTypeOf(window.Function.Arguments[integerArgument]) is not
+            if (integerArgument >= 0 && scope.StaticTypeOf(window.Function.Arguments[integerArgument]) is not
                 (DatabaseType.Null or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64))
             { throw new SqlPlanningException(name == "NTH_VALUE" ? "CS02073" : "CS02068",
                 name == "NTH_VALUE" ? ErrorMessages.WindowNthInteger : ErrorMessages.WindowIntegerArgument, window.Location); }
@@ -183,8 +186,8 @@ internal sealed partial class SqlPlanner
             }
             int ordinal = start++;
             slots[window] = ordinal;
-            var type = argumentScope.WindowType(window);
-            var arguments = aggregate?.Arguments ?? window.Function.Arguments.Select(argumentScope.Bind).ToArray();
+            var type = scope.WindowType(window);
+            var arguments = aggregate?.Arguments ?? window.Function.Arguments.Select(scope.Bind).ToArray();
             if (name is "LAG" or "LEAD")
             {
                 Coerce(0);
@@ -194,7 +197,12 @@ internal sealed partial class SqlPlanner
 
             void Coerce(int index)
             {
-                var source = argumentScope.StaticTypeOf(window.Function.Arguments[index]);
+                if (_functions.Types.HasEnums && scope.EnumType(window) is { } enumeration)
+                {
+                    arguments[index] = scope.BindEnum(call.Arguments[index], arguments[index], enumeration);
+                    return;
+                }
+                var source = scope.StaticTypeOf(window.Function.Arguments[index]);
                 if (source == type || source == DatabaseType.Null) { return; }
                 var target = SqlType.ForStorage(new DatabaseTypeInfo(type));
                 var cast = new SqlBoundCast(arguments[index], target.Name, target, _functions.Types.ResolveCasts(null, target),
@@ -339,6 +347,10 @@ internal sealed partial class SqlPlanner
 
     private SqlGroupAggregate BindWindowAggregate(SqlFunctionCallExpression call, SqlExpressionEvaluator scope)
     {
+        if ((call.Quantifier == SqlSetQuantifier.Distinct || call.OrderBy.Count != 0) &&
+            _functions.Catalog.GetOverloads(call.FunctionName).FirstOrDefault() is SqlAggregateFunction collection &&
+            collection is SqlJsonAggregateFunction or SqlArrayAggregateFunction && SqlFunctionResolver.AcceptsShape(collection, call.Arguments))
+        { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateWindowModifiers, call.Location); }
         if (call.Quantifier == SqlSetQuantifier.Distinct)
         { throw new SqlUnsupportedQueryException(ErrorMessages.WindowDistinctAggregate, location: call.Location); }
         CheckCall(call, _functions.Catalog);
@@ -350,21 +362,9 @@ internal sealed partial class SqlPlanner
         if (call.FunctionName.Equals("LISTAGG", StringComparison.OrdinalIgnoreCase) && (!call.HasWithinGroupOrdering || call.OrderBy.Count == 0))
         { throw new SqlPlanningException("CS00003", ErrorMessages.ListaggRequiresWithinGroup, call.Location); }
         var function = (SqlAggregateFunction)scope.ResolveFunction(call)!;
-        SqlBoundExpression[] arguments;
-        SqlBoundCollation collation;
-        if (function is SqlStringAggregateFunction)
-        {
-            if (call.Arguments.Count > 1 && call.Arguments[1] is not
-                (SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null } or SqlParameterExpression))
-            { throw new SqlUnsupportedQueryException(ErrorMessages.StringAggregateDelimiter, location: call.Arguments[1].Location); }
-            arguments = new SqlBoundExpression[call.Arguments.Count];
-            arguments[0] = scope.Bind(call.Arguments[0], out collation);
-            for (int i = 1; i < arguments.Length; i++) { arguments[i] = scope.Bind(call.Arguments[i]); }
-        }
-        else { arguments = scope.BindArguments(call.Arguments, out collation, statisticsInput: function is SqlStatisticsFunction); }
-        scope.BindParameterCoercions(function, arguments, collation);
+        var arguments = scope.BindAggregateArguments(call, function, out var collation);
         return new(call, function, arguments, SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation,
-            _functions.Database, BindOrdering(call.OrderBy, scope), [], call.Filter is null ? null : scope.BindPredicate(call.Filter))
+            _functions.Database, BindOrdering(call.OrderBy, scope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction), [], call.Filter is null ? null : scope.BindPredicate(call.Filter))
         { ReturnsJsonbElement = scope.ReturnsApplicationJsonbElement(function, call) };
     }
 

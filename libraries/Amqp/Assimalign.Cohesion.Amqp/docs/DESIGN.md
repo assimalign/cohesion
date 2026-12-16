@@ -46,10 +46,6 @@ COHLIB001 already refuses any `resources/` project to both.
 
 ## Contracts here, the engine beside them
 
-Preview.1 shipped one package whose public surface was the wire: performative DTOs, frame and
-protocol codecs, and a connection that sent and received raw frames. Session windows, link credit,
-settlement and SASL were left to "the layer above", which did not exist.
-
 - **The wire is not the API.** A public performative lets any caller send a `transfer` the link's
   state does not allow, or an `attach` that breaks the terminus rules, and freezes the wire shape as
   public API. The performatives, frames and codec are now internal to the engine, and every frame

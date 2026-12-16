@@ -56,7 +56,7 @@ public sealed partial class DatabaseHostingEventSourceTests
 
         // Assert
         inventoryReads.ShouldBe(2);
-        recorder.Events.Where(entry => entry.EventId is 16 or 17).Select(entry => entry.EventName)
+        recorder.Events.Where(entry => entry.EventId is 14 or 15).Select(entry => entry.EventName)
             .ShouldBe(["HealthDegraded", "HealthRestored"]);
         recorder.Events.ShouldNotContain(entry => entry.EventId == 0);
 
@@ -110,7 +110,7 @@ public sealed partial class DatabaseHostingEventSourceTests
 
         // Assert
         result.Status.ShouldBe(HealthStatus.Healthy);
-        recorder?.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 16 || entry.EventId == 17);
+        recorder?.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 14 || entry.EventId == 15);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Health tracing: cancellation after the final core read preserves success")]
@@ -157,7 +157,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         actual.ShouldBeSameAs(expected);
         cancelled.GetType().ShouldBe(expectedCancellation.GetType());
         cancelled.CancellationToken.ShouldBe(new CancellationToken(true));
-        recorder?.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 16 || entry.EventId == 17);
+        recorder?.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 14 || entry.EventId == 15);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Health tracing: reentrant restoration follows the complete degradation batch")]
@@ -183,7 +183,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         {
             OnWritten = entry =>
             {
-                if (entry.EventId == 16 && Equals(entry.Payload![2], "a"))
+                if (entry.EventId == 14 && Equals(entry.Payload![2], "a"))
                 {
                     engine.OpenDatabaseAsync("b", timeout.Token).AsTask().GetAwaiter().GetResult();
                     app.Context.CheckAsync(timeout.Token).AsTask().GetAwaiter().GetResult();
@@ -199,7 +199,7 @@ public sealed partial class DatabaseHostingEventSourceTests
 
         // Assert
         reentries.ShouldBe(1);
-        recorder.Events.Where(entry => entry.EventId is 16 or 17)
+        recorder.Events.Where(entry => entry.EventId is 14 or 15)
             .Select(entry => $"{entry.EventName} {entry.Payload![2]}")
             .ShouldBe(["HealthDegraded a", "HealthDegraded b", "HealthRestored b", "HealthRestored a"]);
         recorder.Events.ShouldNotContain(entry => entry.EventId == 0);
@@ -234,7 +234,7 @@ public sealed partial class DatabaseHostingEventSourceTests
 
         // Assert
         replacement.ShouldNotBeSameAs(original);
-        var degraded = recorder.Events.Where(entry => entry.EventId == 16).ToArray();
+        var degraded = recorder.Events.Where(entry => entry.EventId == 14).ToArray();
         degraded.Length.ShouldBe(2);
         foreach (var entry in degraded)
         {
@@ -242,6 +242,6 @@ public sealed partial class DatabaseHostingEventSourceTests
             entry.Payload![2].ShouldBe("same");
             entry.Payload[4].ShouldBe("CheckpointFailures");
         }
-        recorder.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 17);
+        recorder.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 15);
     }
 }

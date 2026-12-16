@@ -109,7 +109,8 @@ public sealed class SqlFunctionCancellationTests
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldStartWith($"CS05007: Function '{function}' failed:", Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == "CS05007");
+        failure.Message.ShouldStartWith($"Function '{function}' failed:", Case.Sensitive);
         failure.ConnectionUsable.ShouldBeTrue();
         functions.Calls.ShouldBeGreaterThan(0);
         functions.LastToken.IsCancellationRequested.ShouldBeFalse();
@@ -203,7 +204,8 @@ public sealed class SqlFunctionCancellationTests
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldStartWith($"CS05007: Function '{function}' failed:", Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == "CS05007");
+        failure.Message.ShouldStartWith($"Function '{function}' failed:", Case.Sensitive);
         failure.ConnectionUsable.ShouldBeTrue();
         functions.Calls.ShouldBeGreaterThan(0);
         functions.Tokens.ShouldAllBe(token => token.CanBeCanceled && !token.IsCancellationRequested);
@@ -321,7 +323,8 @@ public sealed class SqlFunctionCancellationTests
         {
             var rejected = await Should.ThrowAsync<SqlClientException>(async () =>
                 await connection.ExecuteAsync(declaration, cancellationToken: timeout.Token));
-            rejected.Message.ShouldStartWith("CS05007:", Case.Sensitive);
+            rejected.Diagnostics.ShouldContain(item => item.Code == "CS05007");
+            rejected.Message.ShouldNotContain("CS05007:", Case.Sensitive);
             rejected.ConnectionUsable.ShouldBeTrue();
         }
         else
@@ -357,11 +360,16 @@ public sealed class SqlFunctionCancellationTests
         // Assert
         if (defaultDeclaration)
         {
-            coded.Message.ShouldStartWith("CS05007: Column 'v'", Case.Sensitive);
+            coded.Diagnostics.ShouldContain(item => item.Code == "CS05007");
+            coded.Message.ShouldStartWith("Column 'v'", Case.Sensitive);
             coded.Message.ShouldContain($"Function '{function}' failed:", Case.Sensitive);
             await AssertDefaultAbsentAsync(database);
         }
-        else { coded.Message.ShouldStartWith($"CS05007: Function '{function}' failed:", Case.Sensitive); }
+        else
+        {
+            coded.Diagnostics.ShouldContain(item => item.Code == "CS05007");
+            coded.Message.ShouldStartWith($"Function '{function}' failed:", Case.Sensitive);
+        }
         coded.ConnectionUsable.ShouldBeTrue();
         functions.Calls.ShouldBeGreaterThan(0);
         functions.Tokens.ShouldAllBe(token => token.CanBeCanceled && !token.IsCancellationRequested);

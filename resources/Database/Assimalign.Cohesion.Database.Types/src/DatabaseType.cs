@@ -47,4 +47,16 @@ public enum DatabaseType : byte
     Character,
     /// <summary>Fixed-dimension vector of finite IEEE 754 single-precision components.</summary>
     Vector = 20,
+    /// <summary>
+    /// A one-dimensional array of nullable scalar elements.
+    /// </summary>
+    Array = 21,
+    /// <summary>
+    /// A two-dimensional planar geometry with a spatial reference identifier.
+    /// </summary>
+    Geometry = 22,
+    /// <summary>
+    /// A longitude and latitude geometry in degrees.
+    /// </summary>
+    Geography = 23,
 }

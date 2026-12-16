@@ -97,7 +97,7 @@ public sealed class SqlSetOperationParserTests
     [InlineData("SELECT a FROM t UNION CORRESPONDING SELECT a FROM u", "CK00001")]
     [InlineData("SELECT a FROM t EXCEPT ALL CORRESPONDING SELECT a FROM u", "CK00001")]
     [InlineData("SELECT id FROM t UNION SELECT id FROM u WINDOW w AS (ORDER BY id GROUPS CURRENT ROW) FOR UPDATE;", "CS01081")]
-    [InlineData("SELECT a FROM t WHERE a = ALL (1, 2)", "CK00001")]
+    [InlineData("SELECT a FROM t WHERE a = ALL (1, 2)", "CS00003")]
     public void Parse_RejectedSetForm_ShouldReportCode(string sql, string code)
     {
         // Arrange / Act

@@ -179,7 +179,7 @@ public sealed partial class GraphSchema
     public ValueTask SavePropertyKeyAsync(GraphPropertyKeyMetadata definition, CancellationToken cancellationToken = default)
     {
         // The catalog's on-disk type bound predates the shared vector tag.
-        if (definition.Type == Types.DatabaseType.Vector) { ValidatePropertyType(definition.Type); }
+        if (definition.Type is Types.DatabaseType.Vector or Types.DatabaseType.Geometry or Types.DatabaseType.Geography or Types.DatabaseType.Array) { ValidatePropertyType(definition.Type); }
         GraphCatalogCodec.Validate(new CatalogRecord(property: definition));
         ValidatePropertyType(definition.Type);
         return WriteAsync(async op =>

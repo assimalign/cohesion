@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -122,7 +123,7 @@ public sealed partial class SqlCatalog
             }
             using var checkpointAdmission3 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog");
-            var record = new DatabaseKeyWriter().AppendInt32(13).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
+            var record = new DatabaseKeyWriter().AppendInt32(scriptStateRecordKind).AppendString(state.ContentHash, Collation.Binary).AppendInt64((long)state.Generation).ToArray();
             var location = UpsertRecord(transaction, _scriptStateLocation, record);
             transaction.Commit();
             _scriptStateLocation = location;
@@ -140,13 +141,33 @@ public sealed partial class SqlCatalog
         {
             throw new SqlCatalogException("CS03201", ErrorMessages.ScriptPrefixRegressed);
         }
-        var record = new DatabaseKeyWriter().AppendInt32(12)
+        var record = EncodeScript(receipt, existing?.Value);
+        return new DefinitionSlot<SqlCatalogScript>(receipt, UpsertRecord(transaction, existing?.Location, record));
+    }
+
+    private static byte[] EncodeScript(SqlCatalogScript receipt, SqlCatalogScript? previous)
+    {
+        var record = new DatabaseKeyWriter().AppendInt32(scriptRecordKind)
             .AppendString(JsonSerializer.Serialize(receipt, SqlCatalogJsonContext.Default.SqlCatalogScript), Collation.Binary).ToArray();
         if (record.Length > SlottedPage.MaxRecordSize)
         {
-            throw new SqlCatalogException("CS05042", ErrorMessages.ScriptReceiptTooLarge);
+            throw new SqlCatalogException("CS05042", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ScriptReceiptTooLarge, receipt.Name, record.Length, SlottedPage.MaxRecordSize,
+                previous?.Objects.Count ?? 0, previous?.CompletedStatements ?? 0));
         }
-        return new DefinitionSlot<SqlCatalogScript>(receipt, UpsertRecord(transaction, existing?.Location, record));
+        return record;
+    }
+
+    // Data writes and owner reservations can commit before the receipt. Check
+    // the final prefix before the first durable effect, including the digits
+    // of the generation that publication will write.
+    internal static void CheckScriptReceipt(SqlCatalogScriptPublication publication, string actualObject,
+        ulong generationAdvance, bool createsObject = false)
+    {
+        if (publication.ExpectedGeneration > ulong.MaxValue - generationAdvance)
+        { throw new SqlCatalogException("CS05042", ErrorMessages.CatalogCommitCatalogChangeSqlCatalog); }
+        _ = EncodeScript(CreateScriptReceipt(publication, publication.ExpectedGeneration + generationAdvance,
+            actualObject, createsObject, false), publication.Previous);
     }
 
     private void ValidateScriptPublication(SqlCatalogScriptPublication publication, string actualObject)

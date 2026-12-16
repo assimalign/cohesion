@@ -69,9 +69,9 @@ timeout), so a session-scoped cookie needs no periodic re-issue.
 
 ## Concurrency contract — last-commit-wins (echoed from the store seam)
 
-The store contract this package composes is **last-commit-wins**: `CommitAsync` writes the whole payload
-back unconditionally, with no read-modify-write lock and no per-key merge. Two concurrent requests for
-the same session each load a snapshot and the later commit replaces the earlier wholesale. This is the
+The store contract this package composes is **last-commit-wins**. When `CommitAsync` writes a payload,
+`SetAsync` replaces the whole entry, with no read-modify-write lock and no per-key merge. Two concurrent
+writers each load a snapshot and the later write replaces the earlier one wholesale. This is the
 semantics every `IHttpSessionStore` — including future distributed adapters — must implement, chosen
 because it is what distributed stores honor cheaply. The full contract (and the rejected compare-and-swap
 alternative) is documented on `IHttpSessionStore` and in the `Http.Sessions` `DESIGN.md`.
@@ -97,7 +97,8 @@ The session-id cookie is built through the hardened `Http.Cookies` model with se
 - **Session-scoped** — no `Max-Age`/`Expires`; the cookie clears when the browser session ends, and
   server-side idle timeout governs true expiry.
 - **Name / Path** — `HttpSessionOptions.CookieName` is `HttpCookieName` and `CookiePath` is
-  `HttpCookiePath`. The value types reject out-of-grammar strings at assignment: names follow the
+  `HttpCookiePath`. Use `.Value` to read their text. The value types reject out-of-grammar
+  strings at assignment. Names follow the
   non-empty RFC 6265 §4.1.1 `token` grammar, and paths follow `path-value`. Names such as `a b` and
   paths such as `/tenant;x` or `/café` fail before their setters run. Token punctuation and the empty
   path remain valid. `SessionsBuilder.Build`, which `AddSessions` runs at registration, refuses
@@ -106,7 +107,6 @@ The session-id cookie is built through the hardened `Http.Cookies` model with se
 - **Empty incoming value** — an empty session cookie establishes a fresh session. The lookup
   unwraps `HttpCookieValue` to the store's string identifier before choosing a nullable result;
   otherwise the conditional expression converts its null branch into a cookie value and throws.
-  This preserves preview.1 behavior and fixes a regression introduced by the cookie value types.
 - **Not essential by default** — `HttpSessionOptions.CookieIsEssential` (default `false`) marks the
   cookie for a cookie-consent policy (Web.CookiePolicy). Under a consent requirement a non-essential
   session cookie is dropped until the user consents, because a session usually holds state that needs
@@ -148,10 +148,8 @@ the `.Cohesion.Session` cookie, a 20-minute idle timeout, and a new in-memory st
 places the same registered instance, so both positions share one store. Store ownership is unchanged: a
 supplied store is borrowed, and the in-memory default holds no disposable state.
 
-*Rejected:* configuration on the pipeline verb, the former `UseSessions(configure)` and
-`UseSessions(store, configure)`. They split one feature's settings across two call sites and kept them
-out of the registrations the host enumerates. This reverses the former non-goal of shipping no `Add*`
-verb.
+*Rejected.* Configuring sessions on the pipeline verb would split the settings across two call
+sites and hide them from the host's service registrations.
 
 ## Error model
 
@@ -159,40 +157,11 @@ The package defines no exception root; it throws framework `InvalidOperationExce
 `ArgumentException` for misuse (sessions not enabled, regeneration after the head started, non-positive
 idle timeout, or a default cookie name or path). `SessionsBuilder.Build`, which `AddSessions` runs at
 registration, checks the idle timeout and refuses `default` cookie options. Each failure is an
-`ArgumentException` with `ParamName` `Options` (`configure` before 2026-10-28), and each default-cookie
+`ArgumentException` with `ParamName` `Options`, and each default-cookie
 failure carries the existing message naming the full option and no `InnerException`.
 Out-of-grammar strings throw `ArgumentException` from their implicit conversion at assignment, with
 `ParamName` `value` and no inner exception. Neither failure echoes the input. No middleware is
 registered on failure. Store I/O surfaces whatever the `IHttpSessionStore` implementation throws.
-
-## Breaking behavior since 10.0.0-preview.1
-
-In 10.0.0-preview.1, `UseSessions` accepted an invalid `CookieName`; `HttpCookie` rejected it only when
-an application established a session cookie during a request. Since #1416 both `UseSessions` overloads
-reject it during composition, before registering middleware. Applications must configure a non-empty
-RFC 6265 `token` name. Defaults and other valid names are unchanged; applications that supplied an
-invalid name now fail at composition instead of failing cookie-establishing requests.
-
-Since #1473, `HttpSessionOptions.CookieName` changes from `string` to `HttpCookieName` and
-`CookiePath` from `string` to `HttpCookiePath`, both owned by Http.Cookies. These property-type changes
-break binary compatibility with 10.0.0-preview.1; callers of string-specific members use `.Value`.
-Valid string assignments retain their spelling through implicit conversion. Invalid strings now fail
-at assignment, including inside the configuration callback (`AddSessions` since 2026-10-28), and
-default values fail at composition. The former construct-to-validate try/catch blocks are replaced by
-default checks.
-
-Since 2026-10-28 ("Add configures, Use places"), `UseSessions(configure)` and
-`UseSessions(store, configure)` are removed: the options and the store move to
-`builder.Services.AddSessions(sessions => ...)`, and `UseSessions()` takes no arguments. This is a
-source and binary break from 10.0.0-preview.1. Validation failures that named parameter `configure` now
-name `Options`, and the options are copied when the middleware is built, so a change made to them
-afterwards no longer reaches it.
-
-Since #1405, a new session first accessed after the response head starts reports a throttled
-Warning `SessionStateLost` when `IHttpStoredSession.IsModified` is true. This is a diagnostic
-behavior change from 10.0.0-preview.1 under decision 15: warning-level monitoring now observes
-discarded modifications. Read-only orphans remain Verbose-only; cookies, persistence, and public
-contracts are unchanged.
 
 ## AOT posture
 
@@ -258,10 +227,9 @@ The HTTP source reports exception types only because store messages can contain 
 or values. It also reports failures of the idle refresh performed instead of an unchanged
 payload commit. The original exception continues to propagate to the caller.
 
-`IHttpStoredSession.IsModified` now exposes the built-in modification flag. Its default
-interface implementation returns `true`, preserving custom implementations that commit every
-time. Built-in sessions keep skipping unchanged payload writes while renewing the idle window;
-this property does not change read-only expiration behavior.
+Every `IHttpStoredSession` implements `IsModified` to report whether it needs a payload write.
+The middleware calls `CommitAsync` even when the flag is false so an unchanged loaded session
+can renew its idle window. A replacement session controls its own persistence policy.
 
 ## Diagnostics
 
@@ -286,9 +254,7 @@ every modified orphan. No session id, cookie, key, or value is written. The requ
 `IWebRequestIdFeature` inside the enabled check and, for the Warning, after the throttle admits it.
 Http.Sessions owns load/commit failures (see above), with no duplicate report here.
 
-Since 10.0.0-preview.1, diagnostics become observable but cookie and persistence behavior are
-unchanged. The Web.Server dependency provides request correlation and adds
-no hosting dependency or framework member.
+Web.Server provides request correlation without a hosting dependency.
 
 ## Exception messages (#1467, #1471)
 
@@ -301,5 +267,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

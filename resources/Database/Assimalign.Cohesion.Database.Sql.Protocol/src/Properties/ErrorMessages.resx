@@ -7,9 +7,10 @@
   <data name="CopyStreamInvalid" xml:space="preserve"><value>CK07005: The SQL export stream payload or terminal counters are invalid.</value></data>
   <data name="ProtocolExecuteMessageDecodeProtocol" xml:space="preserve"><value>Malformed payload: negative parameter count.</value></data>
   <data name="ProtocolExecuteMessageDecodeProtocol2" xml:space="preserve"><value>Malformed payload: invalid parameter length.</value></data>
-  <data name="ResultHeaderMessageDecodeProtocol" xml:space="preserve"><value>Unsupported SQL result-header format; rebuild the client and server together.</value></data>
   <data name="ResultHeaderMessageDecodeProtocol2" xml:space="preserve"><value>Malformed payload: invalid column count.</value></data>
   <data name="ResultHeaderMessageDecodeProtocol3" xml:space="preserve"><value>Malformed payload: truncated column type.</value></data>
   <data name="ResultHeaderMessageDecodeProtocol4" xml:space="preserve"><value>Malformed payload: invalid column length.</value></data>
   <data name="ResultHeaderMessageDecodeProtocol5" xml:space="preserve"><value>Malformed payload: trailing result-header bytes.</value></data>
+  <data name="ArrayHeaderInvalid" xml:space="preserve"><value>CK02008: Invalid array element in SQL result header.</value></data>
+  <data name="SpatialColumnUnsupported" xml:space="preserve"><value>CS05057: SQL result columns cannot carry spatial values.</value></data>
 </root>

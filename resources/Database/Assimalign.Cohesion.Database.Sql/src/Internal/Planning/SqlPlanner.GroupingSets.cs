@@ -46,14 +46,14 @@ internal sealed partial class SqlPlanner
                 SqlFunctionCallExpression call when IsAggregate(call) => call.FunctionName.ToLowerInvariant(),
                 _ => $"column{projections.Count + 1}",
             });
-            projections.Add(new SqlProjection(name, null, column.Expression, HasAlternativeResult(column.Expression)
-                ? DatabaseType.Null : GroupExpressionType(column.Expression, columns, evaluator, grouped: true))
+            projections.Add(new SqlProjection(name, null, column.Expression, GroupExpressionType(column.Expression, columns, evaluator))
             {
                 HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression ||
                     column.Expression is SqlFunctionCallExpression namedCall && IsAggregate(namedCall),
                 HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&
                     evaluator.ColumnMetadata(inheritedName).HasSynthesizedName,
-                MaxLength = evaluator.MaximumLengthOf(column.Expression),
+                MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                ElementType = elementType,
                 // A bare COUNT never returns NULL, even over no rows; every other projection may.
                 IsNullable = !(column.Expression is SqlFunctionCallExpression grouping && IsGrouping(grouping)) &&
                     !(column.Expression is SqlFunctionCallExpression projected && IsAggregate(projected)
@@ -112,7 +112,7 @@ internal sealed partial class SqlPlanner
         // as the same call does outside a grouping: describe(COUNT(*)) is describe(BIGINT).
         var groupScope = new SqlExpressionEvaluator(columns, _parameters, bindings, slots, _catalog.DefaultCollation,
             subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: FoldQueryConstants,
-            outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, groupedOutput: true, relation: select.From.Count == 0 ? null : select.From[0].Table);
+            outerScope: OuterScope, outerDependencies: OuterDependencies, slotScope: sourceScope, relation: select.From.Count == 0 ? null : select.From[0].Table);
 
         var source = columns.Select((column, index) => PassThrough(column.Name, index, columns, sourceScope)).ToArray();
         var where = select.Where is null ? null : evaluator.BindPredicate(select.Where);
@@ -130,27 +130,15 @@ internal sealed partial class SqlPlanner
             var value = sourceScope.Bind(groupKeys[i], out SqlBoundCollation collation);
             keys[i] = new SqlBoundKey(value, collation);
         }
+        sourceScope.RememberSearchKeys(keys);
 
         var boundAggregates = new SqlGroupAggregate[aggregates.Count];
         for (int i = 0; i < boundAggregates.Length; i++)
         {
             var (call, function) = aggregates[i];
-            SqlBoundExpression[] arguments;
-            SqlBoundCollation collation;
-            if (function is SqlStringAggregateFunction)
-            {
-                arguments = new SqlBoundExpression[call.Arguments.Count];
-                arguments[0] = sourceScope.Bind(call.Arguments[0], out collation);
-                for (int j = 1; j < arguments.Length; j++) { arguments[j] = sourceScope.Bind(call.Arguments[j]); }
-            }
-            else
-            {
-                arguments = sourceScope.BindArguments(call.Arguments, out collation,
-                    statisticsInput: function is SqlStatisticsFunction);
-            }
-            sourceScope.BindParameterCoercions(function, arguments, collation);
+            var arguments = sourceScope.BindAggregateArguments(call, function, out var collation);
             boundAggregates[i] = new SqlGroupAggregate(call, function, arguments,
-                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope),
+                SqlFunctionResolver.CoercionTargets(function, arguments.Length), collation, _functions.Database, BindOrdering(call.OrderBy, sourceScope, collectionAggregate: function is SqlJsonAggregateFunction or SqlArrayAggregateFunction),
                 call.Quantifier == SqlSetQuantifier.Distinct ? call.Arguments.Select(sourceScope.BindCollation).ToArray() : [],
                 call.Filter is null ? null : sourceScope.BindPredicate(call.Filter))
             { ReturnsJsonbElement = evaluator.ReturnsApplicationJsonbElement(function, call) };
@@ -161,8 +149,6 @@ internal sealed partial class SqlPlanner
         {
             var value = groupScope.Bind(projections[i].Expression!, out SqlBoundCollation collation, out var candidate);
             projections[i] = projections[i] with { Value = value, Collation = collation,
-                Type = HasAlternativeResult(projections[i].Expression!)
-                    ? GroupExpressionType(projections[i].Expression!, columns, groupScope, grouped: true) : projections[i].Type,
                 Metadata = CaptureProjectionMetadata(candidate,
                     UnwrapCollation(projections[i].Expression!) is SqlColumnReferenceExpression column ? evaluator.ColumnMetadata(column) : null,
                     projections[i].Expression, evaluator) };
@@ -274,11 +260,6 @@ internal sealed partial class SqlPlanner
                     !call.Arguments.Any(argument => SameGroupExpression(argument, key.Expression, evaluator))))
                 {
                     throw new SqlPlanningException("CS05032", ErrorMessages.DistinctOrderingArgument, call.Location);
-                }
-                if (function is SqlStringAggregateFunction && call.Arguments.Count > 1 &&
-                    call.Arguments[1] is not (SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null } or SqlParameterExpression))
-                {
-                    throw new SqlUnsupportedQueryException(ErrorMessages.StringAggregateDelimiter, location: call.Arguments[1].Location);
                 }
                 bool volatileInputs = HasVolatileAggregateInputs(call, evaluator);
                 int index = volatileInputs ? -1 : aggregates.FindIndex(candidate => SameGroupExpression(candidate.Call, call, evaluator));
@@ -523,6 +504,8 @@ internal sealed partial class SqlPlanner
             case SqlBetweenExpression between: return ContainsGrouping(between.Operand) || ContainsGrouping(between.Low) || ContainsGrouping(between.High);
             case SqlLikeExpression like: return ContainsGrouping(like.Operand) || ContainsGrouping(like.Pattern) || like.Escape is not null && ContainsGrouping(like.Escape);
             case SqlQuantifiedComparisonExpression quantified: return ContainsGrouping(quantified.Operand);
+            case SqlArrayExpression or SqlArraySubscriptExpression or SqlQuantifiedArrayComparisonExpression:
+                return Children(expression).Any(ContainsGrouping);
             case SqlInExpression member:
                 if (ContainsGrouping(member.Operand)) { return true; }
                 for (int i = 0; i < (member.Values?.Count ?? 0); i++) { if (ContainsGrouping(member.Values![i])) { return true; } }

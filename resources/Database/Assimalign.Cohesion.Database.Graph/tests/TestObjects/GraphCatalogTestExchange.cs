@@ -50,7 +50,7 @@ internal sealed class GraphCatalogTestExchange : DatabaseProtocolExchange<GraphC
                     hasResultFrames = true;
                     foreach (var column in GraphProtocolResultHeaderMessage.Decode(frame.Payload.Span).Columns)
                     {
-                        // Catalog columns stay scalar even when composite values were negotiated.
+                        // Catalog columns use scalar tuple components.
                         if ((column.Type & 0x80) != 0) { throw new ProtocolException("Catalog columns must use scalar tuple framing."); }
                         columns.Add((column.Name, (DatabaseType)column.Type));
                     }

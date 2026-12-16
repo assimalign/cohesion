@@ -54,7 +54,7 @@ public sealed class CompiledSchemaDomainTests
         });
 
         // Assert
-        schema.Format.ShouldBe("cohesion/database-schema/v12");
+        schema.Format.ShouldBe("cohesion/database-schema/v13");
         schema.Types.ShouldHaveSingleItem().ShouldBe(new CompiledSchemaType("Money", DatabaseType.Decimal, 18, 2));
         schema.Tables[0].Columns[1].ShouldBe(new CompiledSchemaColumn("Price", DatabaseType.Decimal, false, Precision: 18, Scale: 2, CustomType: "Money"));
         SqlCompiledSchemaSerializer.Deserialize(schema.CanonicalDocument).Hash.ShouldBe(schema.Hash);
@@ -93,6 +93,9 @@ public sealed class CompiledSchemaDomainTests
     [InlineData("email; DROP TABLE x")]
     [InlineData("1email")]
     [InlineData("VARCHAR(x)")]
+    [InlineData("INTEGER[]")]
+    [InlineData("TEXT ARRAY")]
+    [InlineData("VARCHAR(8)[]")]
     [InlineData("DECIMAL(18, 2, 1)")]
     [InlineData("\"email\"")]
     public void Column_WithMalformedSqlType_ShouldBeRefused(string sqlType)

@@ -29,12 +29,12 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// FLOAT64, or one step for FLOAT32 → FLOAT64 and CHAR ↔ TEXT (nothing widens to FLOAT32),
 /// and more than any widening for a pseudo-type, so a concrete
 /// overload is preferred to a polymorphic one. An argument whose type the plan cannot tell — a NULL
-/// literal, a NULL parameter — matches any parameter for nothing; a grouping key or aggregate
-/// result has its type over the input row. Every
+/// literal, a NULL parameter — matches any parameter. For built-in numeric signatures DOUBLE
+/// is preferred for such inputs. A grouping key or aggregate result retains its source type. Every
 /// <see cref="SqlType.AnyElement"/> argument of one candidate must have one type. The unique
 /// cheapest candidate wins; none is <c>CS01006</c>, several are <c>CS01008</c> (SQLSTATE
 /// 42725). When the candidates by count are a single overload over <see cref="SqlType.Any"/> and at
-/// most one <see cref="SqlType.AnyElement"/>, as every standard-library scalar is, no type is needed
+/// most one <see cref="SqlType.AnyElement"/>, no type is needed
 /// and none is computed, so resolving a deep nest of built-in calls stays linear.
 /// </para>
 /// </remarks>
@@ -101,7 +101,7 @@ internal static class SqlFunctionResolver
             return false;
         }
 
-        if (candidate is SqlBuiltinScalarFunction or SqlAbsFunction) { return true; }
+        if (candidate is SqlBuiltinScalarFunction) { return true; }
 
         int elements = 0;
         for (int index = 0; index < arguments.Count; index++)
@@ -124,14 +124,14 @@ internal static class SqlFunctionResolver
     // eliminated incompatible and more expensive alternatives. Only then can
     // a surviving string-category candidate win an unknown position.
     internal static void PreferStringInputs(SqlFunction[] overloads, IReadOnlyList<SqlExpression> arguments,
-        DatabaseType[] types)
+        DatabaseType[] types, SqlExpressionEvaluator scope)
     {
         int best = int.MaxValue;
         var preferred = new bool[types.Length];
         foreach (var overload in overloads)
         {
             if (!AcceptsShape(overload, arguments)) { continue; }
-            int cost = Cost(overload, types, arguments);
+            int cost = Cost(overload, types, arguments, scope);
             if (cost < 0 || cost > best) { continue; }
             if (cost < best) { Array.Clear(preferred); best = cost; }
             for (int i = 0; i < types.Length; i++)
@@ -153,11 +153,12 @@ internal static class SqlFunctionResolver
     /// The arguments' static types (<see cref="DatabaseType.Null"/> when the plan cannot tell), or
     /// empty when <see cref="NeedsArgumentTypes"/> said none are needed.
     /// </param>
+    /// <param name="scope">Resolves element types for array parameters.</param>
     /// <returns>The overload.</returns>
     /// <exception cref="SqlEvaluationException">
     /// No overload accepts the argument types (<c>CS01006</c>), or several accept them equally well (<c>CS01008</c>).
     /// </exception>
-    internal static SqlFunction Choose(string name, SqlFunction[] overloads, IReadOnlyList<SqlExpression> arguments, ReadOnlySpan<DatabaseType> types)
+    internal static SqlFunction Choose(string name, SqlFunction[] overloads, IReadOnlyList<SqlExpression> arguments, ReadOnlySpan<DatabaseType> types, SqlExpressionEvaluator scope)
     {
         SqlFunction? best = null;
         SqlFunction? tie = null;
@@ -169,7 +170,7 @@ internal static class SqlFunctionResolver
                 continue;
             }
 
-            int cost = Cost(overload, types, arguments);
+            int cost = Cost(overload, types, arguments, scope);
             if (cost < 0)
             {
                 continue;
@@ -221,19 +222,7 @@ internal static class SqlFunctionResolver
             }
         }
 
-        if (function.ResultRule == SqlResultRule.TextElement && element == DatabaseType.Character)
-        {
-            return DatabaseType.String;
-        }
-
-        // ABS widens an exact integer to BIGINT and keeps any other type, a non-number included, as
-        // it did before typed signatures (owner decision 67): ABS('x') is still typed TEXT, so a CASE
-        // or SUM over it is refused while planning, and the call itself fails only when it runs.
-        return function.ResultRule != SqlResultRule.NumericElement ? element : element switch
-        {
-            DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64 => DatabaseType.Int64,
-            _ => element,
-        };
+        return element;
     }
 
     /// <summary>The storage type each argument converts to before the call, or null when none converts.</summary>
@@ -289,6 +278,14 @@ internal static class SqlFunctionResolver
     /// <exception cref="DatabaseException">The value's type does not convert to the parameter's.</exception>
     internal static SqlValue Coerce(in SqlValue value, DatabaseType target, SqlFunction function, int index)
     {
+        if (target == DatabaseType.Array && !value.IsNull)
+        {
+            var type = function.ParameterAt(index).Storage;
+            object input = value.ToObject()!;
+            if (input is SqlArray array && SqlExpressionEvaluator.SameOutputTypeInfo(array.Element, type.ElementType))
+            { return value; }
+            return SqlValue.FromObject(SqlArray.ConvertTo(input, type, explicitCast: false));
+        }
         if (target == DatabaseType.Character && value.Type is DatabaseType.String or DatabaseType.Character)
         {
             return SqlValue.FromObject(SqlCastConverter.ApplyModifiers(value.AsString(), function.ParameterAt(index).Storage));
@@ -413,13 +410,12 @@ internal static class SqlFunctionResolver
     /// A candidate's cost for the argument types, or -1 when it does not accept them. A variadic
     /// candidate costs one more, so an overload of exactly the call's count is preferred to it.
     /// </summary>
-    private static int Cost(SqlFunction overload, ReadOnlySpan<DatabaseType> types, IReadOnlyList<SqlExpression> arguments)
+    private static int Cost(SqlFunction overload, ReadOnlySpan<DatabaseType> types, IReadOnlyList<SqlExpression> arguments, SqlExpressionEvaluator scope)
     {
         // PostgreSQL has separate exact and floating statistical overloads. Exact
         // integers stay numeric; an untyped NULL chooses the preferred double overload.
         if (overload is SqlStatisticsFunction statistics && types.Length == 1 && !statistics.AcceptsInput(types[0])) { return -1; }
         if (overload is SqlBuiltinScalarFunction builtin && !builtin.AcceptsTypes(types)) { return -1; }
-        if (overload is SqlAbsFunction && types.Length > 0 && types[0] != DatabaseType.Null && !IsNumeric(types[0])) { return -1; }
         // PostgreSQL selects the flags overload for an unknown fourth argument.
         if (overload is SqlRegexpFunction { Name: "REGEXP_REPLACE", FlagsIndex: -1 } &&
             types.Length == 4 && types[3] == DatabaseType.Null) { return -1; }
@@ -450,14 +446,30 @@ internal static class SqlFunctionResolver
             }
             if (argument == DatabaseType.Null)
             {
+                // DOUBLE is the preferred numeric input for an untyped built-in argument.
+                if (overload is SqlBuiltinScalarFunction && IsNumeric(parameter.Storage.Type) && parameter != SqlType.Double) { cost++; }
                 continue;
             }
 
-            // Regex position arguments are int4. The SQL parser represents their signed
-            // integer literals as unary negation (normally typed BIGINT by this dialect).
-            if (overload is SqlRegexpFunction && parameter == SqlType.Integer && argument == DatabaseType.Int64 &&
-                SqlExpressionEvaluator.TrySignedIntegerLiteral(arguments[index], out _)) { continue; }
+            // Fold the sign into an integer literal before matching built-in signatures.
+            if (overload is SqlRegexpFunction or SqlBuiltinScalarFunction && argument == DatabaseType.Int64 &&
+                SqlExpressionEvaluator.TrySignedIntegerLiteral(arguments[index], out _)) { argument = DatabaseType.Int32; }
 
+            if (parameter == SqlType.RankWeights && arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String }) { continue; }
+            if (parameter.Storage.ElementType is { } target)
+            {
+                if (arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String })
+                { cost++; continue; }
+                if (argument != DatabaseType.Array || scope.ElementOf(arguments[index]) is not { } source)
+                { return -1; }
+                // Rank reads numeric weights as REAL. Keep this conversion local
+                // to the rank signatures so ordinary array overloads still use Distance.
+                if (parameter == SqlType.RankWeights && IsNumeric(source.Type)) { continue; }
+                int widening = Distance(source.Type, target.Type);
+                if (widening < 0) { return -1; }
+                cost += widening;
+                continue;
+            }
             int distance = Distance(argument, parameter.Storage.Type);
             if (distance < 0)
             {

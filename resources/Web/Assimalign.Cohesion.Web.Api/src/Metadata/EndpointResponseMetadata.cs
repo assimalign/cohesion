@@ -2,7 +2,7 @@ using System;
 
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 /// <summary>
 /// Endpoint metadata that describes one response an endpoint produces: its status code, the CLR type of

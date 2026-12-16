@@ -4,9 +4,7 @@ Shared Documents wire contracts for the remote client and engine. The package ow
 
 See [DESIGN.md](DESIGN.md) for ownership and dependency boundaries.
 
-Documents negotiates the shared transaction-status capability. Ready follows Execute and Command
-terminal responses when agreed; pooled reset uses the existing ROLLBACK Execute and two-count
-Complete payload. No new message identifiers or protocol version are needed (#1725).
+Ready follows every Execute and Command completion or statement failure. Pool return uses ROLLBACK and checks both Complete counts and Ready.
 
 ## Documents diagnostic conventions (#1470)
 

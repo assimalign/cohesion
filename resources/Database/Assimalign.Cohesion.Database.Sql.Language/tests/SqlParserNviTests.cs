@@ -45,7 +45,7 @@ public sealed class SqlParserNviTests
     {
         // Arrange
         var observer = new SourceObserver();
-        var options = new QueryParserOptions();
+        var options = new SqlQueryParserOptions();
         options.Analyzers.Add(observer);
 
         // Act
@@ -100,7 +100,7 @@ public sealed class SqlParserNviTests
         // Arrange
         var failure = new InvalidOperationException();
         var observer = new SourceObserver(failure);
-        var options = new QueryParserOptions();
+        var options = new SqlQueryParserOptions();
         options.Analyzers.Add(observer);
         QueryParser parser = new SqlQueryParser(options);
 

@@ -21,9 +21,9 @@ behind one `IFileSystem`.
 | Type | Role |
 |------|------|
 | `AggregateFileSystem` | The provider. |
-| `AggregateFileSystemOptions` | `Name`, `IsReadOnly`, internal mount table. |
-| `AggregateFileSystemBuilder` | Single-use fluent builder — `Mount`, `WithName`, `AsReadOnly`, `Build`. |
-| `FileSystemFactoryBuilder.AddAggregateFileSystem` | Factory-builder extension. |
+| `AggregateFileSystemOptions` | `IsReadOnly`, internal mount table. |
+| `AggregateFileSystemBuilder` | Single-use fluent builder — `Mount`, `AsReadOnly`, `Build`. |
+| `FileSystemFactoryBuilder.AddAggregateFileSystem(name, configure)` | Registers a named aggregate. The required callback configures its mounts on first use. |
 
 Internal routing primitives (`AggregateMount`, `AggregateRouter`,
 synthetic directory, fan-in event token) are under `src/Internal/`.

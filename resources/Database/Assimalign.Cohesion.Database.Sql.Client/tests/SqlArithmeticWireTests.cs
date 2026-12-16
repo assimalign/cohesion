@@ -52,7 +52,8 @@ public sealed class SqlArithmeticWireTests
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
-        failure.Message.ShouldStartWith(code + ":", Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == code);
+        failure.Message.ShouldNotContain(code + ":", Case.Sensitive);
         SqlResultSet scores = await connection.QueryAsync("SELECT id, score FROM users ORDER BY id",
             cancellationToken: SqlClientTestHarness.Timeout());
         scores.Select(row => (row["id"], row["score"])).ShouldBe([(1, 100L), (2, 200L)]);
@@ -75,7 +76,8 @@ public sealed class SqlArithmeticWireTests
             SqlClientException failure = await Should.ThrowAsync<SqlClientException>(async () =>
                 await connection.QueryAsync($"SELECT score {op} @divisor FROM users", parameters, SqlClientTestHarness.Timeout()));
             failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-            failure.Message.ShouldStartWith(divisionByZero + ":", Case.Sensitive);
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(divisionByZero);
+            failure.Message.ShouldNotContain(divisionByZero + ":", Case.Sensitive);
         }
 
         (await connection.QueryAsync("SELECT COUNT(*) AS total FROM users", cancellationToken: SqlClientTestHarness.Timeout()))
@@ -100,7 +102,8 @@ public sealed class SqlArithmeticWireTests
                 await connection.QueryAsync($"SELECT score {op} @divisor FROM users", parameters, SqlClientTestHarness.Timeout()));
             failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
             failure.ConnectionUsable.ShouldBeTrue();
-            failure.Message.ShouldStartWith(outOfRange + ":", Case.Sensitive);
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(outOfRange);
+            failure.Message.ShouldNotContain(outOfRange + ":", Case.Sensitive);
             failure.Message.ShouldContain("underflows DECIMAL", Case.Sensitive);
         }
 
@@ -134,7 +137,7 @@ public sealed class SqlArithmeticWireTests
             // Assert
             failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
             failure.ConnectionUsable.ShouldBeTrue();
-            failure.Message.ShouldStartWith(code + ": ", Case.Sensitive);
+            failure.Message.ShouldNotContain(code + ":", Case.Sensitive);
             if (code == "CS02055") { failure.Message.ShouldContain("Cannot compare values of types", Case.Sensitive); }
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
             (await connection.QueryAsync("SELECT COUNT(*) AS total FROM users", cancellationToken: SqlClientTestHarness.Timeout(30)))
@@ -179,7 +182,8 @@ public sealed class SqlArithmeticWireTests
         // Act: the update faults on its second row, after the first row's value was computed.
         SqlClientException failure = await Should.ThrowAsync<SqlClientException>(async () =>
             await connection.ExecuteAsync("UPDATE users SET score = score / (id - 2)", cancellationToken: SqlClientTestHarness.Timeout()));
-        failure.Message.ShouldStartWith(divisionByZero + ":", Case.Sensitive);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(divisionByZero);
+        failure.Message.ShouldNotContain(divisionByZero + ":", Case.Sensitive);
         SqlResultSet inside = await connection.QueryAsync("SELECT id, score FROM users ORDER BY id",
             cancellationToken: SqlClientTestHarness.Timeout());
         SqlResultSet outside = await observer.QueryAsync("SELECT COUNT(*) AS total FROM users",
@@ -231,7 +235,7 @@ public sealed class SqlArithmeticWireTests
             "real_value REAL, double_value DOUBLE, decimal_value DECIMAL(6, 2))",
             cancellationToken: SqlClientTestHarness.Timeout());
         await connection.ExecuteAsync(
-            "INSERT INTO magnitudes VALUES (-8, -300, -2147483647 - 1, -5000000000, -1.5, -2.25, -3.75)",
+            "INSERT INTO magnitudes VALUES (-8, -300, -2147483647, -5000000000, -1.5, -2.25, -3.75)",
             cancellationToken: SqlClientTestHarness.Timeout());
 
         // Act
@@ -240,19 +244,39 @@ public sealed class SqlArithmeticWireTests
             "ABS(real_value) AS single, ABS(double_value) AS wide, ABS(decimal_value) AS exact FROM magnitudes",
             cancellationToken: SqlClientTestHarness.Timeout());
 
-        // Assert: REAL no longer throws, and INT's minimum widens instead of overflowing.
+        // Assert: each overload returns its argument's type.
         result.Columns.Select(column => column.Type).ShouldBe(
         [
-            DatabaseType.Int64, DatabaseType.Int64, DatabaseType.Int64, DatabaseType.Int64,
+            DatabaseType.Int8, DatabaseType.Int16, DatabaseType.Int32, DatabaseType.Int64,
             DatabaseType.Float32, DatabaseType.Float64, DatabaseType.Decimal,
         ]);
         SqlRow row = result.ShouldHaveSingleItem();
-        row["tiny"].ShouldBeOfType<long>().ShouldBe(8L);
-        row["small"].ShouldBeOfType<long>().ShouldBe(300L);
-        row["whole"].ShouldBeOfType<long>().ShouldBe(2147483648L);
+        row["tiny"].ShouldBeOfType<sbyte>().ShouldBe((sbyte)8);
+        row["small"].ShouldBeOfType<short>().ShouldBe((short)300);
+        row["whole"].ShouldBeOfType<int>().ShouldBe(2147483647);
         row["big"].ShouldBeOfType<long>().ShouldBe(5000000000L);
         row["single"].ShouldBeOfType<float>().ShouldBe(1.5f);
         row["wide"].ShouldBeOfType<double>().ShouldBe(2.25d);
         row["exact"].ShouldBeOfType<decimal>().ShouldBe(3.75m);
+    }
+
+    /// <summary>ABS of an integer type's minimum overflows instead of widening.</summary>
+    [Fact(DisplayName = "Cohesion Test [Database.Sql.Client] - Arithmetic: ABS of INT's minimum fails with CS02002 over the wire")]
+    public async Task QueryAsync_AbsOfIntegerMinimum_ShouldFailOutOfRange()
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync();
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout());
+        await connection.ExecuteAsync("CREATE TABLE minima (int_value INT)", cancellationToken: SqlClientTestHarness.Timeout());
+        await connection.ExecuteAsync("INSERT INTO minima VALUES (-2147483647 - 1)", cancellationToken: SqlClientTestHarness.Timeout());
+
+        // Act
+        SqlClientException failure = await Should.ThrowAsync<SqlClientException>(async () =>
+            await connection.QueryAsync("SELECT ABS(int_value) FROM minima", cancellationToken: SqlClientTestHarness.Timeout()));
+
+        // Assert
+        failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
+        failure.ConnectionUsable.ShouldBeTrue();
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(outOfRange);
     }
 }

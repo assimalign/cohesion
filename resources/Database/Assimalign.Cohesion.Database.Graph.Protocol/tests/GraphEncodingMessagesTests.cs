@@ -16,6 +16,47 @@ namespace Assimalign.Cohesion.Database.Graph.Protocol.Tests;
 
 public sealed class GraphEncodingMessagesTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph.Protocol] - Headers refuse spatial and SQL array columns")]
+    [InlineData(21)]
+    [InlineData(22)]
+    [InlineData(23)]
+    public void ResultHeader_UnsupportedType_ShouldRejectEncodingAndDecoding(byte tag)
+    {
+        Should.Throw<ProtocolException>(() => new GraphProtocolResultHeaderMessage([("a", tag)]).Encode());
+        var bytes = new GraphProtocolResultHeaderMessage([("a", 4)]).Encode();
+        bytes[^1] = tag;
+        Should.Throw<ProtocolException>(() => GraphProtocolResultHeaderMessage.Decode(bytes));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Protocol] - Only a scalar tag identifies a SQL array inside a list")]
+    public void Decode_List_ShouldDistinguishArraysFromScalarTags()
+    {
+        var list = new int?[] { 1, null };
+        byte[] encoded = GraphValueCodec.Encode(list);
+        GraphValueEncoding.Measure<CountingGraphEncodingMessages>(list).ShouldBe(encoded.Length);
+        GraphValueEncoding.Decode<CountingGraphEncodingMessages>(encoded).ContainsArray.ShouldBeFalse();
+        GraphValueCodec.Decode(encoded).ShouldBeOfType<object?[]>().ShouldBe(new object?[] { 1, null });
+
+        var ids = GraphValueCodec.Encode(new[] { Guid.Empty });
+        ids[0].ShouldBe((byte)1);
+        GraphValueCodec.Decode(ids).ShouldBeOfType<object?[]>().ShouldBe(new object?[] { Guid.Empty });
+
+        byte[] cell = DatabaseValueCodec.EncodeComponent(list);
+        byte[] raw = [1, 1, 0, 0, 0, 0, (byte)cell.Length, 0, 0, 0, .. cell];
+        GraphValueEncoding.Decode<CountingGraphEncodingMessages>(raw).ContainsArray.ShouldBeTrue();
+        Should.Throw<ProtocolException>(() => GraphValueCodec.Decode(raw));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Protocol] - Binary values retain the binary scalar tag")]
+    public void Encode_BinaryParameter_ShouldPreserveBinaryBytes()
+    {
+        byte[] binary = [0, 255];
+        var encoded = GraphValueCodec.Encode(binary);
+        encoded[5].ShouldBe((byte)DatabaseType.Binary);
+        GraphValueCodec.Encode(new sbyte[] { 0, -1 }).ShouldBe(encoded);
+        GraphValueCodec.Decode(encoded).ShouldBeOfType<byte[]>().ShouldBe(binary);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph.Protocol] - A vector parameter uses the existing scalar envelope and cannot become a result")]
     public void Decode_VectorInComposite_ShouldRefuseResultAndMeasureParameterExactly()
     {

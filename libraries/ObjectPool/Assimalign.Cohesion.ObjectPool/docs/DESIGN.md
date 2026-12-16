@@ -21,10 +21,6 @@ disables both storage paths, including the fast slot, while preserving return-po
 A limit of one permits only the fast slot. Renting from a zero-retention pool always creates an
 instance through the configured factory.
 
-Compared with `10.0.0-preview.1`, negative limits now fail during construction instead of being
-accepted, and a zero limit no longer retains one instance. These are behavior changes; public
-signatures and positive-limit retention behavior are unchanged.
-
 ## Layout Example
 
 ```text

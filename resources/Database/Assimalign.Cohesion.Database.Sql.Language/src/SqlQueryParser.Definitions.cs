@@ -21,10 +21,15 @@ public sealed partial class SqlQueryParser
         return name;
     }
 
+    // SQL function bodies evaluate ordinary expressions. Their declared
+    // parameters and return type still go through the declaration checks.
+    private bool AllowsSearchExpression => _declarationExpression is DeclarationExpressionKind.None
+        or DeclarationExpressionKind.Function or DeclarationExpressionKind.FunctionQuery;
+
     private string ParseDefinitionType(ref TokenLexer lexer, string subject)
         => ParseDefinitionType(ref lexer, subject, out _);
 
-    private string ParseDefinitionType(ref TokenLexer lexer, string subject, out DatabaseTypeInfo? resolvedType)
+    private string ParseDefinitionType(ref TokenLexer lexer, string subject, out DatabaseTypeInfo? resolvedType, bool expressionCast = false)
     {
         resolvedType = null;
         if (!IsIdentifierOrKeyword(ref lexer))
@@ -43,6 +48,11 @@ public sealed partial class SqlQueryParser
         // ISO temporal precision precedes the time-zone suffix. Also recognize the suffix
         // before arguments, so every spelling receives the same modifier diagnostic.
         type = ParseTimeZoneWords(ref lexer, type);
+        if ((type.Equals("tsvector", StringComparison.OrdinalIgnoreCase) || type.Equals("tsquery", StringComparison.OrdinalIgnoreCase)) &&
+            (!expressionCast || arguments.Length != 0 || IsWord(ref lexer, "ARRAY") || lexer.Current.Type == TokenType.LeftBracket || !AllowsSearchExpression))
+        {
+            AddTypeModifierDiagnostic(subject, ErrorMessages.TextExpressionOnly, start, _lastTokenEnd, "CS05100");
+        }
         type += arguments;
         if (_parseDiagnostics.Count == diagnosticsBeforeType &&
             SqlTypeModifiers.TrySplit(type, out string name, out int? first, out int? second))
@@ -56,17 +66,26 @@ public sealed partial class SqlQueryParser
                 resolvedType = builtIn;
             }
         }
-        if (IsWord(ref lexer, "ARRAY") || CurrentText(ref lexer) == "[")
+        if (IsWord(ref lexer, "ARRAY") || lexer.Current.Type == TokenType.LeftBracket)
         {
             int arrayStart = lexer.Current.Position;
             if (IsWord(ref lexer, "ARRAY")) { Advance(ref lexer); }
-            while (CurrentText(ref lexer) == "[")
+            if (lexer.Current.Type == TokenType.LeftBracket)
             {
                 Advance(ref lexer);
+                if (lexer.Current.Type == TokenType.Integer) { Advance(ref lexer); }
                 Expect(ref lexer, TokenType.RightBracket, _errorArrayTypeClosingExpected);
             }
-            AddTypeModifierDiagnostic(subject, ErrorMessages.SqlQueryParserParseDefinitionTypeVoid, arrayStart, _lastTokenEnd, "CK00001");
-            resolvedType = null;
+            if (resolvedType is null || lexer.Current.Type == TokenType.LeftBracket || IsWord(ref lexer, "ARRAY"))
+            {
+                AddTypeModifierDiagnostic(subject, ErrorMessages.SqlQueryParserParseDefinitionTypeVoid, arrayStart, _lastTokenEnd, "CK00001");
+                resolvedType = null;
+            }
+            else
+            {
+                type += "[]";
+                resolvedType = new DatabaseTypeInfo(DatabaseType.Array, elementType: resolvedType);
+            }
         }
         return type;
     }
@@ -101,6 +120,10 @@ public sealed partial class SqlQueryParser
         if ((type.Equals("TIME", StringComparison.OrdinalIgnoreCase) || type.Equals("TIMESTAMP", StringComparison.OrdinalIgnoreCase)) &&
             (IsWord(ref lexer, "WITH") || IsWord(ref lexer, "WITHOUT")))
         {
+            // The following WITH or WITHOUT can introduce a JSON wrapper.
+            var next = lexer;
+            if (AdvancePastComments(ref next) && (IsWord(ref next, "WRAPPER") || IsWord(ref next, "ARRAY") ||
+                IsWord(ref next, "CONDITIONAL") || IsWord(ref next, "UNCONDITIONAL"))) { return type; }
             type = AppendTypeWord(ref lexer, type);
             if (!IsWord(ref lexer, "TIME")) { AddExpectedDiagnostic(ref lexer, "TIME in the time-zone type name"); return type; }
             type = AppendTypeWord(ref lexer, type);
@@ -289,7 +312,7 @@ public sealed partial class SqlQueryParser
         else
         {
             ExpectKeyword(ref lexer, "RETURN", "RETURN and one expression (SQL expression bodies only)");
-            body = ParseExpression(ref lexer);
+            body = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.Function);
         }
         if (atomic)
         {
@@ -356,6 +379,80 @@ public sealed partial class SqlQueryParser
             ExpectDdlToken(ref lexer, TokenType.RightParen, "')' after the function signature");
         }
         return new SqlDropFunctionExpression(name, types, Location.Create(1, 1, pos, _lastTokenEnd));
+    }
+
+    private SqlCreateEnumExpression ParseCreateType(ref TokenLexer lexer, int pos)
+    {
+        Advance(ref lexer);
+        string name = ParseDefinitionName(ref lexer, "a type name");
+        ExpectKeyword(ref lexer, "AS", "AS ENUM");
+        if (IsWord(ref lexer, "ENUM")) { Advance(ref lexer); }
+        else { AddExpectedDiagnostic(ref lexer, "ENUM"); }
+        var labels = new List<string>();
+        if (Expect(ref lexer, TokenType.LeftParen, "'('") && lexer.Current.Type != TokenType.RightParen)
+        {
+            while (true)
+            {
+                labels.Add(ParseEnumLabel(ref lexer));
+                if (lexer.Current.Type != TokenType.Comma) { break; }
+                Advance(ref lexer);
+            }
+        }
+        Expect(ref lexer, TokenType.RightParen, "')'");
+        return new SqlCreateEnumExpression(name, labels, Location.Create(1, 1, pos, _lastTokenEnd));
+    }
+
+    private SqlAlterEnumExpression ParseAlterType(ref TokenLexer lexer, int pos)
+    {
+        Advance(ref lexer);
+        string name = ParseDefinitionName(ref lexer, "a type name");
+        bool rename = IsWord(ref lexer, "RENAME");
+        ExpectWord(ref lexer, rename ? "RENAME" : "ADD");
+        ExpectWord(ref lexer, "VALUE");
+        bool guard = !rename && ParseExistenceGuard(ref lexer, notExists: true);
+        string? oldLabel = null;
+        if (rename)
+        {
+            oldLabel = ParseEnumLabel(ref lexer);
+            ExpectWord(ref lexer, "TO");
+        }
+        string label = ParseEnumLabel(ref lexer);
+        string? neighbor = null;
+        bool after = !rename && IsWord(ref lexer, "AFTER");
+        if (after || !rename && IsWord(ref lexer, "BEFORE"))
+        {
+            Advance(ref lexer);
+            neighbor = ParseEnumLabel(ref lexer);
+        }
+        return new SqlAlterEnumExpression(name, label, oldLabel, guard, neighbor, after, Location.Create(1, 1, pos, _lastTokenEnd));
+    }
+
+    private string ParseEnumLabel(ref TokenLexer lexer)
+    {
+        if (lexer.Current.Type != TokenType.String)
+        {
+            AddExpectedDiagnostic(ref lexer, "an enum label in single quotes");
+            return string.Empty;
+        }
+        string label = UnquoteStringLiteral(CurrentText(ref lexer));
+        Advance(ref lexer);
+        return label;
+    }
+
+    private SqlDropTypeExpression ParseDropType(ref TokenLexer lexer, int pos)
+    {
+        Advance(ref lexer);
+        bool ifExists = ParseExistenceGuard(ref lexer, notExists: false);
+        var names = new List<string>();
+        while (true)
+        {
+            names.Add(ParseDefinitionName(ref lexer, "a type name"));
+            if (lexer.Current.Type != TokenType.Comma) { break; }
+            Advance(ref lexer);
+        }
+        if (IsWord(ref lexer, "RESTRICT")) { Advance(ref lexer); }
+        else if (IsWord(ref lexer, "CASCADE")) { RejectIdentityConstruct(ref lexer, "DROP TYPE CASCADE"); }
+        return new SqlDropTypeExpression(names, ifExists, Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
     private SqlCreateDomainExpression ParseCreateDomain(ref TokenLexer lexer, int pos)

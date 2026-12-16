@@ -7,7 +7,7 @@ using Assimalign.Cohesion.Database.Types;
 namespace Assimalign.Cohesion.Database.Graph.Protocol;
 
 /// <summary>Encodes Graph composite values, exact Decimal bits and scalar DatabaseValueCodec components.</summary>
-/// <remarks>This format requires GraphProtocol.CompositeValues. It is never an index key format.
+/// <remarks>This wire format is independent of index keys.
 /// Lists decode to object arrays; maps decode to read-only ordinal string dictionaries.</remarks>
 public static class GraphValueCodec
 {
@@ -31,7 +31,7 @@ public static class GraphValueCodec
     public static object? Decode(ReadOnlySpan<byte> payload)
     {
         var decoded = GraphValueEncoding.Decode<GraphEncodingMessages>(payload);
-        if (decoded.ContainsVector) { throw new ProtocolException(ErrorMessages.CompositeMalformed); }
+        if (decoded.ContainsVector || decoded.ContainsArray || decoded.ContainsSpatial) { throw new ProtocolException(ErrorMessages.CompositeMalformed); }
         return decoded.Value;
     }
 

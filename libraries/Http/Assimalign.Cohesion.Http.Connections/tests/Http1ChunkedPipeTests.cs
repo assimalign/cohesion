@@ -152,6 +152,7 @@ public class Http1ChunkedPipeTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp1(new TestConnectionListener(transport));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         await using IHttpConnection connection = await listener.AcceptAsync();
         IHttpConnectionContext server = await connection.OpenAsync();
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));

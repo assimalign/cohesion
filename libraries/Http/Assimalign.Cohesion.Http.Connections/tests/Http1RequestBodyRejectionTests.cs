@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -97,7 +98,7 @@ public class Http1RequestBodyRejectionTests
             http1 => http1.Limits.MaxRequestBodySize = 16,
             onReadFailure: exchange =>
             {
-                exchange.Response.StatusCode = HttpStatusCode.RequestEntityTooLarge;
+                exchange.Response.StatusCode = HttpStatusCode.ContentTooLarge;
                 exchange.Response.Body = new MemoryStream(Encoding.ASCII.GetBytes("upload too large"));
                 return Task.CompletedTask;
             });
@@ -164,6 +165,7 @@ public class Http1RequestBodyRejectionTests
 
         await using (HttpConnectionListener listener = new(options))
         {
+            await listener.BindAsync(CancellationToken.None);
             await using IHttpConnection connection = await listener.AcceptAsync();
             IHttpConnectionContext connectionContext = await connection.OpenAsync();
 

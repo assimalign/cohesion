@@ -1,7 +1,7 @@
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
-using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Hosting;
 using Assimalign.Cohesion.Web.Routing;
 

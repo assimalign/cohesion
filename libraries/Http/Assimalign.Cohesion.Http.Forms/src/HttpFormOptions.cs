@@ -7,15 +7,14 @@ namespace Assimalign.Cohesion.Http;
 /// <summary>
 /// Per-parse limits applied by <see cref="HttpFormFeature"/> when reading an
 /// <c>application/x-www-form-urlencoded</c> or <c>multipart/form-data</c>
-/// request body. Every limit maps to a defence against unbounded memory or CPU
-/// use by a hostile or malformed body; exceeding one throws an
-/// <see cref="InvalidDataException"/> mid-parse whose
-/// <see cref="System.Exception.InnerException"/> is an
-/// <see cref="HttpFormLimitExceededException"/>, so a caller can tell a body over a limit
-/// (<c>413 Content Too Large</c>) from a malformed one (<c>400 Bad Request</c>) by type.
-/// Its <see cref="HttpFormLimitExceededException.Limit"/> identifies the exceeded limit without
-/// interpreting message text or recording request input.
+/// request body.
 /// </summary>
+/// <remarks>
+/// The parser throws <see cref="HttpFormLimitExceededException"/> when a form exceeds
+/// a configured limit and <see cref="InvalidDataException"/> when the form is malformed.
+/// <see cref="HttpFormLimitExceededException.Limit"/> identifies the limit that was exceeded.
+/// Crossing <see cref="MemoryBufferThreshold"/> moves an upload to disk and allows parsing to continue.
+/// </remarks>
 public class HttpFormOptions
 {
     internal static readonly HttpFormOptions Default = new HttpFormOptions();
@@ -28,12 +27,12 @@ public class HttpFormOptions
 
     /// <summary>
     /// Default value for <see cref="MultipartBoundaryLengthLimit"/>.
-    /// Defaults to 128 bytes.
+    /// Defaults to 128 characters.
     /// </summary>
     public const int DefaultMultipartBoundaryLengthLimit = 128;
 
     /// <summary>
-    /// Default value for <see cref="MultipartBodyLengthLimit "/>.
+    /// Default value for <see cref="MultipartBodyLengthLimit"/>.
     /// Defaults to 134,217,728 bytes, which is approximately 128MB.
     /// </summary>
     public const long DefaultMultipartBodyLengthLimit = 1024 * 1024 * 128;
@@ -48,58 +47,56 @@ public class HttpFormOptions
     public int MemoryBufferThreshold { get; set; } = DefaultMemoryBufferThreshold;
 
     /// <summary>
-    /// A limit for the number of urlencoded values or multipart sections to allow.
+    /// The maximum number of URL-encoded values or multipart sections. Defaults to 1,024.
     /// Every multipart section counts, including file sections, repeated field names, and sections
     /// without a field name that would otherwise be skipped. The section that exceeds this limit
     /// is rejected before its body is consumed.
-    /// Forms that exceed this limit will throw an <see cref="InvalidDataException"/> when parsed.
-    /// Its inner <see cref="HttpFormLimitExceededException"/> identifies
-    /// <see cref="HttpFormLimit.ValueCount"/> for urlencoded values or
+    /// Exceeding this limit throws <see cref="HttpFormLimitExceededException"/> with
+    /// <see cref="HttpFormLimit.ValueCount"/> for URL-encoded values or
     /// <see cref="HttpFormLimit.MultipartSectionCount"/> for multipart sections.
-    /// Defaults to 1024.
     /// </summary>
     public int ValueCountLimit { get; set; } = HttpFormReader.DefaultValueCountLimit;
 
     /// <summary>
-    /// A limit on the length of individual keys. Forms containing keys that exceed this limit will
-    /// throw an <see cref="InvalidDataException"/> when parsed.
-    /// Defaults to 2,048 bytes, which is approximately 2KB.
+    /// The maximum length of a URL-encoded key before percent decoding. Defaults to 2,048 characters.
+    /// The parser throws <see cref="HttpFormLimitExceededException"/> with
+    /// <see cref="HttpFormLimit.KeyLength"/> when a key exceeds this limit.
     /// </summary>
     public int KeyLengthLimit { get; set; } = HttpFormReader.DefaultKeyLengthLimit;
 
     /// <summary>
-    /// A limit on the length of individual form values. Forms containing values that exceed this
-    /// limit will throw an <see cref="InvalidDataException"/> when parsed.
-    /// Defaults to 4,194,304 bytes, which is approximately 4MB.
+    /// The maximum length of a URL-encoded value before percent decoding. Defaults to 4,194,304 characters.
+    /// The parser throws <see cref="HttpFormLimitExceededException"/> with
+    /// <see cref="HttpFormLimit.ValueLength"/> when a value exceeds this limit.
     /// </summary>
     public int ValueLengthLimit { get; set; } = HttpFormReader.DefaultValueLengthLimit;
 
     /// <summary>
-    /// A limit for the length of the boundary identifier. Forms with boundaries that exceed this
-    /// limit will throw an <see cref="InvalidDataException"/> when parsed.
-    /// Defaults to 128 bytes.
+    /// The maximum length of the multipart boundary identifier. Defaults to 128 characters.
+    /// The parser throws <see cref="HttpFormLimitExceededException"/> with
+    /// <see cref="HttpFormLimit.MultipartBoundaryLength"/> when the boundary exceeds this limit.
     /// </summary>
     public int MultipartBoundaryLengthLimit { get; set; } = DefaultMultipartBoundaryLengthLimit;
 
     /// <summary>
-    /// A limit for the number of headers to allow in each multipart section. Headers with the same name will
-    /// be combined. Form sections that exceed this limit will throw an <see cref="InvalidDataException"/>
-    /// when parsed.
-    /// Defaults to 16.
+    /// The maximum number of headers in each multipart section. Defaults to 16.
+    /// Headers with the same name are combined. The parser throws <see cref="HttpFormLimitExceededException"/>
+    /// with <see cref="HttpFormLimit.MultipartHeadersCount"/> when a section exceeds this limit.
     /// </summary>
     public int MultipartHeadersCountLimit { get; set; } = HttpMultipartFormReader.DefaultHeadersCountLimit;
 
     /// <summary>
-    /// A limit for the total length of the header keys and values in each multipart section.
-    /// Form sections that exceed this limit will throw an <see cref="InvalidDataException"/> when parsed.
-    /// Defaults to 16,384 bytes, which is approximately 16KB.
+    /// The length limit for each multipart header block and each preamble line. Defaults to 16,384 bytes.
+    /// The parser throws <see cref="HttpFormLimitExceededException"/> with
+    /// <see cref="HttpFormLimit.MultipartHeadersLength"/> when either exceeds this limit
+    /// or the entire preamble exceeds twice this limit.
     /// </summary>
     public int MultipartHeadersLengthLimit { get; set; } = HttpMultipartFormReader.DefaultHeadersLengthLimit;
 
     /// <summary>
-    /// A limit for the length of each multipart body. Forms sections that exceed this limit will throw an
-    /// <see cref="InvalidDataException"/> when parsed.
-    /// Defaults to 134,217,728 bytes, which is approximately 128MB.
+    /// The maximum length of each multipart section body. Defaults to 134,217,728 bytes (128 MiB).
+    /// The parser throws <see cref="HttpFormLimitExceededException"/> with
+    /// <see cref="HttpFormLimit.MultipartBodyLength"/> when a section body exceeds this limit.
     /// </summary>
     public long MultipartBodyLengthLimit { get; set; } = DefaultMultipartBodyLengthLimit;
 }

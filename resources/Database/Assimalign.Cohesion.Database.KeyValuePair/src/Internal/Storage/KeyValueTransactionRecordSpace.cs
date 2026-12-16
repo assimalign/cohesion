@@ -14,10 +14,13 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 internal sealed class KeyValueTransactionRecordSpace : TransactionRecordSpace
 {
     private readonly KeyValueStorage _storage;
+    private readonly Action<StorageTransaction, PageId, int, ReadOnlySpan<byte>, int> _adjustTotals;
 
-    internal KeyValueTransactionRecordSpace(KeyValueStorage storage)
+    internal KeyValueTransactionRecordSpace(KeyValueStorage storage,
+        Action<StorageTransaction, PageId, int, ReadOnlySpan<byte>, int> adjustTotals)
     {
         _storage = storage;
+        _adjustTotals = adjustTotals;
     }
 
     /// <inheritdoc />
@@ -26,11 +29,23 @@ internal sealed class KeyValueTransactionRecordSpace : TransactionRecordSpace
 
     /// <inheritdoc />
     protected override void UpdateCore(StorageTransaction transaction, PageId pageId, int slotIndex, ReadOnlySpan<byte> record)
-        => _storage.UpdateEntry(transaction, pageId, slotIndex, record);
+    {
+        // The version store only updates a record to clear its deleter during undo.
+        _storage.UpdateEntry(transaction, pageId, slotIndex, record);
+        _adjustTotals(transaction, pageId, slotIndex, record, 1);
+    }
 
     /// <inheritdoc />
     protected override void DeleteCore(StorageTransaction transaction, PageId pageId, int slotIndex)
-        => _storage.DeleteEntry(transaction, pageId, slotIndex);
+    {
+        var record = _storage.ReadEntry(pageId, slotIndex);
+        if (RecordVersionStamp.ReadStamps(record.Span).Deleter == TransactionSequence.None)
+        {
+            _adjustTotals(transaction, pageId, slotIndex, record.Span, -1);
+        }
+
+        _storage.DeleteEntry(transaction, pageId, slotIndex);
+    }
 
     /// <inheritdoc />
     protected override ulong PackLocationCore(PageId pageId, int slotIndex)

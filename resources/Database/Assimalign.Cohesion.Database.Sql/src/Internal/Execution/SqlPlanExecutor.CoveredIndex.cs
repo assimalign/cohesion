@@ -36,7 +36,7 @@ internal sealed partial class SqlPlanExecutor
         for (int i = 0; i < indexes.Count; i++)
         {
             var index = indexes[i];
-            if (index.Predicate is null && TryCover(select, index, null, token) is { } full) { return full; }
+            if (index.Analyzer is null && index.Predicate is null && TryCover(select, index, null, token) is { } full) { return full; }
         }
         return null;
     }
@@ -152,7 +152,7 @@ internal sealed partial class SqlPlanExecutor
                 path.Seek.Index.KeyOrders, _catalog.DefaultCollation, values);
             var reader = new DatabaseKeyReader(cursor.CurrentPayload.Span);
             foreach (int ordinal in path.IncludedOrdinals)
-            { values[ordinal] = SqlRowCodec.ReadValue(ref reader, table.Columns[ordinal].Type.Type); }
+            { values[ordinal] = SqlRowCodec.ReadColumn(ref reader, table.Columns[ordinal]); }
             if (!reader.IsAtEnd) { throw new DatabaseTypeException(ErrorMessages.CoveredIndexTupleInvalid); }
             return values;
         }

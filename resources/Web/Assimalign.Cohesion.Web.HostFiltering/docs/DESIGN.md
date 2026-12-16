@@ -205,12 +205,6 @@ request correlation, empty and forwarded hosts, truncation, malformed ports and
 unsplittable authorities over raw HTTP/1.1, counter publication, and zero allocation
 for disabled diagnostics. Trusted-forwarding tests also cover malformed ports.
 
-Compared with 10.0.0-preview.1, this adds an opt-in diagnostic signal and exact
-counter, with no public API or host-acceptance change. Preview.1's rejection branch
-was silent; this observability gap does not itself bypass host validation.
-The malformed-port correction changes only the unreleased event payload; the source
-did not exist in 10.0.0-preview.1, so it adds no breaking change against that release.
-
 ## Non-goals
 
 - **No hosting integration.** `Web.Hosting` does not reference the package

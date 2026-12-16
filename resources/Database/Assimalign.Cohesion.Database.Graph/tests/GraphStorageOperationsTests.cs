@@ -159,9 +159,9 @@ public sealed class GraphStorageOperationsTests
         blankStatement.ParamName.ShouldBe("statement");
         closedState.ShouldBe(TransactionState.Faulted);
         statementError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        statementError.Message.ShouldStartWith("CG06012", Case.Sensitive);
+        statementError.Message.ShouldStartWith("Database", Case.Sensitive);
         handshakeError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        handshakeError.Message.ShouldStartWith("CG06012", Case.Sensitive);
+        handshakeError.Message.ShouldStartWith("Database", Case.Sensitive);
         engine.State.ShouldBe(EngineState.Running);
         beforeTheReopen.Data.ShouldBe(atTheFailure.Data);
         beforeTheReopen.Journal.ShouldBe(atTheFailure.Journal);
@@ -366,6 +366,9 @@ public sealed class GraphStorageOperationsTests
 
     private static async Task<ProtocolErrorMessage> ReadErrorAsync(ProtocolChannel channel, CancellationToken token)
     {
+        var diagnostics = await ReadAsync(channel, token);
+        diagnostics.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+        ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CG06012");
         var frame = await ReadAsync(channel, token);
         frame.Type.ShouldBe(ProtocolMessageType.Error);
         return ProtocolErrorMessage.Decode(frame.Payload.Span);

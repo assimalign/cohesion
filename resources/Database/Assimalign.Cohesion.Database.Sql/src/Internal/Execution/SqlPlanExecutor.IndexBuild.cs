@@ -43,6 +43,7 @@ internal sealed partial class SqlPlanExecutor
             statement.ObserveCopyJournalStart(_storage.JournalLength);
             statement.CheckCopySpace(1);
             long journalStart = 0;
+            PostingIndex? posting = null;
             var index = await WithMigrationAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction,
                 async bracket =>
                 {
@@ -51,7 +52,12 @@ internal sealed partial class SqlPlanExecutor
                     statement.CheckCopySpace(1);
                     long allocationStart = statement.CaptureCopyAllocations();
                     journalStart = _storage.JournalLength - 38;
-                    var createdIndex = physicalOwner == 0
+                    if (definition.Kind == IndexKind.Posting)
+                    {
+                        posting = await _indexManager.CreatePostingAsync(statement.Transaction, table.ObjectId, eventOwner,
+                            definition, physicalOwner != 0, cancellationToken).ConfigureAwait(false);
+                    }
+                    var createdIndex = posting is not null ? null : physicalOwner == 0
                         ? await _indexManager.CreateIndexAsync(statement.Transaction, table.ObjectId, definition, cancellationToken, eventOwner).ConfigureAwait(false)
                         : await _indexManager.CreatePreparedAsync(statement.Transaction, table.ObjectId, physicalOwner, definition, cancellationToken).ConfigureAwait(false);
                     // Track registration before the bracket's durable end can fail.
@@ -64,10 +70,15 @@ internal sealed partial class SqlPlanExecutor
                 retryIndexAdmission: retryRootAdmission).ConfigureAwait(false);
             IndexBuildBoundary?.Invoke("root-committed", 0, _storage.JournalLength);
             await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
+            if (posting is not null)
+            {
+                await BuildPostingsAsync(table, metadata!, posting, ordinals, statement, physicalOwner != 0, cancellationToken).ConfigureAwait(false);
+                buildSucceeded = true;
+                return;
+            }
             // A root never moves on splits. Capture once, outside the row-bracket loop;
             // per-bracket costing must not walk/allocate the whole database directory.
-            var registration = _indexManager.ExportRegistrations(includePrepared: true)
-                .Single(value => value.ObjectId == table.ObjectId && value.Definition.Name == definition.Name);
+            var registration = _indexManager.Registration(table.ObjectId, definition.Name, includePrepared: physicalOwner != 0);
             long root = registration.RootPageId;
             ulong owner = _indexManager.PageOwner(registration);
             long processed = 0;
@@ -103,7 +114,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var key = BuildIndexKey(table, ordinals, version.Values, metadata?.KeyOrders);
-                        await index.InsertVersionAsync(bracket, key, SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex),
+                        await index!.InsertVersionAsync(bracket, key, SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex),
                             version.Writer, version.Deleter, BuildIndexPayload(table, metadata, version.Values), cancellationToken).ConfigureAwait(false);
                     }
                     statement.AddCopyAllocations(allocationStart);
@@ -122,7 +133,7 @@ internal sealed partial class SqlPlanExecutor
                     try { memory.Reserve(80L + IndexBuildLoop.ChunkSize * 96L); return memory; }
                     catch { memory.Dispose(); throw; }
                 }, retain: version => memory!.Retain(version.Values)).ConfigureAwait(false);
-            await ValidateBuiltUniqueIndexAsync(table, index, statement, cancellationToken,
+            await ValidateBuiltUniqueIndexAsync(table, index!, statement, cancellationToken,
                 metadata is not null && (metadata.Predicate is not null || statement.ProvisioningProgress is null) ? ordinals : null,
                 metadata?.Predicate is not null).ConfigureAwait(false);
             statement.ProvisioningProgress?.Invoke(processed, processed);
@@ -177,13 +188,7 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
-    // Unpublished trees are never published by unrelated DDL.
-    // A crash discards their directory entries; the pending operation rebuilds them.
-    // This snapshot may miss a concurrent publication. The catalog merges only
-    // this statement's added descriptions under its publication lock.
-    private IReadOnlyList<BTreeIndexRegistration> PublishedRegistrations(IReadOnlyList<SqlCatalogIndex> added, bool includePrepared = false)
-        => _indexManager.ExportRegistrations(includePrepared).Where(registration =>
-            _catalog.TryGetIndex(registration.ObjectId, registration.Definition.Name, out _) ||
-            added.Any(index => index.TableObjectId == registration.ObjectId &&
-                string.Equals(index.Name, registration.Definition.Name, StringComparison.OrdinalIgnoreCase))).ToArray();
+    // The caller holds the affected table grants. Capture just those trees.
+    private BTreeIndexRegistration[] PublishedRegistrations(IReadOnlyList<SqlCatalogIndex> added, bool includePrepared = false)
+        => added.Select(index => _indexManager.Registration(index.TableObjectId, index.Name, includePrepared)).ToArray();
 }

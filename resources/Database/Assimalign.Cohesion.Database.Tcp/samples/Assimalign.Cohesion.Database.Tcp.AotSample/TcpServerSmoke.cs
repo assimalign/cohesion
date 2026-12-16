@@ -87,6 +87,7 @@ internal static class TcpServerSmoke
         var authenticate = await Read();
         await Send(ProtocolMessageType.AuthenticateResponse, []);
         var ready = await Read();
+        channel.SetAgreement(ProtocolReadyMessage.Decode(ready.Payload.Span));
         await Send(ProtocolMessageType.Ping, []);
         var pong = await Read();
         await Send(ProtocolMessageType.Terminate, []);

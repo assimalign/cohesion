@@ -466,8 +466,8 @@ public sealed partial class SqlAggregateExecutionTests
             .ShouldBeAssignableTo<DatabaseResultSet>();
 
         // Assert
-        result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.String, DatabaseType.Decimal, DatabaseType.Int64]);
-        CheckRows(await ReadRowsAsync(result), [[null, 11m, 11L], ["blue", 4m, -3L], ["empty", 0m, 0L], ["red", 14m, 4L]]);
+        result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.String, DatabaseType.Decimal, DatabaseType.Int32]);
+        CheckRows(await ReadRowsAsync(result), [[null, 11m, 11], ["blue", 4m, -3], ["empty", 0m, 0], ["red", 14m, 4]]);
     }
 
     /// <summary>Current binary text grouping keeps distinct case variants and MIN/MAX preserve string values.</summary>
@@ -604,6 +604,8 @@ public sealed partial class SqlAggregateExecutionTests
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Aggregates: incompatible alternative operand types fail clearly")]
     [InlineData("CASE WHEN id = 1 THEN amount ELSE category END")]
     [InlineData("COALESCE(amount, category)")]
+    [InlineData("GREATEST(amount, category)")]
+    [InlineData("LEAST(amount, category)")]
     public async Task Aggregates_IncompatibleAlternativeTypes_ShouldRejectDuringPlanning(string expression)
     {
         // Arrange

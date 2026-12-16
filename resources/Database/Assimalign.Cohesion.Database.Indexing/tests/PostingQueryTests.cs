@@ -79,10 +79,10 @@ public sealed class PostingQueryTests
             int k = random.Next(1, 9);
             var top = index.FindTopK(reader, query, k, int.MaxValue, 64L << 20, normalization: normalization, coverDensity: cover);
             top.StoppedAtBound.ShouldBeFalse(context);
-            var ranked = matches.Select(pair => (EntryReference: pair.Key,
-                Rank: cover ? query.RankCoverDensity(pair.Value, normalization) : query.Rank(pair.Value, normalization)))
+            var ranked = matches.Select(pair => new PostingMatch(pair.Key,
+                cover ? query.RankCoverDensity(pair.Value, normalization) : query.Rank(pair.Value, normalization), false))
                 .OrderByDescending(hit => hit.Rank).ThenBy(hit => hit.EntryReference).Take(k);
-            top.Matches.Select(hit => (hit.EntryReference, hit.Rank)).ShouldBe(ranked, context);
+            top.Matches.ShouldBe(ranked, context);
         }
     }
 

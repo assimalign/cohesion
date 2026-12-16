@@ -36,7 +36,7 @@ internal sealed class SqlPlanCache
     internal int Weight => Size().Weight;
     internal void Clear() => Volatile.Write(ref _directory, null);
 
-    internal readonly record struct Parameter(string Name, DatabaseType Type);
+    internal readonly record struct Parameter(string Name, DatabaseType Type, DatabaseType ElementType = DatabaseType.Null);
 
     internal readonly record struct Key(string Text, Parameter[] Parameters,
         (ulong Definition, ulong Storage) Generation, SqlFunctionEnvironment Functions)
@@ -79,7 +79,8 @@ internal sealed class SqlPlanCache
             {
                 var type = SqlPlanner.GroupValueType(pair.Value);
                 if (type == DatabaseType.Null && pair.Value is not null) { return false; }
-                signature[i++] = new(pair.Key, type);
+                var elementType = pair.Value is SqlArray array ? array.Element.Type : DatabaseType.Null;
+                signature[i++] = new(pair.Key, type, elementType);
             }
         }
         key = new(text, signature, generation, functions);
@@ -365,6 +366,12 @@ internal sealed class SqlPlanCache
                 case SqlParameterExpression parameter:
                     Rebind |= !projection;
                     return _names?.Contains(ParameterBindings.BareName(parameter.ParameterName)) == true;
+                case SqlCastExpression { Operand: SqlLiteralExpression { LiteralType: SqlLiteralType.String } } cast
+                    when _functions.Types.HasEnums && _functions.Types.Resolve(cast.TargetType, out _) is { IsEnum: true }:
+                    // Binding already resolved the constant. The definition
+                    // generation and environment pin this exact label identity.
+                    Size += 256;
+                    return true;
                 case SqlBetweenExpression between:
                     Rebind = true;
                     Size += 768;
@@ -392,7 +399,8 @@ internal sealed class SqlPlanCache
                 case SqlBinaryExpression binary:
                     Size += 512;
                     if (binary.Operator is SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
-                        or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo or SqlBinaryOperator.Concat) { Rebind = true; }
+                        or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo or SqlBinaryOperator.DoublePipe or SqlBinaryOperator.DoubleAmpersand
+                        or SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryPhrase) { Rebind = true; }
                     else if (binary.Operator is not (SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
                         or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterOrEqual)) { return false; }
                     return Accept(binary.Left) && Accept(binary.Right);
@@ -408,8 +416,7 @@ internal sealed class SqlPlanCache
                     {
                         if (!SqlStandardLibrary.Contains(function)) { return false; }
                         if (function is SqlAggregateFunction) { continue; }
-                        if (function.Volatility != SqlFunctionVolatility.Immutable ||
-                            function is not (SqlBuiltinScalarFunction or SqlUpperFunction or SqlLowerFunction or SqlLengthFunction or SqlAbsFunction))
+                        if (function.Volatility != SqlFunctionVolatility.Immutable || function is not SqlBuiltinScalarFunction)
                         { return false; }
                     }
                     for (int i = 0; i < call.Arguments.Count; i++)

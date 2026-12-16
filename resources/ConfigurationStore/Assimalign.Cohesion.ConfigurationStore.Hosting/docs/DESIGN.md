@@ -33,10 +33,7 @@ Bare `/healthz`, `/readyz`, and `/livez` remain open for orchestrators and load 
 namespaced aliases follow the `/cohesion/v1` loopback rule. These routes are relative to the configured
 endpoint base path.
 
-This is a behavior break from 10.0.0-preview.1 (#1431, owner decision 46, accepted on
-decision 15's preview terms): a reachable
-standalone listener previously accepted remote reads, commands, and stop requests
-without credentials. The listener serves no command or stop route.
+The listener serves no command or stop route.
 
 ## Boundaries
 

@@ -245,7 +245,17 @@ internal sealed partial class SqlPlanner
                         var rightColumn = previousRight?.Column ?? allColumns[rightOrdinal];
                         var common = UsingType(leftColumn.Type, rightColumn.Type, name, statement);
                         bool sameDomain = string.Equals(leftColumn.DomainName, rightColumn.DomainName, StringComparison.OrdinalIgnoreCase);
-                        if (!sameDomain) { common = new DatabaseTypeInfo(common.Type); }
+                        string? domain = leftColumn.DomainName;
+                        if (!sameDomain)
+                        {
+                            common = new DatabaseTypeInfo(common.Type);
+                            // USING strips a domain, but its base can still be
+                            // an enum. Keep that identity on the merged column.
+                            var enumeration = scope.EnumByName(domain);
+                            if (enumeration != scope.EnumByName(rightColumn.DomainName))
+                            { throw SqlEnumOperations.Mismatch().At(statement.Location); }
+                            domain = enumeration?.Name;
+                        }
                         var leftValue = previous?.Value ?? scope.BindSourceColumn(leftOrdinal);
                         var rightValue = previousRight?.Value ?? scope.BindSourceColumn(rightOrdinal);
                         // PostgreSQL parse_clause.c:1676-1709,1718-1733: choose a common type,
@@ -286,7 +296,7 @@ internal sealed partial class SqlPlanner
                                     ? leftColumn.Collation is not null || rightColumn.Collation is not null ? collation.Resolve(null) : null
                                     : kind == SqlJoinType.RightOuter ? rightColumn.Collation : leftColumn.Collation,
                                 // PostgreSQL parse_coerce.c:1360-1387 preserves identical domains.
-                                domainName: sameDomain ? leftColumn.DomainName : null)
+                                domainName: domain)
                             { HasSynthesizedName = leftColumn.HasSynthesizedName || rightColumn.HasSynthesizedName }, value);
                         merged.Add(leftOrdinal);
                         var hiddenOwner = bindings.Last(binding => binding.Offset <= rightOrdinal);
@@ -452,6 +462,7 @@ internal sealed partial class SqlPlanner
     /// <summary>Selects the common USING type, retaining modifiers only when both inputs agree.</summary>
     private DatabaseTypeInfo UsingType(DatabaseTypeInfo left, DatabaseTypeInfo right, string name, SqlQueryExpression statement, bool setOperation = false)
     {
+        if (left.ElementType?.Type != right.ElementType?.Type) { Refuse(); }
         var common = left.Type;
         if (left.Type != right.Type)
         {
@@ -475,7 +486,7 @@ internal sealed partial class SqlPlanner
         // PostgreSQL parse_coerce.c:1648-1678: a type or typmod mismatch clears the typmod.
         return left.Type == right.Type && left.MaxLength == right.MaxLength
             && left.Precision == right.Precision && left.Scale == right.Scale
-                ? left : new DatabaseTypeInfo(common);
+                ? left : new DatabaseTypeInfo(common, elementType: left.ElementType is { } element ? new DatabaseTypeInfo(element.Type) : null);
 
         void Refuse() => throw new SqlPlanningException(setOperation ? "CS02003" : "CS01015",
             setOperation ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.SetColumnTypes, name, left.Type, right.Type)
@@ -508,10 +519,11 @@ internal sealed partial class SqlPlanner
             if (innerBinding.Source.Table is not { } table) { continue; }
             foreach (var index in ReadIndexes(table.ObjectId).OrderBy(index => index.Name, StringComparer.OrdinalIgnoreCase))
             {
+                if (index.Analyzer is not null) { continue; }
                 string? proof = null;
                 if (index.Predicate is not null)
                 {
-                    if (restrictions is null || ProvePartialIndex(table, index, restrictions[inner], innerBinding.Offset) is not { } proven) { continue; }
+                    if (restrictions is null || ProvePartialIndex(table, index, restrictions[inner], out _, innerBinding.Offset) is not { } proven) { continue; }
                     proof = proven;
                 }
                 var outerOrdinals = new List<int>();
@@ -526,9 +538,10 @@ internal sealed partial class SqlPlanner
                         int candidate = equality.Left == joined ? equality.Right : equality.Right == joined ? equality.Left : -1;
                         bool inOuter = inner == 0 ? candidate >= bindings[1].Offset && candidate < columns.Count
                             : candidate >= 0 && candidate < innerBinding.Offset;
-                        if (inOuter && CanSeekJoinEquality(columns[joined].Type.Type, columns[candidate].Type.Type) &&
-                            (columns[joined].Type.Type is not (DatabaseType.String or DatabaseType.Character or DatabaseType.Json) ||
-                                equality.Collation.IsIndexBacked && equality.Collation == (columns[joined].Collation ?? _catalog.DefaultCollation)))
+                        if (inOuter && columns[joined].Type.ElementType?.Type == columns[candidate].Type.ElementType?.Type &&
+                            CanSeekJoinEquality(columns[joined].Type.Type, columns[candidate].Type.Type) &&
+                            ((columns[joined].Type.ElementType ?? columns[joined].Type).Type is not (DatabaseType.String or DatabaseType.Character or DatabaseType.Json) ||
+                                equality.Collation == (columns[joined].Collation ?? _catalog.DefaultCollation)))
                         {
                             outer = candidate;
                             break;

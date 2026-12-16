@@ -55,6 +55,7 @@ public sealed partial class SqlQueryParser
         {
             return ParseCreateFunction(ref lexer, pos, orReplace: false);
         }
+        if (IsWord(ref lexer, "TYPE")) { return ParseCreateType(ref lexer, pos); }
         if (IsKeyword(ref lexer, "DOMAIN"))
         {
             return ParseCreateDomain(ref lexer, pos);
@@ -102,6 +103,16 @@ public sealed partial class SqlQueryParser
 
         var table = ParseUnaliasedTableReference(ref lexer);
 
+        string? config = null;
+        if (IsKeyword(ref lexer, "USING"))
+        {
+            Advance(ref lexer);
+            if (!IsWord(ref lexer, "FULLTEXT")) { AddExpectedDiagnostic(ref lexer, "FULLTEXT"); }
+            else { Advance(ref lexer); }
+            config = "english";
+            if (isUnique) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.FullTextIndexOptions); }
+        }
+
         // Key column list: ( col [, col]* ). Every element must name a column.
         var columns = new List<string>();
         var keyOrders = new List<SqlIndexKeyOrder>();
@@ -118,7 +129,10 @@ public sealed partial class SqlQueryParser
                 columns.Add(CurrentIdentifierText(ref lexer));
                 Advance(ref lexer);
                 if (IsKeyword(ref lexer, "DESC") || IsKeyword(ref lexer, "ASC") || IsWord(ref lexer, "NULLS"))
-                { RequireSchemaClause(ref lexer, SqlClauses.IndexKeyOrder); }
+                {
+                    if (config is not null) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.FullTextIndexOptions); }
+                    RequireSchemaClause(ref lexer, SqlClauses.IndexKeyOrder);
+                }
                 bool descending = IsKeyword(ref lexer, "DESC");
                 if (descending || IsKeyword(ref lexer, "ASC")) { Advance(ref lexer); }
                 bool nullsFirst = !descending;
@@ -138,6 +152,27 @@ public sealed partial class SqlQueryParser
             }
 
             SkipToClosingParenthesis(ref lexer);
+        }
+
+        if (config is not null)
+        {
+            if (IsKeyword(ref lexer, "WITH"))
+            {
+                Advance(ref lexer);
+                Expect(ref lexer, TokenType.LeftParen, "'('");
+                if (IsWord(ref lexer, "CONFIG")) { Advance(ref lexer); }
+                else { AddExpectedDiagnostic(ref lexer, "config"); }
+                Expect(ref lexer, TokenType.Equals, "'='");
+                if (lexer.Current.Type == TokenType.String)
+                {
+                    config = UnquoteStringLiteral(CurrentText(ref lexer));
+                    Advance(ref lexer);
+                }
+                else { AddExpectedDiagnostic(ref lexer, "a configuration name in single quotes"); }
+                Expect(ref lexer, TokenType.RightParen, "')'");
+            }
+            if (IsWord(ref lexer, "INCLUDE") || IsKeyword(ref lexer, "WHERE"))
+            { AddSyntaxDiagnostic(ref lexer, ErrorMessages.FullTextIndexOptions); }
         }
 
         IReadOnlyList<string> includedColumns = Array.Empty<string>();
@@ -160,11 +195,11 @@ public sealed partial class SqlQueryParser
         {
             RequireSchemaClause(ref lexer, SqlClauses.PartialIndex);
             Advance(ref lexer);
-            predicate = ParseExpression(ref lexer);
+            predicate = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.IndexPredicate);
         }
 
         return new SqlCreateIndexExpression(indexName, table, columns, keyOrders, includedColumns, isUnique, ifNotExists, predicate, null,
-            Location.Create(1, 1, pos, _lastTokenEnd));
+            Location.Create(1, 1, pos, _lastTokenEnd)) { FullTextConfig = config };
     }
 
     /// <summary>
@@ -503,6 +538,7 @@ public sealed partial class SqlQueryParser
         var pos = lexer.Current.Position;
         Advance(ref lexer); // consume ALTER
         if (IsWord(ref lexer, "SEQUENCE")) { return ParseSequence(ref lexer, pos, alter: true); }
+        if (IsWord(ref lexer, "TYPE")) { return ParseAlterType(ref lexer, pos); }
 
         // TABLE is required: ALTER INDEX ix RENAME TO iy used to report IX as the
         // unsupported ALTER TABLE action.
@@ -616,7 +652,7 @@ public sealed partial class SqlQueryParser
             Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
-    private enum DeclarationExpressionKind : byte { None, Check, ColumnDefault, DomainDefault, Generation }
+    private enum DeclarationExpressionKind : byte { None, Check, ColumnDefault, DomainDefault, Generation, IndexPredicate, Function, FunctionQuery }
 
     private DeclarationExpressionKind _declarationExpression;
     private bool _columnDefault;
@@ -626,12 +662,19 @@ public sealed partial class SqlQueryParser
         _declarationExpression = kind;
         try
         {
-            return kind switch
+            var expression = kind switch
             {
-                DeclarationExpressionKind.Check or DeclarationExpressionKind.Generation => ParseExpression(ref lexer),
+                DeclarationExpressionKind.Check or DeclarationExpressionKind.Generation or
+                    DeclarationExpressionKind.IndexPredicate or DeclarationExpressionKind.Function => ParseExpression(ref lexer),
                 DeclarationExpressionKind.DomainDefault => ParseUnary(ref lexer),
                 _ => ParseColumnDefault(ref lexer),
             };
+            if (_declarationExpression != DeclarationExpressionKind.FunctionQuery) { return expression; }
+            // SQL functions with relational operands already support a SELECT
+            // body. Give the enclosing scalar expression that query scope.
+            var select = new SqlSelectExpression([new(expression, null)], [], null, [], null, [],
+                null, null, false, null, expression.Location);
+            return new SqlSubqueryExpression(select, expression.Location);
         }
         finally { _declarationExpression = DeclarationExpressionKind.None; }
     }
@@ -847,6 +890,7 @@ public sealed partial class SqlQueryParser
         {
             return ParseDropFunction(ref lexer, pos);
         }
+        if (IsWord(ref lexer, "TYPE")) { return ParseDropType(ref lexer, pos); }
         if (IsKeyword(ref lexer, "DOMAIN"))
         {
             return ParseDropDomain(ref lexer, pos);

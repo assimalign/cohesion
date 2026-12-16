@@ -5,7 +5,7 @@ using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>
 /// The two signals of the <see cref="WebApplicationServer"/> lame-duck drain, and the per-connection

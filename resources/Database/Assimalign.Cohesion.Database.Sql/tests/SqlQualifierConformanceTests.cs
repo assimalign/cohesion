@@ -100,23 +100,21 @@ public sealed class SqlQualifierConformanceTests
         (await connection.QueryAsync("SELECT id FROM t", cancellationToken: TestTimeout.Token())).ShouldHaveSingleItem()["id"].ShouldBe(1);
     }
 
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Qualifiers: an applied schema restarts leniently and a changed hash is refused (#1191)")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Qualifiers: a matching applied hash still requires valid CHECK qualifiers")]
     [InlineData("apply")]
     [InlineData("verify")]
     [InlineData("imperative")]
-    public async Task BuildAsync_PreviouslyAppliedCheckQualifier_ShouldStartAndRejectChangedSchema(string mode)
+    public async Task BuildAsync_AppliedCheckWithUnknownQualifier_ShouldReject(string mode)
     {
-        // Arrange: seed the schema-owned catalog and applied marker an earlier engine accepted.
+        // Arrange: record the same hash the caller will supply.
         string directory = Path.Combine(Path.GetTempPath(), "cohesion-schema-qualifier", Guid.NewGuid().ToString("N"));
-        var declaration = QualifierSchema(changed: false);
+        var declaration = QualifierSchema();
         var schema = declaration.Compile();
         try
         {
             await using (var engine = SqlDatabaseEngine.Create("schema-check", new() { RootPath = directory }))
             {
                 var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-                await database.Catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("A", new DatabaseTypeInfo(DatabaseType.Int32), false)], [], DatabaseObjectOwner.Schema, "db",
-                    constraints: [new SqlCatalogConstraint("ck_old", SqlCatalogConstraintKind.Check, ["A"], checkExpression: "nosuch.a > 0")], cancellationToken: CancellationToken.None);
                 await database.Catalog.SaveSchemaStateAsync(new SqlCatalogSchemaState(schema.Hash, schema.CanonicalDocument, database.Catalog.DdlGeneration), CancellationToken.None);
             }
 
@@ -131,36 +129,21 @@ public sealed class SqlQualifierConformanceTests
                     database.Provisioning = mode == "verify" ? SqlProvisioningMode.Verify : SqlProvisioningMode.Apply;
                 });
             }
-            await using (var reopenedEngine = await builder.BuildAsync(CancellationToken.None))
+            SqlSchemaMigrationException refused;
+            if (mode == "imperative")
             {
-                var reopened = reopenedEngine.TryGetDatabase("db", out var opened)
-                    ? opened! : await reopenedEngine.OpenDatabaseAsync("db", CancellationToken.None);
-                var result = mode == "imperative"
-                    ? await reopened.ApplySchemaAsync(schema, CancellationToken.None)
-                    : reopenedEngine.DeclaredDatabases.ShouldHaveSingleItem().Result.ShouldNotBeNull();
-
-                // Assert: startup/apply skipped DDL, and the stored CHECK still enforces.
-                result.WasAlreadyApplied.ShouldBeTrue();
-                result.OperationCount.ShouldBe(0);
-                await using var session = await reopened.CreateSessionAsync(CancellationToken.None);
-                await session.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: CancellationToken.None);
-                var invalid = await SqlConstraintAssertions.ThrowAsync(async () =>
-                    await session.ExecuteAsync("INSERT INTO t VALUES (-1)", cancellationToken: CancellationToken.None));
-                invalid.ConstraintName.ShouldBe("ck_old");
-                if (mode == "imperative")
-                {
-                    var changed = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
-                        await reopened.ApplySchemaAsync(QualifierSchema(changed: true).Compile(), CancellationToken.None));
-                    changed.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS01015");
-                }
+                await using var reopenedEngine = await builder.BuildAsync(CancellationToken.None);
+                var reopened = await reopenedEngine.OpenDatabaseAsync("db", CancellationToken.None);
+                refused = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
+                    await reopened.ApplySchemaAsync(schema, CancellationToken.None));
                 reopened.Catalog.SchemaState.ShouldNotBeNull().ContentHash.ShouldBe(schema.Hash);
             }
+            else
+            {
+                refused = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
+                    await builder.BuildAsync(CancellationToken.None));
+            }
 
-            var changedBuilder = SqlDatabaseEngine.CreateBuilder("schema-check");
-            changedBuilder.Options.RootPath = directory;
-            changedBuilder.AddDatabase(QualifierSchema(changed: true));
-            var refused = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
-                await changedBuilder.BuildAsync(CancellationToken.None));
             refused.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS01015");
             refused.Message.ShouldContain("nosuch.a", Case.Sensitive);
         }
@@ -170,17 +153,17 @@ public sealed class SqlQualifierConformanceTests
         }
     }
 
-    private static SqlSchema QualifierSchema(bool changed)
+    private static SqlSchema QualifierSchema()
         => SqlSchema.Create("db", schema => schema.Table<QualifierRow>("t", table =>
         {
             table.Column(row => row.A);
-            table.Check("ck_old", changed ? "nosuch.a > 1" : "nosuch.a > 0");
+            table.Check("ck_old", "nosuch.a > 0");
         }));
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Qualifiers: a persisted CHECK accepted by an earlier engine still opens and enforces (#1191)")]
-    public async Task OpenDatabaseAsync_PreviouslyAcceptedCheckQualifier_ShouldKeepBinding()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Qualifiers: an invalid stored CHECK qualifier prevents open")]
+    public async Task OpenDatabaseAsync_InvalidStoredCheckQualifier_ShouldRefuseOpen()
     {
-        // Arrange: catalog insertion represents the predicate an earlier engine persisted.
+        // Arrange
         string directory = Path.Combine(Path.GetTempPath(), "cohesion-check-qualifier", Guid.NewGuid().ToString("N"));
         try
         {
@@ -193,15 +176,12 @@ public sealed class SqlQualifierConformanceTests
 
             // Act
             await using var reopenedEngine = SqlDatabaseEngine.Create("persisted-check", new() { RootPath = directory });
-            var reopened = await reopenedEngine.OpenDatabaseAsync("db", CancellationToken.None);
-            await using var session = await reopened.CreateSessionAsync(CancellationToken.None);
-            await session.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: CancellationToken.None);
-            var failure = await SqlConstraintAssertions.ThrowAsync(async () => await session.ExecuteAsync("INSERT INTO t VALUES (-1)", cancellationToken: CancellationToken.None));
+            var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+                await reopenedEngine.OpenDatabaseAsync("db", CancellationToken.None));
 
             // Assert
-            failure.ConstraintName.ShouldBe("ck_old");
-            await using var rows = (await session.ExecuteAsync("SELECT a FROM t", cancellationToken: CancellationToken.None)).ShouldBeAssignableTo<DatabaseResultSet>();
-            (await SqlT1ScalarTests.ReadAsync(rows)).ShouldHaveSingleItem()[0].ShouldBe(1);
+            failure.Message.ShouldContain("CHECK constraint 'ck_old'");
+            failure.Message.ShouldContain("Missing FROM-clause entry for column 'nosuch.a'");
         }
         finally
         {

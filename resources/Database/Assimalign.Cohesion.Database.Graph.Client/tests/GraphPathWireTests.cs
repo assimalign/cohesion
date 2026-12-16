@@ -198,7 +198,8 @@ public sealed class GraphPathWireTests
 
             // Assert
             error.Code.ShouldBe(code);
-            error.Message.ShouldContain(diagnostic, Case.Sensitive);
+            error.Diagnostics.ShouldContain(item => item.Code == diagnostic);
+            error.Message.ShouldNotContain(diagnostic + ":", Case.Sensitive);
             connection.IsOpen.ShouldBeTrue();
             (await connection.QueryAsync("SHOW LABELS", cancellationToken: harness.Token)).ShouldHaveSingleItem()[2].ShouldBe("Keep");
             harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
@@ -232,7 +233,7 @@ public sealed class GraphPathWireTests
             // Assert: the terminal rejection drained cleanly; the rental itself still works.
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CG05008");
-            error.Message.ShouldContain("CG05008", Case.Sensitive);
+            error.Message.ShouldNotContain("CG05008:", Case.Sensitive);
             connection.IsOpen.ShouldBeTrue();
             (await connection.QueryAsync("MATCH (n:Keep) RETURN n.name", cancellationToken: harness.Token))
                 .ShouldHaveSingleItem()[0].ShouldBe("retained");

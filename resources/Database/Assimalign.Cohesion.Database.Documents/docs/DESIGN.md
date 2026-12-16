@@ -113,7 +113,7 @@ Incomplete undo is different: CK04009 fences every statement except ROLLBACK TO 
 outer retained scope and whole ROLLBACK; reads cannot observe partially undone own work. The
 root reports Faulted while the kernel remains Active and retryable. Pre-canceled controls change
 no scope; admitted undo ignores later cancellation. Root ends/disposal drain it. No disk or wire
-format changes are needed (storage 4); rollback-on-pool-return discards every named scope.
+format changes are needed (storage format 5). Rollback-on-pool-return discards every named scope.
 
 Named controls dispatch before async frame creation; their translation locals never grow ordinary control frames. Every named control uses the ordinary statement failure translator before reporting CK04009 for an incomplete kernel undo. The translated failure is retained as its cause. Offline, disposed and corruption failures take precedence; corruption aborts the writer (#1364). The server handles a recoverable failure as a statement error followed by Ready E, so retry or whole rollback uses the same connection.
 
@@ -157,7 +157,7 @@ so retained own versions cannot hide a committed predecessor in the live catalog
 tombstones that predecessor and its unique postings normally. Undo observers reuse the confirmed
 stamp-read buffer, including for chunks, rather than making another copy.
 
-Markers remain memory-only. Storage stays at format 4; no model record, catalog, index or wire
+Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
 exercise real writes before/after a marker, undo, write-again and copied live crash images with
 and without the root commit. Live-catalog tests cover full rollback and rollback-to followed by
@@ -256,7 +256,7 @@ index cause, `CK06102`, and model diagnostic `CD06105`. Other index failures use
 open before publication. Explicit and automatic transaction begin use the same full translator.
 Wire execution returns `ExecutionFailure` with diagnostics and preserves the session; a
 regression damages an actual non-root B-tree leaf and proves both embedded and wire behavior.
-Aborted-transaction refusals carry `CD04101` in Diagnostics; only the wire adds its prefix.
+Aborted-transaction refusals carry `CD04101` in Diagnostics; Error carries the plain message.
 The internal begin fault seam exercises both begin callers without widening the coordinator.
 
 
@@ -280,7 +280,7 @@ cause and page id, naming the database and page, and advising restoration from a
 backup. Its structured diagnostic crosses the existing wire execution-failure path; a
 failed read never becomes an absent row, document, node, key or blob. Legitimate slot
 reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 4
+from the root lifecycle after the model has released its resources. Storage format 5
 reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
 
 Corruption translation searches coded inner exceptions and every aggregate branch with
@@ -289,8 +289,8 @@ This applies to read/statement and transaction failures as well as synchronous a
 create/open failures. A refused open retains any existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph abort messages prefix a cause's code only
-when the message does not already contain that prefix.
+the inner cause, preserving its page context. Graph sends the cause diagnostics after
+the transaction diagnostic. Source offsets belong only to the original failed statement.
 
 ## Wire contract ownership
 
@@ -308,7 +308,11 @@ The dependency direction remains engine → Catalog → Storage → shared kerne
 
 ## Request parameters (#1102)
 
-Documents refuses shared vector parameters and function return types with `CD02008`, including client-side parameter encoding for its JSON-only wire representation.
+Use a `JsonElement` to pass a JSON array. Evaluating a CLR array or list
+as a parameter value fails with `CD02008`. In process, an unused parameter
+or a projection over an empty collection skips this check. The JSON client
+encodes every entry before sending the request. Shared vectors and SQL
+array or vector function declarations are refused with `CD02008`.
 
 The session copies the caller map once per execution with Execution's stateless shared
 source, inside the operation bracket so a failure retains the usual transaction-abort
@@ -480,21 +484,8 @@ catalog mutation. C# collection operations keep their existing transactional API
 DDL refusal follows [SQL++ transaction restrictions](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/n1ql-language-reference/transaction-restrictions.adoc#L1).
 SAVEPOINT, RELEASE and ROLLBACK TO execute through the root; SET TRANSACTION remains deferred. The language's DIALECT records exact spellings.
 
-The wire server dispatches the same controls on its connection-owned session (#1725 OQ-T2).
-Documents negotiates transaction-status and sends Ready with Idle (I), Active (T), or Failed (E)
-after each Execute or Command terminal response, including Failure. Legacy 2.0 and unnegotiated
-2.1 peers retain the terminal framing, but every text transaction control is refused with CD07002
-before transaction admission or cleanup touches the session's transaction. The session remains
-usable for ordinary autocommit work. This prevents capability-free drivers from leaking active or
-failed transactions across pooled rentals. The shared status-capable client discards an
-unnegotiated peer on return. Pooled rollback
-uses Execute 64 with an empty JSON parameter object and Complete 66 with two zero Int64 counts,
-then requires Idle before reuse. CD07002 remains live for the negotiated-capability requirement.
-No new request identifier, protocol version or disk format is needed.
-Controls ignore the supplied parameter object, including duplicate names. For ordinary statements,
-duplicate-name validation runs inside statement admission: CD01009 faults an explicit transaction,
-and later work retains CD04101 until an end control recovers it. Malformed wire JSON still terminates
-the connection before statement admission.
+The connection owns its transaction. Each Execute or Command ends with Ready after
+Complete or Failure. Ready reports Idle (I), Active (T) or Failed (E) and zero retained state.
 
 Semantic Command validation and wire response encoding also belong to the failed-statement
 contract. A blank command collection, an oversized Put response preflight, or a query serialization
@@ -518,7 +509,6 @@ COMMIT outcome unknown; cleanup never retries COMMIT or promises to undo committ
 | --- | --- |
 | CD04104 | COMMIT or ROLLBACK without an explicit transaction |
 | CD04105 | OQL DDL inside an explicit transaction |
-| CD07002 | Text transaction control requires the negotiated transaction-status capability |
 
 Transaction cleanup continues to follow PostgreSQL's interruption protection in
 `src/backend/access/transam/xact.c:2854-2861`. RavenDB's
@@ -695,14 +685,12 @@ CD00007 for the same count rule at parse and plan time:
 | `CD05020` | Expression evaluation, nested queries, MERGE target lookups, key joins, compounds or window comparisons and frame visits exhaust the shared work budget |
 | `CD05024` | Replaying registered aggregates or volatile aggregate arguments exceeds 1,000,000 frame-member visits in one statement |
 | `CD05021` | Planning, EXPLAIN or evaluation needs more execution stack than the executing thread has left; the statement fails and the session stays open |
-| `CD05022` | Retired and reserved for the former MERGE execution refusal |
 | `CD05023` | Two selected MERGE inserts have the same destination key |
 | `CD01046` | Two selected MERGE updates or deletes bind the same target identity |
 | `CD00011` | ALL/DISTINCT applied to a scalar or star call |
 | `CD00013` | NULLS without FIRST or LAST |
 | `CD00014` | IN subquery requires RAW/VALUE (direct SELECT or compound, including a parenthesized first operand) |
 | `CD00015` | Derived FROM subquery requires an alias |
-| `CD00016` | Retired and reserved: former joined-statement explicit-alias requirement (#1767) |
 | `CD01033` | FROM expression has no explicit alias or implicit field name |
 | `CD01034` | Unbound variable in a FROM expression without an input-row scope |
 | `CD01035` | Invalid key-join binding scope or ambiguous/invalid joined META receiver |
@@ -733,15 +721,21 @@ CD00007 for the same count rule at parse and plan time:
 | `CD01025` | Index does not exist |
 | `CD01026` | A directly constructed RETURNING projection has an empty output name |
 | `CD01027` | A directly constructed comprehension has an empty variable name |
-| `CD02026` | Composite index key exceeds the shared 1024-byte limit |
+| `CD02026` | Index key or tagged full-text term exceeds the shared 1,024-byte limit |
+| `CD01058` | SEARCH requires a covering full-text index |
+| `CD01059` | Invalid SEARCH receiver or filter context |
+| `CD01060` | SEARCH_SCORE has no valid matching search in this query block |
+| `CD02029` | Invalid search argument or option object |
+| `CD02030` | Malformed query text, query limit or prefix expansion limit |
+| `CD02031` | Analyzed document exceeds the vector payload limit |
+| `CD03029` | USING FTS combined with UNIQUE, DISTINCT ARRAY, INCLUDE MISSING or WHERE |
+| `CD03030` | Unknown full-text analyzer |
 
 `DocumentQueryRequest.FromOql` and a directly constructed typed query with parse errors
 throw `DatabaseParseException` carrying the complete, ordered parser diagnostics and the
 existing first-error Message. No recovery AST reaches the planner. The Documents
 server reads `DatabaseException.Diagnostics` for every database exception, including parse,
-plan, evaluator and system-collection rejections. It composes `CODE: message` from the first
-Error diagnostic, as the SQL and Graph servers do, preserving a message that already contains
-that code and colon. Parser exceptions carry every parser diagnostic. Failed results likewise
+plan, evaluator and system-collection rejections. Failure carries the diagnostic list and plain message. Parser exceptions carry every parser diagnostic. Failed results likewise
 carry their diagnostics through the exception used by the terminal Failure path.
 
 ## OQL query and DDL semantics
@@ -753,7 +747,7 @@ and these virtual OQL sources.
 
 | Source | Document properties | Cardinality |
 | --- | --- | --- |
-| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING` | One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
+| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING`, `INDEX_KIND`, `ANALYZER` | INDEX_KIND is BTREE or FTS. ANALYZER is NULL or the analyzer name. One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One document per visible collection; `OBJECT_TYPE` is `COLLECTION` |
 | `COHESION_SCHEMA.COLLECTIONS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OWNER`, `OWNING_SCHEMA`, `INDEX_COUNT` | One document per visible collection. The count includes its visible index definitions |
 | `COHESION_SCHEMA.FIELDS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `FIELD_PATH`, `FIELD_DEPTH`, `DATA_TYPE`, `DOCUMENT_COUNT`, `SAMPLED_DOCUMENTS`, `IS_SAMPLE_COMPLETE`, `IS_PATH_LIST_COMPLETE` | One document per sampled collection, field path and JSON kind |
@@ -1122,7 +1116,7 @@ repeatedly. Expansion checks cancellation and transaction activity for every row
 and structural-equality loops also observe cancellation. The expansion method is internal for
 the owning test assembly to cancel from borrowed JSON reads and verify per-element checks.
 No reflection or runtime code generation is involved. No catalog, storage or wire layout
-changes, format bump or upgrade path are needed for these expressions; the current index record format is v4 (#1808; v3 introduced array descriptors in #1530).
+changes, format bump or upgrade path are needed for these expressions; the current index record format is v5 (v3 introduced array descriptors in #1530).
 
 #### ARRAY and FIRST comprehensions (#1728)
 
@@ -1654,7 +1648,7 @@ an absent value has `IsMissing(ordinal) == true`, `IsNull(ordinal) == false`, an
 `GetValue(ordinal) == null`. Explicit NULL has the reverse predicates. SELECT * keeps the
 whole source value. SQL, Graph and KeyValuePair leaves keep the default unsupported capability.
 The evaluator's sentinel remains internal to Documents; no catalog value or public sentinel
-type is introduced. Index definitions and physical registrations use v4 (#1808); collections,
+type is introduced. Index definitions and physical registrations use v5; collections,
 documents and content retain their current versions. Leading MISSING omits a sparse index entry; the typed catalog IncludeMissing mode retains it;
 trailing MISSING and NULL have distinct component tags. See the catalog's key-layout contract.
 Unary NULL/MISSING/VALUED tests never select an index seek.
@@ -1765,7 +1759,7 @@ Planning rejects null, empty or whitespace-only names with `CD05001`, matching t
 API's name rule before either collection core runs. Parsed quoted names carry the name token's
 span, found with the shared lexer on the refusal path; directly constructed nodes retain their
 supplied location. Empty quoted identifiers are already syntax errors (`CD00002`). These failures
-leave an autocommit session usable. Command 69 validates collection names inside the statement
+leave an autocommit session usable. Command 68 validates collection names inside the statement
 failure boundary and returns the same unlocated `CD05001`, including empty names; malformed
 payload encodings still terminate the session with a protocol error.
 
@@ -1975,11 +1969,103 @@ is recorded for owner review; P8 (#1264) later absorbs the description into its 
 
 ## Index planning and writes
 
-Index definition and physical registration records use catalog v4 (#1808); other record kinds
+### Full-text indexes
+
+The engine supplies `DocumentTextAnalysis.Read` to the catalog, keeping the analyzer dependency
+in the engine. The catalog supplies the document bytes, path descriptors, cancellation token
+and optional build reservation. The same routine produces `PostingTerm` payloads and the
+document length for incremental writes and bulk construction. Single-path indexes store
+unmodified terms. With multiple paths, prepend one byte equal to the one-based field ordinal
+to each UTF-8 term and to its query operands. This also scopes prefix expansion. A field
+value is a string or one level of array elements that are strings. Merge their vectors in
+descriptor and element order with one unused position between independently analyzed strings.
+All other values contribute nothing. The vector has the core's limits on positions and
+encoded bytes. See the [OQL limits](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#limits-and-diagnostics).
+
+#### Writes, snapshots and retirement
+
+A posting reference packs the page and slot of the document **version**. Every replacement
+tombstones the old reference and inserts the new reference, including when all indexed text
+is unchanged. Delete performs just the removal. A document with no terms still has a length
+entry. Each side runs in the document's statement bracket and registers its posting undo
+receipt with the coordinator's version store before proceeding. Statement failure, rollback
+to a savepoint and transaction rollback reverse those receipts with the metadata and content.
+Write conflict checks and the schema lock apply to these definitions too. Deployment
+ownership follows the containing collection, including conditional session DDL.
+
+One pinned statement snapshot controls definition lookup, posting cursors, ranking, metadata
+visibility and content reads. The issuing transaction sees its own stamps. Other sessions
+keep the versions selected by their snapshots. A pin older than the first usable definition
+receives CD01058. A pin preceding a drop can continue to search the retired generation.
+Posting registrations share the B-tree manager's maintenance directory, so logical recovery
+scrubs aborted stamps and the prune horizon protects visible entries. Index and collection
+drop use the existing signed-root retirement and exact page owner reclamation protocol.
+
+#### Bulk construction and recovery
+
+Under exclusive index DDL admission, reserve the generation and validate the encoded definition
+before building. A detached posting manager creates the empty index. The same durable bracket
+writes a negative-root registration for its owner. The owner stays pinned while construction
+is active. Stage visible references and lengths in unsigned reference order and postings
+in bytewise term, unsigned reference order. Charge the statement grant for the name snapshot,
+both sorted inputs, one extraction at a time and 192 KiB of core workspace. The inputs remain in
+memory, with no spill. Exceeding the grant fails with CD05018 and abandons the owner.
+
+Advance `PostingIndex.BulkBuild` under checkpoint admission for each storage transaction
+of at most 64 input records. Checkpointing can proceed between steps. The final advance
+installs the trees. Only then does a durable bracket flip the sign of the registration
+and insert the versioned definition. Reattach the directory, publish the in-memory version
+and commit the DDL transaction. A crash before publication leaves a retirement receipt.
+A crash between publication and logical commit leaves an aborted definition for recovery
+to discard and a registered orphan for retirement. After logical commit both trees and
+the definition are durable. No reader can select a partly built generation.
+
+#### Planning, execution and relevance
+
+Bind SEARCH calls per query block before binding SEARCH_SCORE. Parse the clause restrictions
+before choosing the first visible covering FTS definition in ordinal name order, honoring
+the optional name. Compile clauses with its analyzer to positional `TextQuery` nodes. A
+clause over all paths becomes a disjunction of path-local expressions. Conjoin positive
+clauses within each alternative and subtract the union of its exclusions. Ordinary index
+selection skips FTS definitions. EXPLAIN emits `FullTextSearch` with the selected name.
+
+An execution stores visible hit sets by call identity and resolves scores by source binding.
+A positive mandatory conjunct on the driving collection can seed candidate reads. Choose the
+smallest such set, then evaluate the original predicate. Without a mandatory conjunct,
+evaluate membership over the visible source so OR, NOT, outer rows and nonmatching documents
+remain correct. UPDATE and DELETE materialize the same snapshot's targets before mutation.
+Query structures, posting workspaces, retained hits and result buffers use the statement
+grant. A bound stop gives CD05018 instead of returning a partial answer. An overbroad
+prefix gives CD02030.
+
+For a single mandatory search ordered solely by descending score with LIMIT and no residual
+predicate, grouping, window, binding or DISTINCT operation, request the best OFFSET + LIMIT
+hits from `FindTopK`. This bounds the heap and subsequent document reads. A score-only
+sort of that form retains the core's ascending unsigned reference tie break for both
+unpaged and paged results on a snapshot. The core still
+visits all matching postings. Without that bound, first count hits for the exact heap size.
+Unranked searches use a streaming posting cursor. The executor evaluates any additional
+filter and order requirements before applying a page.
+
+The default shared rank uses weight 0.1 and no length normalization or corpus statistics.
+Use distinct query spellings including field tags. For a conjunction or phrase root with
+multiple spellings, consider position pairs across operands at positive distance `d`.
+The contribution is `0.1 * sqrt(f(d))`, where `f(d) = 1 / (1.005 + 0.05 * exp(d / 1.5 - 2))`
+through 100 and `1e-30` thereafter. Combine contributions as one minus the product of
+their complements, with `1e-20` for no effective pair. For prefix matches, the last matching
+lexeme in UTF-8 order represents that operand when pairing with later operands. Otherwise
+sum `0.1 / n²` over the one-based occurrences of each matching lexeme for each operand,
+then divide by `π² / 6` and by the distinct operand count, including absent terms. SEARCH_SCORE
+exposes the resulting single-precision value as an OQL number. Differential tests independently
+count positions and compare scores within absolute error `0.000002`.
+
+### Scalar and array indexes
+
+Index definition and physical registration records use catalog v5; other record kinds
 retain their current versions. Startup validates metadata and tree formats before the recovery
-scrub. V1/v2 index catalogs are refused with a recreate remedy; no legacy reader or upgrade exists.
+scrub. V1 through v4 index catalogs are refused with a recreate remedy; no legacy reader or upgrade exists.
 The engine-level preflight refusal names the database before constructing its coordinator and leaves
-clean or crashed file sets byte-identical, for both v1/v2 definition and registration records.
+clean or crashed file sets byte-identical, for both older definition and registration records.
 
 
 `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <index-name> ON <collection> (<path>, ...)` and
@@ -2087,11 +2173,10 @@ plus 208 bytes of statement metadata. Charges accumulate before rows enter the r
 back the statement on exhaustion. SELECT source/group staging, native accumulators and aggregate results share this limit and release reservations according to their lifetimes, as described above. OQL mutation pending buffers share this owner (#1755). UPDATE reserves 160 bytes plus twice the key length and the patched UTF-8 length per row; DELETE reserves 96 bytes plus twice the key length per identity. INSERT/UPSERT reserve 192 bytes plus twice the key length for the pending list and duplicate-key set, then 32 bytes plus the encoded content length. Repeated keys are checked before reserving another slot: a duplicate retains no additional key and keeps CD03012 even near the grant limit. SELECT source results remain charged while INSERT/UPSERT SELECT builds pending writes. Every buffer is completely staged before mutation, so a pending-buffer CD05018 occurs before the first write. Scoped reservations release on success, validation failure and cancellation, independently of operation cleanup. The public option is a model configuration
 capability, not an assembly-visibility bridge. No new public interface or dependency is added.
 
-The server already serializes both counts into Complete; updated Documents.Client accepts an
+The server serializes both counts into Complete. Documents.Client accepts an
 Execute result header with affected count -1, or with a nonnegative affected count equal to the
 received row count. Negative values below -1 and disagreeing counts remain protocol violations.
-There is no capability or version negotiation for RETURNING (owner decision 8, 2026-10-25),
-and old clients may reject it. Both InMemory and TCP tests observe Failure before any result header
+Both InMemory and TCP tests observe Failure before any result header
 for a projection error, owned image metadata, explicit rollback, budget failure and connection
 reuse. The NativeAOT sample exercises all four forms and projection rollback on both transports.
 No disk or frame-layout change is made.
@@ -2606,21 +2691,18 @@ whose property names are the unique column names. MISSING members are omitted; e
 members emit JSON null (for example, `"x":null`). Both use Document (65) frames.
 Document and collection commands use the existing session-bound operations and the connection's
 explicit transaction, or automatic transactions when none is open. Text controls use Execute;
-negotiated Ready status follows both Execute and Command, including complete failures. Pool
+Ready status follows both Execute and Command, including complete failures. Pool
 return rolls back active or failed work and requires Idle; no transaction-control frame is added.
 
 ### Envelope and payload layout
 
 The shared envelope is unchanged: `u32be payloadLength`, `u8 messageType`, payload bytes. The length
 excludes the five-byte header and is at most 16,777,216.
-#1126 advanced the shared startup version from 1.0 to 2.0 because Documents projections changed from ResultRow (68) arrays to Document (65) objects carrying MISSING by omission. The shared handshake now negotiates 2.1 (#1105), with transaction-status for Documents and its existing structured Failure payload. Different majors are refused before authentication; additive future capabilities use negotiation rather than another minor bump.
+Documents sends each projection as a Document object (65). Omitted properties represent MISSING.
 
 All integers below are big-endian. `str(x)` means `i32 byteLength` followed by that many UTF-8
 bytes. `json(x)` means `i32 byteLength` followed by one complete UTF-8 JSON value. Negative lengths,
 truncation, invalid enums/flags and trailing bytes are rejected. Offsets exclude the envelope.
-
-Before #190 the family was Execute=64, Document=65, Complete=66; Complete held only an i64
-result count. Execute and Document retain their byte layouts. The full family is now:
 
 | Byte | Name | Direction | Exact payload in byte order |
 | --- | --- | --- | --- |
@@ -2628,11 +2710,10 @@ result count. Execute and Document retain their byte layouts. The full family is
 | 65 | Document | Server to client | Raw JSON value occupying the whole payload, no inner length |
 | 66 | Complete | Server to client | `i64 resultCount, i64 affectedCount` (exactly 16 bytes) |
 | 67 | ResultHeader | Server to client | `u8 wholeDocuments, i32 columnCount`, then columnCount repetitions of `str(name), u8 DatabaseType` |
-| 68 | ResultRow (reserved) | None | Retired projection-array frame; not emitted or accepted by OQL execution |
-| 69 | Command | Client to server | `u8 operation`, then the operation-specific fields below |
-| 70 | StoredDocument | Server to client | `str(id), u64 version, json(content)` |
-| 71 | Collection | Server to client | `str(name)` |
-| 72 | Failure | Server to client | `u16 ProtocolErrorCode, str(message), i32 diagnosticCount`, then diagnosticCount diagnostic records below |
+| 68 | Command | Client to server | `u8 operation`, then the operation-specific fields below |
+| 69 | StoredDocument | Server to client | `str(id), u64 version, json(content)` |
+| 70 | Collection | Server to client | `str(name)` |
+| 71 | Failure | Server to client | `u16 ProtocolErrorCode, str(message), i32 diagnosticCount`, then diagnosticCount diagnostic records below |
 
 For Execute, statement length S is at offset 0, its bytes at 4, parameter length P at 4+S,
 and parameter bytes at 8+S. For Complete, resultCount occupies offsets 0..7 and affectedCount
@@ -2698,7 +2779,7 @@ ResultHeader's wholeDocuments flag means one bare JSON value per frame (a lone S
 VALUE/RAW), including scalar and constructed values; false means named projection objects;
 for projections a missing property maps to MISSING by header ordinal. ResultRow remains a
 defined codec but is not emitted or accepted by OQL execution. The existing raw-JSON
-Document payload carries the major-2 projection contract on both negotiated 2.0 and 2.1 sessions. Shared Error terminates the
+Document payload carries a JSON object for each projected row. Shared Error terminates the
 session. The client rejects wrong ordering, unknown projection members, identity,
 collection ordering, count or affected-count semantics before accepting completion.
 
@@ -3007,11 +3088,12 @@ conversion overflow outside expression evaluation. No message embeds its code.
 
 ## Shared startup negotiation (#1105)
 
-The endpoint participates in protocol 2.1: Startup may carry capability names and Ready returns
-the agreed version with the transaction-status intersection (#1725). Negotiated 2.0 still sends
-empty Ready. Different majors are refused. This model does not register the core Diagnostics
-capability and its channel rejects that frame in both directions. Documents keeps the existing
-structured Failure frame (#190/#1103); no second diagnostics frame is needed.
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication.
+Execute (64) and Command (68) end in Complete (66) or Failure (71) followed by
+Ready with transaction status and retained state. Failure carries structured
+diagnostics with separate codes and message text.
 
 
 ## Catalog component
@@ -3141,14 +3223,17 @@ The fields below appear consecutively beginning at offset 18. No trailing fields
 | --- | --- | --- |
 | 1 collection | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
 | 2 document | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 IEEE CRC-32 |
-| 4 index definition (v4) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (bit 0 UNIQUE, bit 1 INCLUDE MISSING); UInt64 physical generation identity |
-| 5 physical registration (v4) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte unique flag (0 or 1) |
+| 4 index definition (v5) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS); UInt64 physical generation identity |
+| 5 physical registration (v5) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index) |
 
-Kinds 1 and 2 remain v1. Every index uses v4, including scalar-only definitions and physical
-registrations. V1, v2 and v3 index records are refused at the pre-recovery fence with CD06105,
+Kinds 1 and 2 remain v1. Every index uses v5, including scalar-only definitions and physical
+registrations. V1 through v4 index records are refused at the pre-recovery fence with CD06105,
 found/supported versions and a recreate remedy. There is no upgrade path or legacy reader.
-Earlier readers refuse v4 at their fences. The shared storage and B-tree page formats
+Earlier readers refuse v5 at their fences. The shared storage and B-tree page formats
 are unchanged. Engines predating the fence must never open these files.
+
+FTS uses only scalar path descriptors. Its flag fixes analyzer version 1 with accent folding disabled.
+Other flag combinations are invalid. The posting registration names the shared posting root.
 
 Each key descriptor is a byte kind (0 scalar path, 1 DISTINCT array), then a string path.
 For an array key the path is element-relative (empty means the element itself), followed by
@@ -3196,7 +3281,7 @@ Each index has 1..32 ordered keys and immutable UNIQUE and IncludeMissing flags.
 matches PostgreSQL `src/include/pg_config_manual.h:79` (INDEX_MAX_KEYS). Paths retain the
 lossless dotted/bracket-string encoding: `customer.address.zip`, `items[0].price`, and
 `['root.name']`. Wildcards and sort directions remain unsupported. The typed catalog API additionally admits one DISTINCT array key (#1530).
-The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v4.
+The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v5.
 
 A scalar-only document index emits one entry when the leading path is not MISSING, or when IncludeMissing is true. Absent members, incompatible
 shapes, navigation through NULL and out-of-range subscripts yield MISSING; reading a NULL
@@ -3348,7 +3433,7 @@ creation; those snapshots use scans.
 
 #### Catalog: Retired trees and bounded builds (#1808)
 
-Index definitions and registrations now use version 4; earlier versions are refused by the
+Index definitions and registrations now use version 5. Earlier versions are refused by the
 recovered read-only fence before any write. The layout adds signed-root semantics: a positive
 root attaches a tree; a negative root is a committed retirement receipt and is never opened.
 A receipt with a recovered live definition, including an abandoned DROP deleter, is damage
@@ -3365,7 +3450,7 @@ and rebuilds attachment once. Due checkpoints, pending checkpoint signals and ad
 stop further retirement brackets. Open collects allocated index owners without a registration
 or retained definition into receipts after all format/liveness checks pass.
 
-Builds use the shared 64-posting loop with a durable root/registration bracket, durable chunks
+Scalar and array builds use the shared 64-posting loop with a durable root/registration bracket, durable chunks
 and one final definition publication. The logical transaction and writer reservation span all
 chunks. An exact-size array snapshots references to existing catalog names (24 + 8 bytes per name), preserving ordinal validation order. Visible versions resolve briefly under the catalog monitor once per source chunk. The build retains only a bounded chunk and one document's extracted keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys without a collection-wide set. Build state shares the configured statement memory budget; direct raw catalogs default to 256 MiB. Duplicate refusal keeps CD03020 and still names the same index and collection.
 The existing CD05018 retained-memory refusal applies. Start/stop events 15/16 carry database,
@@ -3628,9 +3713,7 @@ for publication scope, callback isolation and the limits of the wait budgets.
 
 The root statement-failure event reads `DatabaseException.Diagnostics`, preferring the first
 Error diagnostic and then the first entry. Offline refusals and unconfirmed commits carry the
-model's existing code there, with unprefixed Message detail and the original cause. The wire
-writer supplies the legacy error prefix once; negotiated peers also receive the existing
-structured diagnostics. No public signature, on-disk format, protocol version, event schema
+model's existing code there, with unprefixed Message detail and the original cause. The wire carries the model code in structured diagnostic fields. No public signature, on-disk format, protocol version, event schema
 or counter changes. See the root DESIGN, structured failure-event codes, for selection and
 its PostgreSQL `src/backend/utils/error/elog.c:875-884` precedent; no reference code is copied.
 
@@ -4079,7 +4162,7 @@ slowdown; dispatch retains bounded per-statement allocation overhead.
 
 ## Ready retained-state contract (#1717)
 
-Every negotiated statement Ready now carries transaction I/T/E followed by a zero retained-state
+Every statement Ready now carries transaction I/T/E followed by a zero retained-state
 byte. This model retains no state requiring a family reset and declares no reset statement. Pool
 return therefore sends only a needed ROLLBACK. The exact two-byte public record/payload replaces
 the former form without a compatibility reader; see Database.Protocol DESIGN.

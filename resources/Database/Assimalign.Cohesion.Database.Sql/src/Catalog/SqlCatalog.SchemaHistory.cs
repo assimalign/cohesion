@@ -10,9 +10,7 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
 public sealed partial class SqlCatalog
 {
-    // Format 38. Bounded chunks grow the catalog rather than evicting identities.
-    private const int schemaHistoryFormatVersion = 38;
-    private const int schemaHistoryRecordKind = 20;
+    private const int schemaHistoryRecordKind = 3;
     private const int schemaHistoryChunkEntries = 32;
     private int _schemaHistoryTailChunk = -1;
     private readonly Dictionary<string, (SqlAppliedSchemaHistoryEntry Entry, int Chunk)> _schemaHistory = new(StringComparer.Ordinal);

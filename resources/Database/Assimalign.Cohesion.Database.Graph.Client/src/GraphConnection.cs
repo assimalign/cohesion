@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,11 +17,9 @@ namespace Assimalign.Cohesion.Database.Graph.Client;
 /// ROLLBACK on this connection; pool return rolls back an unfinished transaction before reuse.
 /// After acquiring the database writer lock, an idle transaction holds it until completion,
 /// disconnect, pool return or server IdleTimeout (30 minutes by default).
-/// Servers without negotiated transaction-status (pre-#1540) are not pooled.
 /// Lists materialize as <c>object?[]</c>; maps as read-only <c>IReadOnlyDictionary&lt;string, object?&gt;</c>.
 /// Values permit depth 64, 65,536 total values including the root, and 16 MiB encoded bytes.
-/// Pattern property maps remain scalar-only. Without graph.composite-values, composite parameters
-/// are refused locally with ExecutionFailure before a frame is sent; the connection remains reusable.</remarks>
+/// Pattern property maps remain scalar-only.</remarks>
 [global::System.Diagnostics.DebuggerDisplay("GraphConnection {Database,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Graph.Client.GraphConnection.DebugView))]
 public sealed class GraphConnection : IAsyncDisposable
@@ -35,14 +32,12 @@ public sealed class GraphConnection : IAsyncDisposable
     private readonly DatabaseConnection _connection;
     // Diagnostics finish after a failed stream has returned its shared lease.
     private readonly string _database;
-    private readonly bool _supportsCompositeValues;
     private int _disposed;
 
     internal GraphConnection(DatabaseConnection connection)
     {
         _connection = connection;
         _database = connection.Database;
-        _supportsCompositeValues = connection.Capabilities.Contains(GraphProtocol.CompositeValues.Name);
     }
 
     /// <summary>Gets the database selected during the handshake.</summary>
@@ -98,7 +93,7 @@ public sealed class GraphConnection : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        var exchange = new GraphPathsExchange(statement, parameters, _supportsCompositeValues);
+        var exchange = new GraphPathsExchange(statement, parameters);
         return new GraphPathResult(exchange, QueryPathsCoreAsync(exchange, cancellationToken));
     }
 
@@ -216,7 +211,7 @@ public sealed class GraphConnection : IAsyncDisposable
         IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        var exchange = new GraphExecuteExchange(statement, parameters, _supportsCompositeValues);
+        var exchange = new GraphExecuteExchange(statement, parameters);
         long startTimestamp = GraphClientEventSource.Log.GetTimestamp();
         bool startWritten = GraphClientEventSource.Log.QueryStart(this, operation);
 

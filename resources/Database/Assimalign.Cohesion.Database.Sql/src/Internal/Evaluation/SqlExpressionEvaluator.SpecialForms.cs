@@ -36,8 +36,39 @@ internal sealed partial class SqlExpressionEvaluator
 
     private object? EvaluateSpecialForm(SqlBoundSpecialForm form, object?[] row, bool copySharedBinary)
     {
+        if (IsSearchForm(form.Name))
+        {
+            var value = EvaluateSearch(form, row);
+            return value is Types.Text.TextVector vector ? SqlTextSearch.Render(vector) :
+                value is Types.Text.TextQuery query ? query.ToString() : value;
+        }
+        if (form.Name is "GREATEST" or "LEAST")
+        {
+            var collation = form.Collation.Resolve(_subqueryValues);
+            int direction = form.Name == "GREATEST" ? 1 : -1;
+            object? best = null;
+            foreach (var argument in form.Arguments)
+            {
+                var value = EvaluateCore(argument, row);
+                if (value is null) { continue; }
+                if (best is null || Math.Sign(Compare(value, best, collation)) == direction)
+                {
+                    best = value;
+                }
+            }
+            return Deliver(best, copySharedBinary);
+        }
         object? first = EvaluateCore(form.Arguments[0], row);
         object? second = EvaluateCore(form.Arguments[1], row);
+        if (form.Name is "ENUM_FIRST" or "ENUM_LAST")
+        {
+            var type = (SqlEnumDefinition)second!;
+            if (type.Labels.Count == 0)
+            {
+                throw new SqlExecutionException("CS02113", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EnumEmpty, type.Name));
+            }
+            return type.Read((form.Name == "ENUM_FIRST" ? type.Labels[0] : type.Labels[^1]).Id);
+        }
         if (form.Name == "EXTRACT")
         {
             return first is null || second is null ? null : SqlTemporalFunctions.Extract((string)first, second);

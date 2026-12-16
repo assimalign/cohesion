@@ -212,8 +212,7 @@ public class TcpConnectionTests
 
             try
             {
-                // The listener binds lazily in the synchronous prefix of the first accept, so the
-                // ephemeral endpoint is concrete once the pending accept task is handed back.
+                await listener.BindAsync(cancellationToken);
                 ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellationToken);
 
                 TcpConnectionFactory factory = new();

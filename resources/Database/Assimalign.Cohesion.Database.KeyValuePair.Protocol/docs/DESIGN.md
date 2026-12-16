@@ -31,3 +31,21 @@ letters/digits/underscores). Default is refused by engine and client function bo
 It adds one public top-level type (with its generated nested JSON converter) without adding frames, capabilities, protocol versions or references.
 The engine owns function metadata/resolution and the client owns CALL construction; both use
 this shared name grammar. No function implementation or catalog enters this contract package.
+
+## Function listing
+
+ListFunctions (68) requests the connected database’s functions.
+`KeyValueListFunctionsMessage` validates the empty request payload. Responses reuse
+ResultHeader, ResultRow and ResultComplete. See the [wire specification](../../Assimalign.Cohesion.Database.KeyValuePair/docs/WIRE-PROTOCOL.md#catalog-reads).
+
+## Database statistics
+
+`KeyValueStatisticsMessage` encodes an empty Statistics request (69). The decoder rejects payload bytes. The existing ResultHeader describes `entry_count` and `approximate_bytes`
+in that order, both Int64. One ResultRow carries the two nonnegative totals and
+ResultComplete carries affected count `-1`.
+
+The [engine](../../Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#database-statistics)
+maintains the totals in the same physical transaction as entry changes. They
+describe a fresh view of committed data plus this session's pending writes.
+Bytes include the original lengths of live keys and values only. The message
+needs neither a database selector nor a protocol version change.

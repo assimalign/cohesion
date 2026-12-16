@@ -129,7 +129,8 @@ public sealed class SqlJoinWireTests
         var error = await Should.ThrowAsync<SqlClientException>(async () =>
             await connection.QueryAsync(statement, cancellationToken: SqlClientTestHarness.Timeout(30)));
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain("CK00001", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CK00001");
+        error.Message.ShouldNotContain("CK00001:", Case.Sensitive);
         (await connection.QueryAsync("SELECT u.id FROM users u JOIN users v ON u.id = v.id ORDER BY u.id",
             cancellationToken: SqlClientTestHarness.Timeout(30))).Select(row => row[0]).ShouldBe(new object?[] { 1, 2 });
     }
@@ -279,7 +280,8 @@ public sealed class SqlJoinWireTests
         var refusal = await Should.ThrowAsync<SqlClientException>(async () => await connection.ExecuteAsync(
             "UPDATE a SET id = 9 FROM a x RIGHT JOIN b ON x.id = b.id", cancellationToken: SqlClientTestHarness.Timeout()));
         refusal.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-        refusal.Message.ShouldContain("CS05069", Case.Sensitive);
+        refusal.Diagnostics.ShouldContain(item => item.Code == "CS05069");
+        refusal.Message.ShouldNotContain("CS05069:", Case.Sensitive);
         (await connection.QueryAsync("SELECT id FROM a", cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe(1m);
     }
 

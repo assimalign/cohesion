@@ -151,7 +151,7 @@ public sealed partial class SqlCatalog
                 }
             }
             var checks = expected.Constraints.Where(constraint => constraint.Kind == SqlCatalogConstraintKind.Check).ToArray();
-            var partials = _indexes.Values.Where(slot => slot.Index.TableObjectId == expected.ObjectId && slot.Index.Predicate is not null).Select(slot => slot.Index).ToArray();
+            var partials = IndexSlots(expected.ObjectId).Where(slot => slot.Index.Predicate is not null).Select(slot => slot.Index).ToArray();
             if (expected.HasGeneratedColumns && rewrittenColumns is null ||
                 checks.Length + partials.Length != checkExpressions.Count || checks.Select(check => check.Name).Concat(partials.Select(index => index.Name))
                 .Any(name => !checkExpressions.TryGetValue(name, out var text) || string.IsNullOrWhiteSpace(text)))
@@ -190,13 +190,14 @@ public sealed partial class SqlCatalog
             var indexes = new List<(IndexSlot Old, SqlCatalogIndex Index, byte[] Record)>();
             if (columnName is not null || partials.Length > 0)
             {
-                foreach (var slot in _indexes.Values.Where(slot => slot.Index.TableObjectId == expected.ObjectId))
+                foreach (var slot in IndexSlots(expected.ObjectId))
                 {
                     var index = slot.Index;
                     var replacement = new SqlCatalogIndex(index.TableObjectId, index.Name, index.ColumnNames.Select(RenameColumn).ToArray(),
                         index.IsUnique, index.Owner, index.OwningSchema, index.IsPrimaryKey,
                         index.Predicate is null ? null : checkExpressions[index.Name], index.PredicateColumns.Select(RenameColumn).ToArray(), index.PredicateFunctionCalls, index.KeyOrders)
                     {
+                        Analyzer = index.Analyzer,
                         IncludedColumns = index.IncludedColumns.Count == 0 ? [] : index.IncludedColumns.Select(RenameColumn).ToArray()
                     };
                     indexes.Add((slot, replacement, EncodeIndex(replacement)));
@@ -236,7 +237,11 @@ public sealed partial class SqlCatalog
             CommitCatalogChange(transaction, publication: publication, actualObject: SqlObjectIdentity.Table(expected.Schema, expected.Name));
             owned();
             _tables.Remove((expected.Schema, expected.Name));
-            foreach (var slot in tableSlots) { _tables[(slot.Table.Schema, slot.Table.Name)] = slot; }
+            foreach (var slot in tableSlots)
+            {
+                _tables[(slot.Table.Schema, slot.Table.Name)] = slot;
+                _tableNames[slot.Table.ObjectId] = (slot.Table.Schema, slot.Table.Name);
+            }
             foreach (var slot in indexSlots) { SetIndexSlot(slot); }
             foreach (var slot in viewSlots) { _views[slot.Key] = slot.Slot; }
             foreach (var slot in functionSlots) { _functions[slot.Key] = slot.Slot; }

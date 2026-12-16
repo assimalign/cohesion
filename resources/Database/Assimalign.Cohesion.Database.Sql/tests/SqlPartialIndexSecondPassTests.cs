@@ -306,12 +306,12 @@ public sealed partial class SqlPartialIndexSecondPassTests
         var encoded = new DatabaseKeyWriter().AppendInt32(5).AppendInt64((long)table.ObjectId)
             .AppendString(damaged.Name, Collation.Binary).AppendBoolean(damaged.IsUnique).AppendInt32(1)
             .AppendString("k", Collation.Binary).AppendInt8((sbyte)damaged.Owner).AppendNull()
-            .AppendInt32(3).AppendBoolean(false).AppendString(damaged.Predicate!, Collation.Binary)
+            .AppendInt32(4).AppendBoolean(false).AppendString(damaged.Predicate!, Collation.Binary)
             .AppendInt32(damaged.PredicateColumns.Count);
         foreach (string column in damaged.PredicateColumns) { encoded.AppendString(column, Collation.Binary); }
         encoded.AppendInt32(damaged.PredicateFunctionCalls.Count);
         foreach (string call in damaged.PredicateFunctionCalls) { encoded.AppendString(call, Collation.Binary); }
-        encoded.AppendInt8((sbyte)damaged.KeyOrders[0]);
+        encoded.AppendInt8((sbyte)damaged.KeyOrders[0]).AppendInt32(0);
         (PageId Page, int Slot)? location = null;
         using (var rows = first.CatalogStorage.GetUnitIterator())
         {

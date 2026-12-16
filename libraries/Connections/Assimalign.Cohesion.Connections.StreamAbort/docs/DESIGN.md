@@ -33,10 +33,9 @@ Directional abort remains optional after #1453: QUIC, WebTransport and the in-me
 
 The collection does not own or dispose feature objects. Features that delegate to a driver share the driver's lifetime. QUIC registers distinct objects for TLS and stream limits; its stream registers itself for directional abort, as does the in-memory multiplexed stream.
 
-## Compatibility and AOT
+## NativeAOT
 
-The contract's existing members move unchanged from Connections. Its XML documentation describes feature registration, the `DirectionalAbort` accessor and `InnerFeatures` propagation. The contract did not ship in 10.0.0-preview.1, so its move introduces no released API break. Adding `Features` to the three connection root interfaces does break preview.1 implementers, accepted under decision 15; subclasses of the guided bases inherit the implementation.
-
-Narrowing `DirectionalAbort` from `IConnection` to `IMultiplexedConnectionStream` in #1453 affects unreleased callers only. Multiplexed streams returned by accept/open already have the new root type.
+`DirectionalAbort` extends `IMultiplexedConnectionStream`, the type returned by stream accept
+and open operations. The guided bases implement `Features`.
 
 The package uses ordinary interfaces and a C# extension property, with no reflection, dynamic generation or generic virtual lookup on the read path. NativeAOT compatibility remains enabled by repository defaults.

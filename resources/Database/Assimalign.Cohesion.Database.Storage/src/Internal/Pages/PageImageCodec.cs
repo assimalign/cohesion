@@ -8,7 +8,7 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Storage.Units;
 
 /// <summary>
-/// The byte-run encoding of the journal's page records (storage format 3, #1253): a full page
+/// The byte-run encoding of the journal's page records (storage format 5): a full page
 /// image is the runs in which the page differs from an all-zero page, and a page delta is the
 /// runs in which the page differs from the bracket's pre-image of it.
 /// </summary>

@@ -17,9 +17,9 @@ non-Safe steps, dropped-table/column re-creation or existing-data validation (in
 A never-seen destructive declaration without opt-in holds with CS03105. Explicit apply uses the
 same rollback rule and throws CS03105 regardless of the old opt-in. No held step runs (#1779).
 The engine's DESIGN and SQL DIALECT carry the complete step classification.
-This changes no serialized schema shape; v12 remains current and SDK files are unchanged.
+The SDK and runtime use the same canonical schema format.
 
-## Index key orders and format v12 (#1631, SQ-K1; #1787, SQ-K4)
+## Index key orders
 
 CompiledSchemaIndex.KeyOrders snapshots one effective order per column. An omitted vector
 means ASC NULLS FIRST on every column; descending defaults are resolved by the language/author
@@ -28,7 +28,7 @@ NULL placements. Invalid widths and values are InvalidDocument at indexes.<name>
 Canonical JSON carries the vector, affecting schema identity and migration equality. Changes
 emit DropIndex/AddIndex, including partial indexes. The three enums share values 0 = ASC NULLS
 FIRST, 1 = ASC NULLS LAST, 2 = DESC NULLS FIRST and 3 = DESC NULLS LAST, so zero-filled and
-omitted vectors have the same default. Runtime and SDK use v12 and refuse v11 and every earlier
+omitted vectors have the same default. Runtime and SDK use v13 and refuse every earlier
 artifact through the existing gate, without conversion or compatibility code. Live-catalog and
 SDK migration tests cover zero-operation plans for primary keys, unique indexes and all four
 explicit key orders after the metadata has been rendered and stored.
@@ -53,17 +53,17 @@ column dependency vector here. Nullability/default-only changes do not trigger t
 The runtime retains its existing migration-rendering limits for storage/domain/scale rewrites.
 
 
-## Foreign-key update metadata and format v9 (#1723, SQ-F1)
+## Foreign-key actions
 
-The v9 document advanced from v8. CompiledSchemaConstraint.OnUpdate
+CompiledSchemaConstraint.OnUpdate
 is public constructor/with metadata, defaults to NoAction and is always serialized. The compiled
 referential-action enum gains NoAction, SetNull and SetDefault; all five values are valid for
 foreign-key updates. CHECK constraints require the neutral NoAction metadata; unknown enum
-values are InvalidDocument at onUpdate. Existing ON DELETE restrictions remain Restrict/Cascade.
+values are InvalidDocument at onUpdate. ON DELETE admits NoAction, Restrict and Cascade.
 SqlTableBuilder.References retains its existing signature and emits the default NoAction.
 Constraint migration equality includes OnUpdate, so a metadata-only change is a drop/add operation.
 
-The runtime and Sdk.Database share v12; every earlier artifact, applied marker and pending target,
+The runtime and Sdk.Database share v13; every earlier artifact, applied marker and pending target,
 including v8 with foreign keys, is refused before identity/hash comparison. Rebuild artifacts and
 recreate affected databases. There is no compatibility reader. SQL renders and persists the action;
 SQ-F2 executes CASCADE/SET NULL/SET DEFAULT updates without another compiled format change. No new interface or
@@ -87,7 +87,7 @@ length. Migration DDL uses these names. SQL format 13 independently refuses earl
 
 ## Fixed-length schema columns (#1437)
 
-The current canonical document is **cohesion/database-schema/v12**, shared with Sdk.Database.
+The current canonical document is **cohesion/database-schema/v13**, shared with Sdk.Database.
 CLR char maps to Character with length one; a string member declared with CHAR(n)/CHARACTER(n)
 normalizes to Character and n (bare CHAR means one). Explicit lengths use the existing shared
 SqlTypeModifiers rule. A CHAR/VARCHAR change is an AlterColumn type change, requiring the existing
@@ -131,7 +131,7 @@ computes `CanonicalDocument` and `Hash` once, on first read (the schema is immut
 the first read costs only duplicate work). Dropping `Model` changed the document, so the format moved to
 `cohesion/database-schema/v2` at the time (a `v1` document no longer deserialized, and a database
 whose recorded state was `v1` was replanned from its catalog snapshot). The format is now
-`v12`: #1787 renumbers key orders and aligns defaults with ORDER BY; v11 (#1631) added key orders; #1630 adds index predicates; #1723 adds ON UPDATE metadata; #1422 changes temporal default text; #1108 adds NCHAR normalization after #1437 adds Character identity after #1438 normalized an omitted decimal scale, which changes the canonical document, so every
+`v13`. Each constraint records both referential actions explicitly. Every
 earlier document — an SDK artifact, an applied marker or a pending migration target — is refused
 by the format check rather than replanned. The root's `SchemaMigrationResult` moved here as `SqlSchemaMigrationResult`.
 The C# lambda `Function<…>` and `Trigger<…>` declarations, the `Extension` value, their compiled
@@ -242,7 +242,7 @@ The optional `defaultLiteral` member is omitted when null. Adding it changes the
 contract, so B2 introduced `cohesion/database-schema/v4` for every schema, with or without defaults.
 Earlier documents are refused; no v3 compatibility reader or upgrade is provided. Provisioning
 refuses their recorded documents before any hash comparison or catalog reconstruction. The SDK compiler
-and migration baseline writer share the current v12 format with runtime schema compilation.
+and migration baseline writer share the current v13 format with runtime schema compilation.
 `NULL` text remains part of a declaration's identity even
 though SQL gives it the same database behavior as an absent default. Adding or removing a
 default changes column equivalence, so the planner carries both definitions in `AlterColumn`
@@ -263,10 +263,10 @@ then adds the replacement after structural changes. Both constraint operations h
 compensating statements, and the SQL provisioner includes their definitions when
 comparing or reconstructing the live catalog after a failed apply.
 
-`CompiledSchemaConstraint.OnDelete` uses `CompiledSchemaReferentialAction.Restrict`
-by default and can select `Cascade`. The default is omitted from canonical JSON,
-preserving hashes of existing documents that implicitly restricted parent deletes.
-The retained C# `References` builder member keeps that default. The compiled concrete model carries the optional action directly.
+`CompiledSchemaConstraint.OnDelete` defaults to `CompiledSchemaReferentialAction.NoAction`,
+as in SQL DDL. Foreign keys may also select `Restrict` or `Cascade`. Canonical JSON always
+includes `onDelete`, and the reader requires it. CHECK constraints use `NoAction` for
+both actions. The C# `References` builder uses the foreign-key default.
 
 `UNIQUE` is represented by `CompiledSchemaIndex(IsUnique: true)`, consistently with
 the SQL language and catalog. A unique index supplies both enforcement and lookup,
@@ -362,7 +362,7 @@ keeps runtime provisioning and SDK migration rendering on the same default. Name
 and their SQL ownership are catalog metadata and add no members to the compiled document.
 
 SqlDatabaseBuilder.Script belongs to the database declaration after typed apply. SqlCompiledSchema
-uses v12 and typed defaults remain literal-only. Script history has its own ordered-set digest
+uses v13 and typed defaults remain literal-only. Script history has its own ordered-set digest
 and catalog-generation marker, so unchanged reconciliation hashes nothing. Script-created tables
 and indexes are excluded from typed snapshot reconstruction; deleting script code undoes nothing.
 See Database.Sql's E4 section for recovery and the inline-execution/SDK owner-review decisions.
@@ -386,8 +386,8 @@ also recognized solely to report CK00001. Integer arguments
 now use the parser's Int32 rule rather than the previous nine-digit shape check. DIALECT.md is the
 range contract. C# int/string parameters and the raw compiled
 records cannot express these ranges at compile time; runtime declaration validation and the SDK's
-COHDBSDK106 provide parity without new public signatures. COHSQLS is the engine's script-history
-family, not this package's validation codes.
+COHDBSDK106 provide parity without new public signatures. The engine uses CS03201–CS03205
+for script history.
 
 Compiled table and schema snapshots normalize raw decimal columns and domains with a precision
 but no scale to scale zero, including records made with `with` and deserialized documents.
@@ -395,10 +395,8 @@ The shared `NormalizeScale` rule also serves typed builders, the validator, SQL 
 provisioning and SDK extraction. An omitted scale and explicit zero therefore have the same
 canonical document and hash; a bare decimal keeps both fields null.
 
-The current format is `cohesion/database-schema/v12`, shared with Sdk.Database. Although the JSON
-members are unchanged, Character identity distinguishes v6 from v5; decimal normalization
-already changed the identity of a v4 raw NUMERIC(p) column whose
-precision was set and scale was null. Deserialization checks the format before constructing any
+The current format is `cohesion/database-schema/v13`, shared with Sdk.Database.
+Deserialization checks the format before constructing any
 schema objects. Earlier formats fail with SqlSchemaValidationException, InvalidDocument at
 schema.format, naming the found/current formats and the remedy: rebuild artifacts and recreate
 affected databases. Applied markers and pending targets retain the document's format, so SQL
@@ -462,7 +460,7 @@ An existing application must rebuild its compiled artifact; applying or verifyin
 artifact, applied marker or pending target is refused by InvalidDocument at schema.format
 before hashes are compared. Opening an earlier catalog is refused too: export with its writing
 engine, recreate, and reapply the rebuilt declaration. There is no upgrade or compatibility
-reader (#1152). Raw defaults and their typed equivalents share the v12 document and hash.
+reader (#1152). Raw defaults and their typed equivalents share the v13 document and hash.
 
 ## Sql diagnostic conventions (#1470)
 
@@ -483,7 +481,7 @@ and SDK extraction therefore retain identical ArgumentException text and the `va
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
 for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
-`cohesion/database-schema/v12`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
+`cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 
 The shared Types module also binds modifier-refusal templates to each consumer's own generated
@@ -496,7 +494,7 @@ format with the current culture. Successful type validation adds no resource loo
 Assembly-local Defaults/Types resource bindings live under Internal while preserving their
 linked owning namespaces. SqlSchemaMigrationResult lives in ValueObjects with the same public
 namespace, positional properties and construction. Canonical documents, hashes and format
-cohesion/database-schema/v12 are unchanged.
+cohesion/database-schema/v13 are unchanged.
 
 ## Debugger inspection
 

@@ -1,7 +1,7 @@
 # Blob wire client
 
 `Assimalign.Cohesion.Database.Blob.Client` provides typed uploads, downloads, deletion,
-properties, blob prefix listing, and container discovery over the Blob wire family. It targets .NET 11 and NativeAOT,
+properties, blob prefix listing, container discovery and container statistics over the Blob wire family. It targets .NET 11 and NativeAOT,
 uses explicit binary codecs, and requires neither reflection nor Microsoft.Extensions.
 
 `BlobClient.Create` composes `DatabaseConnectionSettings` and an `IDuplexConnectionFactory`.
@@ -28,6 +28,7 @@ await using (Stream download = await connection.DownloadAsync("images", "cover",
     await download.CopyToAsync(destination, cancellationToken);
 }
 BlobProperties? properties = await connection.GetPropertiesAsync("images", "cover", cancellationToken);
+BlobContainerStatistics statistics = await connection.GetContainerStatisticsAsync("images", cancellationToken);
 await foreach (BlobProperties item in connection.GetBlobsAsync("images", "covers/", cancellationToken))
 {
     Console.WriteLine(item.Name);
@@ -38,6 +39,9 @@ bool deleted = await connection.DeleteAsync("images", "cover", cancellationToken
 `GetContainersAsync` streams the names and ownership of containers in the connection's database,
 in ordinal name order and from the server session's snapshot. `Owner` is `Adhoc` or `Schema`.
 `OwningSchema` is null for ad hoc containers. Container creation and drop are in-process engine operations.
+`GetContainerStatisticsAsync` walks the named container's blob catalog under the session snapshot.
+The result carries the visible blob count, total content bytes and latest modification time.
+`LastModified` is null for an empty container.
 
 Uploads read from the source's current position and leave it open. The source need not seek
 or expose a length; use `length: -1` when the remaining length is unknown. A nonnegative
@@ -60,10 +64,8 @@ or malformed frames map to `ProtocolViolation`, a failed dial in `ConnectAsync` 
 `ConnectionFailure` (the transport's exception stays inside), and other transport failures map
 to `Internal`.
 Every failed Blob exchange closes its connection, including rejected metadata operations.
-For older servers, `GetContainersAsync` reports `ExecutionFailure` with message code `CB07001`
-before sending an exchange and keeps the connection usable.
-Rent a fresh connection after failure. Missing metadata returns null and deletion of a
-missing object returns false; downloading a missing object throws.
+Server codes are available in `BlobClientException.Diagnostics`. Rent a fresh connection after a failed exchange. Missing blob metadata
+returns null, deletion of a missing object returns false, and downloading a missing object throws.
 
 The token passed to `DownloadAsync` remains active after that method returns. A canceled
 `ReadAsync` token cancels the entire download. Early stream or listing disposal aborts an

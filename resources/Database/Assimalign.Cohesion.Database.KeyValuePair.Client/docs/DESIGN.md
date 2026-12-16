@@ -74,7 +74,38 @@ Keys and values remain byte-oriented and use `DatabaseValueCodec` binary
 components. Typed serialization belongs to consumers; public client entry/range
 types remain independent from engine request types.
 
-A vector argument to `InvokeFunctionAsync` receives the server's `CV02017` refusal, and the same connection can execute another command.
+`InvokeFunctionAsync` copies values assignable to `byte[]` as binary. The
+client refuses other CLR arrays with `CV02017` before sending the command.
+Unsupported collections such as `List<int>` raise `ArgumentException`.
+A vector receives `CV02017` from the server. The connection stays usable.
+
+## Catalog reads
+
+`GetKeySpacesAsync` sends `KEYSPACES` through the existing Execute exchange without a
+capability check. It validates the names and types of the six columns, each row's shape,
+and the query affected count after consuming ResultComplete. A mismatched result reports
+`MalformedResult` and the connection stays usable.
+
+`GetFunctionsAsync` sends the empty `ListFunctions` request and materializes one
+`KeyValueClientFunction` per registered overload. The result carries the function name,
+ordered `DatabaseType` parameters, return type and whether the registration calls the
+body on NULL input. No registrations yield an empty list. Both catalog methods return the
+same materialized collection shape as `ScanAsync`. See [COMMANDS.md](../../Assimalign.Cohesion.Database.KeyValuePair/docs/COMMANDS.md#function-discovery).
+
+The client sends an empty ListFunctions request (68) for the connected database.
+
+## Database statistics
+
+`GetStatisticsAsync` returns one `KeyValueClientStatistics` value. It sends an empty `Statistics` request for the connected database. After ResultComplete
+the client checks affected count `-1`, the two ordered Int64 columns, one row
+and two nonnegative Int64 values. Invalid shapes raise `MalformedResult`. These
+refusals leave the connection usable.
+
+The [engine counter](../../Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#database-statistics)
+returns a fresh committed count plus any changes pending in this session.
+`ApproximateBytes` sums raw live key and value lengths. It excludes encoding,
+version history, indexes and storage overhead. The engine updates a fixed record
+with entry writes, and the client never requests a scan.
 
 ## Conditional outcomes
 
@@ -210,21 +241,16 @@ identity, features and lifecycle only. TCP, InMemory and TLS-layered duplex fact
 this contract. The pool owns each established connection and disposes it when discarded or
 when the pool closes; transport disposal has signaled `ConnectionClosed` before it completes.
 
-### Breaking changes from 10.0.0-preview.1 (#1459)
-
-`KeyValueClientOptions.ConnectionFactory` changes from `IConnectionFactory?` to
-`IDuplexConnectionFactory?`. Changing the property's getter and setter signatures breaks
-preview.1 binaries and source that supplies a factory typed only as `IConnectionFactory`.
-This preview break is accepted under owner decisions 15 and 58. Rebuild consumers and use
-`IDuplexConnectionFactory` for factory variables and custom implementations. Custom factories
-can derive from `DuplexConnectionFactory`, implement `ConnectCoreAsync` returning
-`ValueTask<IDuplexConnection>`, and produce a `DuplexConnection` implementation. Built-in TCP,
-InMemory and TLS-layered duplex factories already satisfy the new contract. Database wire
-framing, handshake and model messages are unchanged.
-
 ## Coded command failures (#1105)
 
-The shared core negotiates protocol 2.1 with no Key-Value capabilities. Empty command text is sent to the server for coded ParseFailure (CV00001), as other command grammar refusals are. Statement Error text is CODE: message; the client retains that text and its existing terminal-response reuse policy.
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication.
+A coded command error arrives as Diagnostics followed by Error. The client exposes
+the model code through KeyValueClientException.Diagnostics and the protocol category
+through KeyValueClientException.Code. ListFunctions (68) and Statistics (69) are
+available on every connection.
+Empty command text receives ParseFailure and diagnostic CV00001. A statement failure leaves the session ready.
 
 ## KeyValuePair diagnostic conventions (#1470)
 

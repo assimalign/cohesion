@@ -20,7 +20,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <remarks>
 /// The code is structured in <see cref="DatabaseException.Diagnostics"/>; Message is the
 /// unprefixed detail. Planning attaches the offending node's location when available.
-/// The wire server composes <c>CODE: message</c> for protocol 1.0 ExecutionFailure.
+/// The server sends the diagnostic code separately from the error detail.
 /// The codes and the ISO SQLSTATE each corresponds to are
 /// published in the dialect's diagnostics table.
 /// </remarks>
@@ -122,6 +122,10 @@ internal sealed class SqlEvaluationException : DatabaseException
     /// <summary>A CAST input has invalid text representation (PostgreSQL SQLSTATE 22P02).</summary>
     internal const string InvalidTextRepresentationCode = "CS02022";
 
+    internal static SqlEvaluationException InvalidEnumLabel(string name, string label)
+        => new(InvalidTextRepresentationCode, string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.EnumLabelUnknown, name, label), null);
+
     /// <summary>A column that disallows NULL received it (SQLSTATE 23502, not_null_violation).</summary>
     internal const string NotNullViolationCode = "CS03024";
 
@@ -196,7 +200,7 @@ internal sealed class SqlEvaluationException : DatabaseException
         ? this : new(Code, _detail, InnerException, location, IsBooleanRequired);
 
     /// <summary>Adds assignment context while preserving the diagnostic code and original failure.</summary>
-    internal SqlEvaluationException WithContext(string context) => new(Code, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, context, _detail), this, _location, IsBooleanRequired);
+    internal SqlEvaluationException WithContext(string context) => new(Code, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ErrorWithContext, context, _detail), this, _location, IsBooleanRequired);
 
     /// <summary>Creates the failure for a character assignment that would lose non-space content.</summary>
     internal static SqlEvaluationException StringDataRightTruncation(int length)
@@ -247,6 +251,8 @@ internal sealed class SqlEvaluationException : DatabaseException
     /// <returns>The coded failure (<c>CS02011</c>).</returns>
     internal static SqlEvaluationException CannotCast(string source, SqlType target)
         => new(CannotCastCode,
+            source == "ARRAY" && target.Storage.Type is DatabaseType.Json or DatabaseType.JsonBinary ? ErrorMessages.ArrayJsonCast :
+            source is "JSON" or "JSONB" && target.Storage.Type == DatabaseType.Array ? ErrorMessages.JsonArrayCast :
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExceptionCannotCastSqlEvaluation, source, target.Name, source, target.Name, (target.IsDomain ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DomainCastAlternative, target.BaseType!.Name) : string.Empty)),
             null);
 
@@ -353,7 +359,7 @@ internal sealed class SqlEvaluationException : DatabaseException
     /// <param name="functionName">The function name as written.</param>
     /// <param name="accepted">The argument counts the function accepts, for example <c>exactly 1 argument</c>.</param>
     /// <param name="given">What the call passed: <c>'*'</c>, <c>none</c>, or the number of arguments.</param>
-    /// <param name="usage">The accepted call forms, for example <c>ABS(numeric)</c>.</param>
+    /// <param name="usage">The accepted call forms, for example <c>ABS(INTEGER)</c>.</param>
     /// <returns>The coded failure.</returns>
     internal static SqlEvaluationException FunctionSignatureMismatch(string functionName, string accepted, string given, string usage)
         => new(FunctionSignatureMismatchCode,

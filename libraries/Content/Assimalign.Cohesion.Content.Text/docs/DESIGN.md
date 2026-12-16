@@ -122,8 +122,8 @@ subpart becomes U+FFFD, including an incomplete sequence flushed at EOF. Caller 
 fallbacks are preserved. No Unicode normalization is performed; NEL (U+0085), LS (U+2028),
 PS (U+2029), VT and FF stay inside lines, rather than extending the CR/LF/CRLF recognition set.
 
-Package-authored messages are build-generated ErrorMessages resources. Format readers above this layer
-use the root ContentFormatException.ErrorCode and Position; legacy exceptions retain Unspecified.
+Package-authored messages are build-generated `ErrorMessages` resources. Format readers above this
+layer supply a specific `ContentFormatErrorCode` and the source position whenever available.
 
 ## AOT posture
 

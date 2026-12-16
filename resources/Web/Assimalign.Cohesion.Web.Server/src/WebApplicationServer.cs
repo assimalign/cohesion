@@ -10,9 +10,9 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
-using Assimalign.Cohesion.Web.Internal;
+using Assimalign.Cohesion.Web.Server.Internal;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Server;
 
 /// <summary>
 /// The default <see cref="IWebApplicationServer"/>: a dedicated accept loop that dispatches every

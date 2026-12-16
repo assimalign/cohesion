@@ -134,10 +134,9 @@ Persists exactly what re-attaches a key-value database on open:
   page id) of the database's primary key index, exported by the index manager and
   re-persisted at the engine's persistence points (a backstop: the B+Tree keeps its
   root page fixed through splits since #1159).
-- **Entry-space format version** — the data-storage layout marker (entry records
-  and the primary index tree, 2 since #1194); neither is self-describing across
-  format changes, so the engine reads this at open and refuses any format but its
-  own.
+- **Entry-space format version** — format 5 covers entry records, the primary
+  index tree and the fixed statistics record. The engine checks it before
+  attaching the primary tree. Only an unregistered catalog without a marker can be initialized.
 
 #### Catalog: Scope
 
@@ -199,7 +198,7 @@ compose this type directly.
 
 Offline refusals and unconfirmed commits expose their existing model code through Diagnostics,
 with unprefixed exception detail and the original cause. Failure tracing reads that carrier;
-legacy wire error text keeps its existing code prefix. See DESIGN, structured failure codes (#1350).
+the server sends codes in structured diagnostic fields. See DESIGN, structured failure codes (#1350).
 
 ## Dedicated test actors (#1285)
 

@@ -1,8 +1,6 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,7 +9,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Schema;
-using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -19,40 +16,6 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 public sealed class SqlConstraintTimingCatalogTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "cohesion-fk-timing-" + Guid.NewGuid().ToString("N"));
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - Format 39 clean and crash images refuse before any writable recovery")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OpenDatabaseAsync_Format39_ShouldPreserveBothFileSets(bool clean)
-    {
-        // The archived format-39 engine produced both complete file sets. The crash image
-        // has uncommitted full-page images in both journals and their uncommitted bytes on disk.
-        if (OperatingSystem.IsWindows()) { Directory.CreateDirectory(_directory); }
-        else { Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
-        ZipFile.ExtractToDirectory(Fixture(clean), _directory);
-        if (!clean) { FormatProbeCrash.AssertUncommittedImages(_directory); }
-        var before = FormatProbeCrash.Snapshot(_directory);
-        before.Count.ShouldBe(8);
-        foreach (string role in new[] { "catalog", "sql" })
-        {
-            foreach (string extension in new[] { "dat", "log", "bak", "page" })
-            {
-                before.ShouldContainKey(Path.Combine(_directory, "probe", role + "." + extension));
-            }
-        }
-        var modified = before.Keys.ToDictionary(path => path, File.GetLastWriteTimeUtc);
-
-        await using (var engine = SqlDatabaseEngine.Create("format39-probe", new() { RootPath = _directory }))
-        {
-            var failure = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("probe"));
-
-            failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06041");
-            failure.Message.ShouldContain("uses data-storage format 39", Case.Sensitive);
-            failure.Message.ShouldContain("supports only format 43", Case.Sensitive);
-        }
-        FormatProbeCrash.AssertUnchanged(_directory, before);
-        foreach (var (path, timestamp) in modified) { File.GetLastWriteTimeUtc(path).ShouldBe(timestamp, path); }
-    }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Stored foreign key timing survives reopen and drives the transaction's initial mode")]
     public async Task OpenDatabaseAsync_ForeignKeyTiming_ShouldRestoreDeclarations()
@@ -108,9 +71,6 @@ public sealed class SqlConstraintTimingCatalogTests : IDisposable
             diagnostic.Message!.Contains("dbo.child.fk", StringComparison.Ordinal));
         database.Catalog.DdlGeneration.ShouldBe(before);
     }
-
-    private static string Fixture(bool clean, [CallerFilePath] string source = "")
-        => Path.Combine(Path.GetDirectoryName(source)!, "TestObjects", clean ? "SqlFormat39Clean.zip" : "SqlFormat39Unclean.zip");
 
     public void Dispose()
     {

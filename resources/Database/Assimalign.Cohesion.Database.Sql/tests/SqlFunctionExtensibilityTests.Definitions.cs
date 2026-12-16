@@ -263,7 +263,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     /// is disposed.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: a declaring build fails with CS01009 when a stored CHECK's function changed its result")]
-    public async Task Build_DeclaredDatabaseWhoseCheckFunctionChangedItsResult_ShouldFailWithCohsqle009()
+    public async Task Build_DeclaredDatabaseWhoseCheckFunctionChangedItsResult_ShouldFailWithCS01009()
     {
         string root = NewRoot();
         try
@@ -290,11 +290,8 @@ public sealed partial class SqlFunctionExtensibilityTests
     }
 
     /// <summary>
-    /// A stored call of a standard-library name that no built-in takes, <c>upper(email, 2)</c>, can only
-    /// have called an application's overload of that name (DDL checks every call's arguments, #1189,
-    /// and no format before the current one opens): once the next engine no longer registers the
-    /// overload, the database opens and each write that would evaluate the CHECK fails with
-    /// <c>CS01009</c>, as for any application function (owner decision 65).
+    /// A missing stored overload leaves the table readable. Each write evaluating
+    /// the CHECK fails with <c>CS01009</c>, even when a built-in shares the name.
     /// </summary>
     /// <param name="stored">How the CHECK was stored: by DDL over the overload, or straight into the catalog.</param>
     /// <param name="predicate">The stored predicate.</param>
@@ -304,7 +301,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     [InlineData("ddl", "upper(email, 2) <> ''", "upper(TEXT, INTEGER)",
         "CS01006: Function 'upper' takes exactly 1 argument but was called with 2. Accepted: UPPER(TEXT).")]
     [InlineData("catalog", "ABS(id, 1) > 0", "ABS(BIGINT, INTEGER)",
-        "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(numeric).")]
+        "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(TINYINT) or ABS(SMALLINT) or ABS(INTEGER) or ABS(BIGINT) or ABS(REAL) or ABS(DOUBLE) or ABS(NUMERIC).")]
     [InlineData("catalog", "id > 0 AND UPPER(email, email) IS NOT NULL", "UPPER(TEXT, TEXT)",
         "CS01006: Function 'UPPER' takes exactly 1 argument but was called with 2. Accepted: UPPER(TEXT).")]
     public async Task Open_StoredStandardNameCallNoBuiltInTakes_ShouldOpenAndRefuseWrites(string stored, string predicate, string signature, string mismatch)
@@ -313,9 +310,9 @@ public sealed partial class SqlFunctionExtensibilityTests
         try
         {
             // Arrange
-            await using (var engine = await BuildAsync(static functions => functions.Add(
-                SqlScalarFunction.Create("upper", static (string text, long times) => string.Concat(Enumerable.Repeat(text, (int)times)),
-                    SqlFunctionVolatility.Immutable)), root))
+            var overload = SqlScalarFunction.Create("upper", static (string text, long times) => string.Concat(Enumerable.Repeat(text, (int)times)),
+                SqlFunctionVolatility.Immutable);
+            await using (var engine = SqlScalarCatalogTests.CreateWriter(root, overload))
             {
                 var shop = await engine.CreateDatabaseAsync("shop");
                 await using var session = await shop.CreateSessionAsync(CancellationToken.None);
@@ -392,7 +389,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     /// function again succeeds.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Functions: an engine that declares a database whose stored CHECK it cannot resolve fails its build with CS01009")]
-    public async Task Build_DeclaredDatabaseWithUnresolvedStoredCheck_ShouldFailWithCohsqle009()
+    public async Task Build_DeclaredDatabaseWithUnresolvedStoredCheck_ShouldFailWithCS01009()
     {
         string root = NewRoot();
         try
@@ -479,7 +476,8 @@ public sealed partial class SqlFunctionExtensibilityTests
             ExecuteAsync(session, "INSERT INTO COHESION_SCHEMA.FUNCTIONS (FUNCTION_NAME) VALUES ('x')"));
 
         // Assert
-        rows.Select(row => (string)row[0]!).ShouldBe(engine.Functions.Select(function => function.Name).Concat(new[] { "COALESCE", "NULLIF", "GROUPING", "GROUPING_ID", "CASE", "CAST", "EXTRACT" }));
+        string[] specialForms = ["COALESCE", "NULLIF", "GREATEST", "LEAST", "GROUPING", "GROUPING_ID", "CASE", "CAST", "EXTRACT"];
+        rows.Select(row => (string)row[0]!).ShouldBe(engine.Functions.Select(function => function.Name).Concat(specialForms));
         rows.Single(row => Equals(row[0], "UPPER")).ShouldBe(["UPPER", "SCALAR", "TEXT", 1L, "TEXT", "IMMUTABLE", "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
         rows.Single(row => Equals(row[0], "COUNT") && Equals(row[2], "*")).ShouldBe(["COUNT", "AGGREGATE", "*", 0L, "BIGINT", null, "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
         rows.Single(row => Equals(row[0], "COUNT") && Equals(row[2], "ANY")).ShouldBe(["COUNT", "AGGREGATE", "ANY", 1L, "BIGINT", null, "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
@@ -487,9 +485,11 @@ public sealed partial class SqlFunctionExtensibilityTests
         rows.Single(row => Equals(row[0], "clamp")).ShouldBe(["clamp", "SCALAR", "BIGINT, BIGINT, BIGINT", 3L, "BIGINT", "IMMUTABLE", "RETURNS NULL ON NULL INPUT", "NO", "NO", null, null]);
         rows.Single(row => Equals(row[0], "is_missing")).ShouldBe(["is_missing", "SCALAR", "ANY", 1L, "BOOLEAN", "IMMUTABLE", "CALLED ON NULL INPUT", "NO", "NO", null, null]);
         rows.Single(row => Equals(row[0], "median")).ShouldBe(["median", "AGGREGATE", "DOUBLE", 1L, "DOUBLE", null, "RETURNS NULL ON NULL INPUT", "NO", "NO", null, null]);
-        rows.Single(row => Equals(row[0], "COALESCE")).ShouldBe(["COALESCE", "SPECIAL FORM", null, null, null, null, null, "YES", "NO", null, null]);
-        rows.Single(row => Equals(row[0], "GROUPING")).ShouldBe(["GROUPING", "SPECIAL FORM", null, null, null, null, null, "YES", "NO", null, null]);
-        rows.Single(row => Equals(row[0], "GROUPING_ID")).ShouldBe(["GROUPING_ID", "SPECIAL FORM", null, null, null, null, null, "YES", "NO", null, null]);
+        foreach (string form in specialForms)
+        {
+            rows.Single(row => Equals(row[0], form)).ShouldBe([form, "SPECIAL FORM", null, null, null, null, null, "YES", "NO", null, null]);
+        }
+
         registered.ShouldBe([["clamp"], ["is_missing"], ["median"]]);
         readOnly.Message.ShouldBe("System view 'COHESION_SCHEMA.FUNCTIONS' is read-only.");
     }
@@ -516,7 +516,7 @@ public sealed partial class SqlFunctionExtensibilityTests
         var overflow = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, "SELECT -(-9223372036854775808) FROM t"));
 
         // Assert
-        folded.ShouldBe([[-42L, 5L, 7L], [-42L, 5L, 7L], [-42L, 5L, 7L]]);
+        folded.ShouldBe([[-42L, 5, 7], [-42L, 5, 7], [-42L, 5, 7]]);
         doubled.Calls.ShouldBe(1);
         overEmpty.ShouldBeEmpty();
         overflow.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS02002");

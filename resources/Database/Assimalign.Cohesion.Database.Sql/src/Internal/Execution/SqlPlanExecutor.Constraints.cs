@@ -489,6 +489,7 @@ internal sealed partial class SqlPlanExecutor
         var bound = _definitions.Get(key.Table);
         foreach (var metadata in preparedIndexes ?? _catalog.GetIndexes(key.Table.ObjectId))
         {
+            if (metadata.Analyzer is not null) { continue; }
             if (metadata.Predicate is not null)
             {
                 var restrictions = key.Ordinals.Select(ordinal => (SqlBoundExpression)new SqlBoundIsNull(new SqlBoundColumn(ordinal), true)).ToArray();
@@ -1180,30 +1181,42 @@ internal sealed partial class SqlPlanExecutor
         }
     }
 
+    private void ValidateReferenceTypes(SqlCatalogColumn source, SqlCatalogColumn target, string name)
+    {
+        if (source.Type.Type != target.Type.Type || source.Type.ElementType?.Type != target.Type.ElementType?.Type)
+        {
+            throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyColumnTypes, name));
+        }
+        if ((source.Type.ElementType ?? source.Type).Type is DatabaseType.String or DatabaseType.Character &&
+            (source.Collation ?? _catalog.DefaultCollation) != (target.Collation ?? _catalog.DefaultCollation))
+        {
+            throw new SqlExecutionException(SqlExecutionException.CollationMismatchCode,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyColumnCollations, name));
+        }
+    }
+
     /// <summary>
     /// Accepts a CHECK predicate a DDL statement declares: every column and collation must
     /// resolve, the predicate must be a deterministic Boolean row expression the evaluator can
-    /// run, and it must pass the declaration rules — no casts, no sign over an operand the plan
-    /// types as non-numeric, and no function that is not <see cref="SqlFunctionVolatility.Immutable"/>
-    /// (owner decision 64 of 2026-10-09: stricter than PostgreSQL and SQLite, so relaxing it later
-    /// breaks no stored definition).
+    /// run, and it must pass the declaration rules. Casts are restricted to array expressions,
+    /// signs require numeric operands and functions must be <see cref="SqlFunctionVolatility.Immutable"/>.
     /// </summary>
     /// <param name="expression">The declared predicate.</param>
     /// <param name="table">The table version the predicate constrains.</param>
     /// <param name="defaultCollation">The database default collation.</param>
     /// <param name="functions">The engine's function catalog and the database.</param>
     /// <param name="bindingContext">Whether the named slots are table columns or domain VALUE.</param>
-    /// <param name="validateQualifiers">Whether to apply declaration-only qualifier rules; deferred until schema application knows the recorded hash.</param>
     /// <returns>The resolved identities of its function calls, in expression preorder.</returns>
     /// <exception cref="DatabaseException">The predicate does not bind or is not a valid CHECK.</exception>
     internal static IReadOnlyList<string> ValidateCheck(SqlExpression expression, SqlCatalogTable table, Collation defaultCollation,
-        SqlFunctionEnvironment functions, SqlBindingContext bindingContext = SqlBindingContext.Table, bool validateQualifiers = true)
+        SqlFunctionEnvironment functions, SqlBindingContext bindingContext = SqlBindingContext.Table)
     {
         var scope = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: defaultCollation, functions: functions,
             bindingContext: bindingContext, foldConstants: false);
         SqlPlanner.ValidateExpression(expression, scope);
         _ = scope.BindPredicate(expression);
-        new SqlCheckSyntax(table, scope, declaring: true, validateQualifiers).Validate(expression, requireBoolean: true);
+        new SqlCheckSyntax(table, scope, declaring: true).Validate(expression, requireBoolean: true);
         return SqlDefinitionBinder.FunctionCalls(expression, scope);
     }
 
@@ -1337,16 +1350,7 @@ internal sealed partial class SqlPlanExecutor
                 }
                 int parentOrdinal = FindColumnOrdinal(parent, definition.ReferencedColumns[column]);
                 SqlPlanner.RequireStoredKey(parent.Columns[parentOrdinal]);
-                if (table.Columns[childOrdinal].Type.Type != parent.Columns[parentOrdinal].Type.Type)
-                {
-                    throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyColumnTypes, name));
-                }
-                if (table.Columns[childOrdinal].Type.Type is DatabaseType.String or DatabaseType.Character
-                    && (table.Columns[childOrdinal].Collation ?? _catalog.DefaultCollation)
-                        != (parent.Columns[parentOrdinal].Collation ?? _catalog.DefaultCollation))
-                {
-                    throw new SqlExecutionException(SqlExecutionException.CollationMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ForeignKeyColumnCollations, name));
-                }
+                ValidateReferenceTypes(table.Columns[childOrdinal], parent.Columns[parentOrdinal], name);
             }
             bool unique = (self && SameConstraintColumns(parent.PrimaryKeyColumns, definition.ReferencedColumns)) ||
                 (preparedIndexes is null ? _catalog.GetIndexes(parent.ObjectId) : preparedIndexes.Where(index => index.TableObjectId == parent.ObjectId)).Any(index => index.IsUnique && index.Predicate is null && SameConstraintColumns(index.ColumnNames, definition.ReferencedColumns)) ||
@@ -1400,7 +1404,6 @@ internal sealed partial class SqlPlanExecutor
         private readonly SqlCatalogTable _table;
         private readonly SqlExpressionEvaluator _scope;
         private readonly bool _declaring;
-        private readonly bool _validateQualifiers;
         private readonly bool _retyping;
         private readonly SqlExpressionEvaluator? _previousScope;
 
@@ -1412,16 +1415,14 @@ internal sealed partial class SqlPlanExecutor
         /// rules against casts and functions that are not immutable; <see langword="false"/> when
         /// the catalog's persisted predicate binds.
         /// </param>
-        /// <param name="validateQualifiers">Whether to enforce qualifier identity for a new or changed schema.</param>
         /// <param name="retyping">Whether to revalidate operand types for ALTER COLUMN TYPE.</param>
         /// <param name="previousScope">The original operand types, when retyping an existing definition.</param>
-        internal SqlCheckSyntax(SqlCatalogTable table, SqlExpressionEvaluator scope, bool declaring, bool validateQualifiers = true, bool retyping = false,
+        internal SqlCheckSyntax(SqlCatalogTable table, SqlExpressionEvaluator scope, bool declaring, bool retyping = false,
             SqlExpressionEvaluator? previousScope = null)
         {
             _table = table;
             _scope = scope;
             _declaring = declaring;
-            _validateQualifiers = validateQualifiers;
             _retyping = retyping;
             _previousScope = previousScope;
         }
@@ -1429,21 +1430,22 @@ internal sealed partial class SqlPlanExecutor
         /// <summary>Checks one node.</summary>
         /// <param name="expression">The node to check.</param>
         /// <param name="requireBoolean">Whether the node's position requires a Boolean value.</param>
+        /// <param name="element">Whether the expression supplies an array constructor element.</param>
         /// <exception cref="DatabaseException">The node breaks a CHECK rule.</exception>
-        internal void Validate(SqlExpression expression, bool requireBoolean)
+        internal void Validate(SqlExpression expression, bool requireBoolean, bool element = false)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
             if (expression is SqlParameterExpression or SqlSubqueryExpression or SqlExistsExpression or SqlStarExpression
-                or SqlInExpression { Subquery: not null } || (_declaring && expression is SqlCastExpression))
+                or SqlInExpression { Subquery: not null } || (_declaring &&
+                    expression is SqlCastExpression cast && cast.TargetTypeInfo?.ElementType is null &&
+                    _scope.StaticTypeOf(cast.Operand) != DatabaseType.Array && cast.Operand is not SqlArraySubscriptExpression &&
+                    !(element && cast.TargetTypeInfo is not null)))
             {
                 throw new SqlExecutionException(expression is SqlSubqueryExpression or SqlExistsExpression or SqlInExpression { Subquery: not null }
                     ? SqlExecutionException.UnsupportedCode : SqlExecutionException.InvalidDefinitionCode, ErrorMessages.CheckExpressionInvalid);
             }
 
-            // Declaration-only qualifier check: persisted predicates retain the older binding
-            // contract. Sql.Language owns AST construction, so use the catalog's identity here
-            // without manufacturing a relation node or widening the language boundary.
-            if (_declaring && _validateQualifiers && expression is SqlColumnReferenceExpression { TableAlias: not null } qualifiedColumn &&
+            if (expression is SqlColumnReferenceExpression { TableAlias: not null } qualifiedColumn &&
                 (!string.Equals(qualifiedColumn.TableAlias, _table.Name, StringComparison.OrdinalIgnoreCase) ||
                  qualifiedColumn.SchemaName is not null && !string.Equals(qualifiedColumn.SchemaName, _table.Schema, StringComparison.OrdinalIgnoreCase)))
             {
@@ -1496,7 +1498,7 @@ internal sealed partial class SqlPlanExecutor
                 default:
                     foreach (var child in SqlPlanner.Children(expression))
                     {
-                        Validate(child, requireBoolean: false);
+                        Validate(child, requireBoolean: false, element: expression is SqlArrayExpression);
                     }
                     break;
             }
@@ -1509,9 +1511,15 @@ internal sealed partial class SqlPlanExecutor
             bool boolean = expression switch
             {
                 SqlLogicalExpression => true,
-                SqlBinaryExpression binary => SqlBoundRegex.IsOperator(binary.Operator) || binary.Operator is SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterOrEqual,
+                SqlBinaryExpression binary => SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsContainmentOrExistence(binary.Operator)
+                    || binary.Operator == SqlBinaryOperator.DoubleAmpersand && _scope.StaticTypeOf(binary) == DatabaseType.Boolean
+                    || binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
+                        or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterOrEqual,
                 SqlUnaryExpression unary => unary.Operator == SqlUnaryOperator.Not,
-                SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlLikeExpression => true,
+                SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlLikeExpression
+                    or SqlQuantifiedArrayComparisonExpression => true,
+                SqlArraySubscriptExpression subscript => _scope.StaticTypeOf(subscript) == DatabaseType.Boolean,
+                SqlCastExpression conversion => conversion.TargetTypeInfo?.Type == DatabaseType.Boolean,
                 SqlLiteralExpression literal => literal.LiteralType is SqlLiteralType.Boolean or SqlLiteralType.Null
                     || SqlExpressionEvaluator.TryBooleanLiteral(literal, out _),
                 SqlColumnReferenceExpression column => _table.Columns[FindColumnOrdinal(_table, column.ColumnName)].Type.Type == DatabaseType.Boolean,

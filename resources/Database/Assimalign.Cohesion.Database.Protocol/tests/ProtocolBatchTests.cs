@@ -182,7 +182,7 @@ public sealed class ProtocolBatchTests
 
     [Theory(DisplayName = "Cohesion Test [Database.Protocol] - Family and capability rejections release borrowed payloads")]
     [InlineData((ProtocolMessageType)64)]
-    [InlineData(ProtocolMessageType.Diagnostics)]
+    [InlineData((ProtocolMessageType)65)]
     public async Task ReadBorrowedFrameAsync_ChannelRejection_ShouldReturnRentalWithoutCallingConsumer(ProtocolMessageType type)
     {
         // Arrange
@@ -192,7 +192,7 @@ public sealed class ProtocolBatchTests
             await writer.WriteFrameAsync(new(type, new byte[] { 42 }), CancellationToken.None);
         }
         stream.Position = 0;
-        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("test"), true);
+        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("test", [new ProtocolCapability("test.extra", 65)], null, 65), true);
         long balance = ProtocolEventSource.Log.PooledBuffersInUse;
         bool consumed = false;
 

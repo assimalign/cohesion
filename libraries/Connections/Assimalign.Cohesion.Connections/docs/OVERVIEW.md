@@ -49,10 +49,14 @@ an empty string. `ConnectionId` and `ListenerId` support span parsing and format
 support JSON dictionary keys. See [DESIGN.md](DESIGN.md#aot-posture) for generated-value semantics.
 
 Use `IDuplexConnectionListener` for byte protocols and `IMultiplexedConnectionListener` for
-stream multiplexers. Both also implement `IConnectionListener`; its `AcceptAsync` drains the
-same queue. `Connections` is one live, concurrently enumerable collection, removed by each
-connection's closure token. Only the accepting owner performs I/O and disposes the connection;
-disposing its listener leaves it open. See [DESIGN.md](DESIGN.md) for retention and allocation costs.
+stream multiplexers. Await `listener.BindAsync(token)` before calling `AcceptAsync` on a listener
+that acquires endpoints. An unbound listener throws `InvalidOperationException` on either accept
+path. In-memory listeners are ready at construction.
+
+Both shapes implement `IConnectionListener`. Its `AcceptAsync` drains the same queue as the
+typed method. `Connections` is a live, concurrently enumerable collection. Each connection's
+closure token removes its entry. Only the accepting owner performs I/O and disposes the connection.
+Disposing its listener leaves it open. See [DESIGN.md](DESIGN.md) for retention and allocation costs.
 
 ## Registering and reading features
 
@@ -63,9 +67,7 @@ collection once on first access. Consumers may register their own typed features
 `connection.Features.Set(feature)`, look up by exact name or `Get<TFeature>()`, or hide an inherited
 name with `Remove(name)`. Cache a feature when using it repeatedly during I/O.
 
-Adding `Features` to `IConnection`, `IMultiplexedConnection`, and `IDatagramConnection` breaks direct
-implementers of 10.0.0-preview.1. The guided bases provide the implementation; see the accepted
-breaking change and layering rules in [DESIGN.md](DESIGN.md).
+The guided bases implement `Features`. See [DESIGN.md](DESIGN.md) for the layering rules.
 
 ## Multiplexed stream lifecycle
 
@@ -78,10 +80,9 @@ empty input buffer before concluding no bytes remain; `false` means the end is n
 Per-direction aborts remain the optional `stream.DirectionalAbort` feature.
 
 A bidirectional-only transport rejects `OpenStreamAsync(WriteOnly)` with `NotSupportedException`
-and never accepts a `ReadOnly` stream. Accept/open return types changed from `IConnection` to
-`IMultiplexedConnectionStream` (from `Connection` to `MultiplexedConnectionStream` on the guided base), and coded
-connection abort is now required. These break preview.1 implementers and existing binaries under
-decisions 15 and 56; see [DESIGN.md](DESIGN.md).
+and never accepts a `ReadOnly` stream. Accept and open operations return
+`IMultiplexedConnectionStream` (`MultiplexedConnectionStream` on the guided base). Multiplexed
+connections support coded abort.
 
 ## Source Layout
 

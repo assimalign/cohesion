@@ -1,6 +1,6 @@
 using System.Threading;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Server.Internal;
 
 /// <summary>
 /// Publishes the <see cref="WebApplicationServer"/>'s drain signal to its exchanges.

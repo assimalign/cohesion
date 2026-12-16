@@ -164,12 +164,8 @@ public sealed partial class SqlDatabase : DatabaseInstance
             StampNewCatalog();
         }
 
-        // Every database that reaches this point is on format 5, which (since format 4) stores
-        // CHECK and DEFAULT definitions as canonical SQL; older formats were refused above, so
-        // no definition here predates canonical storage.
-        // Parse and bind every persisted CHECK and DEFAULT now, once, before anything else
-        // touches the database: a definition that does not load fails the open, naming its
-        // table, instead of failing an arbitrary later write. Writes reuse these bindings.
+        // Bind canonical CHECK and DEFAULT definitions once at open so a broken
+        // definition fails here with the table name. Writes reuse these bindings.
         _definitions = new SqlBoundTableCache(_catalog, new SqlFunctionEnvironment(engine.Functions, name, engine.Types), cancellationToken)
         { StatementMemoryBudget = engine.EngineOptions.StatementMemoryBudget, ExpressionNestingLimit = engine.EngineOptions.ExpressionNestingLimit };
         try
@@ -294,12 +290,18 @@ public sealed partial class SqlDatabase : DatabaseInstance
         try
         {
             var registrations = catalog.GetIndexRegistrations();
-            BTreeIndexManager.EnsureFormat(storage, registrations);
+            BTreeIndexManager.EnsureFormat(storage, registrations.Where(item => item.Definition.Kind == IndexKind.BTree).ToArray());
+            PostingIndexManager.EnsureFormat(storage, registrations.Where(item => item.Definition.Kind == IndexKind.Posting)
+                .Select(item => new PostingIndexRegistration(catalog.PhysicalIndexOwner(item), item.Definition.Name, item.RootPageId)));
             var owners = new HashSet<ulong>();
             var forbidden = catalog.Tables.Select(table => table.ObjectId).Concat(catalog.Sequences.Select(sequence => sequence.ObjectId))
                 .Concat(catalog.GetPendingTableReclamations()).ToHashSet();
             foreach (var registration in registrations)
             {
+                if (registration.Definition.Kind == IndexKind.Posting &&
+                    catalog.TryGetIndex(registration.ObjectId, registration.Definition.Name, out var index) &&
+                    index.Analyzer is { } analyzer)
+                { SqlTextSearch.VerifyAnalyzer(analyzer); }
                 using var root = storage.PageManager.GetPage((PageId)registration.RootPageId);
                 ulong owner = root.Page.OwnerId;
                 if (owner != catalog.PhysicalIndexOwner(registration) || owner == 0 || owner >= catalog.NextReservedIdentity ||
@@ -336,17 +338,13 @@ public sealed partial class SqlDatabase : DatabaseInstance
             return;
         }
 
-        // Version 1 is what a catalog without a marker reads as. Every released
-        // engine stamped one when it created a database, so a missing marker
-        // means a creation that stopped before the stamp or a pre-release build.
-        string remedy = version switch
+        if (version == 0)
         {
-            1 => ErrorMessages.ThrowIfFormatIsNotCurrentFailure2,
-            _ when version < current =>
-                 ErrorMessages.ThrowIfFormatIsNotCurrentFailure3,
-            _ => ErrorMessages.ThrowIfFormatIsNotCurrentFailure4,
-        };
+            throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.MissingFormatMarker, name, current));
+        }
 
+        string remedy = version < current ? ErrorMessages.ThrowIfFormatIsNotCurrentFailure3 : ErrorMessages.ThrowIfFormatIsNotCurrentFailure4;
         throw new SqlDataStorageFormatException(
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ThrowIfFormatIsNotCurrentFailure, name, version, current, remedy));
     }
@@ -362,7 +360,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     /// <exception cref="DatabaseException">The catalog already holds a format marker or tables.</exception>
     private void StampNewCatalog()
     {
-        if (_catalog.RecordSpaceFormatVersion != 1 || _catalog.Tables.Count != 0)
+        if (_catalog.RecordSpaceFormatVersion != 0 || _catalog.Tables.Count != 0)
         {
             throw new DatabaseException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDatabaseStampNewCatalogDatabase, Name, _catalog.RecordSpaceFormatVersion, _catalog.Tables.Count));
@@ -371,7 +369,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         // Synchronous over the ValueTask by design: catalog writes complete
         // synchronously and instance construction is a synchronous path.
         // The marker is the final creation commit: every current-format database must
-        // already contain dbo. A crash before it remains an interrupted format-1 creation.
+        // already contain dbo. The creation claim covers a crash before this commit.
         CompleteCreation(_catalog);
     }
 

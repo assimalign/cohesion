@@ -132,7 +132,7 @@ public sealed class SqlIndexDefaultOrderTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Schema v12: live catalog reconstruction plans zero operations for every key default (#1787)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Schema v13: live catalog reconstruction plans zero operations for every key default (#1787)")]
     public async Task ApplySchemaAsync_DefaultOrders_ShouldReconstructWithoutRebuildingIndexes()
     {
         // Arrange: null and zero-filled vectors declare the same dialect default.

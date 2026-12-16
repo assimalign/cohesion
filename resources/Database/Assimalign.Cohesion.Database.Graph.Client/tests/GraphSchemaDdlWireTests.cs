@@ -37,7 +37,10 @@ public sealed class GraphSchemaDdlWireTests
         await connection.ExecuteAsync("CREATE INDEX FOR (n:Fresh) ON (n.p)", cancellationToken: harness.Token);
         await connection.ExecuteAsync("BEGIN", cancellationToken: harness.Token);
         var refused = await Should.ThrowAsync<GraphClientException>(async () => await connection.ExecuteAsync("CREATE INDEX other FOR (n:Refused) ON (n.p)", cancellationToken: harness.Token));
-        refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04025");
+        var diagnostic = refused.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CG04025");
+        diagnostic.Message!.ShouldNotContain("CG04025:");
+        refused.Message.ShouldNotContain("CG04025:");
         await connection.ExecuteAsync("ROLLBACK", cancellationToken: harness.Token);
         (await connection.QueryAsync("SHOW LABELS", cancellationToken: harness.Token)).Select(row => row[2]).ShouldBe(["Fresh"]);
         await connection.ExecuteAsync("INSERT (:Fresh)", cancellationToken: harness.Token);

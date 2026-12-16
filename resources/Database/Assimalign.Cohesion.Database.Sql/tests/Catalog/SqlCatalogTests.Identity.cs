@@ -64,31 +64,6 @@ public partial class SqlCatalogTests
         else { failure.Diagnostics[0].Code.ShouldBe("CS06061"); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Identity: corrupt counter records fail closed")]
-    [InlineData(false, false, 102L)][InlineData(true, false, 100L)][InlineData(false, true, 100L)]
-    [InlineData(false, false, 95L)][InlineData(false, false, 0L)][InlineData(false, false, 32770L)]
-    public async Task Open_InvalidIdentityCounter_ShouldRefuse(bool duplicate, bool orphan, long reserved)
-    {
-        // Arrange
-        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "invalid-identity");
-        var catalog = SqlCatalog.Open(storage);
-        var table = await catalog.CreateTableAsync("dbo", "ids", [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int16),
-            identity: new SqlCatalogIdentity(true, 100, 5))]);
-        var writer = new DatabaseKeyWriter();
-        writer.AppendInt32(16).AppendInt64(orphan ? 1000 : (long)table.ObjectId).AppendInt64(reserved);
-        using (var transaction = storage.BeginTransaction())
-        {
-            storage.InsertRow(transaction, writer.ToArray());
-            if (duplicate) { storage.InsertRow(transaction, writer.ToArray()); }
-            transaction.Commit();
-        }
-
-        // Act / Assert
-        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
-        failure.Diagnostics[0].Code.ShouldBe("CS06059");
-        failure.Message.ShouldEndWith("Malformed or duplicate identity counter record.", Case.Sensitive);
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Identity: DROP TABLE removes the counter before reopen and recreate starts at START")]
     public async Task DropTableAsync_IdentityTable_ShouldReopenAndResetOnRecreate()
     {

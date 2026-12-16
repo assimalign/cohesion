@@ -1036,58 +1036,24 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     private static SqlDataStorageFormatException RefuseMissingCatalog(string name)
         => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CreationCatalogMissing, name), "CS03401");
 
-    // The format marker's tuple has remained (kind, version), using kind 4 before
-    // format 4 and the downgrade-fenced kind 8 thereafter. Read that stable metadata
-    // and recognize a marker-free old counter on a failed open: no compatibility decoder and no extra successful-open
-    // catalog traversal. An ambiguous or damaged marker leaves the original error intact.
+    // Catalog decoding can fail before reaching the marker. Read only the marker on
+    // that path so a format mismatch takes precedence over an incompatible payload.
     private static int? ReadFormatVersionAfterCatalogFailure(SqlStorage storage)
     {
         try
         {
             int? version = null;
-            bool counterFound = false;
-            bool legacyCounter = false;
-            bool requiresMarker = false;
             using var iterator = storage.GetUnitIterator();
             while (iterator.MoveNext())
             {
                 var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
-                int kind = reader.ReadInt32();
-                if (kind == 2)
-                {
-                    // The pre-marker format-1 counter is exactly (kind, next identity).
-                    // Recognize its shape only to refuse it, never to load old metadata.
-                    if (counterFound || reader.ReadInt64() == 0)
-                    {
-                        return null;
-                    }
-                    counterFound = true;
-                    legacyCounter = reader.IsAtEnd;
-                    continue;
-                }
-                if (kind is < 1 or > 8)
-                {
-                    // Namespace records are known metadata, including an interrupted new
-                    // creation's dbo. Other unfamiliar kinds require a valid marker below;
-                    // a newer format may introduce records this engine cannot decode.
-                    requiresMarker |= kind != 15;
-                    continue;
-                }
-                if (kind is not (4 or 8))
-                {
-                    continue;
-                }
-
-                int found = reader.ReadInt32();
-                if (version is not null || found < 1 || !reader.IsAtEnd)
-                {
-                    return null;
-                }
-                version = found;
+                if (reader.ReadInt32() != SqlCatalog.RecordSpaceFormatKind) { continue; }
+                if (version is not null) { return null; }
+                version = SqlCatalog.ReadFormatVersion(ref reader);
             }
-            return version ?? (legacyCounter && !requiresMarker ? 1 : null);
+            return version;
         }
-        catch (DatabaseTypeException)
+        catch (Exception error) when (error is DatabaseTypeException or SqlCatalogException)
         {
             return null;
         }

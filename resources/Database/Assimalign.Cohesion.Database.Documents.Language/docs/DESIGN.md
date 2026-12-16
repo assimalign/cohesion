@@ -1,5 +1,15 @@
 # Assimalign.Cohesion.Database.Documents.Language — Design
 
+## Type naming: the `Oql` prefix
+
+Every public type in this package carries the `Oql` prefix (`OqlQueryParser`, `OqlSelectStatement`,
+`OqlClauses`), and the documents call the language OQL, although the grammar follows SQL++ rather
+than ODMG OQL. The prefix is the name of the Documents query language in this product, not a claim
+of ODMG conformance, and it stays (owner decision, 2026-12-16). A rename to a SQL++-derived prefix
+was considered and rejected: the prefix reads well, matches `Sql` and `Gql` in length and shape, and
+a `+` cannot appear in a type name. New types in this package take the same prefix. The retired
+ODMG words are listed under "SQL++ reservations and retired ODMG words".
+
 ## Parser entry contract (#1264)
 
 OQL uses the shared non-virtual QueryParser.Parse template. The model supplies protected
@@ -161,7 +171,7 @@ Lexical recognition preserves the established vocabulary so rejected constructs 
 | `FETCH` | No | The SQL FETCH FIRST spelling is not adopted; one CK00001 at FETCH |
 | `CREATE COLLECTION` | Yes | One database-local collection, optionally `IF NOT EXISTS` |
 | `DROP COLLECTION` | Yes | One database-local collection, optionally `IF EXISTS` |
-| `CREATE INDEX` | Yes | 1..32 ordered scalar paths or one DISTINCT ARRAY key; scalar-only UNIQUE; IF NOT EXISTS |
+| `CREATE INDEX` | Yes | 1..32 ordered scalar paths, one DISTINCT ARRAY key or USING FTS on paths. Scalar B-trees support UNIQUE. All support IF NOT EXISTS |
 | `DROP INDEX` | Yes | One named index in one collection, optional IF EXISTS; ON is required |
 | `SUBQUERY` | Yes | Parenthesized SELECT returns an array; lexical correlation and DML expression positions execute |
 | `EXISTS` | Yes | Unary collection operator; arrays test nonemptiness, MISSING propagates, other inputs give NULL |
@@ -384,13 +394,11 @@ The engine binds only the target image (alias or implicit collection binding), v
 contexts before writes, and uses SELECT projection names/types and JSON semantics. Aggregate
 placement fails CD05001; duplicate output names retain CD01003; parameters retain CD01005.
 The [dialect contract](DIALECT.md#returning-1727) records pre/post images, stable output order,
-owned rows, budget CD05018 and the unnegotiated existing-wire completion contract. EXPLAIN adds
+owned rows, budget CD05018 and the statement completion and Ready contract. EXPLAIN adds
 Returning/ReturningValue while retaining its nonexecuting behavior. OqlReturningParserTests,
 OqlExecutionConformanceTests, DocumentReturningTests and DocumentReturningWireTests cover the
 parser, in-process execution and both transports. No disk or frame format changes.
-Older clients can reject the successful completion after an autocommit write has committed,
-so retrying may repeat the write; disconnect rolls back explicit uncommitted work. The dialect
-states both outcomes beside the compatibility contract, and permanent wire probes cover them.
+A disconnect rolls back explicit uncommitted work. An autocommit write may already have committed.
 
 ## Window AST and grammar (#1805)
 
@@ -774,9 +782,8 @@ engine-facing visibility grant is needed. The parser accepts only right-hand MET
 equality and keeps JOIN/NEST contextual.
 General forms, ON KEYS and UPDATE/DELETE source joins retain CK00001. Collections supply their
 implicit aliases when omitted; inferred UNNEST aliases are valid in joined statements too. Duplicate
-explicit or implicit names use CD00010 in text and CD01023 in direct ASTs. CD00016 stays retired
-and reserved (#1767). Metadata validation
-processes bindings in declaration order: UNNEST removes a shadowed captured receiver, while JOIN
+explicit or implicit names use CD00010 in text and CD01023 in direct ASTs.
+Metadata validation processes bindings in declaration order: UNNEST removes a shadowed captured receiver, while JOIN
 and NEST introduce their local receiver after validating the preceding key scope.
 The [dialect](DIALECT.md#key-join-and-nest-1732-oq-j1) records scalar/unknown keys, metadata,
 star shape, paging, cache/budget defaults and pinned SQL++ references. OqlKeyJoinParserTests,
@@ -952,7 +959,6 @@ The keyword-disposition corpus covers these identifiers both with and without th
 | Code | Meaning |
 | --- | --- |
 | `CK00001` | A recognized clause or operation lies outside the executable profile, reported once at the word that names it (see Keyword disposition) |
-| `CD05022` | Retired and reserved for the former MERGE execution refusal |
 | `CD05023` | MERGE selects two inserts for the same destination key |
 | `CD01046` | MERGE selects two matched mutations for the same target |
 | `CD00001` | Empty statement, including whitespace/comment-only text |
@@ -969,7 +975,6 @@ The keyword-disposition corpus covers these identifiers both with and without th
 | `CD00013` | NULLS without FIRST or LAST, at the expected option |
 | `CD00014` | IN subquery requires SELECT RAW or SELECT VALUE (direct SELECT or compound, including a parenthesized first operand) |
 | `CD00015` | Derived FROM subquery requires an alias |
-| `CD00016` | Retired and reserved: former joined-statement explicit-alias requirement (#1767) |
 | `CD01033` | FROM expression requires an explicit alias or implicit field name |
 | `CD01039` | Direct MERGE AST has an invalid source, form or action shape |
 | `CD01034` | Unbound FROM expression variable; there is no implicit input-row scope |
@@ -1074,11 +1079,7 @@ and EXPLAIN transaction control remain unsupported. Each parse accepts only one 
 OqlTransactionParserTests covers commands, isolation, spans, malformed text, contextual names and
 savepoint refusals. The keyword-disposition corpus and Documents' advertised-clause execution
 corpus include the enabled transaction capabilities. In-process and wire sessions accept these
-controls. Documents negotiates Ready transaction-status after Execute and Command; pooled reset
-uses Execute 64 / Complete 66 and requires both completion counts zero and Idle status. Legacy
-peers without status cannot certify reuse and are discarded. A server refuses text transaction
-control with CD07002 when the peer did not negotiate transaction-status, before any transaction
-is touched, so a legacy pool cannot inherit an open transaction.
+controls. Ready follows Execute and Command. A pooled reset uses Execute 64 and Complete 66, then checks both counts and the idle status.
 No wire request identifier, protocol version or persisted format changes (#1725 OQ-T2).
 
 ### UPDATE (#1133)
@@ -1171,6 +1172,15 @@ predicates remain residual filters; a content index on id cannot become a metada
 The engine design records atomicity, serialization and duplicate/conflict behavior.
 
 ## Index DDL (#1135)
+
+The optional `USING FTS` suffix sets `OqlCreateIndexExpression.FullTextAnalyzer` to the
+analyzer name, including `simple` when WITH is absent. A null property preserves ordinary
+index behavior. Both suffix words remain contextual. Capability validation admits WITH
+immediately after this suffix. A small option-object parser admits only a string analyzer
+here and a string index name for SEARCH. Both functions reuse `OqlCallExpression` and
+ordinary parameters and paths. The language checks arity, option shape and the query
+argument kind. The engine binds the source and score per query block and parses the search
+text after resolving parameters. See [Full-text indexes and search](DIALECT.md#full-text-indexes-and-search).
 
 CREATE INDEX retains Paths in source order, with Path as the first path. IsUnique and IfNotExists
 are explicit AST flags; DROP INDEX retains IfExists. Single-path constructors remain useful

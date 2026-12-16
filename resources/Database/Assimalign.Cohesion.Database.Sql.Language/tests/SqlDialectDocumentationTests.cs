@@ -35,7 +35,7 @@ public sealed class SqlDialectDocumentationTests
         // Act / Assert
         dialect.ShouldContain("Degraded with CS03405 and both hashes plus refused steps", Case.Sensitive);
         dialect.ShouldContain("Verify (CS03103)", Case.Sensitive);
-        dialect.ShouldContain("including 41, reports CS06041 before any write", Case.Sensitive);
+        dialect.ShouldContain("A different version reports CS06041 before any write", Case.Sensitive);
         design.ShouldContain("86,320 bytes across 32 chunks", Case.Sensitive);
         design.ShouldContain("the very same StorageTransaction", Case.Sensitive);
         foreach (string documentation in new[] { design, dialect })
@@ -48,8 +48,8 @@ public sealed class SqlDialectDocumentationTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Batch diagnostics distinguish target/deadline refusals, paused health and retired schema codes (#1792, #1283, #1778)")]
-    public void Documentation_BatchDiagnostics_ShouldDistinguishActiveAndRetiredCodes()
+    [Fact(DisplayName = "Cohesion Test [Sql.Language] - Diagnostics distinguish target limits, admission pauses and schema publication failures")]
+    public void Documentation_Diagnostics_ShouldDistinguishAdmissionAndPublicationFailures()
     {
         // Arrange
         string dialect = ReadDialect();
@@ -57,8 +57,8 @@ public sealed class SqlDialectDocumentationTests
         dialect.ShouldContain("| `CS05097` | Error |", Case.Sensitive);
         dialect.ShouldContain("| `CK04014` | Error |", Case.Sensitive);
         dialect.ShouldContain("Degraded health with CK06006", Case.Sensitive);
-        dialect.ShouldContain("CS03104 is retired", Case.Sensitive);
-        dialect.ShouldNotContain("| `CS03104` | Error |", Case.Sensitive);
+        dialect.ShouldContain("CS03402 for failed preparation", Case.Sensitive);
+        dialect.ShouldContain("CS03403 for unconfirmed publication", Case.Sensitive);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Language] - Joint deferred docs: every job publishes once, failures retain the old schema and default-only and inline paths have joint parity")]
@@ -174,11 +174,11 @@ public sealed class SqlDialectDocumentationTests
     [InlineData("Sql", "DESIGN.md", "SQL stays format 29: ordinary table records and kind 14")]
     [InlineData("Sql.Language", "DIALECT.md", "Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current")]
     [InlineData("Sql.Language", "DIALECT.md", "Format 37 introduced mandatory joint publication for every deferred")]
-    [InlineData("Sql", "DESIGN.md", "current format 43 retains index")]
-    [InlineData("Sql", "DESIGN.md", "format 38 never shipped on its own")]
-    [InlineData("Sql.Language", "DIALECT.md", "Current format 43")]
-    [InlineData("Sql.Language", "DIALECT.md", "never shipped on its own")]
-    [InlineData("Sql", "DESIGN.md", "Current format 43 also requires extension 10's foreign-key timing byte")]
+    [InlineData("Sql", "DESIGN.md", "current format 48 retains index")]
+    [InlineData("Sql", "DESIGN.md", "SQL format 48 stores applied-schema history in kind 3")]
+    [InlineData("Sql.Language", "DIALECT.md", "Current format 48")]
+    [InlineData("Sql.Language", "DIALECT.md", "stores history in kind 3 and one registration per index in kind 16")]
+    [InlineData("Sql", "DESIGN.md", "Current format 48 also requires extension 10's foreign-key timing byte")]
     [InlineData("Indexing", "DESIGN.md", "B-tree page format 2, but this engine supports only format 3")]
     [InlineData("Graph", "DESIGN.md", "catalog v3 and B-tree page format 2 therefore reports only CK06101")]
     [InlineData("Graph", "DESIGN.md", "and roots, and catalog v6 records including")]

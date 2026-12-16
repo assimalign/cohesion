@@ -38,7 +38,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// <see cref="StorageTransaction"/>: the first change of a page since the last checkpoint
 /// journals its full image, commit journals the bytes each page changed (a delta) plus a
 /// commit record and returns once the journal meets the selected durability policy
-/// (storage format 3, #1253). Data pages flush lazily — the
+/// (storage format 5). Data pages flush lazily — the
 /// buffer pool may steal (evict) dirty pages early because the write-ahead gate
 /// flushes the journal first, durably when required by that policy, and commit
 /// never forces data pages. Opening a storage file replays the
@@ -52,7 +52,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// acknowledged, in every durability mode, and before the write-ahead gate lets a page through.
 /// </para>
 /// <para>
-/// The file-header page (page 0) is deliberately unlogged (storage format 2, see
+/// The file-header page (page 0) is deliberately unlogged (storage format 5, see
 /// <see cref="StorageFileHeader"/>): an identity block written once at creation, and two
 /// alternating header slots carrying recomputable bookkeeping, the LSN and transaction
 /// sequence floors, and the checkpoint anchor (<see cref="CheckpointActiveTransactions"/>).
@@ -113,7 +113,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     // every checkpoint.
     private long[] _checkpointActives = [];
 
-    // Page 0's alternating header slots (storage format 2). Header writes are serialized by
+    // Page 0's alternating header slots (storage format 5). Header writes are serialized by
     // _headerLock, which a checkpoint takes inside _transactionLock and nothing takes the
     // other way round. _headerSlot holds the newest durable generation; the next write goes
     // to the other slot, and only a write that reached durable storage moves _headerSlot.
@@ -600,7 +600,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// The transaction layer passes only its writers — transactions that can have stamped
     /// row versions or still owe an undo; a reader stamps nothing and needs no entry — and
     /// the anchor has no capacity limit: a header slot holds the first sequences itself and
-    /// chains <see cref="PageType.CheckpointAnchor"/> pages for the rest (storage format 2).
+    /// chains <see cref="PageType.CheckpointAnchor"/> pages for the rest (storage format 5).
     /// </para>
     /// <para>
     /// The transaction layer's recovery treats every sequence listed here exactly like one
@@ -1231,7 +1231,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                     pageLsn = ((Page.Header*)headerPtr)->Lsn;
                 }
 
-                // Type zero is reserved for wholly zero, never-initialized pages (format 4).
+                // Type zero is reserved for wholly zero, never-initialized pages (format 5).
                 // Validate reclaimable pages before trusting their headers: a zeroed first
                 // sector must not turn a live page into reusable space. Reclaimed pages use a
                 // distinct nonzero type and retain a checksum over their metadata and body.
