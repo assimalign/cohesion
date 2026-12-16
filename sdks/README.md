@@ -65,18 +65,22 @@ temporarily inconsistent tree.
 
 ## Strongly typed settings
 
-The base SDK generates strongly typed settings only when a project opts in:
+Set `CohesionAppConfigClass` to generate strongly typed settings from the
+project's `appconfig*.json` files. For example, this project generates an
+`AppConfig` class in the `Catalog.Configuration` namespace.
 
 ```xml
 <PropertyGroup>
-    <CohesionAppSettingsClass>AppSettings</CohesionAppSettingsClass>
+    <CohesionAppConfigClass>AppConfig</CohesionAppConfigClass>
+    <CohesionAppConfigNamespace>Catalog.Configuration</CohesionAppConfigNamespace>
 </PropertyGroup>
 ```
 
-The generated root and nested types are public. The root type includes an
-AOT-safe `Bind(Assimalign.Cohesion.Configuration.IConfiguration)` method made of
-explicit per-member reads; it does not use the reflection binder. When the
-property is unset, no settings source is generated or compiled. See the base
+The namespace defaults to `RootNamespace`. Without `CohesionAppConfigClass`,
+the SDK generates and compiles no settings source. The generated root and
+nested types are public. The root type includes an AOT-safe
+`Bind(Assimalign.Cohesion.Configuration.IConfiguration)` method that reads
+each member explicitly without reflection. See the base
 SDK [overview](./Assimalign.Cohesion.Sdk/Tasks/docs/OVERVIEW.md) and
 [design](./Assimalign.Cohesion.Sdk/Tasks/docs/DESIGN.md).
 
