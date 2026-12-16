@@ -59,7 +59,7 @@ internal static partial class DocumentPlanExecutor
             query.Unnest.Count > 0 ? DocumentSourceName.Of(query) : null, database.Engine.Functions, database.Name, operation: operation, nested: nested);
         if (plan.Access is DocumentOrderingPath { Consumed: { } consumed })
         { return await ExecuteNestedOrderedSelectAsync(database, operation, plan, consumed, evaluator, cancellationToken, nested).ConfigureAwait(false); }
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access is DocumentOrderingPath ordering ? ordering.Input : plan.Access, cancellationToken).ConfigureAwait(false);
+        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access is DocumentOrderingPath ordering ? ordering.Input : plan.Access, cancellationToken, nested).ConfigureAwait(false);
 
         using var sourceMemory = evaluator.Memory.Reserve();
         // Catalog identities and the ordinal sort's staging arrays remain live with
@@ -67,9 +67,11 @@ internal static partial class DocumentPlanExecutor
         sourceMemory.Charge(128L + candidates.Count * 128L);
         foreach (var entry in candidates) { sourceMemory.Retain(entry.Id); }
         var matches = new List<DocumentEvaluationContext>();
-        // Identity is the baseline and sort tie break. A bounded identity DESC
-        // page must visit candidates in reverse identity order before filtering.
-        var ordered = plan.Logical.CanStopEarly && query.OrderBy.Count == 1 && query.OrderBy[0].Descending
+        // Preserve the core's unsigned reference tie break across ranked pages.
+        // Reordering a tied top-k by identity could repeat a row at the next offset.
+        bool ranked = plan.Access is DocumentSearchPath { RankOrdered: true };
+        IEnumerable<DocumentCatalogEntry> ordered = ranked ? candidates :
+            plan.Logical.CanStopEarly && query.OrderBy.Count == 1 && query.OrderBy[0].Descending
             ? candidates.OrderByDescending(entry => entry.Id, StringComparer.Ordinal)
             : candidates.OrderBy(entry => entry.Id, StringComparer.Ordinal);
         foreach (var entry in ordered)
@@ -100,7 +102,7 @@ internal static partial class DocumentPlanExecutor
             }
         }
 
-        return (await ExecuteNestedRowsAsync(plan.Logical, matches, evaluator, cancellationToken, ordered: false, nested).ConfigureAwait(false));
+        return (await ExecuteNestedRowsAsync(plan.Logical, matches, evaluator, cancellationToken, ordered: ranked, nested).ConfigureAwait(false));
     }
 
     private static async ValueTask<DatabaseResult> ExecuteNestedSystemCollectionAsync(DocumentDatabase database, DocumentOperation operation,

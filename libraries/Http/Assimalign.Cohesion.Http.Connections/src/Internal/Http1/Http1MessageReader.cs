@@ -85,7 +85,7 @@ internal static class Http1MessageReader
         string? requestLine = await ReadLineAsync(
             input,
             limits.MaxRequestLineSize,
-            HttpStatusCode.RequestUriTooLong,
+            HttpStatusCode.UriTooLong,
             _requestLineSubject,
             readTimeout.OnRequestLineStarted,
             readTimeout).ConfigureAwait(false);

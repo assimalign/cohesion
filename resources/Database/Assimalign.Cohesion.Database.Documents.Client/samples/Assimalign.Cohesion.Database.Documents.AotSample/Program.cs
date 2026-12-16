@@ -229,6 +229,13 @@ internal static class Program
             Check(await connection.GetCollectionAsync("items", token) == "items", "get collection");
             var saved = await connection.PutAsync("items", "one", "{\"name\":\"東京\",\"score\":3,\"nested\":[1,null]}"u8.ToArray(), cancellationToken: token);
             Check(saved.Version.Value > 0, "put version");
+            await connection.CreateCollectionAsync("articles", token);
+            await connection.ExecuteAsync("INSERT INTO articles (KEY, VALUE) VALUES ('a',{title:'blue sky'})", cancellationToken: token);
+            await connection.ExecuteAsync("CREATE INDEX words ON articles(title) USING FTS", cancellationToken: token);
+            var hits = await connection.QueryAsync("SELECT SEARCH_SCORE() AS score FROM articles a WHERE SEARCH(a,@q)",
+                new Dictionary<string, object?> { ["q"] = "blue" }, token);
+            Check(hits.Count == 1 && hits[0][0] is decimal score && Math.Abs(score - 0.06079271m) < 0.000001m, "full-text search");
+            await connection.ExecuteAsync("DROP COLLECTION articles", cancellationToken: token);
             await RunKeyJoinsAsync(connection, token);
             await RunSetOperationsAsync(connection, token);
             var windowRows = await connection.QueryAsync("SELECT ROW_NUMBER() OVER w AS n,RANK() OVER w AS r,DENSE_RANK() OVER w AS d,PERCENT_RANK() OVER w AS p,CUME_DIST() OVER w AS c,NTILE(8) OVER w AS b,LAG(x,0) OVER w AS previous,LEAD(x) OVER w AS next FROM [2,1,1] AS x WINDOW base AS (),w AS (base ORDER BY x) ORDER BY n LIMIT 1 OFFSET 1", cancellationToken: token);

@@ -161,7 +161,7 @@ Lexical recognition preserves the established vocabulary so rejected constructs 
 | `FETCH` | No | The SQL FETCH FIRST spelling is not adopted; one CK00001 at FETCH |
 | `CREATE COLLECTION` | Yes | One database-local collection, optionally `IF NOT EXISTS` |
 | `DROP COLLECTION` | Yes | One database-local collection, optionally `IF EXISTS` |
-| `CREATE INDEX` | Yes | 1..32 ordered scalar paths or one DISTINCT ARRAY key; scalar-only UNIQUE; IF NOT EXISTS |
+| `CREATE INDEX` | Yes | 1..32 ordered scalar paths, one DISTINCT ARRAY key or USING FTS on paths. Scalar B-trees support UNIQUE. All support IF NOT EXISTS |
 | `DROP INDEX` | Yes | One named index in one collection, optional IF EXISTS; ON is required |
 | `SUBQUERY` | Yes | Parenthesized SELECT returns an array; lexical correlation and DML expression positions execute |
 | `EXISTS` | Yes | Unary collection operator; arrays test nonemptiness, MISSING propagates, other inputs give NULL |
@@ -1162,6 +1162,15 @@ predicates remain residual filters; a content index on id cannot become a metada
 The engine design records atomicity, serialization and duplicate/conflict behavior.
 
 ## Index DDL (#1135)
+
+The optional `USING FTS` suffix sets `OqlCreateIndexExpression.FullTextAnalyzer` to the
+analyzer name, including `simple` when WITH is absent. A null property preserves ordinary
+index behavior. Both suffix words remain contextual. Capability validation admits WITH
+immediately after this suffix. A small option-object parser admits only a string analyzer
+here and a string index name for SEARCH. Both functions reuse `OqlCallExpression` and
+ordinary parameters and paths. The language checks arity, option shape and the query
+argument kind. The engine binds the source and score per query block and parses the search
+text after resolving parameters. See [Full-text indexes and search](DIALECT.md#full-text-indexes-and-search).
 
 CREATE INDEX retains Paths in source order, with Path as the first path. IsUnique and IfNotExists
 are explicit AST flags; DROP INDEX retains IfExists. Single-path constructors remain useful

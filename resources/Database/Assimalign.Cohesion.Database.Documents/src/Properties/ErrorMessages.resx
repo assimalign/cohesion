@@ -284,4 +284,16 @@
     <value>This account cannot change the mode of engine root directory '{0}' from {1} to 0700. Use 0700 or 0750, with no group write and no access to others. Point RootPath at a new subdirectory, which the engine creates with mode 0700, or make this account the directory's owner and run chmod 700 "{0}".</value>
   </data>
   <data name="WindowRestartLimitExceeded" xml:space="preserve"><value>Window frame recomputation exceeds 1,000,000 input visits in this statement.</value></data>
+  <data name="FullTextTermLimit" xml:space="preserve"><value>An analyzed term exceeds the full-text key limit of 1,024 UTF-8 bytes including its path tag.</value></data>
+  <data name="FullTextVectorLimit" xml:space="preserve"><value>The document exceeds the full-text vector limit of 1,048,575 payload bytes.</value></data>
+  <data name="SearchIndexRequired" xml:space="preserve"><value>SEARCH requires a covering full-text index on collection '{0}'.</value></data>
+  <data name="SearchReceiver" xml:space="preserve"><value>SEARCH requires a collection alias, optionally followed by an indexed path, in a SELECT, UPDATE or DELETE filter.</value></data>
+  <data name="SearchScoreReceiver" xml:space="preserve"><value>SEARCH_SCORE needs a matching SEARCH in this query block. Omit the alias only for a single SEARCH.</value></data>
+  <data name="SearchArgument" xml:space="preserve"><value>SEARCH needs a string literal or parameter and accepts only the string option 'index'.</value></data>
+  <data name="SearchSyntax" xml:space="preserve"><value>Invalid SEARCH query at character {0}. {1}</value></data>
+  <data name="SearchTermExpected" xml:space="preserve"><value>Expected a term or quoted phrase.</value></data>
+  <data name="SearchPositive" xml:space="preserve"><value>Each alternative needs a positive search term.</value></data>
+  <data name="SearchPhrase" xml:space="preserve"><value>Expected a closing double quote.</value></data>
+  <data name="SearchOperator" xml:space="preserve"><value>Unsupported query operator or malformed field restriction.</value></data>
+  <data name="SearchLimit" xml:space="preserve"><value>The search exceeds a text query or prefix expansion limit.</value></data>
 </root>

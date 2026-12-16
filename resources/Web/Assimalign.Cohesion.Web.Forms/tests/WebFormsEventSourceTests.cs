@@ -82,7 +82,7 @@ public sealed class WebFormsEventSourceTests
         abortedEvent.Payload![0].ShouldBe(400);
         source.FormLimitRejections.ShouldBe(limitsBefore + 1);
         source.MalformedForms.ShouldBe(malformedBefore + 1);
-        limitContext.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        limitContext.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         malformedContext.CancelRequested.ShouldBeTrue();
         recorder.Events.ShouldNotContain(item => item.EventId == 0);
         recorder.Events.SelectMany(item => item.Payload?.OfType<string>() ?? [])

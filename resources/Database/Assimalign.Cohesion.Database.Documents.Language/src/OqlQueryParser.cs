@@ -333,6 +333,8 @@ public sealed partial class OqlQueryParser : QueryParser
             if (value == "FIRST" && index == fetchHead + 1 || value == "ALL" && index == pagingHead + 1) { continue; }
 
             // The DDL parser owns array-key quantifiers and the comprehension binding words.
+            if (value == "WITH" && indexKeyStart >= 0 && index == indexKeyEnd + 3 &&
+                IsWord(_tokens[index - 2], "USING") && IsWord(_tokens[index - 1], "FTS")) { continue; }
             if (value is ("ALL" or "DISTINCT" or "ARRAY" or "FOR" or "IN" or "END") && indexKeyStart >= 0 && index > indexKeyStart && index < indexKeyEnd) { continue; }
             if (value == "UNIQUE" && index == 1 && IsIndexStatement("CREATE")) { continue; }
 
