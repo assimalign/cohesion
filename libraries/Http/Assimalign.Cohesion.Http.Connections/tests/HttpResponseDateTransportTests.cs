@@ -68,6 +68,7 @@ public class HttpResponseDateTransportTests
         }
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(15));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(timeout.Token);
         await using IHttpConnection connection = await listener.AcceptAsync(timeout.Token);
         IHttpConnectionContext connectionContext = await connection.OpenAsync(timeout.Token);
         await using IAsyncEnumerator<IHttpContext> requests = connectionContext.ReceiveAsync(timeout.Token).GetAsyncEnumerator();
@@ -126,6 +127,7 @@ public class HttpResponseDateTransportTests
         options.UseHttp1(new TestConnectionListener(transport));
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(15));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(timeout.Token);
         await using IHttpConnection connection = await listener.AcceptAsync(timeout.Token);
         IHttpConnectionContext connectionContext = await connection.OpenAsync(timeout.Token);
         await using IAsyncEnumerator<IHttpContext> requests = connectionContext.ReceiveAsync(timeout.Token).GetAsyncEnumerator();
@@ -231,6 +233,7 @@ public class HttpResponseDateTransportTests
         }
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(15));
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(timeout.Token);
         await using IHttpConnection connection = await listener.AcceptAsync(timeout.Token);
         IHttpConnectionContext connectionContext = await connection.OpenAsync(timeout.Token);
         int dispatched = 0;

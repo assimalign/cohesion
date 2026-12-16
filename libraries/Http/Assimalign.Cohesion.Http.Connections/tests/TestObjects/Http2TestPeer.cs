@@ -91,6 +91,7 @@ internal sealed class Http2TestPeer : IAsyncDisposable
         options.UseHttp2(new TestConnectionListener(served), configure ?? (_ => { }));
 
         HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         IHttpConnection connection = await listener.AcceptAsync();
         IHttpConnectionContext connectionContext = await connection.OpenAsync();
         return new Http2TestPeer(transport, listener, connection, connectionContext, receiveToken);

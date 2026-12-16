@@ -36,6 +36,7 @@ public class HttpExpectContinueCancellationTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp1(new TestConnectionListener(output), http1 => http1.Limits.MinRequestBodyDataRate = null);
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         await using IHttpConnection connection = await listener.AcceptAsync();
         IHttpConnectionContext context = await connection.OpenAsync();
         await using IAsyncEnumerator<IHttpContext> contexts = context.ReceiveAsync().GetAsyncEnumerator();
@@ -114,6 +115,7 @@ public class HttpExpectContinueCancellationTests
         HttpConnectionListenerOptions options = new();
         options.UseHttp1(new TestConnectionListener(output), http1 => http1.Limits.MinRequestBodyDataRate = null);
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         await using IHttpConnection connection = await listener.AcceptAsync();
         IHttpConnectionContext context = await connection.OpenAsync();
         await using IAsyncEnumerator<IHttpContext> contexts = context.ReceiveAsync().GetAsyncEnumerator();

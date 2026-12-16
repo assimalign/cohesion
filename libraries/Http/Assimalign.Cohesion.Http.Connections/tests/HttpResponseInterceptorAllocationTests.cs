@@ -91,6 +91,7 @@ public class HttpResponseInterceptorAllocationTests
         });
 
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         await using IHttpConnection connection = await listener.AcceptAsync(CancellationToken.None);
         IHttpConnectionContext connectionContext = await connection.OpenAsync(CancellationToken.None);
         await using IAsyncEnumerator<IHttpContext> exchanges = connectionContext.ReceiveAsync(CancellationToken.None).GetAsyncEnumerator();

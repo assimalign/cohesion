@@ -127,7 +127,7 @@ accepted source/binary breaks against 10.0.0-preview.1; the hierarchy changes ab
 with shape safety enforced at the seam:
 
 ```csharp
-HttpConnectionListener listener = HttpConnectionListener.Create(options =>
+await using HttpConnectionListener listener = HttpConnectionListener.Create(options =>
 {
     options.UseHttp1(tcpListener);                 // IDuplexConnectionListener
     options.UseHttp2(tlsTcpListener, http2 =>      // IDuplexConnectionListener (TLS pre-composed)
@@ -139,6 +139,7 @@ HttpConnectionListener listener = HttpConnectionListener.Create(options =>
         http3.QPack.MaxTableCapacity = 4096;
     });
 });
+await listener.BindAsync(cancellationToken);
 ```
 
 - `UseHttp1` / `UseHttp2` accept an `IDuplexConnectionListener` (or a
@@ -204,11 +205,12 @@ releases every materialized listener and rethrows the original failure, so host 
 leave a partially bound endpoint set behind. `DisposeAsync` is the symmetric release boundary and
 is terminal for that listener instance; an in-process restart constructs a fresh host and listener.
 
-`AcceptAsync` retains a compatibility fallback that invokes `BindAsync` before starting the
-accept loops. Hosted servers still call `BindAsync` explicitly from their awaited `StartAsync`, so a
-resource is never reported started while its endpoint remains unbound. Alt-Svc is computed only
-after all transports bind, allowing an HTTP/3 listener configured with port zero to advertise its
-actual assigned port.
+Await `BindAsync` on the HTTP listener before calling `AcceptAsync`, even when every transport
+is already bound. An early accept throws `InvalidOperationException` without binding a transport
+or starting any loops. The first accept after a successful bind starts the loops. Hosted servers
+await binding in `StartAsync` so they report readiness only after acquiring every endpoint.
+Binding also computes Alt-Svc after all transports bind, so an HTTP/3 listener configured with
+port zero advertises its assigned port.
 
 `HttpConnectionListener` runs one accept loop per registered listener.
 The HTTP/1.1 and HTTP/2 loops do `IDuplexConnection connection = await
@@ -1684,7 +1686,7 @@ That is the contract of `AcceptAsync` on both listener shapes: a
 listener contains each connection's failure, so whatever escapes it is
 the listener's own. The accept loops rely on it:
 
-- **An exception from `AcceptAsync` is fatal to the `HttpConnectionListener`.**
+- **An exception from a bound transport's `AcceptAsync` is fatal to the `HttpConnectionListener`.**
   The accept loop completes the backlog channel with the listener's
   exception *before* cancelling the internal dispose token (the ordering
   is load-bearing: a pending `AcceptAsync` must observe the

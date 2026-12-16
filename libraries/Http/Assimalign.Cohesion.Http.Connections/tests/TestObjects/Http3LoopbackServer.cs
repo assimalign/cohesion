@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Net;
 using System.Net.Security;
-using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
@@ -93,24 +91,34 @@ internal sealed class Http3LoopbackServer : IAsyncDisposable
         CancellationToken cancellationToken,
         Action<QuicConnectionListenerOptions>? configureTransport = null)
     {
-        int port = AllocateUdpPort();
         X509Certificate2 certificate = SelfSignedCertificateFactory.CreateServerCertificate();
 
-        QuicConnectionListener quicListener = await QuicConnectionListener.CreateAsync(transport =>
+        try
         {
-            transport.EndPoint = new IPEndPoint(IPAddress.Loopback, port);
+            QuicConnectionListenerOptions transport = new()
+            {
+                EndPoint = new IPEndPoint(IPAddress.Loopback, 0)
+            };
             transport.ServerAuthenticationOptions.ServerCertificate = certificate;
-            transport.ServerAuthenticationOptions.ApplicationProtocols = new List<SslApplicationProtocol> { SslApplicationProtocol.Http3 };
+            transport.ServerAuthenticationOptions.ApplicationProtocols = [SslApplicationProtocol.Http3];
             configureTransport?.Invoke(transport);
-        }, cancellationToken).ConfigureAwait(false);
 
-        HttpConnectionListener listener = HttpConnectionListener.Create(options =>
+            QuicConnectionListener quicListener = new(transport);
+            HttpConnectionListener listener = HttpConnectionListener.Create(options =>
+            {
+                options.UseHttp3(quicListener, configure ?? (static _ => { }));
+                configureListener?.Invoke(options);
+            });
+
+            await listener.BindAsync(cancellationToken).ConfigureAwait(false);
+            int port = ((IPEndPoint)quicListener.EndPoint).Port;
+            return new Http3LoopbackServer(listener, certificate, port, handler);
+        }
+        catch
         {
-            options.UseHttp3(quicListener, configure ?? (static _ => { }));
-            configureListener?.Invoke(options);
-        });
-
-        return new Http3LoopbackServer(listener, certificate, port, handler);
+            certificate.Dispose();
+            throw;
+        }
     }
 
     private async Task ServeAsync(Func<IHttpContext, Task> handler, CancellationToken cancellationToken)
@@ -177,13 +185,5 @@ internal sealed class Http3LoopbackServer : IAsyncDisposable
         await _listener.DisposeAsync().ConfigureAwait(false);
         _certificate.Dispose();
         _shutdown.Dispose();
-    }
-
-    private static int AllocateUdpPort()
-    {
-        using Socket probe = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-
-        return ((IPEndPoint)probe.LocalEndPoint!).Port;
     }
 }

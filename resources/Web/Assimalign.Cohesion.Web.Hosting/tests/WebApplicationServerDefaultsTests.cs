@@ -145,6 +145,7 @@ public class WebApplicationServerDefaultsTests
         InlineRequestProbe probe = new();
         options.Interceptors.Add(probe);
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(cancellationToken);
         await using Http3RawClient client = await Http3RawClient.ConnectAsync(transport, cancellationToken);
         await client.OpenControlStreamAsync(cancellationToken);
         await client.SendRequestAsync(method, "/inline", [], [], endStream, cancellationToken);

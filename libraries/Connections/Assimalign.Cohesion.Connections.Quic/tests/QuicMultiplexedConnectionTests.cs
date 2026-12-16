@@ -1429,25 +1429,26 @@ public class QuicMultiplexedConnectionTests
         {
             SslApplicationProtocol applicationProtocol = new("cohesion-test");
 
-            QuicConnectionListener listener = await QuicConnectionListener.CreateAsync(options =>
+            QuicConnectionListenerOptions listenerOptions = new()
             {
-                options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
-                options.ServerAuthenticationOptions = new SslServerAuthenticationOptions
+                EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
+                ServerAuthenticationOptions = new SslServerAuthenticationOptions
                 {
                     ServerCertificate = certificate,
                     ApplicationProtocols = [applicationProtocol],
                     EnabledSslProtocols = SslProtocols.Tls13
-                };
-                options.DefaultStreamErrorCode = sentinelStreamErrorCode;
-                options.DefaultCloseErrorCode = sentinelCloseErrorCode;
-
-                configureListener(options);
-            }, cancellationToken);
+                },
+                DefaultStreamErrorCode = sentinelStreamErrorCode,
+                DefaultCloseErrorCode = sentinelCloseErrorCode
+            };
+            configureListener(listenerOptions);
+            QuicConnectionListener listener = new(listenerOptions);
 
             QuicConnection? client = null;
 
             try
             {
+                await listener.BindAsync(cancellationToken);
                 ValueTask<IMultiplexedConnection> accepting = listener.AcceptAsync(cancellationToken);
 
                 client = await QuicConnection.ConnectAsync(new QuicClientConnectionOptions
@@ -1562,21 +1563,22 @@ public class QuicMultiplexedConnectionTests
         {
             SslApplicationProtocol applicationProtocol = new("cohesion-test");
 
-            QuicConnectionListener listener = await QuicConnectionListener.CreateAsync(options =>
+            QuicConnectionListenerOptions listenerOptions = new()
             {
-                options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
-                options.ServerAuthenticationOptions = new SslServerAuthenticationOptions
+                EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
+                ServerAuthenticationOptions = new SslServerAuthenticationOptions
                 {
                     ServerCertificate = certificate,
                     ApplicationProtocols = [applicationProtocol],
                     EnabledSslProtocols = SslProtocols.Tls13
-                };
-
-                configureListener?.Invoke(options);
-            }, cancellationToken);
+                }
+            };
+            configureListener?.Invoke(listenerOptions);
+            QuicConnectionListener listener = new(listenerOptions);
 
             try
             {
+                await listener.BindAsync(cancellationToken);
                 afterBind?.Invoke();
                 ValueTask<IMultiplexedConnection> acceptTask = listener.AcceptAsync(cancellationToken);
 

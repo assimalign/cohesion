@@ -132,12 +132,11 @@ public class HttpFormIntegrationTests
 
         public static async Task<FormIntegrationServer> StartAsync()
         {
-            int port = GetAvailablePort();
             CancellationTokenSource cts = new(TimeSpan.FromSeconds(30));
 
             TcpConnectionListener tcpListener = TcpConnectionListener.Create(transport =>
             {
-                transport.EndPoint = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, port);
+                transport.EndPoint = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0);
             });
 
             HttpConnectionListener listener = HttpConnectionListener.Create(options =>
@@ -145,11 +144,17 @@ public class HttpFormIntegrationTests
                 options.UseHttp1(tcpListener);
             });
 
-            FormIntegrationServer server = new(listener, port, cts);
-            // Grace window so Task.Run schedules the loop and the listener
-            // binds before HttpClient races us with a connect.
-            await Task.Delay(200, cts.Token);
-            return server;
+            try
+            {
+                await listener.BindAsync(cts.Token);
+                int port = ((System.Net.IPEndPoint)tcpListener.EndPoint).Port;
+                return new FormIntegrationServer(listener, port, cts);
+            }
+            catch
+            {
+                cts.Dispose();
+                throw;
+            }
         }
 
         public Task<IHttpFormCollection> WaitForFormAsync() => _formTcs.Task;
@@ -211,20 +216,6 @@ public class HttpFormIntegrationTests
             }
             await _listener.DisposeAsync();
             _cts.Dispose();
-        }
-
-        private static int GetAvailablePort()
-        {
-            System.Net.Sockets.TcpListener probe = new(System.Net.IPAddress.Loopback, 0);
-            probe.Start();
-            try
-            {
-                return ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
-            }
-            finally
-            {
-                probe.Stop();
-            }
         }
     }
 }

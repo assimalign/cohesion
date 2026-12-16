@@ -49,10 +49,15 @@ internal sealed class InMemoryHttp1Loopback : IAsyncDisposable
         _listener = new HttpConnectionListener(options);
     }
 
-    /// <summary>Accepts the connection and returns the first request context.</summary>
+    /// <summary>
+    /// Binds the HTTP listener and accepts the connection.
+    /// </summary>
+    /// <returns>The first request context.</returns>
+    /// <exception cref="InvalidOperationException">The server produced no request context.</exception>
     public async Task<IHttpContext> ReadRequestAsync()
     {
-        _connection = await _listener.AcceptAsync().ConfigureAwait(false);
+        await _listener.BindAsync(CancellationToken.None).ConfigureAwait(false);
+        _connection = await _listener.AcceptAsync(CancellationToken.None).ConfigureAwait(false);
         _connectionContext = await _connection.OpenAsync().ConfigureAwait(false);
         _enumerator = _connectionContext.ReceiveAsync().GetAsyncEnumerator();
 

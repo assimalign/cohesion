@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -164,6 +165,7 @@ public class Http1RequestBodyRejectionTests
 
         await using (HttpConnectionListener listener = new(options))
         {
+            await listener.BindAsync(CancellationToken.None);
             await using IHttpConnection connection = await listener.AcceptAsync();
             IHttpConnectionContext connectionContext = await connection.OpenAsync();
 

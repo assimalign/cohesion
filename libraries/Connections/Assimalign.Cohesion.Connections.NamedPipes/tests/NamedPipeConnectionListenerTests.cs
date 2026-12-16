@@ -16,6 +16,18 @@ public class NamedPipeConnectionListenerTests
 {
     private static readonly TimeSpan _testTimeout = TimeSpan.FromSeconds(5);
 
+    [Fact(DisplayName = "Cohesion Test [Connections.NamedPipes] - AcceptAsync: An unbound listener should reject the accept")]
+    public async Task AcceptAsync_BeforeBind_ShouldThrowInvalidOperationException()
+    {
+        // Arrange
+        using CancellationTokenSource cancellation = new(_testTimeout);
+        await using NamedPipeConnectionListener listener = NamedPipeConnectionListener.Create(
+            options => options.EndPoint = new NamedPipeEndPoint(NamedPipeTestName.Create()));
+
+        // Act / Assert
+        await Should.ThrowAsync<InvalidOperationException>(() => listener.AcceptAsync(cancellation.Token).AsTask());
+    }
+
     [Fact(DisplayName = "Cohesion Test [Connections.NamedPipes] - BindAsync: Should reserve the pipe before accepting")]
     public async Task BindAsync_BeforeAccept_ShouldReservePipeAndAcceptConnection()
     {
@@ -26,6 +38,7 @@ public class NamedPipeConnectionListenerTests
             options => options.EndPoint = endPoint);
 
         // Act
+        await listener.BindAsync(cancellation.Token);
         await listener.BindAsync(cancellation.Token);
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
@@ -127,6 +140,7 @@ public class NamedPipeConnectionListenerTests
 
         await using NamedPipeConnectionListener listener = NamedPipeConnectionListener.Create(
             options => options.EndPoint = new NamedPipeEndPoint(NamedPipeTestName.Create()));
+        await listener.BindAsync(acceptCancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(acceptCancellation.Token);
 
@@ -147,6 +161,7 @@ public class NamedPipeConnectionListenerTests
 
         NamedPipeConnectionListener listener = NamedPipeConnectionListener.Create(
             options => options.EndPoint = new NamedPipeEndPoint(NamedPipeTestName.Create()));
+        await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
@@ -201,6 +216,7 @@ public class NamedPipeConnectionListenerTests
             options.EndPoint = endPoint;
             options.PipeSecurity = security;
         });
+        await listener.BindAsync(cancellation.Token);
 
         ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 

@@ -34,6 +34,7 @@ public class Http1ResponsePipeTests
             if (disableRate) { http1.Limits.MinResponseDataRate = null; }
         });
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(CancellationToken.None);
         await using IHttpConnection connection = await listener.AcceptAsync();
         IHttpConnectionContext server = await connection.OpenAsync();
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
