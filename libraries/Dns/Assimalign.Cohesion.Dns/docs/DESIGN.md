@@ -15,8 +15,7 @@ The package is intentionally narrow:
 - One transport plug point (`DnsTransport.ExchangeAsync`).
 - One wire-format domain model (`DnsName`, `DnsQuestion`, `DnsRecord`,
   `DnsMessage`) shared by every layer.
-- One exception type (`DnsException`) with an explicit, additive error
-  enum (`DnsErrorCode`).
+- One exception type (`DnsException`) with a failure category (`DnsErrorCode`).
 
 ## Why abstract classes (not interfaces)
 
