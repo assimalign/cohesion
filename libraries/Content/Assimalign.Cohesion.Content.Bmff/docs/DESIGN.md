@@ -16,11 +16,10 @@ hosting, reflection, assembly discovery or generated runtime code. NativeAOT com
 
 ## Why the composite model stays
 
-The owner explicitly retained the existing abstract BmffBox, BmffBoxComposite, one sealed class
-per box, and both visitor interfaces. This is a scoped exception to the repository's interface-first
-rule. The tree represents the file's ordered structure directly, lets each box own its payload
-Read/Write behavior, and lets the walker and typed queries inspect models without merging unrelated
-field layouts into a generic box.
+The abstract `BmffBox` and `BmffBoxComposite` bases and one sealed class per box form the
+owner's scoped exception to the repository's interface-first rule. The tree represents file order
+directly. Each box owns its payload I/O and dispatches operations through `Accept`. The walker
+and typed queries inspect the same nodes without merging unrelated field layouts into a generic box.
 
 BmffBoxComposite.Children is an editable IList rather than the former read-only enumeration.
 BmffBox derives IsLeaf/IsComposite from the composite base type, including empty containers.
@@ -219,12 +218,9 @@ depth. Unregistered sample entries stay opaque even in strict mode; registered u
 versions follow the usual strict/lenient policy. No second reader pass is required.
 
 Track-reference lists for hint, cdsc, hind, dpnd, ipir, mpod and sync are interpreted only inside
-tref. Other reference types remain opaque. The original public field models have overloads on both visitor
-interfaces and on `BmffBoxVisitor<T>` (retained for compatibility), so
-`TrackReferenceTypeBox`, `TrackFragmentDecodeTimeBox`, `DataEntryUrlBox`, `DataEntryUrnBox` and
-`ItemInfoEntryBox` dispatch to typed overloads rather than to `Visit(BmffBox)`. This follow-up keeps those
-interfaces unchanged: profile boxes and the internal sidx/saio implementations use the existing
-generic fallback.
+tref. The container is a `TrackReferenceBox` and each recognized list is a `TrackReferenceTypeBox`.
+Other reference types remain opaque. Both the list model and the `UnknownBox` that preserves an
+opaque list have their own [visitor overloads](#visitor-dispatch).
 
 All mutable leaf models retain bytes following the defined fields. Counted containers retain the
 suffix after their declared children; uncounted containers must contain complete child boxes.
@@ -349,29 +345,30 @@ immutable registry. Capture reads checkpoint fields without mutation and returns
 callbacks. Apply receives IBmffRelocationContext for absolute mapping and old/new box positions;
 it may run repeatedly and must always calculate from captured values. Restore undoes every mutation
 if any rule or layout pass fails. Rules also run inside registered sample entries, and an explicit
-rule replaces the built-in rule for that FourCC. The new sidx/saio field implementations are internal
-sealed boxes using generic visitor dispatch; no shipped visitor interface is widened.
+rule replaces the built-in rule for that FourCC.
+
+The registry creates internal `BmffSegmentIndexBox` (sidx) and `BmffAuxiliaryOffsetsBox` (saio)
+models. The relocator is the only consumer of their packed references and auxiliary offsets.
+It resolves them against the document layout and restores them if planning fails. Profiles
+delegate that work to BMFF and can locate either box by FourCC to inspect its header.
 
 Reordering, adding and removing children preserves list order and recomputes every ancestor size.
 The existing writer switches any oversized ancestor to a large-size header without reading media.
 
-
-## Profile usage and compatibility
+## Profile usage
 
 MP4 registers thirteen sample-entry factories with RegisterSampleEntry and eleven opaque
 configuration factories with Register. HEIF registers lazy hvcC/av1C/idat and a colr leaf that
 reads its small prefix while retaining ICC bytes as a segment. Neither profile needs an empty
 composite or a second reader pass. Typed prefix fields remain the profile's responsibility.
 
-RegisterRelocation and the new IBmffRelocationContext are the reference-extension contract.
-A profile may contribute rules for its own sealed box types without changing visitors or using
-inter-assembly internals. Context instances belong to one apply callback and must not be retained.
+RegisterRelocation and IBmffRelocationContext let a profile contribute rules for its own sealed
+box types. Context instances belong to one apply callback and must not be retained.
 All operations and shared-source access remain sequential.
 
-Changing the configuration boxes' base class intentionally removes their former empty Children
-property. Existing Data/Payload access and leaf semantics are retained. No existing public
-interface acquires a member. The abstract lazy base follows the owner's composite-model
-exception; the relocation context uses the repository's interface-first convention.
+Configuration boxes are lazy leaves with payload access. The abstract lazy base follows the
+owner's composite-model exception. The relocation context uses the repository's interface-first
+convention.
 
 ## Verification
 
@@ -415,10 +412,28 @@ FindAll and First/FirstOrDefault accept BmffBoxType or FourCC, including unregis
 Queries are lazy and bounded by depth, so first-match queries stop without visiting later trees.
 Their depth is measured from each direct child, starting at zero. No query reads a lazy payload.
 
-Accept and both visitor interfaces retain their exact signatures for compatibility. Their typed
-overload set is closed: BMFF cannot reference profile assemblies, and profile boxes cannot add
-methods to those interfaces. They use Visit(BmffBox); walker callbacks and generic type queries
-see the concrete profile nodes without extending that closed set.
+## Visitor dispatch
+
+Use `Accept` to select an operation by concrete box model. `IBmffBoxVisitor` performs an action
+and `IBmffBoxVisitor<T>` returns a result. Every public concrete model in Content.Bmff overrides
+both forms of `Accept` and calls `visitor.Visit(this)`. Adding a public model requires a matching
+overload on both interfaces and a virtual overload on `BmffBoxVisitor<T>`. This includes models
+with deferred parsers. A box preserved during loading dispatches to `Visit(UnknownBox)` regardless
+of its FourCC.
+
+The base `BmffBox.Accept` methods call `Visit(BmffBox)`. The internal sidx and saio models inherit
+that fallback because public interfaces cannot name internal types. Profile boxes inherit it
+because Content.Mpeg and Content.Heif depend on Content.Bmff and BMFF cannot reference them.
+Walker callbacks still receive the concrete profile nodes and typed queries can select them.
+
+Each overload on `BmffBoxVisitor<T>` calls `VisitDefault` directly. By default it recursively
+visits composite children in order, discards their results and returns `default(T)`. Override
+`VisitDefault` for shared behavior or a typed overload to control how one model is processed.
+Use the walker when traversal needs depth limits or cycle detection.
+
+On 2026-10-16 the owner chose the walker and typed queries for primary traversal and froze
+the visitor signatures. On 2026-12-16 the owner reversed the freeze so that each public BMFF
+model can expose its fields to visitors through a typed overload. The traversal choice stands.
 
 ## Tree inspection
 

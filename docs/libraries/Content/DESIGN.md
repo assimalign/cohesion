@@ -35,9 +35,10 @@ source until lazy segments have been copied. Ownership is explicit, and a borrow
 disposed by a slice. Non-seekable ingestion uses the reader; a document needing later random access
 requires a caller-provided seekable source.
 
-BMFF's existing composite box tree **is its document model**: `BmffBox`, `BmffBoxComposite`, visitors
-and the one-class-per-box layout remain. A second document tree would duplicate both structure and
-mutation rules. The integrated implementation retains that design and uses bounded shared stream primitives.
+BMFF's composite box tree **is its document model**. The walker, queries and visitors operate on
+the same `BmffBox` nodes. Each public concrete model in Content.Bmff has a typed visitor overload.
+MP4 and HEIF boxes use `Visit(BmffBox)` because the shared layer cannot reference its profiles.
+See [visitor dispatch](../../../libraries/Content/Assimalign.Cohesion.Content.Bmff/docs/DESIGN.md#visitor-dispatch).
 
 The triad applies to container formats, not to the root contracts or primitive-only packages.
 Text's line/token surfaces and YAML/Markdown's existing in-memory models retain their documented

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 
 using Shouldly;
@@ -32,5 +33,34 @@ public sealed class Mp4InspectionTraversalTests
         document.First(FourCC.Parse("avc1")).ShouldBeSameAs(entry);
         entry.IsComposite.ShouldBeTrue();
         document.First<AvcConfigurationBox>().IsLeaf.ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// Checks that the visitor reaches a sample entry and its configuration through the fallback.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Content.Mpeg] - Accept visits avc1 and avcC through the fallback under stsd (ISO 14496-12 8.5.2)")]
+    public void Accept_SampleDescription_VisitsProfileChildrenInOrder()
+    {
+        // Arrange
+        using var source = new MemoryStream(Mp4GoldenFixtures.Create("progressive.mp4"));
+        using var document = Mp4Profile.LoadDocument(source);
+        var visitor = new ProfileVisitor();
+
+        // Act
+        document.First<SampleDescriptionBox>().Accept(visitor);
+
+        // Assert
+        visitor.Boxes.ShouldBe(new BmffBox[] { document.First<Avc1SampleEntryBox>(), document.First<AvcConfigurationBox>() });
+    }
+
+    private sealed class ProfileVisitor : BmffBoxVisitor<int>
+    {
+        internal List<BmffBox> Boxes { get; } = new();
+
+        public override int Visit(BmffBox box)
+        {
+            Boxes.Add(box);
+            return base.Visit(box);
+        }
     }
 }
