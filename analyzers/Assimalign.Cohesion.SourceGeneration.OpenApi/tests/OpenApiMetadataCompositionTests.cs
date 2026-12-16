@@ -280,6 +280,13 @@ public class OpenApiMetadataCompositionTests
         host.GeneratedSource.ShouldContain("new global::Contoso.Manual.ManualProvider()", Case.Sensitive);
     }
 
+    /// <summary>
+    /// Verifies that the registry skips an unusable referenced provider and reports the reason.
+    /// </summary>
+    /// <param name="modifiers">The provider's class modifiers.</param>
+    /// <param name="baseList">The interfaces declared on the provider.</param>
+    /// <param name="constructor">The provider's explicit constructor, if any.</param>
+    /// <param name="reason">The expected explanation in the warning.</param>
     [Theory(DisplayName = "Cohesion Test [SourceGeneration.OpenApi] - Composition: a referenced provider that cannot be constructed is skipped with a warning")]
     [InlineData("internal sealed", ": IOpenApiMetadataProvider", "", "it is not public")]
     [InlineData("public abstract", ": IOpenApiMetadataProvider", "", "it is not a non-abstract class")]
@@ -310,7 +317,7 @@ public class OpenApiMetadataCompositionTests
 
         // Assert
         var warning = host.GeneratorDiagnostics.ShouldHaveSingleItem();
-        warning.Id.ShouldBe("OPENAPIGEN0001");
+        warning.Id.ShouldBe("COHOAPI0006");
         warning.Severity.ShouldBe(DiagnosticSeverity.Warning);
         warning.GetMessage().ShouldContain("Contoso.Broken.Provider", Case.Sensitive);
         warning.GetMessage().ShouldContain(reason, Case.Sensitive);
@@ -319,6 +326,9 @@ public class OpenApiMetadataCompositionTests
         host.GeneratedSource.ShouldContain($"new {generatedNamespace}OpenApiMetadataProvider_Contoso__Shop()", Case.Sensitive);
     }
 
+    /// <summary>
+    /// Verifies that advertising another assembly's provider produces a warning and skips the provider.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [SourceGeneration.OpenApi] - Composition: an assembly cannot advertise a provider another assembly declares")]
     public void Compose_ProviderDeclaredInAnotherAssembly_ReportsWarningAndSkipsIt()
     {
@@ -344,13 +354,16 @@ public class OpenApiMetadataCompositionTests
 
         // Assert
         var warning = host.GeneratorDiagnostics.ShouldHaveSingleItem();
-        warning.Id.ShouldBe("OPENAPIGEN0001");
+        warning.Id.ShouldBe("COHOAPI0006");
         warning.GetMessage().ShouldContain("advertised by assembly 'Contoso.Borrower'", Case.Sensitive);
         warning.GetMessage().ShouldContain("declared in another assembly", Case.Sensitive);
         host.Errors.ShouldBeEmpty(OpenApiGeneratorHarness.Format(host.Errors));
         host.GeneratedSource.ShouldNotContain("SharedProvider", Case.Sensitive);
     }
 
+    /// <summary>
+    /// Verifies that the warning points to the source attribute advertising the unusable provider.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [SourceGeneration.OpenApi] - Composition: an unusable provider advertised in source is reported at the attribute")]
     public void Compose_UnusableProviderAdvertisedInSource_ReportsWarningAtTheAttribute()
     {
@@ -373,7 +386,7 @@ public class OpenApiMetadataCompositionTests
 
         // Assert
         var warning = run.GeneratorDiagnostics.ShouldHaveSingleItem();
-        warning.Id.ShouldBe("OPENAPIGEN0001");
+        warning.Id.ShouldBe("COHOAPI0006");
         warning.Location.GetLineSpan().Path.ShouldBe("Contoso.Shop.cs");
         warning.Location.GetLineSpan().StartLinePosition.Line.ShouldBe(2);
         run.GeneratedSource.ShouldBeEmpty();
