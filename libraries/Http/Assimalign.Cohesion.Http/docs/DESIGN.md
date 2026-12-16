@@ -92,8 +92,8 @@ rendering logic, the `HttpFieldRules` classifier, etc.).
 trailer section. When `false`, `HttpTrailerCollection` is empty and
 **mutation throws** `InvalidOperationException`, so a server that adds trailers
 to an exchange that physically cannot transmit them fails at the point of
-addition rather than silently dropping them on the wire. The shared
-`HttpTrailerCollection.Unsupported` singleton is the default.
+addition rather than silently dropping them on the wire. Messages without
+trailer support return the shared `HttpTrailerCollection.Unsupported` singleton.
 
 The `Assimalign.Cohesion.Http.Connections` transports report it per direction
 and version (decision 18, `docs/libraries/Http/DECISIONS.md` ADR 2):
@@ -114,19 +114,15 @@ connection-specific fields, and the `IsProhibitedInTrailers` set — with
 exchange reports the response collection unsupported, since its stream becomes
 a DATA-only tunnel.
 
-### Interface evolution via a default member
+### Implementing the trailer properties
 
-`IHttpRequest.Trailers` / `IHttpResponse.Trailers` are **default interface
-members** that return `HttpTrailerCollection.Unsupported`. This let the trailer
-section be added to the core message model without breaking the many existing
-`IHttpRequest` / `IHttpResponse` implementations (test doubles, adapters): they
-inherit the safe unsupported default. The abstract `HttpRequest` / `HttpResponse`
-bases override it with a concrete `HttpTrailerCollection` property (and explicit
-interface mapping), and the transports override *that* where they actually
-surface trailers — HTTP/1.1 for a chunked request, HTTP/2 and HTTP/3 for every
-request, each attaching a supported collection it fills from the parsed trailer
-section once the body has been read to its end — and where they emit them:
-HTTP/2 and HTTP/3 return a supported response collection.
+`IHttpRequest.Trailers` and `IHttpResponse.Trailers` are required getters.
+`HttpRequest` and `HttpResponse` map them explicitly to virtual properties of
+type `HttpTrailerCollection`. The base classes return the unsupported singleton.
+`TransportHttpRequest` exposes the collection the parser fills and
+`TransportHttpResponse` creates its supported collection on first access.
+Wrappers forward the original collection so a body read can populate it and
+the transport can send fields the application queued through the wrapper.
 
 ### Repeated fields, combining, and `Set-Cookie`
 
@@ -1149,8 +1145,8 @@ framing bytes and configured limits retain their client-fault status.
 
 ### Why a probe on the control, not a typed exception or a feature contract
 
-Owner decision 28 (2026-10-09) chose the seam for #1340, under decision 20's rule that the core holds
-base contracts and generic seams only:
+Both client-fault reports are required getters on `IHttpExchangeControl`. This follows
+decision 20's rule that the core holds only base contracts and generic seams.
 
 - **The body stays a plain `Stream`.** Client-fault statuses still accompany `InvalidDataException`
   and `IOException`. A core exception type carrying the status would
@@ -1161,15 +1157,6 @@ base contracts and generic seams only:
   one more fact of that kind. A feature package wraps it into a typed feature from the control its
   response interceptor captures, as `Http.ProtocolUpgrade` wraps `TakeOver`. The Web host does
   (`IWebClientFaultFeature`, `Web.Server`).
-
-### Why a default member
-
-Unlike `CanAcceptTunnel` and `AcceptTunnelAsync`, the member has a default implementation that returns
-`null`, the precedent of the trailer collections ("Interface evolution via a default member", above).
-`null` means "no client fault reported", which is exactly what an implementation that predates the
-member, or a protocol version whose transport does not report faults yet, can honestly say. Nothing is
-hidden behind a runtime failure, so adding it is not a source break. The server transport overrides it
-on every version: HTTP/1.1 since #1340, HTTP/2 and HTTP/3 since #1378.
 
 ### A response abandoned by its client (#1432)
 
@@ -1182,10 +1169,7 @@ abort publishes it before firing cancellation too. The exchange's `RequestCancel
 response failures normalized by the transport carry that token. Driver stream-closure notification
 can precede the write's observation of a peer reset; the latch is readable when the write fails.
 
-This is another generic fact on the exchange control, following decision 20 and the request-side
-report. Its default implementation returns `false`, so an existing implementation need not add a
-member. #1432 explicitly sanctions this addition to the public interface; it is recorded for the
-owner's stage review. An application exception, application cancellation, local reset, or a rejected
+An application exception, application cancellation, local reset, or a rejected
 request body alone does not set the response report. A consumer must read the latch, rather than infer
 it from `OperationCanceledException`, `IOException`, or a cancelled request token.
 
@@ -1196,11 +1180,6 @@ transport reference no Web package, and the Web root gains no contract. `Web.Err
 projection before classifying the caught exception, so even a middleware wrapper that changes the
 exception type leaves the exchange cancelled, with no `OnException` or Error log. #1401 can consume
 the same fact for its event source.
-
-**Compatibility with 10.0.0-preview.1.** The default member is additive. Outcome classification changes
-under decision 15: peer-abandoned responses and a slow HTTP/1.1 streamed response no longer reach the
-application fault observer as faults. The cross-protocol minimum-rate enforcement was added by #1384;
-the response latch adds no new rate policy or wire reset code.
 
 ### The body signal: `HttpExchangeInterceptorRequestContext.CanHaveBody` (#1378)
 

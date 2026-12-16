@@ -398,6 +398,8 @@ public class UseFormsMiddlewareTests
         public HttpScheme Scheme => HttpScheme.Http;
         public IHttpQueryCollection Query { get; } = new HttpQueryCollection();
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext { get; }
         public Stream Body { get; }
     }
@@ -413,6 +415,8 @@ public class UseFormsMiddlewareTests
         public MemoryStream Captured { get; } = new();
         public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.Ok;
         public IHttpHeaderCollection Headers { get; } = new HttpHeaderCollection();
+        /// <inheritdoc />
+        public IHttpTrailerCollection Trailers => HttpTrailerCollection.Unsupported;
         public IHttpContext HttpContext { get; }
         public Stream Body { get; set; }
     }

@@ -374,6 +374,9 @@ public class WebApplicationServerDefaultsTests
 
         public bool HasResponseStarted => false;
 
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
+
         public bool CanWriteInterimResponse => false;
 
         public ValueTask WriteInterimResponseAsync(HttpStatusCode statusCode, IHttpHeaderCollection? headers = null, CancellationToken cancellationToken = default)
@@ -393,6 +396,12 @@ public class WebApplicationServerDefaultsTests
     private sealed class TakeoverOnlyControl : IHttpExchangeControl
     {
         public bool HasResponseStarted => false;
+
+        /// <inheritdoc />
+        public HttpStatusCode? ClientFaultStatusCode => null;
+
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
 
         public bool CanWriteInterimResponse => false;
 
@@ -415,6 +424,12 @@ public class WebApplicationServerDefaultsTests
         public int AcceptCount { get; private set; }
 
         public bool HasResponseStarted => false;
+
+        /// <inheritdoc />
+        public HttpStatusCode? ClientFaultStatusCode => null;
+
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
 
         public bool CanWriteInterimResponse => false;
 

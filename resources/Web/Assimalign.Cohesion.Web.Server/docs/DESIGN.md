@@ -189,7 +189,7 @@ out. The default server installs one shared instance on every exchange. It is a 
 than a member of `IWebApplicationServer` because the consumer is code running inside an exchange,
 which sees the exchange's features and not the server.
 
-**`IWebClientFaultFeature`** is the client-fault seam (#1340, owner decision 28). Its `StatusCode` is
+**`IWebClientFaultFeature`** is the client-fault seam (#1340). Its `StatusCode` is
 the `4xx` the transport answers an exchange with because the client's request was at fault while the
 application read its body: `400` for a malformed body, `413` over the body-size cap, `408` below
 the minimum data rate, `431` for a trailer section over its bounds. The read throws as any stream
@@ -232,12 +232,8 @@ last-resort pipeline boundary makes the same classification without ErrorHandlin
 Local application cancellation does not set this report. An absent feature means no response
 client fault was reported; the existing cancellation and application-fault paths remain in place.
 
-**Compatibility with 10.0.0-preview.1.** This Web contract is additive and changes no existing Web
-interface. A response abandoned by the peer now avoids fault observation even when its transport
-exception was wrapped; preview.1 relied on an `OperationCanceledException` and the request token.
-HTTP/1.1 already enforced its configured response rate in preview.1; HTTP/2 and HTTP/3 rate
-reclamation arrived later in #1384. The generic default member on the transport control is the
-public-interface addition sanctioned by #1432; no Web-root contract or dependency is added.
+Every `IHttpExchangeControl` must implement both reports. The server reads the request status and
+response abort independently because a peer can abandon a response to a valid request.
 
 **A custom server chooses which contracts it supports.** A custom `IWebApplicationServer` may omit any of them, so each
 reader handles an absent feature (SecurityHeaders and CORS require starting and throw without it): a deferred action falls back to running at once, WebSockets has
@@ -984,9 +980,9 @@ response (the table's second row).
 already carries the selected endpoint to the pipeline terminal. When this was designed COHRES002
 forbade a `Web.Routing` reference, so the contract sat in the Web root; since #1379 it is
 `Web.Routing`'s, and the server references `Web.Routing` to read it (owner decisions 33 and 57).
-The reference adds no telemetry code to routing. Its default member `RouteTemplate` is `null`; routing's
-matched route returns its template with a leading `/` (Web.Routing DESIGN, "The route template the
-server's telemetry reports"). The server reads it once, when it stops the exchange's telemetry, and
+Every endpoint feature implements `RouteTemplate`. A matched route returns its template with a
+leading `/`. A 405 endpoint or a route without a pattern returns `null`, so the server omits
+`http.route`. The server reads it once, when it stops the exchange's telemetry, and
 only when a span or the duration is being recorded. Rejected:
 
 - **Routing tags `Activity.Current` through BCL types only.** It needs no root member. But the

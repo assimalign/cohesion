@@ -165,6 +165,12 @@ public class HttpInterimResponseFeatureTests
 
         public bool HasResponseStarted => !CanWrite;
 
+        /// <inheritdoc />
+        public HttpStatusCode? ClientFaultStatusCode => null;
+
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
+
         public bool CanWriteInterimResponse => CanWrite;
 
         public ValueTask WriteInterimResponseAsync(

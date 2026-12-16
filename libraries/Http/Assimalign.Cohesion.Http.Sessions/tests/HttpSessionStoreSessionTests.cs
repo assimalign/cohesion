@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -17,6 +18,19 @@ namespace Assimalign.Cohesion.Http.Tests;
 public class HttpSessionStoreSessionTests
 {
     private static readonly TimeSpan _idleTimeout = TimeSpan.FromMinutes(20);
+
+    /// <summary>
+    /// Verifies that every stored session must report its own persistence state.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http.Sessions] - IsModified: Stored sessions must report whether a write is needed")]
+    public void IsModified_StoredSessionInterface_ShouldRequireGetter()
+    {
+        // Arrange / Act
+        var property = typeof(IHttpStoredSession).GetProperty(nameof(IHttpStoredSession.IsModified));
+
+        // Assert
+        property!.GetMethod!.IsAbstract.ShouldBeTrue();
+    }
 
     [Fact(DisplayName = "Cohesion Test [Http.Sessions] - CreateSession: A new session should remain unloaded until requested")]
     public async Task CreateSession_StoredState_ShouldRemainUnloadedUntilLoadAsync()
@@ -150,17 +164,39 @@ public class HttpSessionStoreSessionTests
         reader.GetString("user").ShouldBe("alice");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.Sessions] - StoreSession: Mutating operations should flip IsModified")]
-    public void Set_Remove_Clear_ShouldTrackModification()
+    /// <summary>
+    /// Verifies that mutations require a payload write and successful commits clear that requirement.
+    /// </summary>
+    /// <returns>A task that completes after the session's writes have been checked.</returns>
+    [Fact(DisplayName = "Cohesion Test [Http.Sessions] - IsModified: Report pending writes until the commit succeeds")]
+    public async Task IsModified_BetweenCommits_ShouldTrackPendingWrites()
     {
         // Arrange
         InMemoryHttpSessionStore store = new();
-        HttpSessionStoreSession session = new("id", store, _idleTimeout);
+        IHttpStoredSession session = store.CreateSession("id", _idleTimeout);
 
         // Act / Assert
+        session.Clear();
+        session.Remove("missing");
         session.IsModified.ShouldBeFalse();
 
-        session.SetString("k", "v");
+        session.SetString("user", "alice");
+        session.SetString("theme", "dark");
+        session.IsModified.ShouldBeTrue();
+        await session.CommitAsync(CancellationToken.None);
+        session.IsModified.ShouldBeFalse();
+
+        session.Remove("theme");
+        session.IsModified.ShouldBeTrue();
+        await session.CommitAsync(CancellationToken.None);
+        session.IsModified.ShouldBeFalse();
+
+        session.Clear();
+        session.IsModified.ShouldBeTrue();
+        await session.CommitAsync(CancellationToken.None);
+        session.IsModified.ShouldBeFalse();
+
+        session.ReassignId("new-id");
         session.IsModified.ShouldBeTrue();
     }
 }

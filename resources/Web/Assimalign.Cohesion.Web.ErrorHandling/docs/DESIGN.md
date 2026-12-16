@@ -232,13 +232,6 @@ request token is cancellation; an ordinary application failure still reaches the
 error handlers. Application cancellation alone does not latch a response client fault. No new
 Web-root contract, assembly reference, reflection or dependency on transport internals is needed.
 
-**Compatibility with 10.0.0-preview.1.** Peer-abandoned responses now skip the fault observer even
-when a writer wraps the failure; preview.1's boundary could recognize only the cancellation exception.
-This behavior change follows decision 15. HTTP/1.1 already enforced its configured response rate in
-preview.1; HTTP/2 and HTTP/3 response-rate reclamation arrived later in #1384.
-The new Web.Server feature is additive; the default member on `IHttpExchangeControl` is the
-public-interface addition explicitly sanctioned by #1432.
-
 `ResponseClientFaultTests` pins classification with an arbitrary exception and an explicit true or
 false feature. Web.Hosting's integration suite uses `UseErrorHandling()` around streamed GETs over
 HTTP/1.1, HTTP/2 and HTTP/3: a stalled response and a peer reset each produce a wrapped write failure,

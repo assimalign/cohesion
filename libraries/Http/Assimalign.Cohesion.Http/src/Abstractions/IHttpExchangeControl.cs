@@ -38,9 +38,9 @@ namespace Assimalign.Cohesion.Http;
 /// </para>
 /// <para>
 /// Capability probes (<see cref="CanWriteInterimResponse"/>, <see cref="CanTakeOver"/>,
-/// <see cref="CanAcceptTunnel"/>) and the client-fault report (<see cref="ClientFaultStatusCode"/>)
-/// are the report-don't-throw discovery path: a caller checks them and learns the exchange state
-/// without provoking or inspecting an exception. The imperative members throw only
+/// <see cref="CanAcceptTunnel"/>) and client-fault reports (<see cref="ClientFaultStatusCode"/>,
+/// <see cref="ResponseAbortedByClient"/>) let a caller learn the exchange state without
+/// provoking or inspecting an exception. The imperative members throw only
 /// on genuine misuse (taking over an exchange that cannot be taken over, writing an interim
 /// response after the final response started, accepting a tunnel twice) or on a stream the peer
 /// already reset. The control is exchange-scoped and is not thread-safe; it must be driven from the
@@ -94,31 +94,28 @@ public interface IHttpExchangeControl
     /// reports a status, it reports the same status for the rest of the exchange.
     /// </para>
     /// <para>
-    /// The default implementation returns <see langword="null"/>, which a caller reads as "no client
-    /// fault reported": an implementation that predates this member, or a protocol version whose
-    /// transport does not report client faults, keeps compiling and is classified as before. The
-    /// server transport reports it for HTTP/1.1, HTTP/2 and HTTP/3 exchanges.
+    /// The server transport reports client faults for HTTP/1.1, HTTP/2 and HTTP/3.
+    /// A control that cannot observe request faults returns <see langword="null"/>.
     /// </para>
     /// </remarks>
-    HttpStatusCode? ClientFaultStatusCode => null;
+    HttpStatusCode? ClientFaultStatusCode { get; }
 
     /// <summary>
     /// Gets whether the transport ended this response because the client stopped accepting it,
     /// either by abandoning the connection or stream, or by falling below the minimum response
-    /// data rate. The default implementation reports <see langword="false"/>.
+    /// data rate.
     /// </summary>
     /// <remarks>
     /// The transport latches this before exposing the response failure. A slow-client abort latches
     /// before cancelling <see cref="IHttpContext.RequestCancelled"/>; a peer's driver-level closure
     /// notification can fire that token before the response write observes and reports the abort.
-    /// Once true, it remains true for this exchange.
+    /// Once true, it remains true for this exchange. A control that cannot observe
+    /// client aborts returns <see langword="false"/>.
     /// A boundary can classify the outcome as cancellation without inspecting the exception type,
     /// including when an application wrapper changes that type. Application exceptions and local
     /// cancellation alone do not set this report. No HTTP status is implied.
     /// </remarks>
-    // Deviates from the no-existing-interface-addition convention per #1432's explicit sanction:
-    // this default member publishes a generic transport fact, following ClientFaultStatusCode.
-    bool ResponseAbortedByClient => false;
+    bool ResponseAbortedByClient { get; }
 
     /// <summary>
     /// Gets whether an interim (<c>1xx</c>) response can still be emitted for this exchange — the

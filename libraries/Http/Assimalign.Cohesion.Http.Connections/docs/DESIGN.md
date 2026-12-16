@@ -2288,10 +2288,9 @@ logged it at `Error`, ran the application's fault observer and staged a `500` th
 the transport then replaced. Any client could cause that at will.
 
 `Http1ExchangeControl.ClientFaultStatusCode` reports the latched status, the same
-`Http1Context.RequestBodyRejectedStatusCode` that `SendAsync` answers with. It is
-the core report-don't-throw member `IHttpExchangeControl.ClientFaultStatusCode`
-(owner decision 28, after decision 20's seam rule), so a feature package reads it
-from the control its response interceptor captures, as it reads the other probes.
+`Http1Context.RequestBodyRejectedStatusCode` that `SendAsync` answers with.
+Every protocol implements `IHttpExchangeControl.ClientFaultStatusCode`, so a
+feature package reads it from the control its response interceptor captures.
 Malformed-body and limit exception types are unchanged: the body is a `Stream`, and a reader that
 catches `InvalidDataException` or `IOException` keeps working.
 
@@ -2941,9 +2940,9 @@ only the response exception's type and cancellation token to distinguish those o
 application defect. A middleware wrapper could change the exception type and make an expected
 cancellation reach `OnException` as an application fault.
 
-Every protocol's exchange control now implements `IHttpExchangeControl.ResponseAbortedByClient`.
-The member defaults to `false` for other control implementations and latches `true` for this exchange
-when the transport abandons its response on the client's account. It is separate from the request's
+Every exchange control must implement `IHttpExchangeControl.ResponseAbortedByClient`.
+Each protocol reports `false` until the transport abandons the response on the client's account,
+then `true` for the rest of the exchange. This report is separate from the request's
 `ClientFaultStatusCode`, implies no status, and remains readable after the response write fails.
 `TransportHttpContext` owns the common latch and cancellation helpers. A transport-initiated slow-read
 abort latches before resetting the stream or connection, so the cancellation it fires cannot wake a
@@ -2978,21 +2977,14 @@ so a fully received request can still be answered when output remains usable. Re
 to use `ClientFaultStatusCode`; losing a request connection mid-body remains the cancellation behavior
 of #1430 and #1439.
 
-### Projection and compatibility
+### How Web.Server reports the abort
 
-This is the generic exchange-control seam of owner decision 20. #1432 sanctions the new default
-interface member; the addition is recorded for the owner's stage review. No feature contract or Web
-reference enters the transport. Web.Hosting projects the control through `IWebResponseClientFaultFeature`
-in Web.Server, implemented by its existing response-starting feature, so bodiless streamed requests
-are covered without a new feature allocation or response interceptor. Web.ErrorHandling reads that
-projection before its application-fault boundary, including when middleware wraps the transport's
-exception, and ends the exchange as `request_canceled` without an Error log or `OnException`.
-
-Against 10.0.0-preview.1 this is an observable classification change on decision 15's terms: a peer
-reset or connection loss during response writing, or a configured HTTP/1.1 slow streamed response, no longer invokes the
-application fault observer. HTTP/2 and HTTP/3 minimum-rate reclamation arrived later in #1384. The
-latch changes no rate default or wire reset code and keeps existing control implementations source
-compatible through its default `false`.
+Both outcomes belong on the exchange control under owner decision 20. The transport has no Web
+dependency. Web.Server exposes the abort through `IWebResponseClientFaultFeature` on its
+response-starting feature. This covers streamed responses to bodyless requests without another
+feature allocation or response interceptor. Web.ErrorHandling checks the report even when
+middleware wraps the transport exception and ends the exchange as `request_canceled` without
+an Error log or `OnException`.
 
 The HTTP/3 extended CONNECT transport path did not exist in 10.0.0-preview.1. Its HEADERS and DATA
 classification now follows the same behavior as ordinary responses without changing tunnel rate policy.

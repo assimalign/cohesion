@@ -5,6 +5,10 @@ binary store, typed string and integer accessors, the asynchronous `IHttpSession
 an in-memory store. `Assimalign.Cohesion.Web.Sessions` supplies cookie establishment and the
 per-request lifecycle through `UseSessions`.
 
+Use `store.CreateSession(id, idleTimeout)` to obtain an `IHttpStoredSession`.
+Its required `IsModified` getter reports whether the next commit needs a payload
+write. The built-in session refreshes the idle window for an unchanged loaded session.
+
 ## Dependencies and options
 
 The package references core `Assimalign.Cohesion.Http` for contexts and features, and

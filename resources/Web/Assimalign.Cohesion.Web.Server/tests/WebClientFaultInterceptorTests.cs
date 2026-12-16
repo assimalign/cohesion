@@ -120,6 +120,9 @@ public class WebClientFaultInterceptorTests
 
         public bool HasResponseStarted => false;
 
+        /// <inheritdoc />
+        public bool ResponseAbortedByClient => false;
+
         public bool CanWriteInterimResponse => false;
 
         public ValueTask WriteInterimResponseAsync(HttpStatusCode statusCode, IHttpHeaderCollection? headers = null, CancellationToken cancellationToken = default)

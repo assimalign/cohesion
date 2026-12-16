@@ -18,6 +18,36 @@ namespace Assimalign.Cohesion.Http.Tests;
 /// </summary>
 public class HttpProtocolCoreBoundaryTests
 {
+    /// <summary>
+    /// Verifies that both message contracts require implementations to supply their trailer collection.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http] - Trailers: Requests and responses must supply their own collection")]
+    public void Trailers_MessageInterfaces_ShouldRequireGetters()
+    {
+        // Arrange / Act
+        var request = typeof(IHttpRequest).GetProperty(nameof(IHttpRequest.Trailers));
+        var response = typeof(IHttpResponse).GetProperty(nameof(IHttpResponse.Trailers));
+
+        // Assert
+        request!.GetMethod!.IsAbstract.ShouldBeTrue();
+        response!.GetMethod!.IsAbstract.ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// Verifies that each exchange control must report both request and response outcomes.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Http] - Exchange control: Both client fault reports are required")]
+    public void ClientFaultReports_ExchangeControl_ShouldRequireGetters()
+    {
+        // Arrange / Act
+        var status = typeof(IHttpExchangeControl).GetProperty(nameof(IHttpExchangeControl.ClientFaultStatusCode));
+        var aborted = typeof(IHttpExchangeControl).GetProperty(nameof(IHttpExchangeControl.ResponseAbortedByClient));
+
+        // Assert
+        status!.GetMethod!.IsAbstract.ShouldBeTrue();
+        aborted!.GetMethod!.IsAbstract.ShouldBeTrue();
+    }
+
     [Fact]
     public void Http_AssemblyName_ShouldBeStable()
     {
