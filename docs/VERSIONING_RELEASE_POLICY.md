@@ -6,11 +6,16 @@ the same package version.
 
 The direction of record is:
 
-> cohesion's version never sorts below any version present on a feed
+> cohesion's version never sorts below any version published to nuget.org
 
-This comparison uses NuGet's SemVer precedence. Before changing the version line, inspect both the
-GitHub Packages staging feed and nuget.org. Never move backward to an older channel, patch, or
-prerelease number, and never reuse a package id/version that has already been published.
+This comparison uses NuGet's SemVer precedence. nuget.org never deletes a version, so a version
+there is permanent: the line never moves backward below one, and never reuses a package id/version
+published there. GitHub Packages is the staging and CI feed. Until the first public release a
+version there may be deleted, and the line does not have to sort above a deleted or abandoned
+line. A version that is still on GitHub Packages, or was deleted from it, is not reused either:
+NuGet caches a package by id and version, so a different package under a used version never
+reaches a machine that restored the first one. Before changing the version line, inspect both
+feeds.
 
 ## Source of truth
 
@@ -29,10 +34,10 @@ pwsh scripts/Get-CohesionVersion.ps1
 ```
 
 The move to .NET 11 (2026-12) changed the major version with the target framework, so the line
-went from `10.0.0-preview.1` to `11.0.0-preview.1` with no edit to `Build.Version.props`. Every
-`11.0.*` version sorts above every `10.0.*` version, including the staged `10.0.0-preview.1`
-release and the orphaned `10.0.1-preview.2` packages, so the rule of record holds. The `10.0.*`
-line takes no further releases.
+went from `10.0.0-preview.1` to `11.0.0-preview.1` with no edit to `Build.Version.props`. The
+`10.0.*` line takes no further releases. None of it reached nuget.org. Its packages on GitHub
+Packages, the staged `10.0.0-preview.1` release and the orphaned `10.0.1-preview.2` packages, are
+to be deleted by hand (see [Owner actions before the preview tag](#owner-actions-before-the-preview-tag)).
 
 Keep the NuGet version synchronized across projects. Release packaging may pass the resolved
 version as global MSBuild properties. The [editor previews](#editor-previews) have separate
@@ -195,7 +200,7 @@ before its framework and library packages have arrived. Pull requests that chang
 Each run publishes the full set: 396 package versions today (223 libraries and resources, 21 SDKs,
 and 19 frameworks with one targeting pack and seven runtime packs each).
 [`.github/workflows/ci-packages-prune.yml`](../.github/workflows/ci-packages-prune.yml) deletes
-two kinds of CI version, and nothing else ever deletes from the feed:
+two kinds of CI version, and no other workflow deletes from the feed:
 
 - **Closed pull requests.** Every `<base>.pr.<N>.<build>` version of a pull request the GitHub API
   reports closed, merged or not. `N` is compared as a number, so closing #15 never touches #152.
@@ -203,7 +208,8 @@ two kinds of CI version, and nothing else ever deletes from the feed:
   builds.
 - **Old `main` builds.** For each base, every `main` build outside the newest **20**.
 
-**A release version is never deleted.** Selection is `Select-CohesionCiPackageVersionToPrune` in
+**The prune never deletes a release version.** Deleting one is an owner action, done by hand.
+Selection is `Select-CohesionCiPackageVersionToPrune` in
 [`CohesionPackaging.psm1`](../scripts/modules/CohesionPackaging.psm1), which considers
 only versions `ConvertFrom-CohesionCiPackageVersion` recognizes: the exact shapes
 `Get-CohesionCiPackageVersion` produces. A release (`11.0.0-preview.1`), stable, or local version,
@@ -290,8 +296,9 @@ tree and should not be set in normal builds.
 
 ## Release sequence and post-tag bump
 
-1. Enumerate versions on GitHub Packages and nuget.org. Choose a canonical version that does not
-   sort below either feed and update only `Build.Version.props`.
+1. Enumerate versions on nuget.org and GitHub Packages. Choose a canonical version that does not
+   sort below any version on nuget.org and is not already used on either feed, and update only
+   `Build.Version.props`.
 2. Run the repository build, tests, release inventory validation, strict pack, and consumer smoke
    checks required by the release gate.
 3. Publish a GitHub Release whose tag is exactly `v$(CohesionVersion)`. The release workflow
@@ -308,9 +315,9 @@ tree and should not be set in normal builds.
    `cohesion-examples` with their release floor plus sibling override. That cross-repository work
    belongs to design items 33 and 38 and is not part of this repository change.
 
-The orphaned `10.0.1-preview.2` packages were not built from the release inventory and were never
-release-validated. They must be deleted from GitHub Packages; they must not be promoted or used as
-the basis for a lower version line.
+The `10.0.*` packages on GitHub Packages are not promoted and are not the basis of any version
+line: the staged `10.0.0-preview.1` release predates the .NET 11 move, and the orphaned
+`10.0.1-preview.2` packages were never built from the release inventory or release-validated.
 
 ## nuget.org push ceiling
 
@@ -331,8 +338,8 @@ duplicate attempts can still consume requests. See the official [NuGet API rate 
 These actions are repository-administration and feed operations; the release scripts do not create
 or perform them:
 
-- Delete every orphaned `10.0.1-preview.2` Cohesion package version from GitHub Packages after
-  auditing the exact package ids. Do not delete any other package version.
+- Delete every `10.0.*` Cohesion package version from GitHub Packages after auditing the exact
+  package ids. Leave `11.0.*` versions alone: the prune workflow owns the CI versions.
 - In `assimalign/cohesion`, create the `nuget-org` environment and configure at least one required
   reviewer. Enable prevention of self-review when the owner requires separation of duties. Merely
   referencing an environment in YAML does not configure its protection rules.
