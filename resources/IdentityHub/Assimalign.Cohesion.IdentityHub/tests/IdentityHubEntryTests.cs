@@ -7,7 +7,7 @@ namespace Assimalign.Cohesion.IdentityHub.Tests;
 
 public class IdentityHubEntryTests
 {
-    private static readonly TestGrant _grant = new("code-1", "ABCD-EFGH", "client-1", Subject: null, ExpiresAt: DateTimeOffset.UnixEpoch);
+    private static readonly TestGrant _grant = new("code-1", "ABCD-EFGH", "app-1", Subject: null, ExpiresAt: DateTimeOffset.UnixEpoch);
 
     [Fact(DisplayName = "Cohesion Test [IdentityHub] - Constructor: Should keep the key, value, and version")]
     public void Constructor_WithAKeyValueAndVersion_ShouldExposeThem()

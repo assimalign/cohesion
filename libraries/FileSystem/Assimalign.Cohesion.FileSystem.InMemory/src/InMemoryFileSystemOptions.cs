@@ -5,19 +5,13 @@ using System.IO;
 namespace Assimalign.Cohesion.FileSystem;
 
 /// <summary>
-/// 
+/// Configures the root, quota, and file access behavior of an <see cref="InMemoryFileSystem"/>.
 /// </summary>
-[global::System.Diagnostics.DebuggerDisplay("InMemoryFileSystemOptions {Name,nq}")]
+[global::System.Diagnostics.DebuggerDisplay("InMemoryFileSystemOptions {RootPath,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 public class InMemoryFileSystemOptions
 {
     private FileSystemPath _rootPath = DirectoryName.Root;
-
-
-    /// <summary>
-    /// A name for the in memory file system instance.
-    /// </summary>
-    public string? Name { get; set; }
 
     /// <summary>
     /// Sets whether the in memory file system is read-only.
@@ -76,7 +70,6 @@ public class InMemoryFileSystemOptions
             _target = value;
         }
 
-        public string? Name => _target.Name;
         public bool IsReadOnly => _target.IsReadOnly;
         public Size Size => _target.Size;
         public bool IgnoreCase => _target.IgnoreCase;

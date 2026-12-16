@@ -759,6 +759,9 @@
   <data name="MultiplexedListenerFactoryResultNull" xml:space="preserve">
     <value>The multiplexed connection listener factory registered for &apos;{0}&apos; returned null.</value>
   </data>
+  <data name="ListenerNotBound" xml:space="preserve">
+    <value>Call BindAsync before calling AcceptAsync on this listener.</value>
+  </data>
   <data name="ListenerDisposalFailure" xml:space="preserve">
     <value>One or more HTTP connection listeners failed to dispose.</value>
   </data>

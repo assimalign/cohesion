@@ -119,7 +119,7 @@ public class CompressionRegistrationTests
         await pipeline.LastComposed.ShouldNotBeNull().Invoke(context);
 
         // Assert
-        context.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.Compression] - UseRequestDecompression: Should place the last registration when decompression is registered twice")]

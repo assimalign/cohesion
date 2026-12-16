@@ -20,7 +20,7 @@ internal sealed class GridOracle
 
     internal double Area { get; private set; }
     internal double Length { get; private set; }
-    internal GeometryValidity Validity { get; private set; }
+    internal SpatialValidity Validity { get; private set; }
 
     internal GridOracle(DatabaseGeometry shape)
     {
@@ -54,20 +54,20 @@ internal sealed class GridOracle
         if (shape.IsEmpty) { return; }
         switch (shape.Kind)
         {
-            case GeometryKind.Point:
+            case DatabaseGeometryKind.Point:
                 var p = Position(shape.Coordinates[0]);
                 _all.Add(p);
                 _interior.Add(p);
                 break;
-            case GeometryKind.LineString:
+            case DatabaseGeometryKind.LineString:
                 var line = Walk(shape, false);
-                if (line.Count < 2) { Validity = GeometryValidity.TooFewPoints; }
+                if (line.Count < 2) { Validity = SpatialValidity.TooFewPoints; }
                 _all.UnionWith(line);
                 _interior.UnionWith(line);
                 Toggle(Position(shape.Coordinates[0]));
                 Toggle(Position(shape.Coordinates[^1]));
                 break;
-            case GeometryKind.Polygon:
+            case DatabaseGeometryKind.Polygon:
                 Polygon(shape);
                 break;
             default:
@@ -97,7 +97,7 @@ internal sealed class GridOracle
             {
                 if (!points.Add((a.X + step * Math.Sign(x), a.Y + step * Math.Sign(y))) && ring)
                 {
-                    Validity = GeometryValidity.SelfIntersection;
+                    Validity = SpatialValidity.SelfIntersection;
                 }
             }
         }
@@ -130,7 +130,7 @@ internal sealed class GridOracle
             }
             else
             {
-                if (!filled.IsSubsetOf(covered)) { Validity = GeometryValidity.HoleOutsideShell; }
+                if (!filled.IsSubsetOf(covered)) { Validity = SpatialValidity.HoleOutsideShell; }
                 Area -= area;
                 interior.ExceptWith(filled);
                 filled.ExceptWith(boundary);

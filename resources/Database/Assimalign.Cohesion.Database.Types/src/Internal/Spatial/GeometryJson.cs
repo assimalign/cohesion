@@ -28,7 +28,7 @@ internal static class GeometryJson
     {
         Require(reader, JsonTokenType.StartObject);
         SpatialBudget.Check(depth, 0, 0);
-        GeometryKind kind = default;
+        DatabaseGeometryKind kind = default;
         bool collection = false;
         bool hasBounds = false;
         List<int>? reversals = null;
@@ -52,7 +52,7 @@ internal static class GeometryJson
             {
                 if (kind != default) { throw new DatabaseTypeException(ErrorMessages.SpatialInvalid); }
                 Require(reader, JsonTokenType.String);
-                for (var candidate = GeometryKind.Point; candidate <= GeometryKind.GeometryCollection; candidate++)
+                for (var candidate = DatabaseGeometryKind.Point; candidate <= DatabaseGeometryKind.GeometryCollection; candidate++)
                 {
                     if (reader.ValueTextEquals(GeometryText.Name(candidate))) { kind = candidate; break; }
                 }
@@ -97,13 +97,13 @@ internal static class GeometryJson
             }
             reader.Skip();
         }
-        if (kind == default || collection != (kind == GeometryKind.GeometryCollection))
+        if (kind == default || collection != (kind == DatabaseGeometryKind.GeometryCollection))
         {
             throw new DatabaseTypeException(ErrorMessages.SpatialInvalid);
         }
         var shape = ReadArray(ref payload, ref budget, depth, srid, kind, false);
         if (reversals is null) { return shape; }
-        if (kind is not (GeometryKind.Polygon or GeometryKind.MultiPolygon))
+        if (kind is not (DatabaseGeometryKind.Polygon or DatabaseGeometryKind.MultiPolygon))
         {
             throw new DatabaseTypeException(ErrorMessages.SpatialInvalid);
         }
@@ -111,18 +111,18 @@ internal static class GeometryJson
     }
 
     private static DatabaseGeometry ReadArray(ref Utf8JsonReader reader, ref SpatialBudget budget, int depth,
-        int srid, GeometryKind kind, bool ring)
+        int srid, DatabaseGeometryKind kind, bool ring)
     {
         budget.Enter(depth);
         Require(reader, JsonTokenType.StartArray);
         Next(ref reader);
         if (!ring && reader.TokenType == JsonTokenType.EndArray) { return new(kind, [], [], srid); }
-        if (kind == GeometryKind.Point)
+        if (kind == DatabaseGeometryKind.Point)
         {
             budget.AddPoints(1);
             return new(kind, [Position(ref reader)], [], srid);
         }
-        if (kind == GeometryKind.LineString)
+        if (kind == DatabaseGeometryKind.LineString)
         {
             var points = new List<DatabaseCoordinate>();
             while (reader.TokenType != JsonTokenType.EndArray)
@@ -141,9 +141,9 @@ internal static class GeometryJson
         var parts = new List<DatabaseGeometry>();
         while (reader.TokenType != JsonTokenType.EndArray)
         {
-            parts.Add(kind == GeometryKind.GeometryCollection
+            parts.Add(kind == DatabaseGeometryKind.GeometryCollection
                 ? ReadObject(ref reader, ref budget, depth + 1, srid)
-                : ReadArray(ref reader, ref budget, depth + 1, srid, DatabaseGeometry.ChildKind(kind), kind == GeometryKind.Polygon));
+                : ReadArray(ref reader, ref budget, depth + 1, srid, DatabaseGeometry.ChildKind(kind), kind == DatabaseGeometryKind.Polygon));
             Next(ref reader);
         }
         return new(kind, [], parts.ToArray(), srid);
@@ -183,11 +183,11 @@ internal static class GeometryJson
 
     private static void WriteShape(Utf8JsonWriter writer, DatabaseGeometry geometry, bool named)
     {
-        bool collection = geometry.Kind == GeometryKind.GeometryCollection;
+        bool collection = geometry.Kind == DatabaseGeometryKind.GeometryCollection;
         List<int>? reversals = null;
         if (named)
         {
-            if (geometry.Kind is GeometryKind.Polygon or GeometryKind.MultiPolygon)
+            if (geometry.Kind is DatabaseGeometryKind.Polygon or DatabaseGeometryKind.MultiPolygon)
             {
                 reversals = [];
                 geometry = GeoJsonRings.Orient(geometry, reversals, restore: false);
@@ -199,10 +199,10 @@ internal static class GeometryJson
         writer.WriteStartArray();
         foreach (var point in geometry.Coordinates)
         {
-            if (geometry.Kind == GeometryKind.LineString) { writer.WriteStartArray(); }
+            if (geometry.Kind == DatabaseGeometryKind.LineString) { writer.WriteStartArray(); }
             writer.WriteNumberValue(point.X);
             writer.WriteNumberValue(point.Y);
-            if (geometry.Kind == GeometryKind.LineString) { writer.WriteEndArray(); }
+            if (geometry.Kind == DatabaseGeometryKind.LineString) { writer.WriteEndArray(); }
         }
         foreach (var part in geometry.Parts) { WriteShape(writer, part, collection); }
         writer.WriteEndArray();

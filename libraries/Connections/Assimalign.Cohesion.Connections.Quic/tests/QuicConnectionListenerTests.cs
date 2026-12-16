@@ -47,7 +47,9 @@ public class QuicConnectionListenerTests
         await listener.BindAsync(cancellation.Token);
 
         // Assert
-        ((IPEndPoint)listener.EndPoint).Port.ShouldNotBe(0);
+        IPEndPoint boundEndPoint = listener.EndPoint.ShouldBeOfType<IPEndPoint>();
+        boundEndPoint.Address.ShouldBe(IPAddress.Loopback);
+        boundEndPoint.Port.ShouldNotBe(0);
         listener.EndPoint.ShouldBe(firstBoundEndPoint);
     }
 
@@ -84,6 +86,19 @@ public class QuicConnectionListenerTests
         await Should.ThrowAsync<ObjectDisposedException>(async () => await listener.AcceptAsync());
     }
 
+    [Fact(DisplayName = "Cohesion Test [Connections.Quic] - AcceptAsync: An unbound listener should reject the accept without acquiring a port")]
+    public async Task AcceptAsync_BeforeBind_ShouldThrowInvalidOperationException()
+    {
+        // Arrange
+        using CancellationTokenSource cancellation = new(_testTimeout);
+        using X509Certificate2 certificate = QuicTestCertificate.Create();
+        await using QuicConnectionListener listener = new(CreateOptions(certificate, new IPEndPoint(IPAddress.Loopback, 0)));
+
+        // Act / Assert
+        await Should.ThrowAsync<InvalidOperationException>(() => listener.AcceptAsync(cancellation.Token).AsTask());
+        listener.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBe(0);
+    }
+
     [QuicFact(DisplayName = "Cohesion Test [Connections.Quic] - AcceptAsync: A client the certificate policy refuses should not end the accept")]
     public async Task AcceptAsync_AfterRefusingAClientWithoutACertificate_ShouldAcceptTheNextClient()
     {
@@ -113,34 +128,8 @@ public class QuicConnectionListenerTests
         server.Tls.ShouldNotBeNull().RemoteCertificate!.Thumbprint.ShouldBe(clientCertificate.Thumbprint);
     }
 
-    [QuicFact]
-    public async Task CreateAsync_WithEphemeralEndPoint_ShouldBindConcreteEndPoint()
-    {
-        // Arrange
-        using CancellationTokenSource cancellation = new(_testTimeout);
-        using X509Certificate2 certificate = QuicTestCertificate.Create();
-
-        // Act
-        await using QuicConnectionListener listener = await QuicConnectionListener.CreateAsync(options =>
-        {
-            options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
-            options.ServerAuthenticationOptions = new SslServerAuthenticationOptions
-            {
-                ServerCertificate = certificate,
-                ApplicationProtocols = [new SslApplicationProtocol("cohesion-test")],
-                EnabledSslProtocols = SslProtocols.Tls13
-            };
-        }, cancellation.Token);
-
-        // Assert
-        IPEndPoint boundEndPoint = listener.EndPoint.ShouldBeOfType<IPEndPoint>();
-
-        boundEndPoint.Address.ShouldBe(IPAddress.Loopback);
-        boundEndPoint.Port.ShouldNotBe(0);
-    }
-
-    [QuicFact]
-    public async Task CreateAsync_WithoutServerCertificate_ShouldThrowInvalidOperationException()
+    [QuicFact(DisplayName = "Cohesion Test [Connections.Quic] - BindAsync: Should reject a missing server certificate")]
+    public async Task BindAsync_WithoutServerCertificate_ShouldThrowInvalidOperationException()
     {
         // Arrange
         // The default options carry an ALPN list but no server certificate.
@@ -149,13 +138,14 @@ public class QuicConnectionListenerTests
             EndPoint = new IPEndPoint(IPAddress.Loopback, 0)
         };
 
+        await using QuicConnectionListener listener = new(options);
+
         // Act / Assert
-        await Should.ThrowAsync<InvalidOperationException>(
-            async () => await QuicConnectionListener.CreateAsync(options));
+        await Should.ThrowAsync<InvalidOperationException>(() => listener.BindAsync(CancellationToken.None).AsTask());
     }
 
-    [QuicFact]
-    public async Task CreateAsync_WithEmptyApplicationProtocols_ShouldThrowInvalidOperationException()
+    [QuicFact(DisplayName = "Cohesion Test [Connections.Quic] - BindAsync: Should reject an empty ALPN list")]
+    public async Task BindAsync_WithEmptyApplicationProtocols_ShouldThrowInvalidOperationException()
     {
         // Arrange
         using X509Certificate2 certificate = QuicTestCertificate.Create();
@@ -168,17 +158,17 @@ public class QuicConnectionListenerTests
         options.ServerAuthenticationOptions.ServerCertificate = certificate;
         options.ServerAuthenticationOptions.ApplicationProtocols = new List<SslApplicationProtocol>();
 
+        await using QuicConnectionListener listener = new(options);
+
         // Act / Assert
-        await Should.ThrowAsync<InvalidOperationException>(
-            async () => await QuicConnectionListener.CreateAsync(options));
+        await Should.ThrowAsync<InvalidOperationException>(() => listener.BindAsync(CancellationToken.None).AsTask());
     }
 
-    [Fact]
-    public async Task CreateAsync_WithNullOptions_ShouldThrowArgumentNullException()
+    [Fact(DisplayName = "Cohesion Test [Connections.Quic] - Constructor: Should reject null options")]
+    public void Constructor_WithNullOptions_ShouldThrowArgumentNullException()
     {
-        // Arrange / Act / Assert
-        await Should.ThrowAsync<ArgumentNullException>(
-            async () => await QuicConnectionListener.CreateAsync((QuicConnectionListenerOptions)null!));
+        // Act / Assert
+        Should.Throw<ArgumentNullException>(() => new QuicConnectionListener(null!));
     }
 
     [QuicFact]
@@ -188,16 +178,8 @@ public class QuicConnectionListenerTests
         using CancellationTokenSource cancellation = new(_testTimeout);
         using X509Certificate2 certificate = QuicTestCertificate.Create();
 
-        await using QuicConnectionListener listener = await QuicConnectionListener.CreateAsync(options =>
-        {
-            options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
-            options.ServerAuthenticationOptions = new SslServerAuthenticationOptions
-            {
-                ServerCertificate = certificate,
-                ApplicationProtocols = [new SslApplicationProtocol("cohesion-test")],
-                EnabledSslProtocols = SslProtocols.Tls13
-            };
-        }, cancellation.Token);
+        await using QuicConnectionListener listener = new(CreateOptions(certificate, new IPEndPoint(IPAddress.Loopback, 0)));
+        await listener.BindAsync(cancellation.Token);
 
         // Act
         ConnectionCapabilities capabilities = listener.Capabilities;

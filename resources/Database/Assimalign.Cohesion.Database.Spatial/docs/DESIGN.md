@@ -70,7 +70,7 @@ connected. The validator joins rings at distinct contact points and detects
 cycles with a disjoint-set forest. Several rings touching at one place form one
 junction. Multipolygon members may meet at isolated points. Shared edge
 intervals and overlapping interiors fail. A geometry collection validates each
-member independently. `GeometryValidity` describes the first failed condition,
+member independently. `SpatialValidity` describes the first failed condition,
 including short or open paths built for diagnosis with `DatabaseGeometry.Create`.
 
 ## Planar decisions and numerical results
@@ -169,10 +169,10 @@ performs no reprojection. Models remain independent of these operations.
 
 | Consumer semantics | Measurement | Source |
 |---|---|---|
-| Documents | `Sphere.MongoDbRadius` = 6,378,100 m | MongoDB [geospatial constants](https://github.com/mongodb/mongo/blob/master/src/mongo/db/geo/geoconstants.h) and [spherical conversions](https://www.mongodb.com/docs/manual/core/indexes/index-types/geospatial/2d/calculate-distances/) |
-| Graph | `Sphere.Neo4jRadius` = 6,378,140 m | Neo4j [geographic CRS calculator](https://github.com/neo4j/neo4j/blob/5.26.0/community/values/src/main/java/org/neo4j/values/storable/CRSCalculator.java#L122) and [point.distance](https://neo4j.com/docs/cypher-manual/current/functions/spatial/) |
-| SQL geography | `Wgs84` uses equatorial radius a = 6,378,137 m, flattening f = 1/298.257223563, polar radius b = a(1−f) | PostGIS [distance](https://postgis.net/docs/ST_Distance.html), [length](https://postgis.net/docs/ST_Length.html) and [area](https://postgis.net/docs/ST_Area.html) |
-| SQL spherical option and intersection tolerance | `Sphere.PostGisRadius` = (2a + b)/3 ≈ 6,371,008.771415 m | PostGIS [spheroid initialization](https://github.com/postgis/postgis/blob/master/liblwgeom/lwspheroid.c#L42) |
+| Documents | `SphericalGeography.MongoDbRadius` = 6,378,100 m | MongoDB [geospatial constants](https://github.com/mongodb/mongo/blob/master/src/mongo/db/geo/geoconstants.h) and [spherical conversions](https://www.mongodb.com/docs/manual/core/indexes/index-types/geospatial/2d/calculate-distances/) |
+| Graph | `SphericalGeography.Neo4jRadius` = 6,378,140 m | Neo4j [geographic CRS calculator](https://github.com/neo4j/neo4j/blob/5.26.0/community/values/src/main/java/org/neo4j/values/storable/CRSCalculator.java#L122) and [point.distance](https://neo4j.com/docs/cypher-manual/current/functions/spatial/) |
+| SQL geography | `Wgs84Geography` uses equatorial radius a = 6,378,137 m, flattening f = 1/298.257223563, polar radius b = a(1−f) | PostGIS [distance](https://postgis.net/docs/ST_Distance.html), [length](https://postgis.net/docs/ST_Length.html) and [area](https://postgis.net/docs/ST_Area.html) |
+| SQL spherical option and intersection tolerance | `SphericalGeography.PostGisRadius` = (2a + b)/3 ≈ 6,371,008.771415 m | PostGIS [spheroid initialization](https://github.com/postgis/postgis/blob/master/liblwgeom/lwspheroid.c#L42) |
 
 The caller supplies the radius on every spherical measurement. Radius one
 gives central angles in radians and areas in steradians. The constants
@@ -216,7 +216,7 @@ points have a distance, but cannot define a unique edge.
   complement. A ring dividing the sphere exactly in half has no preferred
   side and is refused. Spherical signed area chooses the side. Like the
   measured area, this choice is subject to binary64 rounding at 2π.
-* `Sphere.IsValid` applies the planar simplicity, connected interior,
+* `SphericalGeography.IsValid` applies the planar simplicity, connected interior,
   hole placement and multipolygon contact rules above to spherical arcs.
   It counts positions after identifying geographic aliases and removing
   consecutive duplicates. A nonempty line needs two distinct positions and
@@ -378,7 +378,7 @@ interval loops and classification. Cancellation throws
 | `AntipodalEdge` | Opposite endpoints on one edge |
 | `AmbiguousHemisphere` | A ring divides the sphere in half |
 
-`IsValid` reports the last two conditions through matching `GeometryValidity`
+`IsValid` reports the last two conditions through matching `SpatialValidity`
 members. Other failures of topology use the existing validity reasons.
 
 ### Independent geography checks
@@ -532,11 +532,11 @@ by 6,300,000 m, below the minimum curvature radius a(1−f)². The metric
 bound above applies to the spherical closest pair measured on WGS84 as
 well. Increment the distance by one binary64 step before division to
 cover rounding, even for subnormal radii. Add 10⁻¹¹ radians for metric
-rounding and the `Sphere.Intersects` tolerance (about 1.57 × 10⁻¹² radians).
-This guard also applies on insertion. Multiply by 2.5 and round up to
-cube units. A displacement of two cube units before scaling spans a
-whole axis. These conservative choices can produce multiple cells even
-for points very near a boundary.
+rounding and the `SphericalGeography.Intersects` tolerance (about
+1.57 × 10⁻¹² radians). This guard also applies on insertion. Multiply by
+2.5 and round up to cube units. A displacement of two cube units before
+scaling spans a whole axis. These conservative choices can produce multiple
+cells even for points very near a boundary.
 
 Start with the intersecting face roots. In breadth-first order replace
 a partially covered cell by all its overlapping children only if the
@@ -564,11 +564,12 @@ This step removes envelope, buffer and coarse-cell false positives.
 
 The two delegates keep ownership of cursors and visible rows in the model.
 The first streams references from one inclusive range. The second returns
-the exact `Planar.Distance`, `Sphere.Distance` or `Wgs84.Distance` to the
-same query position. Use the configured radius when applicable. A stream
-allows early disposal, asynchronous storage and cancellation without
-buffering a range. Open each cursor with the caller's token, dispose it
-when enumeration ends and keep the snapshot pinned until the search ends.
+the exact `PlanarGeometry.Distance`, `SphericalGeography.Distance` or
+`Wgs84Geography.Distance` to the same query position. Use the configured
+radius when applicable. A stream allows early disposal, asynchronous
+storage and cancellation without buffering a range. Open each cursor with
+the caller's token, dispose it when enumeration ends and keep the snapshot
+pinned until the search ends.
 
 Start at level 16 with the position's cell and every edge and corner
 neighbour. This groups the fourteen finer levels into descendant scans.

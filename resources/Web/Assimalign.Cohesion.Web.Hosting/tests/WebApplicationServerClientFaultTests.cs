@@ -69,7 +69,7 @@ public class WebApplicationServerClientFaultTests
 
         // Assert
         observed.ReadFailure.ShouldBeAssignableTo<IOException>();
-        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.RequestEntityTooLarge);
+        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.ContentTooLarge);
         response.ShouldStartWith("HTTP/1.1 413");
     }
 
@@ -212,7 +212,7 @@ public class WebApplicationServerClientFaultTests
         // Assert — the transport's 413 is the stream's only response.
         observed.FeaturePresent.ShouldBeTrue();
         observed.ReadFailure.ShouldBeAssignableTo<IOException>();
-        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.RequestEntityTooLarge);
+        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.ContentTooLarge);
         answer.EndStream.ShouldBeTrue();
     }
 
@@ -299,7 +299,7 @@ public class WebApplicationServerClientFaultTests
         // Assert
         observed.FeaturePresent.ShouldBeTrue();
         observed.ReadFailure.ShouldBeAssignableTo<IOException>();
-        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.RequestEntityTooLarge);
+        observed.AfterRead.ShouldBe(CohesionHttpStatusCode.ContentTooLarge);
         resetCode.ShouldBeNull();
         statuses.ShouldBe([413]);
     }

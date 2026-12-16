@@ -72,7 +72,6 @@
   <data name="ResultTableMissing" xml:space="preserve"><value>no result table</value></data>
   <data name="ResultRowCountMismatch" xml:space="preserve"><value>expected {0} rows, got {1}: {2}</value></data>
   <data name="WireServerUnsupported" xml:space="preserve"><value>{0} has no wire server.</value></data>
-  <data name="LoopbackBindTimeout" xml:space="preserve"><value>The {0} loopback listener did not bind within 15 seconds.</value></data>
   <data name="PortInvalid" xml:space="preserve"><value>Invalid port in '{0}'.</value></data>
   <data name="HexLengthInvalid" xml:space="preserve"><value>Hex input must contain an even number of digits.</value></data>
   <data name="ResultLastRowMismatch" xml:space="preserve"><value>unexpected last row: {0}</value></data>

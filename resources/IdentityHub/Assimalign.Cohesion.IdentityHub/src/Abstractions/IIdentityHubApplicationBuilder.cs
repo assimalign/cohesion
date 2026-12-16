@@ -7,16 +7,15 @@ namespace Assimalign.Cohesion.IdentityHub;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>This is where an identity hub is defined in code.</b> Each <c>Add</c> verb declares one
-/// identity object, already checked as a whole, and the application serves it locked: it is
-/// read like an object created while the hub runs, and it changes only here. The verbs that
-/// take a name or an identifier and a callback are extension members over these
-/// (<see cref="IdentityHubApplicationBuilderExtensions"/>), so every way of declaring an object
-/// ends in the same member.
+/// <see cref="AddUser"/> and <see cref="AddGroup"/> declare directory objects in code.
+/// The directory serves those objects locked, so they can change only in code.
+/// <see cref="IdentityHubApplicationBuilderExtensions"/> provides the forms that take a
+/// name or an identifier and a callback.
 /// </para>
 /// <para>
-/// A verb exists for a kind of object once the hub serves that kind. A kind the hub does not
-/// serve yet has no verb, so nothing can be declared that the hub would then ignore.
+/// <see cref="AddAudience"/> and <see cref="AddApp"/> configure the issuer directly.
+/// The issuer looks up apps by the exact identifier supplied here, independently of
+/// <see cref="IIdentityAppRegistry"/>.
 /// </para>
 /// </remarks>
 public interface IIdentityHubApplicationBuilder
@@ -31,17 +30,25 @@ public interface IIdentityHubApplicationBuilder
     IIdentityHubApplicationBuilder AddAudience(string audience);
 
     /// <summary>
-    /// Registers an OAuth client in the identity hub's code-first configuration.
+    /// Registers an app with the identity hub's OAuth issuer.
     /// </summary>
-    /// <param name="clientId">The exact client identifier.</param>
+    /// <param name="appId">
+    /// The exact text the token endpoint reads as <c>client_id</c>. For an
+    /// <see cref="IdentityAppId"/>, pass its lowercase, hyphenated GUID string.
+    /// </param>
     /// <param name="configure">The callback that configures grants, credentials, and audiences.</param>
     /// <returns>The same builder instance for chaining.</returns>
-    /// <exception cref="ArgumentException"><paramref name="clientId"/> is empty or whitespace.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
-    /// <exception cref="InvalidOperationException">The client is already registered.</exception>
-    IIdentityHubApplicationBuilder AddClient(
-        string clientId,
-        Action<IdentityHubClientOptions> configure);
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="appId"/>, <paramref name="configure"/>, or a configured audience is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The identifier, a supplied client secret, or an audience is blank, or an audience is repeated.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">The token lifetime is nonpositive or exceeds 24 hours.</exception>
+    /// <exception cref="InvalidOperationException">The app is already registered or the application has been built.</exception>
+    IIdentityHubApplicationBuilder AddApp(
+        string appId,
+        Action<IdentityHubAppOptions> configure);
 
     /// <summary>
     /// Sets the store that holds the identity objects created while the hub runs.

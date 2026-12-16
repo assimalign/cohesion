@@ -34,14 +34,14 @@ public sealed class GeographyTopologyTests
     {
         var outer = Read(frame);
         var inner = Read(text);
-        Sphere.Intersects(outer, inner).ShouldBe(intersects);
-        Sphere.Disjoint(outer, inner).ShouldBe(!intersects);
-        Sphere.Covers(outer, inner).ShouldBe(covers);
-        Sphere.Contains(outer, inner).ShouldBe(contains);
-        Sphere.Within(inner, outer).ShouldBe(contains);
-        Wgs84.WithinDistance(inner, outer, 0).ShouldBe(intersects);
-        (Wgs84.Distance(inner, outer) == 0).ShouldBe(intersects);
-        (Sphere.Distance(inner, outer, 1) == 0).ShouldBe(intersects);
+        SphericalGeography.Intersects(outer, inner).ShouldBe(intersects);
+        SphericalGeography.Disjoint(outer, inner).ShouldBe(!intersects);
+        SphericalGeography.Covers(outer, inner).ShouldBe(covers);
+        SphericalGeography.Contains(outer, inner).ShouldBe(contains);
+        SphericalGeography.Within(inner, outer).ShouldBe(contains);
+        Wgs84Geography.WithinDistance(inner, outer, 0).ShouldBe(intersects);
+        (Wgs84Geography.Distance(inner, outer) == 0).ShouldBe(intersects);
+        (SphericalGeography.Distance(inner, outer, 1) == 0).ShouldBe(intersects);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Spatial] - Collection endpoints, coincident edges and polygon seams use union membership")]
@@ -57,28 +57,28 @@ public sealed class GeographyTopologyTests
     [InlineData("POLYGON((-2 0,2 0,0 2,-2 0))", "GEOMETRYCOLLECTION(POLYGON((-2 0,0 0,0 2,-2 0)),POLYGON((0 0,2 0,0 2,0 0)))", true)]
     public void Within_Union_ShouldCheckIntervalsAndParity(string a, string b, bool expected)
     {
-        Sphere.Within(Read(a), Read(b)).ShouldBe(expected);
+        SphericalGeography.Within(Read(a), Read(b)).ShouldBe(expected);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Spatial] - Spherical validity handles aliases, degeneracy and contact topology")]
-    [InlineData("LINESTRING(180 0,-180 0)", GeometryValidity.TooFewPoints)]
-    [InlineData("LINESTRING(0 90,5 90)", GeometryValidity.TooFewPoints)]
-    [InlineData("LINESTRING(0 0,0 0,0 5)", GeometryValidity.Valid)]
-    [InlineData("POLYGON((0 0,0 0,0 0,0 0))", GeometryValidity.TooFewPoints)]
-    [InlineData("POLYGON((0 0,2 0,3 0,0 0))", GeometryValidity.SelfIntersection)]
-    [InlineData("POLYGON((0 0,4 4,0 4,4 0,0 0))", GeometryValidity.SelfIntersection)]
-    [InlineData("POLYGON((178 0,-178 4,178 4,-178 0,178 0))", GeometryValidity.SelfIntersection)]
-    [InlineData("POLYGON((0 0,1 0,1 0,1 1,0 0))", GeometryValidity.Valid)]
-    [InlineData(frame, GeometryValidity.Valid)]
-    [InlineData("POLYGON((0 0,2 0,2 2,0 0),(10 0,12 0,12 2,10 0))", GeometryValidity.HoleOutsideShell)]
-    [InlineData("POLYGON((0 0,6 0,6 6,0 6,0 0),(0 3,2 2,2 4,0 3))", GeometryValidity.Valid)]
-    [InlineData("POLYGON((0 0,6 0,6 6,0 6,0 0),(0 3,3 1,6 3,3 4,0 3))", GeometryValidity.DisconnectedInterior)]
-    [InlineData("POLYGON((0 0,6 0,6 6,0 6,0 0),(1 1,5 1,5 5,1 5,1 1),(2 2,3 2,3 3,2 2))", GeometryValidity.NestedHoles)]
-    [InlineData("MULTIPOLYGON(((0 0,2 0,2 2,0 0)),((2 2,4 2,4 4,2 2)))", GeometryValidity.Valid)]
-    [InlineData("MULTIPOLYGON(((0 0,2 0,2 2,0 0)),((2 0,4 2,2 2,2 0)))", GeometryValidity.OverlappingPolygons)]
-    public void IsValid_RingsAndParts_ShouldDiagnoseTopology(string text, GeometryValidity expected)
+    [InlineData("LINESTRING(180 0,-180 0)", SpatialValidity.TooFewPoints)]
+    [InlineData("LINESTRING(0 90,5 90)", SpatialValidity.TooFewPoints)]
+    [InlineData("LINESTRING(0 0,0 0,0 5)", SpatialValidity.Valid)]
+    [InlineData("POLYGON((0 0,0 0,0 0,0 0))", SpatialValidity.TooFewPoints)]
+    [InlineData("POLYGON((0 0,2 0,3 0,0 0))", SpatialValidity.SelfIntersection)]
+    [InlineData("POLYGON((0 0,4 4,0 4,4 0,0 0))", SpatialValidity.SelfIntersection)]
+    [InlineData("POLYGON((178 0,-178 4,178 4,-178 0,178 0))", SpatialValidity.SelfIntersection)]
+    [InlineData("POLYGON((0 0,1 0,1 0,1 1,0 0))", SpatialValidity.Valid)]
+    [InlineData(frame, SpatialValidity.Valid)]
+    [InlineData("POLYGON((0 0,2 0,2 2,0 0),(10 0,12 0,12 2,10 0))", SpatialValidity.HoleOutsideShell)]
+    [InlineData("POLYGON((0 0,6 0,6 6,0 6,0 0),(0 3,2 2,2 4,0 3))", SpatialValidity.Valid)]
+    [InlineData("POLYGON((0 0,6 0,6 6,0 6,0 0),(0 3,3 1,6 3,3 4,0 3))", SpatialValidity.DisconnectedInterior)]
+    [InlineData("POLYGON((0 0,6 0,6 6,0 6,0 0),(1 1,5 1,5 5,1 5,1 1),(2 2,3 2,3 3,2 2))", SpatialValidity.NestedHoles)]
+    [InlineData("MULTIPOLYGON(((0 0,2 0,2 2,0 0)),((2 2,4 2,4 4,2 2)))", SpatialValidity.Valid)]
+    [InlineData("MULTIPOLYGON(((0 0,2 0,2 2,0 0)),((2 0,4 2,2 2,2 0)))", SpatialValidity.OverlappingPolygons)]
+    public void IsValid_RingsAndParts_ShouldDiagnoseTopology(string text, SpatialValidity expected)
     {
-        Sphere.IsValid(Read(text), out var reason).ShouldBe(expected == GeometryValidity.Valid);
+        SphericalGeography.IsValid(Read(text), out var reason).ShouldBe(expected == SpatialValidity.Valid);
         reason.ShouldBe(expected);
     }
 
@@ -86,12 +86,12 @@ public sealed class GeographyTopologyTests
     public void IsValid_RawConstruction_ShouldCheckGeographicClosure()
     {
         var shape = Ring(new(180, 10));
-        Sphere.IsValid(shape, out _).ShouldBeTrue();
-        Sphere.IsValid(Ring(new(170, 10)), out var reason).ShouldBeFalse();
-        reason.ShouldBe(GeometryValidity.RingNotClosed);
+        SphericalGeography.IsValid(shape, out _).ShouldBeTrue();
+        SphericalGeography.IsValid(Ring(new(170, 10)), out var reason).ShouldBeFalse();
+        reason.ShouldBe(SpatialValidity.RingNotClosed);
 
         static DatabaseGeography Ring(DatabaseCoordinate end) => DatabaseGeography.Create(DatabaseGeometry.Create(
-            GeometryKind.Polygon, parts: [DatabaseGeometry.Create(GeometryKind.LineString,
+            DatabaseGeometryKind.Polygon, parts: [DatabaseGeometry.Create(DatabaseGeometryKind.LineString,
                 [new(-180, 10), new(-178, 10), new(-178, 12), end])]));
     }
 
@@ -101,12 +101,12 @@ public sealed class GeographyTopologyTests
         var box = Read("POLYGON((-170 -60,170 -60,170 60,-170 60,-170 -60))");
         var reverse = Read("POLYGON((-170 -60,-170 60,170 60,170 -60,-170 -60))");
         var center = Read("POINT(0 0)");
-        Sphere.IsValid(box, out _).ShouldBeTrue();
-        Sphere.Contains(box, center).ShouldBeFalse();
-        Sphere.Contains(reverse, Read("POINT(-180 0)")).ShouldBeTrue();
-        Sphere.Area(box, 1).ShouldBeLessThan(2 * Math.PI);
-        Sphere.Area(box, 1).ShouldBe(Sphere.Area(reverse, 1), 1e-14);
-        Wgs84.Area(box).ShouldBe(Wgs84.Area(reverse), 0.1);
+        SphericalGeography.IsValid(box, out _).ShouldBeTrue();
+        SphericalGeography.Contains(box, center).ShouldBeFalse();
+        SphericalGeography.Contains(reverse, Read("POINT(-180 0)")).ShouldBeTrue();
+        SphericalGeography.Area(box, 1).ShouldBeLessThan(2 * Math.PI);
+        SphericalGeography.Area(box, 1).ShouldBe(SphericalGeography.Area(reverse, 1), 1e-14);
+        Wgs84Geography.Area(box).ShouldBe(Wgs84Geography.Area(reverse), 0.1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Spatial] - Area subtracts holes and length excludes every ring")]
@@ -115,10 +115,10 @@ public sealed class GeographyTopologyTests
         var group = Read($"GEOMETRYCOLLECTION({frame},LINESTRING(0 0,1 0,1 0),POINT(70 80))");
         var shell = Read("POLYGON((0 0,10 0,10 10,0 10,0 0))");
         var hole = Read("POLYGON((3 3,7 3,7 7,3 7,3 3))");
-        Sphere.Length(group, 1).ShouldBe(Math.PI / 180, 1e-16);
-        Wgs84.Length(group).ShouldBe(111319.49079327357, 1e-8);
-        Sphere.Area(group, 1).ShouldBe(Sphere.Area(shell, 1) - Sphere.Area(hole, 1), 1e-16);
-        Wgs84.Area(group).ShouldBe(Wgs84.Area(shell) - Wgs84.Area(hole), 1e-4);
+        SphericalGeography.Length(group, 1).ShouldBe(Math.PI / 180, 1e-16);
+        Wgs84Geography.Length(group).ShouldBe(111319.49079327357, 1e-8);
+        SphericalGeography.Area(group, 1).ShouldBe(SphericalGeography.Area(shell, 1) - SphericalGeography.Area(hole, 1), 1e-16);
+        Wgs84Geography.Area(group).ShouldBe(Wgs84Geography.Area(shell) - Wgs84Geography.Area(hole), 1e-4);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Spatial] - Geography intersection tolerance and inclusive thresholds are distinct")]
@@ -127,39 +127,39 @@ public sealed class GeographyTopologyTests
         var a = Read("POINT(0 0)");
         var b = Read("POINT(0 0.00000000008)");
         var c = Read("POINT(0 0.0000000001)");
-        Sphere.Intersects(a, b).ShouldBeTrue();
-        Sphere.Intersects(a, c).ShouldBeFalse();
-        Sphere.Covers(a, b).ShouldBeFalse();
-        Sphere.WithinDistance(a, b, 0, 1).ShouldBeFalse();
-        double spherical = Sphere.Distance(a, b, 1)!.Value;
-        double geodesic = Wgs84.Distance(a, b)!.Value;
-        Sphere.WithinDistance(a, b, spherical, 1).ShouldBeTrue();
-        Sphere.WithinDistance(a, b, double.BitDecrement(spherical), 1).ShouldBeFalse();
-        Wgs84.WithinDistance(a, b, geodesic).ShouldBeTrue();
-        Wgs84.WithinDistance(a, b, double.BitDecrement(geodesic)).ShouldBeFalse();
+        SphericalGeography.Intersects(a, b).ShouldBeTrue();
+        SphericalGeography.Intersects(a, c).ShouldBeFalse();
+        SphericalGeography.Covers(a, b).ShouldBeFalse();
+        SphericalGeography.WithinDistance(a, b, 0, 1).ShouldBeFalse();
+        double spherical = SphericalGeography.Distance(a, b, 1)!.Value;
+        double geodesic = Wgs84Geography.Distance(a, b)!.Value;
+        SphericalGeography.WithinDistance(a, b, spherical, 1).ShouldBeTrue();
+        SphericalGeography.WithinDistance(a, b, double.BitDecrement(spherical), 1).ShouldBeFalse();
+        Wgs84Geography.WithinDistance(a, b, geodesic).ShouldBeTrue();
+        Wgs84Geography.WithinDistance(a, b, double.BitDecrement(geodesic)).ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Spatial] - Empty geography has zero measure and no nearest pair")]
     public void Distance_Empty_ShouldHaveNoMinimum()
     {
         var p = Read("SRID=0;POINT(0 0)");
-        foreach (var kind in Enum.GetValues<GeometryKind>())
+        foreach (var kind in Enum.GetValues<DatabaseGeometryKind>())
         {
             var empty = DatabaseGeography.Create(DatabaseGeometry.Create(kind));
-            Sphere.IsValid(empty, out _).ShouldBeTrue();
-            Sphere.Distance(empty, p, 1).ShouldBeNull();
-            Wgs84.Distance(p, empty).ShouldBeNull();
-            Sphere.WithinDistance(empty, p, 50, 1).ShouldBeFalse();
-            Wgs84.WithinDistance(p, empty, 1).ShouldBeFalse();
-            Sphere.Intersects(empty, p).ShouldBeFalse();
-            Sphere.Disjoint(empty, p).ShouldBeTrue();
-            Sphere.Contains(p, empty).ShouldBeFalse();
-            Sphere.Within(empty, empty).ShouldBeFalse();
-            Sphere.Covers(empty, empty).ShouldBeFalse();
-            Sphere.Length(empty, 1).ShouldBe(0);
-            Sphere.Area(empty, 1).ShouldBe(0);
-            Wgs84.Length(empty).ShouldBe(0);
-            Wgs84.Area(empty).ShouldBe(0);
+            SphericalGeography.IsValid(empty, out _).ShouldBeTrue();
+            SphericalGeography.Distance(empty, p, 1).ShouldBeNull();
+            Wgs84Geography.Distance(p, empty).ShouldBeNull();
+            SphericalGeography.WithinDistance(empty, p, 50, 1).ShouldBeFalse();
+            Wgs84Geography.WithinDistance(p, empty, 1).ShouldBeFalse();
+            SphericalGeography.Intersects(empty, p).ShouldBeFalse();
+            SphericalGeography.Disjoint(empty, p).ShouldBeTrue();
+            SphericalGeography.Contains(p, empty).ShouldBeFalse();
+            SphericalGeography.Within(empty, empty).ShouldBeFalse();
+            SphericalGeography.Covers(empty, empty).ShouldBeFalse();
+            SphericalGeography.Length(empty, 1).ShouldBe(0);
+            SphericalGeography.Area(empty, 1).ShouldBe(0);
+            Wgs84Geography.Length(empty).ShouldBe(0);
+            Wgs84Geography.Area(empty).ShouldBe(0);
         }
     }
 
@@ -168,24 +168,24 @@ public sealed class GeographyTopologyTests
     {
         var a = Read("SRID=0;POINT EMPTY");
         var b = Read("POINT(0 0)");
-        foreach (Action act in new Action[] { () => Sphere.Distance(a, b, 1), () => Wgs84.Distance(a, b),
-            () => Sphere.Intersects(a, b), () => Sphere.Disjoint(a, b), () => Sphere.Within(a, b),
-            () => Sphere.Contains(a, b), () => Sphere.Covers(a, b), () => Sphere.WithinDistance(a, b, 1, 1),
-            () => Wgs84.WithinDistance(a, b, 1) })
+        foreach (Action act in new Action[] { () => SphericalGeography.Distance(a, b, 1), () => Wgs84Geography.Distance(a, b),
+            () => SphericalGeography.Intersects(a, b), () => SphericalGeography.Disjoint(a, b), () => SphericalGeography.Within(a, b),
+            () => SphericalGeography.Contains(a, b), () => SphericalGeography.Covers(a, b), () => SphericalGeography.WithinDistance(a, b, 1, 1),
+            () => Wgs84Geography.WithinDistance(a, b, 1) })
         {
             Should.Throw<SpatialException>(act).Code.ShouldBe(SpatialErrorCode.MixedSrid);
         }
         Should.Throw<DatabaseTypeException>(() => Read("SRID=3857;POINT(0 0)")).Message.ShouldContain("CK02014");
-        Should.Throw<SpatialException>(() => Sphere.Length(a, 0)).Code.ShouldBe(SpatialErrorCode.InvalidRadius);
+        Should.Throw<SpatialException>(() => SphericalGeography.Length(a, 0)).Code.ShouldBe(SpatialErrorCode.InvalidRadius);
         foreach (double invalid in new[] { -1, double.NaN, double.PositiveInfinity })
         {
-            Should.Throw<SpatialException>(() => Sphere.Distance(a, a, invalid)).Code.ShouldBe(SpatialErrorCode.InvalidRadius);
-            Should.Throw<SpatialException>(() => Sphere.WithinDistance(a, a, invalid, 1)).Code.ShouldBe(SpatialErrorCode.InvalidDistance);
-            Should.Throw<SpatialException>(() => Wgs84.WithinDistance(b, b, invalid)).Code.ShouldBe(SpatialErrorCode.InvalidDistance);
+            Should.Throw<SpatialException>(() => SphericalGeography.Distance(a, a, invalid)).Code.ShouldBe(SpatialErrorCode.InvalidRadius);
+            Should.Throw<SpatialException>(() => SphericalGeography.WithinDistance(a, a, invalid, 1)).Code.ShouldBe(SpatialErrorCode.InvalidDistance);
+            Should.Throw<SpatialException>(() => Wgs84Geography.WithinDistance(b, b, invalid)).Code.ShouldBe(SpatialErrorCode.InvalidDistance);
         }
-        Should.Throw<SpatialException>(() => Sphere.Distance(new DatabaseCoordinate(181, 5), default, 1)).Code
+        Should.Throw<SpatialException>(() => SphericalGeography.Distance(new DatabaseCoordinate(181, 5), default, 1)).Code
             .ShouldBe(SpatialErrorCode.InvalidPosition);
-        Should.Throw<SpatialException>(() => Wgs84.Distance(default, new DatabaseCoordinate(0, -91))).Code
+        Should.Throw<SpatialException>(() => Wgs84Geography.Distance(default, new DatabaseCoordinate(0, -91))).Code
             .ShouldBe(SpatialErrorCode.InvalidPosition);
     }
 
@@ -197,16 +197,16 @@ public sealed class GeographyTopologyTests
         using var source = new CancellationTokenSource();
         source.CancelAfter(TimeSpan.FromMilliseconds(20));
         var token = source.Token;
-        Should.Throw<OperationCanceledException>(() => Sphere.Distance(a, b, 1, token));
-        Should.Throw<OperationCanceledException>(() => Sphere.Within(a, b, token));
-        Should.Throw<OperationCanceledException>(() => Sphere.IsValid(a, out _, token));
-        Should.Throw<OperationCanceledException>(() => Sphere.Length(a, 1, token));
-        Should.Throw<OperationCanceledException>(() => Sphere.Area(a, 1, token));
-        Should.Throw<OperationCanceledException>(() => Wgs84.Distance(a, b, token));
-        Should.Throw<OperationCanceledException>(() => Wgs84.Length(a, token));
-        Should.Throw<OperationCanceledException>(() => Wgs84.Area(a, token));
+        Should.Throw<OperationCanceledException>(() => SphericalGeography.Distance(a, b, 1, token));
+        Should.Throw<OperationCanceledException>(() => SphericalGeography.Within(a, b, token));
+        Should.Throw<OperationCanceledException>(() => SphericalGeography.IsValid(a, out _, token));
+        Should.Throw<OperationCanceledException>(() => SphericalGeography.Length(a, 1, token));
+        Should.Throw<OperationCanceledException>(() => SphericalGeography.Area(a, 1, token));
+        Should.Throw<OperationCanceledException>(() => Wgs84Geography.Distance(a, b, token));
+        Should.Throw<OperationCanceledException>(() => Wgs84Geography.Length(a, token));
+        Should.Throw<OperationCanceledException>(() => Wgs84Geography.Area(a, token));
 
         static DatabaseGeography Line(double y) => DatabaseGeography.Create(DatabaseGeometry.Create(
-            GeometryKind.LineString, Enumerable.Range(0, 16000).Select(i => new DatabaseCoordinate(i / 100.0, y)).ToArray()));
+            DatabaseGeometryKind.LineString, Enumerable.Range(0, 16000).Select(i => new DatabaseCoordinate(i / 100.0, y)).ToArray()));
     }
 }

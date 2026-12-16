@@ -49,10 +49,14 @@ an empty string. `ConnectionId` and `ListenerId` support span parsing and format
 support JSON dictionary keys. See [DESIGN.md](DESIGN.md#aot-posture) for generated-value semantics.
 
 Use `IDuplexConnectionListener` for byte protocols and `IMultiplexedConnectionListener` for
-stream multiplexers. Both also implement `IConnectionListener`; its `AcceptAsync` drains the
-same queue. `Connections` is one live, concurrently enumerable collection, removed by each
-connection's closure token. Only the accepting owner performs I/O and disposes the connection;
-disposing its listener leaves it open. See [DESIGN.md](DESIGN.md) for retention and allocation costs.
+stream multiplexers. Await `listener.BindAsync(token)` before calling `AcceptAsync` on a listener
+that acquires endpoints. An unbound listener throws `InvalidOperationException` on either accept
+path. In-memory listeners are ready at construction.
+
+Both shapes implement `IConnectionListener`. Its `AcceptAsync` drains the same queue as the
+typed method. `Connections` is a live, concurrently enumerable collection. Each connection's
+closure token removes its entry. Only the accepting owner performs I/O and disposes the connection.
+Disposing its listener leaves it open. See [DESIGN.md](DESIGN.md) for retention and allocation costs.
 
 ## Registering and reading features
 

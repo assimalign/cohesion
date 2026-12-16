@@ -86,7 +86,7 @@ internal static class SphericalRelations
         CancellationToken token)
     {
         GeographyInput.Compare(first, second, token);
-        if (first.Geometry.Kind == GeometryKind.Point && second.Geometry.Kind == GeometryKind.Point)
+        if (first.Geometry.Kind == DatabaseGeometryKind.Point && second.Geometry.Kind == DatabaseGeometryKind.Point)
         {
             if (first.Geometry.IsEmpty || second.Geometry.IsEmpty) { return null; }
             var p = first.Geometry.Coordinates[0];

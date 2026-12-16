@@ -52,7 +52,7 @@ public static class HttpResponseQueryRedirectExtensions
             ArgumentNullException.ThrowIfNull(response);
             ValidateLocation(location);
 
-            response.StatusCode = permanent ? HttpStatusCode.PermanentRedirect : HttpStatusCode.RedirectKeepVerb;
+            response.StatusCode = permanent ? HttpStatusCode.PermanentRedirect : HttpStatusCode.TemporaryRedirect;
             response.Headers[HttpHeaderKey.Location] = location.Value;
         }
 

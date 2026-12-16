@@ -190,20 +190,24 @@ public class HttpFormFeatureTests
         form["name"].Value.ShouldBe("café");
     }
 
-    [Fact]
-    public async Task ReadFormAsync_MultipartBoundaryExceedingLimit_ShouldThrow()
+    [Fact(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: the context rejects an overlong boundary before reading the body")]
+    public async Task ReadFormAsync_BoundaryOverDefaultLimit_ShouldRejectBeforeReadingBody()
     {
-        // A boundary longer than MultipartBoundaryLengthLimit is rejected before
-        // the body is read, guarding against an unbounded look-ahead buffer.
-        const string boundary = "boundary-that-is-too-long";
+        // Arrange
+        string boundary = new('B', HttpFormOptions.DefaultMultipartBoundaryLengthLimit + 1);
+        using var body = BodyOf($"--{boundary}--\r\n");
         IHttpRequest request = new BareHttpRequest
         {
             ContentType = $"multipart/form-data; boundary={boundary}",
-            Body = BodyOf($"--{boundary}--\r\n"),
+            Body = body,
         };
-        HttpFormFeature feature = new(request, new HttpFormOptions { MultipartBoundaryLengthLimit = 8 });
 
-        await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync());
+        // Act
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => request.HttpContext.ReadFormAsync(CancellationToken.None));
+
+        // Assert
+        exception.Limit.ShouldBe(HttpFormLimit.MultipartBoundaryLength);
+        body.Position.ShouldBe(0);
     }
 
     [Fact]
@@ -331,22 +335,22 @@ public class HttpFormFeatureTests
             () => feature.ReadFormAsync(cts.Token));
     }
 
-    [Fact]
-    public async Task ReadFormAsync_BodyExceedingLimit_ShouldThrow()
+    [Fact(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: a streamed key over the default limit is rejected")]
+    public async Task ReadFormAsync_OversizedStream_ShouldReportKeyLength()
     {
-        // Streamed body (non-seekable) that overruns the urlencoded value-
-        // length cap that the underlying HttpFormReader enforces (defaulted
-        // to 4 MB per value). Anything bigger throws InvalidDataException
-        // before it can balloon memory.
-        const int OverLimit = 8 * 1024 * 1024;
+        // Arrange — the stream has no '=' separator, so the entire input is a key.
         IHttpRequest request = new BareHttpRequest
         {
             ContentType = "application/x-www-form-urlencoded",
-            Body = new OversizedStream(OverLimit),
+            Body = new OversizedStream(8 * 1024 * 1024),
         };
         HttpFormFeature feature = new(request);
 
-        await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync());
+        // Act
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => feature.ReadFormAsync(CancellationToken.None));
+
+        // Assert
+        exception.Limit.ShouldBe(HttpFormLimit.KeyLength);
     }
 
     [Fact]
@@ -370,8 +374,8 @@ public class HttpFormFeatureTests
         viaProperty["k"].Value.ShouldBe("v");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.Forms] - Limits: a multipart section over the body limit names the limit as the cause")]
-    public async Task ReadFormAsync_MultipartSectionOverBodyLimit_ShouldThrowWithLimitCause()
+    [Fact(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: an oversized file reports the multipart body limit")]
+    public async Task ReadFormAsync_MultipartSectionOverBodyLimit_ShouldReportBodyLength()
     {
         // Arrange
         const string boundary = "B";
@@ -390,17 +394,16 @@ public class HttpFormFeatureTests
         HttpFormFeature feature = new(request, new HttpFormOptions { MultipartBodyLengthLimit = 8 });
 
         // Act
-        InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync());
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => feature.ReadFormAsync(CancellationToken.None));
 
-        // Assert — still an InvalidDataException for existing callers, with the limit as its cause.
-        HttpFormLimitExceededException limit = exception.InnerException.ShouldBeOfType<HttpFormLimitExceededException>();
-        limit.Message.ShouldBe(exception.Message);
-        limit.Code.ShouldBe(HttpErrorCode.ReadingError);
-        limit.Limit.ShouldBe(HttpFormLimit.MultipartBodyLength);
+        // Assert
+        exception.InnerException.ShouldBeNull();
+        exception.Code.ShouldBe(HttpErrorCode.ReadingError);
+        exception.Limit.ShouldBe(HttpFormLimit.MultipartBodyLength);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.Forms] - Limits: too many urlencoded entries names the limit as the cause")]
-    public async Task ReadFormAsync_ValueCountOverLimit_ShouldThrowWithLimitCause()
+    [Fact(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: too many urlencoded entries report the value count limit")]
+    public async Task ReadFormAsync_ValueCountOverLimit_ShouldReportValueCount()
     {
         // Arrange
         IHttpRequest request = new BareHttpRequest
@@ -411,14 +414,14 @@ public class HttpFormFeatureTests
         HttpFormFeature feature = new(request, new HttpFormOptions { ValueCountLimit = 2 });
 
         // Act
-        InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync());
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => feature.ReadFormAsync(CancellationToken.None));
 
         // Assert
-        exception.InnerException.ShouldBeOfType<HttpFormLimitExceededException>().Limit.ShouldBe(HttpFormLimit.ValueCount);
+        exception.Limit.ShouldBe(HttpFormLimit.ValueCount);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.Forms] - Limits: an overlong boundary names the limit as the cause")]
-    public async Task ReadFormAsync_BoundaryOverLimit_ShouldThrowWithLimitCause()
+    [Fact(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: an overlong boundary reports the boundary length limit")]
+    public async Task ReadFormAsync_BoundaryOverLimit_ShouldReportBoundaryLength()
     {
         // Arrange
         const string boundary = "boundary-that-is-too-long";
@@ -430,32 +433,27 @@ public class HttpFormFeatureTests
         HttpFormFeature feature = new(request, new HttpFormOptions { MultipartBoundaryLengthLimit = 8 });
 
         // Act
-        InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync());
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => feature.ReadFormAsync(CancellationToken.None));
 
         // Assert
-        exception.InnerException.ShouldBeOfType<HttpFormLimitExceededException>().Limit.ShouldBe(HttpFormLimit.MultipartBoundaryLength);
+        exception.Limit.ShouldBe(HttpFormLimit.MultipartBoundaryLength);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Http.Forms] - Limits: a malformed multipart header is not a limit")]
-    public async Task ReadFormAsync_MalformedMultipartHeader_ShouldThrowWithoutLimitCause()
+    [Theory(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: malformed multipart headers and line endings throw InvalidDataException")]
+    [InlineData("--B\r\nthis is not a header\r\n\r\nvalue\r\n--B--\r\n")]
+    [InlineData("--B\r\nX: unfinished")]
+    [InlineData("--B\r\nX: invalid\rX")]
+    public async Task ReadFormAsync_MalformedMultipart_ShouldThrowInvalidDataException(string body)
     {
-        // Arrange — a header line with no colon.
-        const string boundary = "B";
-        string body =
-            $"--{boundary}\r\n" +
-            "this is not a header\r\n" +
-            "\r\n" +
-            "value" +
-            $"\r\n--{boundary}--\r\n";
-
+        // Arrange
         IHttpRequest request = new BareHttpRequest
         {
-            ContentType = $"multipart/form-data; boundary={boundary}",
+            ContentType = "multipart/form-data; boundary=B",
             Body = BodyOf(body),
         };
 
         // Act
-        InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => new HttpFormFeature(request).ReadFormAsync());
+        var exception = await Should.ThrowAsync<InvalidDataException>(() => request.HttpContext.ReadFormAsync(CancellationToken.None));
 
         // Assert
         exception.InnerException.ShouldBeNull();
@@ -478,12 +476,12 @@ public class HttpFormFeatureTests
         HttpFormFeature overflowing = new(new BareHttpRequest { ContentType = $"multipart/form-data; boundary={boundary}", Body = BodyOf(over) }, options);
 
         // Act
-        IHttpFormCollection form = await fitting.ReadFormAsync();
-        InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => overflowing.ReadFormAsync());
+        IHttpFormCollection form = await fitting.ReadFormAsync(CancellationToken.None);
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => overflowing.ReadFormAsync(CancellationToken.None));
 
         // Assert
         form["k"].Value.ShouldBe("v");
-        exception.InnerException.ShouldBeOfType<HttpFormLimitExceededException>().Limit.ShouldBe(HttpFormLimit.MultipartHeadersLength);
+        exception.Limit.ShouldBe(HttpFormLimit.MultipartHeadersLength);
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.Forms] - Files: every part of a multiple-file field is kept, in order")]
@@ -571,10 +569,10 @@ public class HttpFormFeatureTests
         var feature = new HttpFormFeature(request, new HttpFormOptions { KeyLengthLimit = 3, ValueLengthLimit = 3 });
 
         // Act
-        InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync(CancellationToken.None));
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => feature.ReadFormAsync(CancellationToken.None));
 
         // Assert — neither the numeric cap nor the shared message identifies the parser state.
-        exception.InnerException.ShouldBeOfType<HttpFormLimitExceededException>().Limit.ShouldBe(expected);
+        exception.Limit.ShouldBe(expected);
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: too many multipart headers identify the header count limit")]
@@ -586,10 +584,10 @@ public class HttpFormFeatureTests
         var feature = new HttpFormFeature(request, new HttpFormOptions { MultipartHeadersCountLimit = 1 });
 
         // Act
-        InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync(CancellationToken.None));
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => feature.ReadFormAsync(CancellationToken.None));
 
         // Assert
-        exception.InnerException.ShouldBeOfType<HttpFormLimitExceededException>().Limit.ShouldBe(HttpFormLimit.MultipartHeadersCount);
+        exception.Limit.ShouldBe(HttpFormLimit.MultipartHeadersCount);
     }
 
     [Theory(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: overlong preamble lines and totals identify the headers length limit")]
@@ -603,10 +601,10 @@ public class HttpFormFeatureTests
         var feature = new HttpFormFeature(request, new HttpFormOptions { MultipartHeadersLengthLimit = 8 });
 
         // Act
-        InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync(CancellationToken.None));
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => feature.ReadFormAsync(CancellationToken.None));
 
         // Assert
-        exception.InnerException.ShouldBeOfType<HttpFormLimitExceededException>().Limit.ShouldBe(HttpFormLimit.MultipartHeadersLength);
+        exception.Limit.ShouldBe(HttpFormLimit.MultipartHeadersLength);
     }
 
     [Theory(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: every multipart section counts toward ValueCountLimit")]
@@ -622,10 +620,10 @@ public class HttpFormFeatureTests
         var feature = new HttpFormFeature(request, new HttpFormOptions { ValueCountLimit = 2 });
 
         // Act
-        InvalidDataException exception = await Should.ThrowAsync<InvalidDataException>(() => feature.ReadFormAsync(CancellationToken.None));
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => feature.ReadFormAsync(CancellationToken.None));
 
         // Assert
-        exception.InnerException.ShouldBeOfType<HttpFormLimitExceededException>().Limit.ShouldBe(HttpFormLimit.MultipartSectionCount);
+        exception.Limit.ShouldBe(HttpFormLimit.MultipartSectionCount);
     }
 
     [Theory(DisplayName = "Cohesion Test [Http.Forms] - ReadFormAsync: multipart sections exactly at ValueCountLimit still parse")]
@@ -650,21 +648,6 @@ public class HttpFormFeatureTests
         {
             form["same"].Count.ShouldBe(2);
         }
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Http.Forms] - Constructor: a legacy message-only exception has an unspecified limit")]
-    public void Constructor_MessageOnly_ShouldKeepLegacyContract()
-    {
-        // Arrange
-        const string message = "caller-provided diagnostic text";
-
-        // Act
-        var exception = new HttpFormLimitExceededException(message);
-
-        // Assert
-        exception.Limit.ShouldBe(HttpFormLimit.Unspecified);
-        exception.Message.ShouldBe(message);
-        exception.Code.ShouldBe(HttpErrorCode.ReadingError);
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.Forms] - Constructor: a typed limit is independent of message text")]

@@ -13,7 +13,7 @@ internal static class GeoJsonRings
     {
         int index = 0, next = 0;
         DatabaseGeometry result;
-        if (shape.Kind == GeometryKind.Polygon)
+        if (shape.Kind == DatabaseGeometryKind.Polygon)
         {
             result = Polygon(shape);
         }

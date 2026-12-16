@@ -42,6 +42,7 @@ public class Http1ExchangeControlClientFaultTests
             http1.Limits.MinRequestBodyDataRate = gated ? new HttpMinDataRate(1, TimeSpan.FromMinutes(1)) : null);
         options.Interceptors.Add(new ControlCapturingInterceptor());
         await using HttpConnectionListener listener = new(options);
+        await listener.BindAsync(timeout.Token);
         await using IHttpConnection connection = await listener.AcceptAsync(timeout.Token);
         IHttpConnectionContext connectionContext = await connection.OpenAsync(timeout.Token);
         await using var requests = connectionContext.ReceiveAsync(timeout.Token).GetAsyncEnumerator();
@@ -106,7 +107,7 @@ public class Http1ExchangeControlClientFaultTests
         // Assert
         observed.BeforeRead.ShouldBeNull();
         observed.ReadFailure.ShouldBeAssignableTo<IOException>();
-        observed.AfterRead.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        observed.AfterRead.ShouldBe(HttpStatusCode.ContentTooLarge);
         observed.Output.ShouldStartWith("HTTP/1.1 413");
     }
 
@@ -189,6 +190,7 @@ public class Http1ExchangeControlClientFaultTests
 
         await using (HttpConnectionListener listener = new(options))
         {
+            await listener.BindAsync(CancellationToken.None);
             await using IHttpConnection connection = await listener.AcceptAsync();
             IHttpConnectionContext connectionContext = await connection.OpenAsync();
 

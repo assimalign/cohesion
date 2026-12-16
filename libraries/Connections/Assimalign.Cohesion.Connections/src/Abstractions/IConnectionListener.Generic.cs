@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,8 +13,15 @@ public interface IConnectionListener<TConnection> : IConnectionListener where TC
     /// <remarks>Entries leave when their connection-closed token fires; enumeration tolerates concurrent changes.</remarks>
     new IReadOnlyCollection<TConnection> Connections { get; }
 
-    /// <summary>Accepts the next connection from the listener's shared queue and transfers ownership to the caller.</summary>
+    /// <summary>
+    /// Accepts the next connection from the listener's shared queue and transfers ownership to the caller.
+    /// </summary>
     /// <param name="cancellationToken">A token that cancels this accept operation.</param>
     /// <returns>The accepted connection, ready for its owner to use.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when the listener requires an explicit bind and <see cref="IConnectionListener.BindAsync"/> has not succeeded.
+    /// </exception>
+    /// <exception cref="OperationCanceledException">Thrown when the accept operation is canceled.</exception>
+    /// <exception cref="ObjectDisposedException">Thrown when the listener reports disposal.</exception>
     new ValueTask<TConnection> AcceptAsync(CancellationToken cancellationToken = default);
 }

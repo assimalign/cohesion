@@ -83,7 +83,7 @@ public sealed class WebFormsEventSourceTests
         abortedEvent.Payload![0].ShouldBe(400);
         source.FormLimitRejections.ShouldBe(limitsBefore + 1);
         source.MalformedForms.ShouldBe(malformedBefore + 1);
-        limitContext.Response.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        limitContext.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         malformedContext.CancelRequested.ShouldBeTrue();
         recorder.Events.ShouldNotContain(item => item.EventId == 0);
         recorder.Events.SelectMany(item => item.Payload?.OfType<string>() ?? [])
@@ -137,27 +137,46 @@ public sealed class WebFormsEventSourceTests
         recorder.Events.ShouldNotContain(item => item.EventId == 0);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Web.Forms] - EventSource: a custom form limit never publishes its exception message")]
-    [InlineData(false, "KeyLength")]
-    [InlineData(true, "Unspecified")]
-    public async Task InvokeAsync_CustomLimitMessage_ShouldWriteOnlyIndependentLimit(bool legacyConstructor, string expectedLimit)
+    [Fact(DisplayName = "Cohesion Test [Web.Forms] - EventSource: a custom form limit never publishes its exception message")]
+    public async Task InvokeAsync_CustomLimitMessage_ShouldWriteOnlyLimitNameAndRequestId()
     {
         // Arrange
         const string secret = "secret-field=value&cookie=credential";
-        HttpFormLimitExceededException limit = legacyConstructor
-            ? new HttpFormLimitExceededException(secret)
-            : new HttpFormLimitExceededException(HttpFormLimit.KeyLength, secret);
+        var limit = new HttpFormLimitExceededException(HttpFormLimit.KeyLength, secret);
         var context = CreateContext();
-        context.Features.Set<IHttpFormFeature>(new FailingFormFeature(new InvalidDataException(secret, limit)));
+        context.Features.Set<IHttpFormFeature>(new FailingFormFeature(limit));
         using var recorder = new EventSourceRecorder(WebFormsEventSource.Log, EventLevel.Verbose);
 
         // Act
         await new FormsMiddleware().InvokeAsync(context, UnexpectedNext);
 
         // Assert
-        EventFor(recorder, 1, RequestId(context)).Payload![0].ShouldBe(expectedLimit);
+        context.Response.StatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
+        string requestId = RequestId(context);
+        EventFor(recorder, 1, requestId).Payload!.ToArray().ShouldBe(new object?[] { "KeyLength", requestId });
         recorder.Events.SelectMany(item => item.Payload?.OfType<string>() ?? []).ShouldNotContain(secret);
         recorder.Events.ShouldNotContain(item => item.EventId == 0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Web.Forms] - InvokeAsync: a transport fault leaves the form limit to the transport")]
+    public async Task InvokeAsync_TransportFaultReported_ShouldPropagateLimitWithoutCountingRejection()
+    {
+        // Arrange
+        var source = WebFormsEventSource.Log;
+        long limitsBefore = source.FormLimitRejections;
+        var limit = new HttpFormLimitExceededException(HttpFormLimit.ValueCount, "secret");
+        var context = CreateContext();
+        context.Features.Set<IWebClientFaultFeature>(new ClientFaultFeature());
+        context.Features.Set<IHttpFormFeature>(new FailingFormFeature(limit));
+        using var recorder = new EventSourceRecorder(source, EventLevel.Verbose);
+
+        // Act
+        var exception = await Should.ThrowAsync<HttpFormLimitExceededException>(() => new FormsMiddleware().InvokeAsync(context, UnexpectedNext));
+
+        // Assert
+        exception.ShouldBeSameAs(limit);
+        source.FormLimitRejections.ShouldBe(limitsBefore);
+        recorder.Events.ShouldNotContain(item => item.EventId == 1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.Forms] - EventSource: disabled events retain exact counters without reading request ids")]
@@ -170,7 +189,7 @@ public sealed class WebFormsEventSourceTests
         long malformedBefore = source.MalformedForms;
         var limitContext = new TestHttpContext();
         limitContext.Features.Set<IWebRequestIdFeature>(new UnreadableRequestIdFeature());
-        limitContext.Features.Set<IHttpFormFeature>(new FailingFormFeature(new InvalidDataException("secret", new HttpFormLimitExceededException(HttpFormLimit.ValueCount, "secret"))));
+        limitContext.Features.Set<IHttpFormFeature>(new FailingFormFeature(new HttpFormLimitExceededException(HttpFormLimit.ValueCount, "secret")));
         limitContext.Features.Set<IHttpResponseStreamingFeature>(new StartedResponseStreamingFeature());
         var malformedContext = new TestHttpContext();
         malformedContext.Features.Set<IWebRequestIdFeature>(new UnreadableRequestIdFeature());
@@ -212,11 +231,17 @@ public sealed class WebFormsEventSourceTests
         public ActivityTraceId RequestId => throw new InvalidOperationException("A disabled event read requestId.");
     }
 
+    private sealed class ClientFaultFeature : IWebClientFaultFeature
+    {
+        public string Name => nameof(IWebClientFaultFeature);
+        public HttpStatusCode? StatusCode => HttpStatusCode.BadRequest;
+    }
+
     private sealed class FailingFormFeature : IHttpFormFeature
     {
-        private readonly InvalidDataException _exception;
+        private readonly Exception _exception;
 
-        public FailingFormFeature(InvalidDataException exception) => _exception = exception;
+        public FailingFormFeature(Exception exception) => _exception = exception;
 
         public string Name => nameof(IHttpFormFeature);
         public IHttpFormCollection? Form { get; set; }

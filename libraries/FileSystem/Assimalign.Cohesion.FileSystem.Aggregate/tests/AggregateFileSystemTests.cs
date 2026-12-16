@@ -3,6 +3,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+
+using Shouldly;
+
 using Assimalign.Cohesion.FileSystem;
 
 namespace Assimalign.Cohesion.FileSystem.Aggregate.Tests;
@@ -296,11 +299,14 @@ public class AggregateFileSystemTests
     // Disposal ownership
     // -----------------------------------------------------------------
 
+    /// <summary>
+    /// Verifies that disposal releases only the mounts the aggregate owns.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [AggregateFileSystem] - Dispose: cascades when ownsFileSystem is true")]
     public void Dispose_Cascades_WhenOwned()
     {
-        var owned = new TrackedFileSystem("owned");
-        var external = new TrackedFileSystem("external");
+        var owned = new TrackedFileSystem();
+        using var external = new TrackedFileSystem();
 
         var fs = new AggregateFileSystemBuilder()
             .Mount("/owned", owned, ownsFileSystem: true)
@@ -309,14 +315,17 @@ public class AggregateFileSystemTests
 
         fs.Dispose();
 
-        Assert.True(owned.IsDisposed);
-        Assert.False(external.IsDisposed);
+        owned.IsDisposed.ShouldBeTrue();
+        external.IsDisposed.ShouldBeFalse();
     }
 
+    /// <summary>
+    /// Verifies that repeated disposal releases an owned mount once.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [AggregateFileSystem] - Dispose: is idempotent")]
     public void Dispose_Idempotent()
     {
-        var owned = new TrackedFileSystem("owned");
+        var owned = new TrackedFileSystem();
 
         var fs = new AggregateFileSystemBuilder()
             .Mount("/owned", owned, ownsFileSystem: true)
@@ -325,7 +334,7 @@ public class AggregateFileSystemTests
         fs.Dispose();
         fs.Dispose();
 
-        Assert.Equal(1, owned.DisposeCount);
+        owned.DisposeCount.ShouldBe(1);
     }
 
     [Fact(DisplayName = "Cohesion Test [AggregateFileSystem] - Dispose: rejects use after dispose")]
@@ -341,10 +350,14 @@ public class AggregateFileSystemTests
         Assert.Throws<ObjectDisposedException>(() => fs.CreateFile("/data/foo"));
     }
 
+    /// <summary>
+    /// Verifies that asynchronous disposal releases an owned mount.
+    /// </summary>
+    /// <returns>A task that completes after the disposal check.</returns>
     [Fact(DisplayName = "Cohesion Test [AggregateFileSystem] - DisposeAsync: cascades when ownsFileSystem is true")]
     public async Task DisposeAsync_Cascades()
     {
-        var owned = new TrackedFileSystem("owned");
+        var owned = new TrackedFileSystem();
 
         var fs = new AggregateFileSystemBuilder()
             .Mount("/owned", owned, ownsFileSystem: true)
@@ -352,7 +365,7 @@ public class AggregateFileSystemTests
 
         await fs.DisposeAsync();
 
-        Assert.True(owned.IsDisposed);
+        owned.IsDisposed.ShouldBeTrue();
     }
 
     // -----------------------------------------------------------------
@@ -453,19 +466,25 @@ public class AggregateFileSystemTests
     // Factory builder extension
     // -----------------------------------------------------------------
 
+    /// <summary>
+    /// Verifies that the factory resolves the aggregate by name and its files by mount path.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [AggregateFileSystem] - Factory: AddAggregateFileSystem registers")]
     public void Factory_AddAggregate_Registers()
     {
         using var factory = new FileSystemFactoryBuilder()
-            .AddAggregateFileSystem(builder =>
+            .AddAggregateFileSystem("workspace", builder =>
             {
                 builder.Mount("/data", new InMemoryFileSystem(new InMemoryFileSystemOptions()), ownsFileSystem: true);
             })
             .Build();
 
-        Assert.Contains("AggregateFileSystem", factory.Names);
-        var fs = factory.Create("AggregateFileSystem");
-        Assert.IsType<AggregateFileSystem>(fs);
+        var fs = factory.Create("workspace");
+
+        factory.Names.ShouldContain("workspace");
+        fs.ShouldBeOfType<AggregateFileSystem>();
+        fs.Name.ShouldBe("workspace");
+        fs.Exists("/data").ShouldBeTrue();
     }
 
     // -----------------------------------------------------------------
@@ -487,12 +506,7 @@ public class AggregateFileSystemTests
 
     private sealed class TrackedFileSystem : IFileSystem
     {
-        private readonly InMemoryFileSystem _inner;
-
-        public TrackedFileSystem(string name)
-        {
-            _inner = new InMemoryFileSystem(new InMemoryFileSystemOptions { Name = name });
-        }
+        private readonly InMemoryFileSystem _inner = new(new InMemoryFileSystemOptions());
 
         public int DisposeCount { get; private set; }
         public bool IsDisposed => DisposeCount > 0;

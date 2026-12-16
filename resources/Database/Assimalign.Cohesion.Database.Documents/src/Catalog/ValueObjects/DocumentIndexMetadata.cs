@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog;
 
-/// <summary>Describes a secondary index with ordered, case-sensitive document key paths.</summary>
+/// <summary>
+/// Describes a tree or full-text index with ordered, case-sensitive document key paths.
+/// </summary>
 public readonly record struct DocumentIndexMetadata
 {
     /// <summary>Initializes a single-path nonunique index definition.</summary>
@@ -66,6 +69,10 @@ public readonly record struct DocumentIndexMetadata
     private static DocumentIndexKey[] ScalarKeys(IReadOnlyList<string> paths)
     { ArgumentNullException.ThrowIfNull(paths); return paths.Select(DocumentIndexKey.Scalar).ToArray(); }
 
+    // These on-disk codes identify simple v1 and english v1 with accents preserved.
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    internal byte AnalyzerId { get; init; }
+
     /// <summary>Gets the collection identity.</summary>
     public Guid CollectionId { get; }
     /// <summary>Gets the ordinal index name.</summary>
@@ -85,11 +92,13 @@ public readonly record struct DocumentIndexMetadata
     /// <summary>Gets the physical generation identity.</summary>
     public ulong ObjectId { get; }
 
-    /// <summary>Compares definitions, including their paths by value.</summary>
+    /// <summary>
+    /// Compares index definitions, including their analyzer and the values of their ordered keys.
+    /// </summary>
     /// <param name="other">The other definition.</param>
     /// <returns>Whether every definition field is equal.</returns>
     public bool Equals(DocumentIndexMetadata other) => CollectionId == other.CollectionId && Name == other.Name &&
-        ObjectId == other.ObjectId && IsUnique == other.IsUnique && IncludeMissing == other.IncludeMissing &&
+        ObjectId == other.ObjectId && AnalyzerId == other.AnalyzerId && IsUnique == other.IsUnique && IncludeMissing == other.IncludeMissing &&
         (ReferenceEquals(Keys, other.Keys) || Keys is not null && other.Keys is not null && Keys.SequenceEqual(other.Keys));
 
     /// <summary>Computes a hash from the definition fields and path values.</summary>
@@ -97,7 +106,7 @@ public readonly record struct DocumentIndexMetadata
     public override int GetHashCode()
     {
         var hash = new HashCode();
-        hash.Add(CollectionId); hash.Add(Name); hash.Add(ObjectId); hash.Add(IsUnique); hash.Add(IncludeMissing);
+        hash.Add(CollectionId); hash.Add(Name); hash.Add(ObjectId); hash.Add(IsUnique); hash.Add(IncludeMissing); hash.Add(AnalyzerId);
         if (Keys is not null) { foreach (var key in Keys) { hash.Add(key); } }
         return hash.ToHashCode();
     }

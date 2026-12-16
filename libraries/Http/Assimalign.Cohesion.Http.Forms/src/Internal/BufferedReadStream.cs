@@ -193,10 +193,14 @@ internal sealed class BufferedReadStream : Stream
     /// <summary>
     /// Reads a single CRLF-terminated line into a string, capped at
     /// <paramref name="lengthLimit"/> bytes (excluding the trailing CRLF).
-    /// Returns the line bytes only; the CRLF is consumed but not returned.
-    /// Throws <see cref="InvalidDataException"/> when the limit is exceeded
-    /// or the line is not CRLF-terminated by end of stream.
     /// </summary>
+    /// <param name="lengthLimit">The maximum number of bytes before the CRLF.</param>
+    /// <param name="cancellationToken">A token to observe while reading.</param>
+    /// <returns>The decoded line without its terminating CRLF.</returns>
+    /// <exception cref="HttpFormLimitExceededException">The line exceeds <paramref name="lengthLimit"/>.</exception>
+    /// <exception cref="InvalidDataException">The line has a missing or invalid CRLF terminator.</exception>
+    /// <exception cref="ObjectDisposedException">The stream has been disposed.</exception>
+    /// <exception cref="OperationCanceledException">The read was cancelled.</exception>
     public async Task<string> ReadLineAsync(int lengthLimit, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -235,7 +239,7 @@ internal sealed class BufferedReadStream : Stream
                 if (collected >= lengthLimit)
                 {
                     string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.LineLengthLimitExceeded, lengthLimit);
-                    throw new InvalidDataException(message, new HttpFormLimitExceededException(HttpFormLimit.MultipartHeadersLength, message));
+                    throw new HttpFormLimitExceededException(HttpFormLimit.MultipartHeadersLength, message);
                 }
 
                 if (collected >= rented.Length)

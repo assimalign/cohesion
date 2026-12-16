@@ -16,7 +16,7 @@ namespace Assimalign.Cohesion.IdentityHub;
 /// <remarks>
 /// <para>
 /// It is the reference implementation of the store contract, and the store for tests and for a
-/// hub that runs on one node and may forget everything. A hub that keeps signing keys, clients,
+/// hub that runs on one node and may forget everything. A hub that keeps signing keys, apps,
 /// or grants across a restart, or that runs on more than one node, uses a durable store.
 /// </para>
 /// <para>

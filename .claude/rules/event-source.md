@@ -88,8 +88,10 @@ internal sealed class TcpConnectionEventSource : EventSource
 5. **One singleton.** `public static readonly <Subject>EventSource Log = new();` with a `private`
    parameterless constructor (default, manifest-based settings). Nothing else constructs one.
 6. **Event methods.**
-   - Explicit ids: `[Event(N, Level = ..., Message = "...")]`, starting at 1. A shipped id is never
-     renumbered or reused; a retired event's id stays retired.
+   - Explicit ids: `[Event(N, Level = ..., Message = "...")]`, starting at 1 and contiguous. Until
+     the first public release an id is free to change: retiring an event renumbers the ones after
+     it, and no id is kept as a gap. The tests, the `DESIGN.md` table and `docs/EVENT_SOURCES.md`
+     move with the ids.
    - The method's parameters *are* the payload, and its body is exactly `WriteEvent(N, <the same
      arguments, same order>)`. EventSource does not reject a mismatch at compile time; it reports it at
      run time as event 0, `EventSourceMessage` — which the forwarder surfaces as a warning.

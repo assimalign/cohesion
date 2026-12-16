@@ -19,11 +19,15 @@ internal sealed class HttpResponseStreamingFeature : IHttpResponseStreamingFeatu
     public const string FeatureName = "Assimalign.Cohesion.Http.ResponseStreaming";
 
     private readonly Stream _sink;
-    private readonly IHttpExchangeControl? _control;
-    private bool _started;
+    private readonly IHttpExchangeControl _control;
     private bool _completed;
 
-    public HttpResponseStreamingFeature(Stream sink, IHttpExchangeControl? control)
+    /// <summary>
+    /// Wraps the response sink and observes header commitment through the same exchange's control.
+    /// </summary>
+    /// <param name="sink">The transport's response body stream.</param>
+    /// <param name="control">The control that reports whether the response has started.</param>
+    public HttpResponseStreamingFeature(Stream sink, IHttpExchangeControl control)
     {
         _sink = sink;
         _control = control;
@@ -33,9 +37,7 @@ internal sealed class HttpResponseStreamingFeature : IHttpResponseStreamingFeatu
     public string Name => FeatureName;
 
     /// <inheritdoc />
-    // The transport knows whether a failed write refused the head or may have put bytes on the wire.
-    // Only contexts without that generic control need a local success latch.
-    public bool HasStarted => _control?.HasResponseStarted ?? _started;
+    public bool HasStarted => _control.HasResponseStarted;
 
     /// <inheritdoc />
     public async ValueTask StartAsync(CancellationToken cancellationToken = default)
@@ -48,7 +50,6 @@ internal sealed class HttpResponseStreamingFeature : IHttpResponseStreamingFeatu
         // Flushing the sink with no body written commits the head (the sink commits headers on the
         // first write or flush).
         await _sink.FlushAsync(cancellationToken).ConfigureAwait(false);
-        _started = true;
     }
 
     /// <inheritdoc />
@@ -56,7 +57,6 @@ internal sealed class HttpResponseStreamingFeature : IHttpResponseStreamingFeatu
     {
         ThrowIfCompleted();
         await _sink.WriteAsync(data, cancellationToken).ConfigureAwait(false);
-        _started = true;
     }
 
     /// <inheritdoc />
@@ -64,7 +64,6 @@ internal sealed class HttpResponseStreamingFeature : IHttpResponseStreamingFeatu
     {
         ThrowIfCompleted();
         await _sink.FlushAsync(cancellationToken).ConfigureAwait(false);
-        _started = true;
     }
 
     /// <inheritdoc />
@@ -78,7 +77,6 @@ internal sealed class HttpResponseStreamingFeature : IHttpResponseStreamingFeatu
         // Flush the buffered bytes; the transport emits the wire terminator when it finalizes the
         // exchange (the sink's own completion).
         await _sink.FlushAsync(cancellationToken).ConfigureAwait(false);
-        _started = true;
         _completed = true;
     }
 

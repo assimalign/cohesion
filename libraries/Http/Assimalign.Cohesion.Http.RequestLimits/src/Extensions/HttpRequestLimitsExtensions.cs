@@ -10,8 +10,9 @@ public static class HttpRequestLimitsExtensions
     extension(IHttpContext context)
     {
         /// <summary>
-        /// Gets the max-request-body-size feature for this exchange, or <see langword="null"/>
-        /// when the max-request-body-size interceptor is not registered on the server.
+        /// Gets the body-size cap feature provided by <see cref="HttpRequestLimitsInterceptor"/>
+        /// or <see cref="HttpMaxRequestBodySizeInterceptor"/>, or <see langword="null"/> if the
+        /// exchange has no <see cref="IHttpMaxRequestBodySizeFeature"/>.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <see langword="null"/>.</exception>
         public IHttpMaxRequestBodySizeFeature? MaxRequestBodySize

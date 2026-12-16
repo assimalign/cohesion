@@ -29,11 +29,11 @@ internal static class GeometryBinary
     }
 
     private static DatabaseGeometry? ReadShape(ref ReadOnlySpan<byte> bytes, ref SpatialBudget budget,
-        int depth, int srid, GeometryKind? parent, bool materialize, bool geography, bool little = true)
+        int depth, int srid, DatabaseGeometryKind? parent, bool materialize, bool geography, bool little = true)
     {
         budget.Enter(depth);
-        bool ring = parent == GeometryKind.Polygon;
-        var kind = GeometryKind.LineString;
+        bool ring = parent == DatabaseGeometryKind.Polygon;
+        var kind = DatabaseGeometryKind.LineString;
         if (!ring)
         {
             if (bytes.Length < 5 || bytes[0] > 1) { throw new DatabaseTypeException(ErrorMessages.SpatialInvalid); }
@@ -46,8 +46,8 @@ internal static class GeometryBinary
                 throw new DatabaseTypeException(ErrorMessages.SpatialDimension);
             }
             if (type is < 1 or > 7) { throw new DatabaseTypeException(ErrorMessages.SpatialInvalid); }
-            kind = (GeometryKind)type;
-            if (parent.HasValue && parent != GeometryKind.GeometryCollection && DatabaseGeometry.ChildKind(parent.Value) != kind)
+            kind = (DatabaseGeometryKind)type;
+            if (parent.HasValue && parent != DatabaseGeometryKind.GeometryCollection && DatabaseGeometry.ChildKind(parent.Value) != kind)
             {
                 throw new DatabaseTypeException(ErrorMessages.SpatialInvalid);
             }
@@ -63,12 +63,12 @@ internal static class GeometryBinary
             if (geography && srid is not (0 or 4326)) { throw new DatabaseTypeException(ErrorMessages.GeographyRange); }
         }
 
-        uint count = kind == GeometryKind.Point ? 1 : Word(ref bytes, little);
-        if (kind <= GeometryKind.LineString)
+        uint count = kind == DatabaseGeometryKind.Point ? 1 : Word(ref bytes, little);
+        if (kind <= DatabaseGeometryKind.LineString)
         {
             if (count > SpatialBudget.MaxPoints) { throw new DatabaseTypeException(ErrorMessages.SpatialLimit); }
             if (count > bytes.Length / 16) { throw new DatabaseTypeException(ErrorMessages.SpatialInvalid); }
-            if (kind == GeometryKind.Point && double.IsNaN(Ordinate(bytes, little)) &&
+            if (kind == DatabaseGeometryKind.Point && double.IsNaN(Ordinate(bytes, little)) &&
                 double.IsNaN(Ordinate(bytes[8..], little)))
             {
                 bytes = bytes[16..];
@@ -86,7 +86,7 @@ internal static class GeometryBinary
                 if (materialize) { points[i] = last; }
                 bytes = bytes[16..];
             }
-            if (kind == GeometryKind.LineString) { SpatialBudget.ValidatePath((int)count, ring, first, last); }
+            if (kind == DatabaseGeometryKind.LineString) { SpatialBudget.ValidatePath((int)count, ring, first, last); }
             return materialize ? new DatabaseGeometry(kind, points, [], srid) : null;
         }
 
@@ -129,7 +129,7 @@ internal static class GeometryBinary
             if (includeSrid) { writer.Write(geometry.Srid); }
         }
 
-        if (geometry.Kind == GeometryKind.Point)
+        if (geometry.Kind == DatabaseGeometryKind.Point)
         {
             if (geometry.IsEmpty)
             {
@@ -141,7 +141,7 @@ internal static class GeometryBinary
         }
         else
         {
-            writer.Write(geometry.Kind == GeometryKind.LineString ? geometry.Coordinates.Length : geometry.Parts.Length);
+            writer.Write(geometry.Kind == DatabaseGeometryKind.LineString ? geometry.Coordinates.Length : geometry.Parts.Length);
         }
         foreach (var p in geometry.Coordinates)
         {
@@ -150,7 +150,7 @@ internal static class GeometryBinary
         }
         foreach (var part in geometry.Parts)
         {
-            WriteShape(writer, part, false, geometry.Kind == GeometryKind.Polygon);
+            WriteShape(writer, part, false, geometry.Kind == DatabaseGeometryKind.Polygon);
         }
     }
 }

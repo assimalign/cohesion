@@ -57,7 +57,7 @@ public abstract class IdentityHubStoreContractTests
         // Arrange
         IIdentityHubStore store = CreateStore();
         DateTimeOffset expiresAt = Now.AddHours(1);
-        IdentityHubRecord record = Record("grant-1", "payload-1", expiresAt, [Unique(_alias, "ABCD-EFGH"), Shared(_owner, "client-1")]);
+        IdentityHubRecord record = Record("grant-1", "payload-1", expiresAt, [Unique(_alias, "ABCD-EFGH"), Shared(_owner, "app-1")]);
         IdentityHubWriteResult written = await store.TryAddAsync(_set, record);
 
         // Act
@@ -220,14 +220,14 @@ public abstract class IdentityHubStoreContractTests
         // Act
         IdentityHubWriteResult result = await store.TryAddAsync(
             _set,
-            Record("grant-2", indexes: [Shared(_owner, "client-1"), Unique(_alias, "ABCD-EFGH")]));
+            Record("grant-2", indexes: [Shared(_owner, "app-1"), Unique(_alias, "ABCD-EFGH")]));
 
         // Assert
         result.Status.ShouldBe(IdentityHubWriteStatus.IndexConflict);
         result.ConflictingIndex.ShouldBe(_alias);
         result.IsWritten.ShouldBeFalse();
         (await store.FindAsync(_set, "grant-2")).ShouldBeNull();
-        (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_owner, "client-1"))).ShouldBeEmpty();
+        (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_owner, "app-1"))).ShouldBeEmpty();
         IdentityHubStoredRecord holder = (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_alias, "ABCD-EFGH"))).ShouldHaveSingleItem();
         holder.Record.Key.Value.ShouldBe("grant-1");
     }
@@ -326,7 +326,7 @@ public abstract class IdentityHubStoreContractTests
         IIdentityHubStore store = CreateStore();
         IdentityHubWriteResult added = await store.TryAddAsync(
             _set,
-            Record("grant-1", "pending", Now.AddMinutes(5), [Unique(_alias, "ABCD-EFGH"), Shared(_owner, "client-1")]));
+            Record("grant-1", "pending", Now.AddMinutes(5), [Unique(_alias, "ABCD-EFGH"), Shared(_owner, "app-1")]));
         DateTimeOffset expiresAt = Now.AddMinutes(30);
 
         // Act
@@ -343,7 +343,7 @@ public abstract class IdentityHubStoreContractTests
         Text(stored).ShouldBe("approved");
         stored.Record.ExpiresAt.ShouldBe(expiresAt);
         (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_alias, "ABCD-EFGH"))).ShouldBeEmpty();
-        (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_owner, "client-1"))).ShouldBeEmpty();
+        (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_owner, "app-1"))).ShouldBeEmpty();
         (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_alias, "WXYZ-1234"))).ShouldHaveSingleItem();
         (await store.TryAddAsync(_set, Record("grant-2", indexes: [Unique(_alias, "ABCD-EFGH")]))).IsWritten.ShouldBeTrue();
     }
@@ -480,7 +480,7 @@ public abstract class IdentityHubStoreContractTests
         IIdentityHubStore store = CreateStore();
         IdentityHubWriteResult added = await store.TryAddAsync(
             _set,
-            Record("grant-1", indexes: [Unique(_alias, "ABCD-EFGH"), Shared(_owner, "client-1")]));
+            Record("grant-1", indexes: [Unique(_alias, "ABCD-EFGH"), Shared(_owner, "app-1")]));
 
         // Act
         bool removed = await store.TryRemoveAsync(_set, "grant-1", added.Version);
@@ -490,7 +490,7 @@ public abstract class IdentityHubStoreContractTests
         (await store.FindAsync(_set, "grant-1")).ShouldBeNull();
         (await ReadAllAsync(store, _set, IdentityHubRecordQuery.All())).ShouldBeEmpty();
         (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_alias, "ABCD-EFGH"))).ShouldBeEmpty();
-        (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_owner, "client-1"))).ShouldBeEmpty();
+        (await ReadAllAsync(store, _set, IdentityHubRecordQuery.ByIndex(_owner, "app-1"))).ShouldBeEmpty();
         (await store.TryAddAsync(_set, Record("grant-2", indexes: [Unique(_alias, "ABCD-EFGH")]))).IsWritten.ShouldBeTrue();
     }
 

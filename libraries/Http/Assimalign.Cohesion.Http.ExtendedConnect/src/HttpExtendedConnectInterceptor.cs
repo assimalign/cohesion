@@ -75,13 +75,10 @@ public sealed class HttpExtendedConnectInterceptor : HttpExchangeInterceptor
             return;
         }
 
-        // Defensive: the HTTP/2 and HTTP/3 controls accept a validated extended CONNECT whose
-        // response has not started, but an exchange whose control cannot (a hand-built context with no
-        // control, or one already cancelled) degrades to "no extended CONNECT" rather than surfacing
-        // a feature whose accept could never work.
-        if (context.Control is { CanAcceptTunnel: true } control)
+        // Cancellation or an earlier response hook can make the tunnel unavailable.
+        if (context.Control.CanAcceptTunnel)
         {
-            feature.Bind(control);
+            feature.Bind(context.Control);
             return;
         }
 

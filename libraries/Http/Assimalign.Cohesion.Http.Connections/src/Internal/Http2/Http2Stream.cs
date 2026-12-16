@@ -919,9 +919,9 @@ internal sealed class Http2Stream
             // The final response is taken before the pipe fails, as for a malformed body (FailMalformedBody):
             // failing the pipe wakes the reader on another thread, and its host's 500 must find the stream
             // already answered. An application response already under way keeps its claim.
-            rejectionClaimed = TryClaimResponseForRejection(HttpStatusCode.RequestEntityTooLarge);
+            rejectionClaimed = TryClaimResponseForRejection(HttpStatusCode.ContentTooLarge);
             FailBody(LatchClientFault(
-                HttpStatusCode.RequestEntityTooLarge,
+                HttpStatusCode.ContentTooLarge,
                 new IOException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.Http2RequestBodyTooLarge, StreamId, limit))));
             return false;
         }

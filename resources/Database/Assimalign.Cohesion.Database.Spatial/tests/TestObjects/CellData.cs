@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Database.Spatial.Tests;
 
 internal static class CellData
 {
-    internal static DatabaseGeometry Point(DatabaseCoordinate p) => DatabaseGeometry.Create(GeometryKind.Point, [p]);
+    internal static DatabaseGeometry Point(DatabaseCoordinate p) => DatabaseGeometry.Create(DatabaseGeometryKind.Point, [p]);
 
     internal static DatabaseGeometry[] PlanarValues(Random random, int count)
     {
@@ -25,8 +25,8 @@ internal static class CellData
                 0 => values[i - 1],
                 1 or 2 => Line(p, end),
                 3 => Triangle(p, size),
-                4 => DatabaseGeometry.Create(GeometryKind.MultiPoint, parts: [Point(p), Point(end)]),
-                5 => DatabaseGeometry.Create(GeometryKind.GeometryCollection, parts: [Point(p), Triangle(end, 3)]),
+                4 => DatabaseGeometry.Create(DatabaseGeometryKind.MultiPoint, parts: [Point(p), Point(end)]),
+                5 => DatabaseGeometry.Create(DatabaseGeometryKind.GeometryCollection, parts: [Point(p), Triangle(end, 3)]),
                 6 => Frame(p, size + 4),
                 _ => Point(p)
             };
@@ -43,13 +43,13 @@ internal static class CellData
 
     internal static DatabaseGeometry Triangle(DatabaseCoordinate p, int size)
     {
-        return DatabaseGeometry.Create(GeometryKind.Polygon, parts: [
+        return DatabaseGeometry.Create(DatabaseGeometryKind.Polygon, parts: [
             Line(p, new(p.X + size, p.Y), new(p.X, p.Y + size), p)]);
     }
 
     private static DatabaseGeometry Frame(DatabaseCoordinate p, int size)
     {
-        return DatabaseGeometry.Create(GeometryKind.Polygon, parts: [Square(0), Square(2)]);
+        return DatabaseGeometry.Create(DatabaseGeometryKind.Polygon, parts: [Square(0), Square(2)]);
 
         DatabaseGeometry Square(int offset)
         {
@@ -95,7 +95,7 @@ internal static class CellData
     }
 
     internal static DatabaseGeography GeographicPoint(DatabaseCoordinate p) =>
-        DatabaseGeography.Create(DatabaseGeometry.Create(GeometryKind.Point, [p], srid: 4326));
+        DatabaseGeography.Create(DatabaseGeometry.Create(DatabaseGeometryKind.Point, [p], srid: 4326));
 
     internal static DatabaseGeography GeographicRegion(DatabaseCoordinate p, int size)
     {
@@ -103,11 +103,11 @@ internal static class CellData
         double other = latitude + (latitude > 0 ? -size : size);
         var a = new DatabaseCoordinate(Wrap(p.X - size), latitude);
         var b = new DatabaseCoordinate(Wrap(p.X + size), latitude);
-        return DatabaseGeography.Create(DatabaseGeometry.Create(GeometryKind.Polygon, parts: [
-            DatabaseGeometry.Create(GeometryKind.LineString, [a, b, new(p.X, other), a], srid: 4326)], srid: 4326));
+        return DatabaseGeography.Create(DatabaseGeometry.Create(DatabaseGeometryKind.Polygon, parts: [
+            DatabaseGeometry.Create(DatabaseGeometryKind.LineString, [a, b, new(p.X, other), a], srid: 4326)], srid: 4326));
     }
 
     private static double Wrap(double x) => x > 180 ? x - 360 : x < -180 ? x + 360 : x;
 
-    private static DatabaseGeometry Line(params DatabaseCoordinate[] path) => DatabaseGeometry.Create(GeometryKind.LineString, path);
+    private static DatabaseGeometry Line(params DatabaseCoordinate[] path) => DatabaseGeometry.Create(DatabaseGeometryKind.LineString, path);
 }

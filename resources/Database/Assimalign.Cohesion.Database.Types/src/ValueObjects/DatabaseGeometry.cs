@@ -20,12 +20,12 @@ public sealed class DatabaseGeometry : IEquatable<DatabaseGeometry>
     private readonly int _depth;
     private readonly bool _incomplete;
 
-    internal DatabaseGeometry(GeometryKind kind, DatabaseCoordinate[] coordinates, DatabaseGeometry[] parts, int srid)
+    internal DatabaseGeometry(DatabaseGeometryKind kind, DatabaseCoordinate[] coordinates, DatabaseGeometry[] parts, int srid)
     {
         if (srid < 0) { throw new DatabaseTypeException(ErrorMessages.SpatialReference); }
-        if (kind is < GeometryKind.Point or > GeometryKind.GeometryCollection ||
-            kind == GeometryKind.Point && coordinates.Length > 1 ||
-            (kind <= GeometryKind.LineString ? parts.Length != 0 : coordinates.Length != 0))
+        if (kind is < DatabaseGeometryKind.Point or > DatabaseGeometryKind.GeometryCollection ||
+            kind == DatabaseGeometryKind.Point && coordinates.Length > 1 ||
+            (kind <= DatabaseGeometryKind.LineString ? parts.Length != 0 : coordinates.Length != 0))
         {
             throw new DatabaseTypeException(ErrorMessages.SpatialInvalid);
         }
@@ -37,15 +37,15 @@ public sealed class DatabaseGeometry : IEquatable<DatabaseGeometry>
         _pointCount = coordinates.Length;
         _partCount = parts.Length;
         _depth = 1;
-        _incomplete = kind == GeometryKind.LineString && coordinates.Length == 1;
+        _incomplete = kind == DatabaseGeometryKind.LineString && coordinates.Length == 1;
         foreach (var part in parts)
         {
-            if (part is null || kind != GeometryKind.GeometryCollection && part.Kind != ChildKind(kind))
+            if (part is null || kind != DatabaseGeometryKind.GeometryCollection && part.Kind != ChildKind(kind))
             {
                 throw new DatabaseTypeException(ErrorMessages.SpatialInvalid);
             }
             if (part.Srid != srid) { throw new DatabaseTypeException(ErrorMessages.SpatialReference); }
-            _incomplete |= part._incomplete || kind == GeometryKind.Polygon &&
+            _incomplete |= part._incomplete || kind == DatabaseGeometryKind.Polygon &&
                 (part.Coordinates.IsEmpty || !SpatialBudget.IsComplete(part.Coordinates.Length, true,
                     part.Coordinates[0], part.Coordinates[^1]));
             _depth = Math.Max(_depth, 1 + part._depth);
@@ -58,7 +58,7 @@ public sealed class DatabaseGeometry : IEquatable<DatabaseGeometry>
     /// <summary>
     /// Gets the shape, including for an empty value.
     /// </summary>
-    public GeometryKind Kind { get; }
+    public DatabaseGeometryKind Kind { get; }
 
     /// <summary>
     /// Gets the spatial reference identifier shared by every part. Zero means unspecified.
@@ -90,18 +90,18 @@ public sealed class DatabaseGeometry : IEquatable<DatabaseGeometry>
     /// <param name="srid">The reference identifier shared by all parts.</param>
     /// <returns>The new geometry. Omit both spans for an empty shape.</returns>
     /// <exception cref="DatabaseTypeException">Invalid shape, part kind, SRID or size.</exception>
-    public static DatabaseGeometry Create(GeometryKind kind, ReadOnlySpan<DatabaseCoordinate> coordinates = default,
+    public static DatabaseGeometry Create(DatabaseGeometryKind kind, ReadOnlySpan<DatabaseCoordinate> coordinates = default,
         ReadOnlySpan<DatabaseGeometry> parts = default, int srid = 0)
     {
         SpatialBudget.Check(1, coordinates.Length, parts.Length);
         return new(kind, coordinates.ToArray(), parts.ToArray(), srid);
     }
 
-    internal static GeometryKind ChildKind(GeometryKind kind) => kind switch
+    internal static DatabaseGeometryKind ChildKind(DatabaseGeometryKind kind) => kind switch
     {
-        GeometryKind.MultiPoint => GeometryKind.Point,
-        GeometryKind.Polygon or GeometryKind.MultiLineString => GeometryKind.LineString,
-        GeometryKind.MultiPolygon => GeometryKind.Polygon,
+        DatabaseGeometryKind.MultiPoint => DatabaseGeometryKind.Point,
+        DatabaseGeometryKind.Polygon or DatabaseGeometryKind.MultiLineString => DatabaseGeometryKind.LineString,
+        DatabaseGeometryKind.MultiPolygon => DatabaseGeometryKind.Polygon,
         _ => throw new DatabaseTypeException(ErrorMessages.SpatialInvalid),
     };
 
@@ -214,7 +214,7 @@ public sealed class DatabaseGeometry : IEquatable<DatabaseGeometry>
 
         public DebugView(DatabaseGeometry value) => _value = value;
 
-        public GeometryKind Kind => _value.Kind;
+        public DatabaseGeometryKind Kind => _value.Kind;
         public int Srid => _value.Srid;
         public bool IsEmpty => _value.IsEmpty;
     }

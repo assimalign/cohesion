@@ -31,6 +31,7 @@ public class UnixDomainSocketTests
         {
             await using TcpConnectionListener listener = TcpConnectionListener.Create(
                 options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+            await listener.BindAsync(cancellation.Token);
 
             ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
@@ -92,6 +93,7 @@ public class UnixDomainSocketTests
         {
             await using TcpConnectionListener listener = TcpConnectionListener.Create(
                 options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+            await listener.BindAsync(cancellation.Token);
 
             ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
@@ -112,7 +114,7 @@ public class UnixDomainSocketTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Connections.Tcp] - Uds: Should rebind after a stale socket file is left by an unclean shutdown")]
-    public async Task AcceptAsync_WhenStaleSocketFileExists_ShouldDeleteItAndBind()
+    public async Task BindAsync_WhenStaleSocketFileExists_ShouldDeleteItAndBind()
     {
         // Arrange — a stale filesystem entry left at the path (as an unclean shutdown would leave a
         // socket file) occupies the address; binding to it without cleanup fails with AddressAlreadyInUse.
@@ -131,6 +133,7 @@ public class UnixDomainSocketTests
             // AddressAlreadyInUse.
             await using TcpConnectionListener listener = TcpConnectionListener.Create(
                 options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+            await listener.BindAsync(cancellation.Token);
 
             ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 
@@ -160,6 +163,7 @@ public class UnixDomainSocketTests
         {
             TcpConnectionListener listener = TcpConnectionListener.Create(
                 options => options.EndPoint = new UnixDomainSocketEndPoint(path));
+            await listener.BindAsync(cancellation.Token);
 
             ValueTask<IDuplexConnection> acceptTask = listener.AcceptAsync(cancellation.Token);
 

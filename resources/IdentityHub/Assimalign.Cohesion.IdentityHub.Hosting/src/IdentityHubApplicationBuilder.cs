@@ -16,9 +16,9 @@ namespace Assimalign.Cohesion.IdentityHub.Hosting;
 /// </summary>
 /// <remarks>
 /// Every dependency the application runs with is a registration in <see cref="Services"/>:
-/// declared audiences and clients, the store, the users and groups defined in code, and the
+/// declared audiences and apps, the store, the users and groups defined in code, and the
 /// lifecycle services (<see cref="IHostService"/>). <see cref="Build"/> closes registration,
-/// creates the service provider once, validates the declared clients against the declared
+/// creates the service provider once, validates the declared apps against the declared
 /// audiences, creates the directory over the store, and resolves the lifecycle services once, in
 /// registration order; the identity endpoint is always the last of them.
 /// </remarks>
@@ -95,38 +95,46 @@ public sealed class IdentityHubApplicationBuilder : IIdentityHubApplicationBuild
     }
 
     /// <summary>
-    /// Registers an OAuth client in the identity hub's code-first configuration.
+    /// Registers an app with the identity hub's OAuth issuer.
     /// </summary>
     /// <remarks>
-    /// The client registration is added to <see cref="Services"/>; its audiences are validated
-    /// against the declared audiences when the application is built.
+    /// The builder adds the app registration to <see cref="Services"/>. <see cref="Build"/>
+    /// checks the app's audiences against the declared audiences.
     /// </remarks>
-    /// <param name="clientId">The exact client identifier.</param>
+    /// <param name="appId">
+    /// The exact text the token endpoint reads as <c>client_id</c>. For an
+    /// <see cref="IdentityAppId"/>, pass its lowercase, hyphenated GUID string.
+    /// </param>
     /// <param name="configure">The callback that configures grants, credentials, and audiences.</param>
     /// <returns>The same builder instance for chaining.</returns>
-    /// <exception cref="ArgumentException"><paramref name="clientId"/> is empty or whitespace.</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/>.</exception>
-    /// <exception cref="InvalidOperationException">The client is already registered or the application has been built.</exception>
-    public IdentityHubApplicationBuilder AddClient(
-        string clientId,
-        Action<IdentityHubClientOptions> configure)
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="appId"/>, <paramref name="configure"/>, or a configured audience is <see langword="null"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The identifier, a supplied client secret, or an audience is blank, or an audience is repeated.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">The token lifetime is nonpositive or exceeds 24 hours.</exception>
+    /// <exception cref="InvalidOperationException">The app is already registered or the application has been built.</exception>
+    public IdentityHubApplicationBuilder AddApp(
+        string appId,
+        Action<IdentityHubAppOptions> configure)
     {
         EnsureNotBuilt();
-        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(appId);
         ArgumentNullException.ThrowIfNull(configure);
         foreach (ServiceDescriptor descriptor in Services.Container)
         {
-            if (descriptor.ImplementationInstance is IdentityHubClientRegistration registered &&
-                string.Equals(registered.ClientId, clientId, StringComparison.Ordinal))
+            if (descriptor.ImplementationInstance is IdentityHubAppRegistration registered &&
+                string.Equals(registered.AppId, appId, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.ClientAlreadyRegistered, clientId));
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.AppAlreadyRegistered, appId));
             }
         }
 
-        var options = new IdentityHubClientOptions();
+        var options = new IdentityHubAppOptions();
         configure.Invoke(options);
-        Services.AddSingleton(IdentityHubClientRegistration.Create(clientId, options));
+        Services.AddSingleton(IdentityHubAppRegistration.Create(appId, options));
         return this;
     }
 
@@ -320,7 +328,7 @@ public sealed class IdentityHubApplicationBuilder : IIdentityHubApplicationBuild
     /// </summary>
     /// <returns>The configured identity hub application.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The builder has already built an application, a registered client is invalid, or a registered
+    /// The builder has already built an application, a registered app is invalid, or a registered
     /// store or host service factory returns <see langword="null"/>.
     /// </exception>
     /// <exception cref="ArgumentException">A command-line endpoint or data option is invalid or missing its value.</exception>
@@ -334,7 +342,7 @@ public sealed class IdentityHubApplicationBuilder : IIdentityHubApplicationBuild
 
         Services.AddSingleton<IdentityHubRegistrations>(serviceProvider => IdentityHubRegistrations.Create(
             serviceProvider.GetRequiredService<IEnumerable<IdentityHubAudience>>(),
-            serviceProvider.GetRequiredService<IEnumerable<IdentityHubClientRegistration>>()));
+            serviceProvider.GetRequiredService<IEnumerable<IdentityHubAppRegistration>>()));
 
         // An application with no store keeps the objects created at run time in memory. The
         // factory makes the application the owner of that store.
@@ -367,7 +375,7 @@ public sealed class IdentityHubApplicationBuilder : IIdentityHubApplicationBuild
             return new IdentityEndpointService(
                 endpoint,
                 dataPath,
-                registrations.Clients,
+                registrations.Apps,
                 _environmentName,
                 _context);
         });
@@ -386,7 +394,7 @@ public sealed class IdentityHubApplicationBuilder : IIdentityHubApplicationBuild
         _context.SetServiceProvider(((IServiceProviderBuilder)Services).Build());
         try
         {
-            // The declared clients are validated before any lifecycle service is created.
+            // The declared apps are validated before any lifecycle service is created.
             _ = _context.ServiceProvider.GetRequiredService<IdentityHubRegistrations>();
 
             // The directory exists before any lifecycle service is created, so a service factory
@@ -416,9 +424,9 @@ public sealed class IdentityHubApplicationBuilder : IIdentityHubApplicationBuild
 
     IIdentityHubApplicationBuilder IIdentityHubApplicationBuilder.AddAudience(string audience) => AddAudience(audience);
 
-    IIdentityHubApplicationBuilder IIdentityHubApplicationBuilder.AddClient(
-        string clientId,
-        Action<IdentityHubClientOptions> configure) => AddClient(clientId, configure);
+    IIdentityHubApplicationBuilder IIdentityHubApplicationBuilder.AddApp(
+        string appId,
+        Action<IdentityHubAppOptions> configure) => AddApp(appId, configure);
 
     IIdentityHubApplicationBuilder IIdentityHubApplicationBuilder.AddStore(IIdentityHubStore store) => AddStore(store);
 

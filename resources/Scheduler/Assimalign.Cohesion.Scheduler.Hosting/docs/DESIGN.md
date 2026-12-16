@@ -1,8 +1,8 @@
 # Scheduler Hosting Design
 
-The builder materializes user host services, validates every provider binding against the declared job registry, and finally adds the schedule execution service.
+During `Build`, `SchedulerApplicationContext` collects schedules from every registered `IScheduleProvider` and validates their bindings against the declared jobs. The builder registers `SchedulerExecutionService` last so all user services start before the schedules.
 
-The execution service snapshots schedules from every registered IScheduleProvider and runs their evaluation loops concurrently. It does not execute unbound jobs. On stop it cancels trigger waits, prevents new occurrences, and joins any occurrence already underway within the shared host shutdown budget.
+`SchedulerExecutionService` calls `RunAsync` on every schedule in the snapshot before awaiting any of the returned tasks. Each schedule controls its own timing, and unbound jobs stay dormant. On stop the service cancels trigger waits, prevents new occurrences, and waits for active occurrences within the shared host shutdown budget.
 
 `SchedulerApplication.CreateBuilder(args)` returns the public concrete `SchedulerApplicationBuilder`; its `Build()` returns the public `SchedulerApplication : Host<SchedulerApplicationContext>`. The public `SchedulerApplicationContext` implements `ISchedulerApplicationContext`, reading `ContentRootPath` from the host environment. The application explicitly forwards the root lifecycle contract to `IHost`, and consumers use the concrete application for `RunAsync` and `await using`. Runtime options and supporting services remain internal.
 
