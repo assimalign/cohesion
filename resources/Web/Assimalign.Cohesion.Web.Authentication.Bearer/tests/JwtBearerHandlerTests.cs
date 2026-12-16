@@ -4,12 +4,12 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Http;
-using Assimalign.Cohesion.Web.Authentication.Bearer.Tests.TestObjects;
-
 using Shouldly;
-
 using Xunit;
+
+using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
+using Assimalign.Cohesion.Web.Authentication.Bearer.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Web.Authentication.Bearer.Tests;
 
@@ -32,31 +32,6 @@ public class JwtBearerHandlerTests
         result.None.ShouldBeTrue();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Web.Authentication.Bearer] - Create: concrete signature verifiers retain their algorithm and key selection")]
-    public void Create_WithKeys_ReturnsConcreteSignatureVerifiers()
-    {
-        // Arrange
-        using RSA rsa = RSA.Create(2048);
-        using ECDsa ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        byte[] input = Encoding.ASCII.GetBytes("header.payload");
-
-        // Act
-        HmacJwtSignatureVerifier hmacVerifier = HmacJwtSignatureVerifier.Create(_secretKey, "hmac");
-        RsaJwtSignatureVerifier rsaVerifier = RsaJwtSignatureVerifier.Create(rsa, "rsa");
-        EcdsaJwtSignatureVerifier ecdsaVerifier = EcdsaJwtSignatureVerifier.Create(ecdsa, "ec");
-        IJwtSignatureVerifier[] contracts = [hmacVerifier, rsaVerifier, ecdsaVerifier];
-
-        // Assert
-        contracts[0].CanVerify("HS256", "hmac").ShouldBeTrue();
-        contracts[0].Verify("HS256", input, HMACSHA256.HashData(_secretKey, input)).ShouldBeTrue();
-        contracts[1].CanVerify("RS256", "rsa").ShouldBeTrue();
-        contracts[1].CanVerify("HS256", "rsa").ShouldBeFalse();
-        contracts[1].Verify("RS256", input, rsa.SignData(input, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)).ShouldBeTrue();
-        contracts[2].CanVerify("ES256", "ec").ShouldBeTrue();
-        contracts[2].CanVerify("ES256", "wrong-key").ShouldBeFalse();
-        contracts[2].Verify("ES256", input, ecdsa.SignData(input, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)).ShouldBeTrue();
-    }
-
     private static readonly DateTimeOffset _now = new(2026, 7, 8, 12, 0, 0, TimeSpan.Zero);
     private static readonly byte[] _secretKey = Encoding.UTF8.GetBytes("this-is-a-256-bit-hmac-test-key-value!!");
 
@@ -74,7 +49,7 @@ public class JwtBearerHandlerTests
     private static JwtBearerOptions HmacOptions()
     {
         JwtBearerOptions options = new() { TimeProvider = new FixedTimeProvider(_now) };
-        options.SigningKeys.Add(HmacJwtSignatureVerifier.Create(_secretKey));
+        options.SigningKeys.Add(HmacJsonWebTokenSignatureVerifier.Create(_secretKey));
         options.ValidIssuers.Add(Issuer);
         options.ValidAudiences.Add(Audience);
         return options;
@@ -99,6 +74,38 @@ public class JwtBearerHandlerTests
         result.Principal.Identity.Name.ShouldBe("alice");
         result.Principal.IsInRole("admin").ShouldBeTrue();
         result.Principal.IsInRole("user").ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// Checks that a signature must match the key selected by the token's identifier.
+    /// </summary>
+    /// <param name="keyId">The identifier in a token signed with the current key.</param>
+    /// <param name="expected">Whether authentication should succeed.</param>
+    /// <returns>The task that verifies the authentication result.</returns>
+    [Theory(DisplayName = "Cohesion Test [Web.Authentication.Bearer] - Authenticate: The matching key identifier and signature must belong to the same verifier")]
+    [InlineData("current", true)]
+    [InlineData("previous", false)]
+    [InlineData(null, false)]
+    public async Task Authenticate_WithMultipleSigningKeys_RequiresMatchingKeyIdAndSignature(string? keyId, bool expected)
+    {
+        // Arrange
+        JwtBearerOptions options = new() { TimeProvider = new FixedTimeProvider(_now) };
+        IJsonWebTokenSignatureVerifier current = HmacJsonWebTokenSignatureVerifier.Create(_secretKey, "current");
+        options.SigningKeys.Add(HmacJsonWebTokenSignatureVerifier.Create(new byte[32], "previous"));
+        options.SigningKeys.Add(current);
+        options.ValidIssuers.Add(Issuer);
+        options.ValidAudiences.Add(Audience);
+        string token = TestJwt.Hmac(_secretKey, TestJwt.Payload(_now, Issuer, Audience), keyId: keyId);
+        TestHttpContext context = TestHttpContext.Create();
+        context.SetAuthorization("Bearer " + token);
+        IAuthenticationHandler handler = await InitializeAsync(options, context);
+
+        // Act
+        AuthenticateResult result = await handler.AuthenticateAsync(CancellationToken.None);
+
+        // Assert
+        result.Succeeded.ShouldBe(expected);
+        result.None.ShouldBeFalse();
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.Authentication.Bearer] - A missing Authorization header yields NoResult")]
@@ -231,13 +238,17 @@ public class JwtBearerHandlerTests
         result.Failure.ShouldNotBeNull();
     }
 
+    /// <summary>
+    /// Checks that an RSA verifier rejects an HMAC token.
+    /// </summary>
+    /// <returns>The task that verifies the authentication result.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Authentication.Bearer] - An HS256 token is rejected when only an RSA key is configured")]
     public async Task Authenticate_AlgorithmMismatch_Fails()
     {
         // Arrange — the algorithm-confusion guard: no configured verifier accepts HS256.
         using RSA rsa = RSA.Create(2048);
         JwtBearerOptions options = new() { TimeProvider = new FixedTimeProvider(_now) };
-        options.SigningKeys.Add(RsaJwtSignatureVerifier.Create(rsa));
+        options.SigningKeys.Add(RsaJsonWebTokenSignatureVerifier.Create(rsa));
         options.ValidIssuers.Add(Issuer);
         options.ValidAudiences.Add(Audience);
 
@@ -253,13 +264,17 @@ public class JwtBearerHandlerTests
         result.Succeeded.ShouldBeFalse();
     }
 
+    /// <summary>
+    /// Checks that the handler authenticates an RS256 token with an IdentityModel RSA verifier.
+    /// </summary>
+    /// <returns>The task that verifies the resulting principal.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Authentication.Bearer] - A valid RS256 token authenticates")]
     public async Task Authenticate_ValidRsaToken_Succeeds()
     {
         // Arrange
         using RSA rsa = RSA.Create(2048);
         JwtBearerOptions options = new() { TimeProvider = new FixedTimeProvider(_now) };
-        options.SigningKeys.Add(RsaJwtSignatureVerifier.Create(rsa));
+        options.SigningKeys.Add(RsaJsonWebTokenSignatureVerifier.Create(rsa));
         options.ValidIssuers.Add(Issuer);
         options.ValidAudiences.Add(Audience);
 
@@ -276,13 +291,17 @@ public class JwtBearerHandlerTests
         result.Principal!.Identity!.Name.ShouldBe("bob");
     }
 
+    /// <summary>
+    /// Checks that the handler authenticates an ES256 token with an IdentityModel ECDSA verifier.
+    /// </summary>
+    /// <returns>The task that verifies the resulting principal.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Authentication.Bearer] - A valid ES256 token authenticates")]
     public async Task Authenticate_ValidEcdsaToken_Succeeds()
     {
         // Arrange
         using ECDsa ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         JwtBearerOptions options = new() { TimeProvider = new FixedTimeProvider(_now) };
-        options.SigningKeys.Add(EcdsaJwtSignatureVerifier.Create(ecdsa));
+        options.SigningKeys.Add(EcdsaJsonWebTokenSignatureVerifier.Create(ecdsa));
         options.ValidIssuers.Add(Issuer);
         options.ValidAudiences.Add(Audience);
 

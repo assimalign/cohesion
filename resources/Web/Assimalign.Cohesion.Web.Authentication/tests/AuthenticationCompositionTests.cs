@@ -13,6 +13,7 @@ using Xunit;
 
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
 using Assimalign.Cohesion.Security.DataProtection;
 using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Authentication.Bearer;
@@ -50,6 +51,9 @@ public sealed class AuthenticationCompositionTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Checks that cookie and bearer handlers share the configured authentication service.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Web.Authentication] - AddAuthentication registers cookie and bearer schemes")]
     public void AddAuthentication_RegistersCookieAndBearerSchemes()
     {
@@ -67,7 +71,8 @@ public sealed class AuthenticationCompositionTests : IDisposable
                 .AddCookie()
                 .AddJwtBearer(options =>
                 {
-                    options.SigningKeys.Add(HmacJwtSignatureVerifier.Create(Encoding.UTF8.GetBytes("a-256-bit-hmac-signing-key-for-tests!!!!")));
+                    byte[] key = Encoding.UTF8.GetBytes("a-256-bit-hmac-signing-key-for-tests!!!!");
+                    options.SigningKeys.Add(HmacJsonWebTokenSignatureVerifier.Create(key));
                     options.ValidIssuers.Add("https://issuer.example");
                     options.ValidAudiences.Add("api://default");
                 });
@@ -149,18 +154,22 @@ public sealed class AuthenticationCompositionTests : IDisposable
         auth.DataProtectionProvider.ShouldBeSameAs(_dataProtection);
     }
 
+    /// <summary>
+    /// Checks the issuer and audience requirements for both bearer registration overloads.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Web.Authentication] - AddJwtBearer fails at registration when no issuer or audience is configured")]
     public void AddJwtBearer_WithoutIssuerOrAudience_ThrowsAtRegistration()
     {
         // Arrange
         AuthenticationBuilder auth = new AuthenticationBuilder().UseDataProtection(_dataProtection);
         byte[] key = Encoding.UTF8.GetBytes("a-256-bit-hmac-signing-key-for-tests!!!!");
+        IJsonWebTokenSignatureVerifier verifier = HmacJsonWebTokenSignatureVerifier.Create(key);
 
         // Act + Assert — the misconfiguration surfaces where it is written, not on a request.
-        Should.Throw<InvalidOperationException>(() => auth.AddJwtBearer(options => options.SigningKeys.Add(HmacJwtSignatureVerifier.Create(key))));
+        Should.Throw<InvalidOperationException>(() => auth.AddJwtBearer(options => options.SigningKeys.Add(verifier)));
         Should.Throw<InvalidOperationException>(() => auth.AddJwtBearer("audience-only", options =>
         {
-            options.SigningKeys.Add(HmacJwtSignatureVerifier.Create(key));
+            options.SigningKeys.Add(verifier);
             options.ValidIssuers.Add("https://issuer.example");
         }));
         auth.Options.GetScheme(JwtBearerDefaults.AuthenticationScheme).ShouldBeNull();

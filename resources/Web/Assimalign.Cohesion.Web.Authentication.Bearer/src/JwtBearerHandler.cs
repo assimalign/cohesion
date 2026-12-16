@@ -219,7 +219,7 @@ public sealed class JwtBearerHandler : IAuthenticationHandler
         string? keyId = jwt.Header.KeyId;
 
         bool matchingKey = false;
-        foreach (IJwtSignatureVerifier verifier in _options.SigningKeys)
+        foreach (IJsonWebTokenSignatureVerifier verifier in _options.SigningKeys)
         {
             if (!verifier.CanVerify(algorithm, keyId))
             {

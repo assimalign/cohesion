@@ -3,12 +3,13 @@ using System;
 namespace Assimalign.Cohesion.IdentityModel.Token.JsonWebToken;
 
 /// <summary>
-/// Verifies an asymmetric signature over a JSON Web Token's exact JWS signing input.
+/// Verifies a signature over a JSON Web Token's exact JWS signing input.
 /// </summary>
 /// <remarks>
-/// A verifier is bound to concrete RSA or ECDSA key material and optionally to a key
-/// identifier. That key-family binding prevents an asymmetric key from being used as a
-/// symmetric secret during algorithm-confusion attacks.
+/// Each verifier accepts only algorithms for its key type and may require a specific key
+/// identifier. Call <see cref="CanVerify" /> with the token's <c>alg</c> and <c>kid</c>
+/// before calling <see cref="Verify" />. The built-in verifiers use an HMAC secret,
+/// an RSA public key, or an ECDSA public key.
 /// </remarks>
 public interface IJsonWebTokenSignatureVerifier
 {
