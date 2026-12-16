@@ -179,7 +179,7 @@ The .NET SDK's `ProcessFrameworkReferences` machinery resolves these at restore 
 
 Each framework's two packages come from two **producer** projects: a Refs producer for the targeting pack and a Runtime producer for the per-RID runtime packs. A producer is a packaging shell, not a library. It compiles nothing of its own, and its framework membership comes from the framework's member list (see *Framework membership*), not from references written in the csproj.
 
-**Naming convention.** A producer project is named for the area that owns it, not for the framework it produces. Everything a consumer sees (the assembly, the package ids, the framework name) keeps the `App` segment and does not change when a project is renamed or moved:
+**Naming convention.** A producer project is named for the area that owns it, not for the framework it produces. Everything a consumer sees (the assembly, the package ids, the framework name) carries the `App` segment, for two reasons of its own. It marks a shared framework, as `Microsoft.NETCore.App` and `Microsoft.AspNetCore.App` do. And the Runtime producer's assembly is the framework's umbrella DLL, which sits in the framework beside the area root: without the segment, `Assimalign.Cohesion.App.<Area>` would be `Assimalign.Cohesion.<Area>`, the area root's own assembly name. Until the first public release these names may change on their merits like any other:
 
 | | App framework | Area framework (`<Area>` = a folder under `resources/`) |
 | --- | --- | --- |
