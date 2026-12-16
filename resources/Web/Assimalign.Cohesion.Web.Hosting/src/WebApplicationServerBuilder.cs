@@ -11,6 +11,7 @@ using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web.Hosting.Internal;
+using Assimalign.Cohesion.Web.Server;
 
 /// <summary>
 /// Configures the servers that participate in a web application's host lifecycle.

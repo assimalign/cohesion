@@ -1,5 +1,7 @@
 using System;
 
+using Assimalign.Cohesion.Web.Server;
+
 namespace Assimalign.Cohesion.Web.Diagnostics;
 
 /// <summary>

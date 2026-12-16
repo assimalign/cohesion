@@ -1,6 +1,6 @@
 using System;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Api;
 
 /// <summary>
 /// Endpoint metadata that gives an endpoint a short summary in its API description. The convention

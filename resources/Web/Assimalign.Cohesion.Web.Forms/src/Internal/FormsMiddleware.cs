@@ -3,8 +3,9 @@ using System.IO;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
+using Assimalign.Cohesion.Web.Server;
 
-namespace Assimalign.Cohesion.Web.Internal;
+namespace Assimalign.Cohesion.Web.Forms.Internal;
 
 /// <summary>
 /// The <c>UseForms()</c> middleware: installs an <see cref="IHttpFormFeature"/> when none is present,

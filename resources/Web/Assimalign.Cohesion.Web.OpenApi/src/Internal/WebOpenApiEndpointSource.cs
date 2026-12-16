@@ -7,6 +7,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.OpenApi;
 using Assimalign.Cohesion.OpenApi.Attributes;
 using Assimalign.Cohesion.OpenApi.Integration;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Authorization;
 using Assimalign.Cohesion.Web.Routing;
 using Assimalign.Cohesion.Web.Routing.Metadata;

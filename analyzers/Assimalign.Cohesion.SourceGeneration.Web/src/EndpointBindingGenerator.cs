@@ -17,8 +17,8 @@ namespace Assimalign.Cohesion.SourceGeneration.Web;
 
 /// <summary>
 /// Emits AOT-safe binding thunks for the typed <c>Map*</c> endpoint overloads on
-/// <c>Assimalign.Cohesion.Web.WebApplicationPipelineBuilderExtensions</c> (the application) and
-/// <c>Assimalign.Cohesion.Web.RouterGroupBuilderEndpointExtensions</c> (route groups). Each typed call site — for
+/// <c>Assimalign.Cohesion.Web.Api.WebApplicationPipelineBuilderExtensions</c> (the application) and
+/// <c>Assimalign.Cohesion.Web.Api.RouterGroupBuilderEndpointExtensions</c> (route groups). Each typed call site — for
 /// example <c>app.MapGet("/users/{id}", (int id, IHttpContext context) =&gt; ...)</c> — is intercepted
 /// with a C# interceptor that casts the handler back to its concrete delegate type, binds each
 /// parameter from the request (route / query / header / body / form, plus direct injections), invokes
@@ -29,8 +29,8 @@ namespace Assimalign.Cohesion.SourceGeneration.Web;
 [Generator(LanguageNames.CSharp)]
 public sealed class EndpointBindingGenerator : IIncrementalGenerator
 {
-    private const string WebNamespace = "Assimalign.Cohesion.Web";
-    private const string GeneratedNamespace = "Assimalign.Cohesion.Web.Api.Generated";
+    private const string apiNamespace = "Assimalign.Cohesion.Web.Api";
+    private const string generatedNamespace = apiNamespace + ".Generated";
 
     // The antiforgery requirement a form-bound endpoint carries. It lives in Web.Antiforgery, which the
     // generator does not reference: the requirement is emitted only when the consuming compilation can
@@ -146,8 +146,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         }
 
         // The extension symbol should be the Web.Api mapping helper.
-        if (method.ContainingNamespace?.ToDisplayString() is { } containingNamespace
-            && !containingNamespace.StartsWith(WebNamespace, StringComparison.Ordinal))
+        if (method.ContainingNamespace?.ToDisplayString() != apiNamespace)
         {
             return null;
         }
@@ -1171,7 +1170,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
                 continue;
             }
 
-            if (attribute.AttributeClass?.ContainingNamespace?.ToDisplayString() != WebNamespace)
+            if (attribute.AttributeClass?.ContainingNamespace?.ToDisplayString() != apiNamespace)
             {
                 continue;
             }
@@ -1254,6 +1253,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         builder.AppendLine();
         builder.AppendLine("using Assimalign.Cohesion.Http;");
         builder.AppendLine("using Assimalign.Cohesion.Web;");
+        builder.AppendLine("using Assimalign.Cohesion.Web.Api;");
         builder.AppendLine("using Assimalign.Cohesion.Web.Routing;");
         if (usesSerialization)
         {
@@ -1270,7 +1270,7 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         builder.AppendLine("    }");
         builder.AppendLine("}");
         builder.AppendLine();
-        builder.Append("namespace ").AppendLine(GeneratedNamespace);
+        builder.Append("namespace ").AppendLine(generatedNamespace);
         builder.AppendLine("{");
         builder.AppendLine("    file static class EndpointBindingInterceptors");
         builder.AppendLine("    {");
@@ -1370,9 +1370,9 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
             // A request body is always required: an empty one fails deserialization with 400.
             bool required = parameter.Source == BindingSource.Body || parameter.Required;
 
-            items.Add("new global::Assimalign.Cohesion.Web.EndpointParameterMetadata("
+            items.Add("new global::Assimalign.Cohesion.Web.Api.EndpointParameterMetadata("
                 + Literal(parameter.Key)
-                + ", global::Assimalign.Cohesion.Web.EndpointParameterSource." + source
+                + ", global::Assimalign.Cohesion.Web.Api.EndpointParameterSource." + source
                 + ", typeof(" + parameter.DescribedType + "), "
                 + (required ? "true" : "false") + ")");
         }
@@ -1380,12 +1380,12 @@ public sealed class EndpointBindingGenerator : IIncrementalGenerator
         string responseType = model.Response == ResponseKind.None ? "null" : "typeof(" + model.DescribedResultType + ")";
         string responseContentType = model.Response == ResponseKind.Text ? "global::Assimalign.Cohesion.Http.HttpMediaType.TextPlain" : "null";
 
-        items.Add("new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, "
+        items.Add("new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.Ok, "
             + responseType + ", " + responseContentType + ")");
 
         if (model.DescribesNoContent)
         {
-            items.Add("new global::Assimalign.Cohesion.Web.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null)");
+            items.Add("new global::Assimalign.Cohesion.Web.Api.EndpointResponseMetadata(global::Assimalign.Cohesion.Http.HttpStatusCode.NoContent, null, null)");
         }
 
         builder.AppendLine("            .WithMetadata(");

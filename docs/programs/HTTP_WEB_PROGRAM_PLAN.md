@@ -317,6 +317,7 @@ Project #13 has no Wave option past W06, so items in these stages keep W06. This
     - The Web root declares no `IHttpFeature` contract.
     - The endpoint feature, path base, `Map`/`MapWhen` and the pipeline terminal moved to Web.Routing, under the namespace `Assimalign.Cohesion.Web.Routing`. That is a source break: callers add a `using`.
     - Request id, response completion and drain moved to the new `Web.Server`, which keeps the `Assimalign.Cohesion.Web` namespace.
+      - **2026-12-16.** The owner moved these contracts to `Assimalign.Cohesion.Web.Server` so the import identifies the feature package that supplies them.
     - Web.Hosting references both. Web.Server and Web.Routing (with Http.Forwarded) joined the 17 area frameworks privately.
   - **#1380** (`dae986a0`, `d2d83fd9`, `10105cc8`, fixes `94f49cca`, `ad4b7fa7`, `45c19af2`):
     - The eight registration verbs, plus `AddJsonSerialization`, are `builder.Services.AddX(...)` component integrations. Three use builder templates (Authentication, ErrorHandling, ContentSerialization) and six use static factories.
@@ -1451,6 +1452,7 @@ Decisions 1–4 were adopted with the lineup on 2026-09-30: the owner approved t
       - `Features.Get<IHttpTlsConnectionFeature>()` is null until something reads `context.TlsConnection`.
       - Http.ExtendedConnect becomes a private member of the 17 non-Web area frameworks, and Http.Tls a public member of App.Web.
       - An ordinary request pays 8 bytes for the new `Protocol` field. The interceptor itself allocates nothing, and an ordinary exchange still gets no response sink.
+    - **2026-12-16.** The owner reversed namespace retention for `Web.Server`, `Web.Api` and `Web.Forms` so their imports identify their assemblies (see decision 33). `Http.Tls` shares `Assimalign.Cohesion.Http` so callers can discover `context.TlsConnection` alongside the other HTTP extensions.
 21. **The extended CONNECT advertisement stays unconditional (raised by the review of #1367–#1369, adopted 2026-10-09).** The owner approved the follow-ups (#1367–#1369).
     - The HTTP/2 and HTTP/3 transports keep advertising `SETTINGS_ENABLE_CONNECT_PROTOCOL` whether or not a listener registers `HttpExtendedConnect.CreateInterceptor()`.
     - Gating the setting would need a listener option, and the only configuration it would help is a documented misconfiguration: the HTTP/1.1 upgrade interceptor registered without the extended CONNECT one.
@@ -1498,6 +1500,7 @@ Decision 32 is the owner's, made on 2026-10-09 after the lineup.
     - `IWebRequestIdFeature`, `IWebResponseCompletionFeature` and `IWebServerDrainFeature` move to a new `Assimalign.Cohesion.Web.Server`.
     - Web.Hosting references both packages under decision 32. Its telemetry reads the endpoint's route template.
     - The owner chose this over one shared features package. Placing the contracts in Web.Hosting is ruled out by COHRES001.
+    - **2026-12-16.** The owner reversed retention of the Web root namespace for `Web.Server`, `Web.Api` and `Web.Forms`. Each declares its assembly name so imports identify the feature that owns each contract or extension. `Web.ProblemDetails` keeps the root namespace to avoid a collision with the `ProblemDetails` type.
 34. **Feature registration moves to `builder.Services` (owner, 2026-10-09; #1380).**
     - The eight `Add<Feature>` verbs leave `extension(IWebApplicationBuilder)` and become `builder.Services.AddX(...)`, as in other .NET hosting models. They are delivered by component integration (`.claude/rules/component-integration.md`): each feature package declares the integration, and the generator emits the verb into the application.
     - Web.Hosting needs no feature references for them.

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Server;
 
 namespace Assimalign.Cohesion.Web.ErrorHandling.Internal;
 

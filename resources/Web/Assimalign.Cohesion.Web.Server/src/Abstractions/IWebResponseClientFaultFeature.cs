@@ -1,6 +1,6 @@
 using Assimalign.Cohesion.Http;
 
-namespace Assimalign.Cohesion.Web;
+namespace Assimalign.Cohesion.Web.Server;
 
 /// <summary>
 /// Reports that the transport ended this response because the client abandoned it or could not

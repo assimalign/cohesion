@@ -14,6 +14,11 @@ is the resource-layer wiring, kept separate so that:
 - a Web app opts into form parsing by adding this one package, without the
   Web runtime taking a hard dependency on a form model.
 
+The assembly pins `Assimalign.Cohesion.Web.Forms` as its root namespace so the
+import for `UseForms()` identifies the package that installs the middleware
+(owner decision, 2026-12-16). `FormsMiddleware` and its event source live in
+`Assimalign.Cohesion.Web.Forms.Internal`.
+
 ## What `UseForms()` does
 
 `UseForms()` registers the internal `FormsMiddleware`, which, per request:
@@ -111,12 +116,12 @@ redesign, and is deliberately not built until a consumer needs it.
 - **References.** The Web root and `Http.Forms`, plus `Web.ProblemDetails` for
   the rejection payload (feature to feature, which the Web dependency rule
   allows), `Http.Streaming` for the committed-head check, and
-  `Web.Server` for the request-id contract used by request correlation. All five are
+  `Web.Server` for request correlation and transport fault classification. All five are
   already App.Web members, and none is a `Hosting*` library.
 
 ## Diagnostics
 
-The internal `WebFormsEventSource`, in namespace `Assimalign.Cohesion.Web.Internal`,
+The internal `WebFormsEventSource`, in namespace `Assimalign.Cohesion.Web.Forms.Internal`,
 uses provider name `Assimalign.Cohesion.Web.Forms`. Enable it with `dotnet-trace`
 or the EventSource log forwarder. It reports rejected parses only; a successful
 form read emits no event and increments no counter. Transport-classified failures

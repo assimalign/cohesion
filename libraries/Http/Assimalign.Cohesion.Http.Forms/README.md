@@ -72,7 +72,7 @@ In a Web application, add the middleware from `Assimalign.Cohesion.Web.Forms`
 so every request has its form pre-parsed before your handlers run:
 
 ```csharp
-using Assimalign.Cohesion.Web;
+using Assimalign.Cohesion.Web.Forms;
 
 builder.UseForms();   // installs HttpFormFeature + eagerly parses each request
 ```

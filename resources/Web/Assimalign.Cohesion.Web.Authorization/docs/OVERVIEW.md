@@ -46,6 +46,7 @@ It never references `Assimalign.Cohesion.Web.Hosting` or any `Assimalign.Cohesio
 ## Usage
 
 ```csharp
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Authentication;
 using Assimalign.Cohesion.Web.Authentication.Bearer;
 using Assimalign.Cohesion.Web.Authentication.Cookie;

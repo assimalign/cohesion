@@ -10,6 +10,7 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Antiforgery;
 using Assimalign.Cohesion.Web.AotGuard;
+using Assimalign.Cohesion.Web.Api;
 using Assimalign.Cohesion.Web.Authentication;
 using Assimalign.Cohesion.Web.Authentication.Bearer;
 using Assimalign.Cohesion.Web.Authentication.Cookie;

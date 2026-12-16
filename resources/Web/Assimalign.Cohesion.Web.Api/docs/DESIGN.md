@@ -8,6 +8,12 @@ Binding is delivered by an interceptor-style Roslyn source generator (`Assimalig
 so the framework never reflects over handler signatures or compiles expressions at run time — the
 standing NativeAOT requirement.
 
+The assembly pins `Assimalign.Cohesion.Web.Api` as its root namespace. The mapping extensions,
+binding attributes and endpoint metadata share that namespace so one import brings the
+endpoint API into scope (owner decision, 2026-12-16). The generator identifies the mapping
+methods and binding attributes by that namespace. The `EndpointMapping` helper lives in
+`Assimalign.Cohesion.Web.Api.Internal`.
+
 This package is the concrete, middleware-first delivery of the source-generated binding tracked by
 issue #796. The originally-filed scope (result unions, `Web.Results`, `Web.Functions`,
 `IEndpointFilter`) predates the 2026-07-10 middleware-first direction and does not apply: there are
@@ -338,7 +344,7 @@ OpenAPI adapter (#152) first. Every typed endpoint it maps carries, as route-lev
 
 | Concern | Decision |
 | --- | --- |
-| Home | `Web.Api` (`src/Metadata/`, namespace `Assimalign.Cohesion.Web`), beside the `Map*` verbs that produce it. No OpenApi reference: the adapter maps these onto `OpenApiOperationMetadata` itself, so the dependency arrow stays OpenApi adapter → Web. |
+| Home | `Web.Api` (`src/Metadata/`, namespace `Assimalign.Cohesion.Web.Api`), beside the `Map*` verbs that produce it. The OpenApi adapter references Web.Api and maps these items to `OpenApiOperationMetadata`. |
 | Shape | Sealed carriers with no interface, per the Web.Routing endpoint-metadata family rule. One carrier per concept: parameters and responses are read separately and compose separately. |
 | Reading | `route.Metadata.GetOrderedMetadata<EndpointParameterMetadata>()` and `GetOrderedMetadata<EndpointResponseMetadata>()` on a built `IRouterRoute` — an adapter enumerates `IRouter.Routes` — or through `context.GetEndpointMetadata()` during a request. Responses are a set, so read them in order; a last-wins read returns whichever response was attached last. |
 | Types | `typeof(...)` values the generator writes; nothing inspects members. An adapter produces a schema from the application's source-generated `JsonTypeInfo` for the type (System.Text.Json's `JsonSchemaExporter` over the resolver the application registered, which is NativeAOT-safe) and maps scalars such as `long` or `Guid` to primitive schemas. |

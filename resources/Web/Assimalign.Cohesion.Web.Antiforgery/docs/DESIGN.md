@@ -32,9 +32,9 @@ recorded in the area README's project map, for three reasons:
 - **It is an endpoint policy, and the area has a shape for those.** Metadata carrier, middleware after
   `UseRouting`, acknowledgement, convention verbs, end-to-end tests over the real router: the same unit
   as `Web.RateLimiting` and `Web.RequestTimeouts`, each its own package.
-- **`Web.Forms` is deliberately single-purpose.** Its design owns exactly `UseForms()`; its
-  `RootNamespace` is the area root's, so the antiforgery types would have landed in
-  `Assimalign.Cohesion.Web` next to the pipeline abstractions.
+- **`Web.Forms` is deliberately single-purpose.** It exposes `UseForms()` in
+  `Assimalign.Cohesion.Web.Forms`. Antiforgery can read the same cached form through
+  `IHttpFormFeature` without requiring eager parsing.
 
 The cost is the new-project wiring (framework list, three solutions, CI matrix, release inventory,
 docs), paid once.

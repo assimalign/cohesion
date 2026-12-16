@@ -2,11 +2,15 @@
 
 `Web.Api` is the endpoint-mapping surface over `Web.Routing`. It offers plain terminal-middleware
 mapping and, through the `Assimalign.Cohesion.SourceGeneration.Web` source generator, AOT-safe
-typed-delegate parameter binding.
+typed-delegate parameter binding. Import `Assimalign.Cohesion.Web.Api` for the mapping
+extensions, binding attributes and endpoint metadata.
 
 ## Typed Endpoints
 
 ```csharp
+using Assimalign.Cohesion.Web.Api;
+using Assimalign.Cohesion.Web.Routing;
+
 builder.Services.AddRouting();   // builder time
 app.UseRouting();                // pipeline time
 

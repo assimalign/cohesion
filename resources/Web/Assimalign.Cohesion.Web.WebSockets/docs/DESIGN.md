@@ -261,10 +261,8 @@ A Web feature library: it references the Web root (for `IWebApplicationPipelineB
 `Web.Server` (for `IWebServerDrainFeature`), `Web.Routing` (the router builder and route groups
 `MapWebSocket` maps into), `Http`, `Http.WebSockets` and `Http.Forwarded`, and nothing in the
 hosting family (COHRES001, COHRES004). Both Web references are feature-to-feature references the
-area allows. The drain signal crosses from `Web.Hosting` through `Web.Server`'s feature contract,
-which is how the policy reaches the server's lifecycle without referencing it. The contract lived in
-the Web root until #1379 moved the server's per-exchange contracts to `Web.Server` (owner decision
-33); its namespace stayed `Assimalign.Cohesion.Web`, so this package's code did not change.
+area allows. The policy imports `Assimalign.Cohesion.Web.Server` to read the drain signal
+through `IWebServerDrainFeature` without depending on `Web.Hosting`.
 
 ## AOT posture
 
