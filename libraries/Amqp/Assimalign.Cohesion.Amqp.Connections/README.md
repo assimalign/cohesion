@@ -26,5 +26,4 @@ A peer that fails or stalls its handshake loses only its own connection: the lis
 establishment on its own task, bounds how many run at once, and keeps accepting.
 
 See [docs/OVERVIEW.md](docs/OVERVIEW.md) for the key types and usage, and
-[docs/DESIGN.md](docs/DESIGN.md) for the design record, the compliance maps and the breaking
-changes from 10.0.0-preview.1.
+[docs/DESIGN.md](docs/DESIGN.md) for the design record and compliance maps.

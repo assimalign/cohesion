@@ -3,7 +3,7 @@
 The transport-independent HTTP contracts and protocol value objects used by
 Cohesion clients, transports, and Web features. The package depends on Core;
 feature-specific contracts live in the corresponding Http feature packages.
-See [DESIGN](DESIGN.md) for protocol semantics and compatibility decisions.
+See [DESIGN](DESIGN.md) for protocol semantics.
 
 ## Exchange contracts
 
@@ -28,8 +28,7 @@ Numeric range failures throw `ArgumentOutOfRangeException`.
 `HttpForwardedNode.FromIPAddress(address, port)` accepts no port or a port
 from 0 through 65535. Its parser enforces that range for IP nodes; `unknown`
 and obfuscated names preserve numeric ports of one through five digits, such
-as `unknown:99999`. Obfuscated ports remain supported. See DESIGN for the
-earlier validation and stricter IP-node parsing changes from preview.1.
+as `unknown:99999`. Obfuscated ports are supported.
 
 ## Status codes
 
@@ -61,8 +60,6 @@ from until the collection changes; code that passes the query on as the client
 sent it, such as a proxy, reads it before falling back to `HttpQuery.Create`.
 Its default implementation returns `null`, so an implementation that does not
 track its source gets a rebuilt query, never stale text.
-These behaviors replace preview.1's last-value parsing; see the compatibility
-and caller audit in DESIGN before upgrading code that sends duplicate keys.
 
 Transport integrations distinguish the `IConnection` identity/lifetime root from `IDuplexConnection` byte pipes and `IMultiplexedConnectionStream` streams. Core HTTP request/response and connection-info contracts do not acquire a transport dependency.
 
@@ -82,8 +79,7 @@ The public media-type/forwarded parameter, cache extension directive and weighte
 preference constructors require RFC 9110 token names or values. Invalid non-empty
 tokens throw `ArgumentException` immediately. `HttpContentTypes.CreateMap` accepts
 bare or dotted single extensions such as `css` and `.css`; empty keys, extra dots
-and path separators throw during map creation. These are stricter construction
-rules than preview.1; see DESIGN for compatibility details.
+and path separators throw during map creation.
 
 ## Exchange interceptors
 

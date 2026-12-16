@@ -134,7 +134,8 @@ CR and CRLF as they appeared in the source.
 The parser selects `InvalidStructure` for syntax errors and `InvalidValue` for invalid metadata
 and escape values, including surrogate values and values above U+10FFFF. Unterminated flow
 collections, quotes, tags and escapes use `Truncated`. Unsupported YAML versions, multiline
-implicit keys and supplementary escapes use `Unsupported`.
+implicit keys and supplementary escapes use `Unsupported`. Trailing text after a block-context
+flow node also fails with `InvalidStructure`.
 
 When reading `ITextContent`, `YamlText.Parse` propagates `Content.Text` decoding failures as `ContentFormatException`
 with InvalidValue, the first invalid byte position when known (including BOM bytes), and the
@@ -147,32 +148,6 @@ Programmatic invalid anchors and tags throw `ArgumentException` during value con
 conversion; assigning a wrapped default to a node also throws `ArgumentException`. Non-throwing
 callers use the value objects' `TryCreate`. Invalid writer indentation throws
 `ArgumentOutOfRangeException` before emission.
-
-## Compatibility with 10.0.0-preview.1
-
-- Eight-digit Unicode escapes are checked for overflow. Invalid Unicode scalars fail as
-  `InvalidValue` and trailing text after a block-context flow node fails as `InvalidStructure`.
-
-- `YamlNode.Anchor`/`Tag` and `YamlEvent.Anchor`/`Tag` change from `string?` to
-  `YamlAnchorName?`/`YamlTag?`. These are source and binary breaks. Nullable string conversions
-  preserve ordinary string assignments and extraction, but callers using string members directly
-  on those properties must extract the string first, and compiled consumers must rebuild.
-- Invalid programmatic metadata is rejected with `ArgumentException` at construction, conversion
-  or assignment, instead of reaching the emitter and changing token boundaries. A present nullable
-  containing a default value object is rejected; `null` still means absent metadata.
-- Parsed anchors and tags containing characters outside their YAML grammar, including malformed
-  percent escapes in tags, now throw `YamlException` where preview.1 could accept them.
-  Empty anchor/alias names still throw `YamlException`, with the shared anchor-grammar diagnostic.
-- Global tags that are not well-formed absolute URIs (for example `$:?`, bare names or URI paths
-  with unescaped brackets) now throw `ArgumentException` during construction/conversion and
-  `YamlException` during parsing. Preview.1 accepted and emitted these invalid tags. Valid local
-  tags, the non-specific `!`, and the exact spelling of valid global URIs remain unchanged.
-- Zero and negative `IndentSize` values now throw `ArgumentOutOfRangeException` at writer creation
-  or direct write entry. Previously creation succeeded, zero could produce ambiguous output, and
-  negative values could fail later during indentation.
-- Valid resolved local/core tags whose suffix cannot use shorthand now emit verbatim tag syntax
-  so their values round-trip. Other valid anchor/tag spellings and safe shorthand output are
-  unchanged; the existing non-specific `!` behavior remains unchanged.
 
 ## AOT posture
 

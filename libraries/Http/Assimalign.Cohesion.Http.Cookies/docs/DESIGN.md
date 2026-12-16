@@ -298,25 +298,6 @@ added under issue [L01.01.11.30], the fourth under [L01.01.11.30.01]
      The transport still validates every response field at encode time
      (#1183).
 
-**Breaking changes from 10.0.0-preview.1 (#1474).** The `Extensions` getter
-changes from `IList<string>` to `IList<HttpCookieExtension>`, which breaks
-binary compatibility and source that binds the collection as
-`IList<string>`. Recompile consumers and use the typed list or project
-each item's `.Value` when strings are needed. Direct `Add("Priority=High")`
-calls remain source-compatible. Invalid strings previously accepted by
-the list now throw at conversion; malformed received extension attributes
-are dropped instead of being re-emitted. These changes follow decision
-15's preview compatibility terms.
-
-**Advisory triage (#1474).** The defect shipped in the
-`Assimalign.Cohesion.Http.Cookies` library package in 10.0.0-preview.1:
-an extension was appended verbatim after `; `, allowing embedded
-semicolons to add attributes and controls to survive cookie serialization.
-Unauthenticated remote exploitation requires an application to put
-untrusted text into `Extensions`; the default framework flow does not do
-so. The impact is cookie-attribute injection or response emission failure
-(CWE-74 / CWE-113), conditional on that application dataflow.
-
 **What stays here vs. what is `Web.CookiePolicy`'s job.** Everything above
 is wire-safety / well-formedness and lives in this model library. The
 following are *policy* and are explicitly **not** implemented here — they
@@ -364,18 +345,11 @@ parameterless constructor, so applications can use the attributed converter from
 `JsonSerializerContext` in another assembly. The test assembly covers a model containing an
 `HttpCookieName` and verifies that its generated metadata round trips the value as a JSON string.
 Only that test project treats SYSLIB1220 and SYSLIB1030 as errors, so inaccessible converters or
-missing source-generated metadata fail the build. Serialization remains NativeAOT-safe, and the
-converter's null, invalid-input and dictionary-key behavior is unchanged.
+missing source-generated metadata fail the build. Serialization remains NativeAOT-safe.
 
-The generator changes are breaking changes to the generated surface:
-`IsValid` is static, string `ToString(format, provider)` is removed, ordering
-is ordinal, domain equality and hashing ignore case, and invalid JSON now
-uses `JsonException`. Default operations are now safe, and default JSON
-round trips as null. These cookie value types were introduced after
-10.0.0-preview.1; the shared generator's other consumers shipped in that
-release. The public nested converters add public surface; a handwritten converter partial with
-an explicit non-public modifier must omit that modifier or be removed when redundant, because
-regeneration otherwise reports CS0262. See the [value-type build contract](../../../../docs/build/MSBUILD_COHESION_PROPS.md)
+An explicit non-public modifier on a handwritten converter partial conflicts with the generated
+public declaration (CS0262). See the [value-type build
+contract](../../../../docs/build/MSBUILD_COHESION_PROPS.md)
 for the complete metadata and generated surface.
 
 ## AOT posture
@@ -429,5 +403,5 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.

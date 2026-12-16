@@ -71,11 +71,10 @@ pipeline.MapHealthChecks(health, options =>
 
 `IncludeDeveloperDetails` adds an `exception` member with each failed entry's exception message,
 writes descriptions as the checks returned them, and writes an exception in `data` as its message.
-It writes no exception type or stack trace, and it does not affect a custom `ResponseWriter`. It
-does not restore the 10.0.0-preview.1 output: a thrown or timed-out check keeps its fixed
-description either way ([breaking changes](DESIGN.md#exception-detail)). The exception object itself is always available
-in process, through `IHealthFeature.Report` or a custom `IHealthResponseWriter`
-([DESIGN](DESIGN.md#exception-detail)).
+It writes no exception type or stack trace and does not affect a custom `ResponseWriter`. Thrown
+and timed-out checks keep their fixed descriptions under either setting. The exception object is
+always available in process through `IHealthFeature.Report` or a custom `IHealthResponseWriter`.
+See [exception detail](DESIGN.md#exception-detail).
 
 `Web.Health` owns the health model and endpoints and references no hosting library (O34).
 

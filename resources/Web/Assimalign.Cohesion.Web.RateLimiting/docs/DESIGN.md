@@ -218,9 +218,8 @@ suppressed since the previous report (saturating at `int.MaxValue`).
 The lazily published `rejected-requests` `PollingCounter` is an exact total. The single failed-acquisition
 branch increments it once, before the application's observation or rejection hooks, even when no listener
 is attached or the abort warning is suppressed. There is no admission counter or per-request success
-event. Diagnostics are additive against `10.0.0-preview.1`. Under program decision 15, the new
-entries are a diagnostic behavior break for applications forwarding the Web provider prefix into
-configured sinks; no public API or rejection status/body behavior changes.
+event. Applications forwarding the Web provider prefix can receive rejection events in their
+configured sinks.
 
 `RateLimitingOptions.OnDecision` remains the dependency-free application hook, invoked with an immutable
 `RateLimitingDecision` (policy name, admitted/rejected, retry-after) for each limiter decision.
@@ -299,5 +298,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

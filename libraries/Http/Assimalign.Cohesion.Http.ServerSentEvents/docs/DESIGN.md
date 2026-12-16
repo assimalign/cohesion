@@ -55,8 +55,8 @@ from assigning an id the client would ignore. Event types and comments preserve
 NUL, including comments constructed through `KeepAlive`.
 
 Both types allow an empty string: an empty `Id` resets the client's last event
-id, an empty `Comment` emits a comment line, and an empty `EventType` is omitted
-as before. Their checked-in nullable conversions preserve `null`, including
+id, an empty `Comment` emits a comment line, and an empty `EventType` is omitted. Nullable
+conversions preserve `null`, including
 assignment from a nullable string. `default(ServerSentEventFieldValue)` and
 `default(ServerSentEventId)` contain no string; the formatter omits them, even
 when wrapped in non-null nullable values. It never turns an absent id into an
@@ -68,29 +68,14 @@ does not echo the input. `KeepAlive(string)` and `WriteKeepAliveAsync(string, ..
 retain their existing signatures and default comment, and check the comment
 through the same conversion before any write or flush.
 
-### Breaking changes from 10.0.0-preview.1 (#1475)
+### Field validation (#1475)
 
-`EventType` and `Comment` change from `string?` to
-`ServerSentEventFieldValue?`; `Id` changes from `string?` to `ServerSentEventId?`.
-These are binary breaks requiring consumers to recompile. Valid string and null
-assignments still compile through implicit conversions; readers that need text
-should use `@event.Id?.Value` (and likewise for `EventType` and `Comment`). Code
-using string members, string-specific generic APIs, or the old property
-signatures must migrate. CR and LF now throw at conversion for all three fields;
-NUL throws only for `Id`. NUL in event types, comments, and keep-alive comments
-retains its exact UTF-8 format from preview.1. Other valid events retain their
-exact format too, and multi-line `Data` still splits into `data:` lines.
-
-Preview.1 documented a single-line contract but wrote these fields verbatim.
-When an application placed untrusted text in them, it could inject fields or
-whole events (CWE-93). Reachability depends on that application input path; this
-package does not itself bind remote input to event metadata. The affected package
-is `Assimalign.Cohesion.Http.ServerSentEvents`; advisory severity is assessed as
-moderate because client-side impact depends on the application's event handlers.
+Single-line validation prevents untrusted metadata from injecting extra fields or events
+(CWE-93). The application supplies the metadata.
 
 The regression suite exercises CR, LF, and CRLF rejection in each metadata
 field, NUL rejection only in `Id`, extra-field and extra-event payloads, and both
-keep-alive helpers. Compatibility tests pin exact bytes for NUL in event types,
+keep-alive helpers. Tests pin exact bytes for NUL in event types,
 comments, and keep-alive comments, plus valid fields, null/empty fields, and
 multi-line data. Value-object tests cover validation, nullable conversion, and
 default-value omission; the streaming tests include an HTTP/1.1 round trip.

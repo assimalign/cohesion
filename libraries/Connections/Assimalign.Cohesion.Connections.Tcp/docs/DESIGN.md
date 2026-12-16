@@ -280,7 +280,7 @@ Ordering and pairing are guaranteed, which is what keeps `current-connections` e
   precede it.
 - `ConnectionClosed` is raised exactly once, from the receive loop's close path (the one place the
   connection-closed signal is scheduled), and before disposal completes. Abort can signal closure
-  before the receive loop finishes; disposal awaits both pumps before releasing its pool reference. The driver previously raised no close event at all.
+  before the receive loop finishes. Disposal awaits both pumps before releasing its pool reference.
 - Lifetimes use `Bound`/`Opened`/`Closed` names, not `Start`/`Stop`: a connection opens on the accept
   loop's flow and closes on the receive loop's, and EventSource's activity tracking would otherwise
   nest every connection under the previous one.
@@ -318,10 +318,9 @@ async socket-event args, and `System.Diagnostics.Tracing` counters — all from 
   `UseHttp1/UseHttp2(IDuplexConnectionListener)` (HTTP-over-UDS is validated end-to-end by
   `HttpOverUnixDomainSocketTests`).
 
-## Connection hierarchy compatibility
+## Connection hierarchy
 
-Decision 58 changes the hierarchy shipped in 10.0.0-preview.1 under decision 15's accepted
-preview source and binary breaks. Byte-pipe APIs use `IDuplexConnection` and `DuplexConnection`, with duplex listener/factory bases.
+Byte-pipe APIs use `IDuplexConnection` and `DuplexConnection`, with duplex listener/factory bases.
 Their public accept/connect results are interfaces. The generic listener base supplies `Id`,
 `Connections`, and the shared accept core.
 Every connection shares root lifecycle and features. Accepted connections stay in the live set
@@ -334,5 +333,4 @@ Exception text lives in `src/Properties/ErrorMessages.resx`. The shared MSBuild 
 an internal `ErrorMessages` accessor in the project's root namespace during CLI and CI builds;
 its embedded resources are available under NativeAOT. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ...)`, preserving the existing text and arguments.
-EventSource templates and payload handling keep their existing behavior. This changes no public
-API or exception text relative to 10.0.0-preview.1.
+EventSource templates and payload handling keep their existing behavior.

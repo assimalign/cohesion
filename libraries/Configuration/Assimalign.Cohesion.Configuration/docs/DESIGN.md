@@ -22,10 +22,8 @@ uses that same span, including its empty representation. `KeyComparer` delegates
 to the selected comparison and hashes alternate spans with the matching string comparison,
 so dictionary lookups agree for constructed keys, default keys, and alternate spans.
 
-This is a behavioral change from `10.0.0-preview.1`: the ordinal hash of `default(Key)` is now
-the empty-string hash instead of zero. Dictionaries and sets consequently treat default and
-constructed-empty keys as one key, as equality already requires. Constructors, validation,
-and the public surface are unchanged.
+`default(Key)` has the ordinal hash of the empty string. Dictionaries and sets treat default and
+constructed-empty keys as one key.
 
 ## Key construction and nullable comparisons
 
@@ -36,7 +34,7 @@ Exception messages for this path and the key JSON converter live in `Properties/
 
 Nullable comparison operators compare the underlying keys directly, without boxing. Equality
 and inequality are complements, including one-null operands and default versus empty keys
-(#1679). This corrects results from earlier builds while preserving every public signature.
+(#1679).
 
 ## Layout Example
 

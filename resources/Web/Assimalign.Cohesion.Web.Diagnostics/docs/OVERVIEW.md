@@ -96,8 +96,7 @@ With `HttpLoggingFields.TraceContext` enabled, `trace.id` comes from
 `span.id` identifies this exchange's server span through `IWebRequestActivityFeature`; it is
 absent when no server span exists, including when nobody listens for spans. An unrelated
 `Activity.Current` is never used. Custom servers may omit the features, in which case the
-corresponding attributes are absent. This changes preview.1's behavior, which logged the
-inbound parent span id; consumers must now interpret `span.id` as the server's span.
+corresponding attributes are absent.
 
 An exchange whose downstream pipeline throws is logged at `Error` with the exception, except a client
 fault the default Web server reports, on any version: an entry marked `http.client_fault = true`, at the

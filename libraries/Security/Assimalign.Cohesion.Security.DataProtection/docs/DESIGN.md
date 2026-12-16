@@ -181,7 +181,8 @@ concurrent reader never sees a partial document.
 
 `KeyDocument` takes a generated `KeyDocumentName`, which owns the existing repository rule:
 non-empty, no character from `Path.GetInvalidFileNameChars()`, no `..` substring, and not
-`Path.IsPathRooted`. Invalid strings fail conversion before document construction;
+`Path.IsPathRooted`. Invalid strings, including null and empty names, throw `ArgumentException`
+for `value` during conversion before document construction.
 `KeyDocument` also refuses `default(KeyDocumentName)`, which bypasses value validation.
 Repository reads use `TryCreate` and skip foreign files with invalid names, preserving the
 remaining documents. Storage uses the validated name without repeating its grammar.
@@ -253,34 +254,9 @@ inherited from the libraries build props.
 - Future consumers: auth cookie handlers (#790), sessions (#785), and any TempData-equivalent —
   each asks the provider for its own purpose instead of hand-rolling key handling.
 
-## Preview.1 compatibility — public implementations (#1465)
+## Provider and repository construction (#1465)
 
-On owner decisions 59 and 15's preview terms, `DataProtectionProvider` becomes the public sealed
-implementation of `IDataProtectionProvider`, with a private constructor. Both `Create` calls
-keep their parameters and spelling and now return `DataProtectionProvider`; existing calls are
-source-compatible. `KeyRepository`, which shipped in 10.0.0-preview.1, is removed: migrate
-`KeyRepository.CreateFileSystem(path)` to `FileSystemKeyRepository.Create(path)`, which returns
-the public sealed repository and retains its private constructor.
-
-Both conversions are binary-breaking: creation return types change, and the repository facade
-is removed. Recompile consumers and apply the repository rename. The interfaces, purpose
-isolation, rotation, persistence and argument validation are unchanged. No compatibility facade
-remains. Advisory: not applicable: API shape.
-
-## Preview.1 compatibility — key document names (#1487)
-
-`KeyDocument`'s constructor parameter and `Name` property change from `string` to
-`KeyDocumentName`, a binary break. Implicit string conversions preserve ordinary valid
-construction and string assignment; code that depends on the exact property or constructor
-type must migrate and consumers must recompile. Invalid non-empty names now throw
-`ArgumentException` during conversion/construction, instead of surviving construction until
-`StoreKey` throws `DataProtectionException`. Null and empty names still fail with
-`ArgumentException`; their parameter name changes from `name` to the value object's `value`.
-Files whose document names fail the rule are skipped by `GetAllKeys` instead of being returned.
-No filename restrictions or public repository methods are added.
-
-The delayed-validation defect exists in 10.0.0-preview.1. Its file-system store already
-refused unsafe names before any write, and the key ring constructs names from generated key
-IDs. No unauthenticated remote path to arbitrary document names was found. The change moves
-validation to the public boundary; it does not close a demonstrated traversal or remote
-security exploit.
+`DataProtectionProvider` implements `IDataProtectionProvider`. Both `Create` overloads return
+`DataProtectionProvider`. `FileSystemKeyRepository.Create(path)` returns
+`FileSystemKeyRepository`. Both implementations are public sealed classes with private
+constructors.

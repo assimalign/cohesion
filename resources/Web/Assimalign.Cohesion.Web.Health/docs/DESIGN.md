@@ -74,9 +74,7 @@ The registration, evaluation, and default response path remains trim- and Native
 
 Health endpoints are typically unauthenticated: orchestrators, load balancers and anyone who can
 reach the listener probe them. A dependency's exception message routinely names hosts, databases,
-users and ports, so publishing it is information exposure (CWE-209). In 10.0.0-preview.1 the
-default writer published it twice: as the entry's `exception` member, and as its `description`,
-which the service set to the same message when a check threw (#1409).
+users and ports, so publishing it is information exposure (CWE-209, #1409).
 
 **What the default writer publishes.** The report's `status` and `totalDurationMs`, and per entry
 `status`, `durationMs`, `description`, `tags` and `data`. It writes no exception text:
@@ -110,21 +108,7 @@ the default writer only; a custom `ResponseWriter` ignores it, as `Web.ErrorHand
 `IncludeDeveloperDetails` governs only that boundary's own fallback. The endpoint resolves its
 writer once, when the pipeline is composed.
 
-**Breaking changes from 10.0.0-preview.1.** Opting in restores the `exception` member and returned
-descriptions verbatim. It does not restore the preview.1 output:
-
-- A thrown check's `description` is `The check threw an exception.` under either setting;
-  preview.1 wrote the exception's message there. A client that parsed `description` for the
-  failure reason now reads the fixed text, and finds the message only in `exception`, with the
-  option on.
-- A timed-out check's `description` is `The check timed out.` under either setting; preview.1
-  wrote `The health check '<name>' timed out after <timeout>.`, so the timeout value is no longer
-  published. With the option on, a timed-out check also gets an `exception` member holding the
-  `OperationCanceledException`'s message; preview.1 wrote none.
-- With the option off, the `exception` member is gone, and a returned description that contains
-  an exception message is replaced by `The check reported an exception.`
-- An `Exception` in `data` is written as that fixed text, or as its message with the option on;
-  preview.1 wrote its `ToString()`.
+Thrown and timed-out checks keep their fixed descriptions under either setting.
 
 **Server-side detail.** The exception object stays on the in-process report. An application reads
 it through `IHealthFeature.Report` on the exchange, from `IHealthCheckService.CheckHealthAsync`
@@ -175,10 +159,6 @@ messages can carry host, database or user names: the event-source rule explicitl
 application messages for diagnosis in server-side sinks. No event payload is added to the HTTP
 response; the default response sanitization described above still applies.
 
-**Behavior change from 10.0.0-preview.1 (#1406).** Listeners and configured event-source forwarding
-sinks can now receive health transitions and exception detail that previously had no server-side
-event. This is an observable diagnostics change on decision 15's terms, with no public API change.
-
 ## Non-goals
 
 - **A DI-specific registration surface.** Composition remains explicit and container-neutral.
@@ -196,8 +176,7 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 
 ## Health-check builder construction (#1470)

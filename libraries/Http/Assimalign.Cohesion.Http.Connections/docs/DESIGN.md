@@ -61,8 +61,7 @@ Server finalization detaches before refusing unread input, whether or not the ap
 already closed the tunnel. A client FIN alone does not detach observation; active tunnel
 reads and writes still observe peer resets, STOP_SENDING and connection loss. Both a clean
 EOF followed by application close and a tunnel finalized by the server therefore keep
-`RequestCancelled` unset, so Web completion callbacks remain eligible to run. This corrects
-an unreleased #1459 regression; it adds no signature or wire-format break against preview.1.
+`RequestCancelled` unset, so Web completion callbacks remain eligible to run.
 
 The hierarchy and its transport projections are:
 
@@ -80,22 +79,16 @@ classDiagram
     Http3Connection --> IMultiplexedConnection : wraps
 ```
 
-### Breaking changes against 10.0.0-preview.1 (#1459)
+### Connection and listener contracts (#1459)
 
-On decision 15's terms, this contract refactor accepts source and binary breaks:
-`IHttpConnection` now inherits `IConnection` and requires `Protocol`, transport
-endpoints, capabilities and features; its guided `HttpConnection` base adds the
-`LocalEndPoint`, `RemoteEndPoint`, `Capabilities`, `Features` and `Protocol` abstract
-members. `IHttpConnectionListener` inherits the typed
-listener, adding `Id`, the live `Connections` collection and `EndPoints`.
-`AcceptOrListenAsync` is replaced by `AcceptAsync`, which returns
-`ValueTask<IHttpConnection>` on the concrete listener and typed interfaces; the root
-interface returns `ValueTask<IConnection>`. HTTP/1.1,
-HTTP/2 and combined registrations now require `IDuplexConnectionListener` or
-`Func<IDuplexConnectionListener>`. HTTP/3 uses the renamed
-`IMultiplexedConnectionStream` internally and in transport-facing consumers.
-Outside implementations and callers must adopt these contracts and await the new
-accept method. No wire format changes.
+`IHttpConnection` inherits `IConnection`. Its guided base `HttpConnection` declares abstract
+`LocalEndPoint`, `RemoteEndPoint`, `Capabilities`, `Features` and `Protocol` members.
+`IHttpConnectionListener` inherits the typed listener and exposes `Id`, the live `Connections`
+collection and `EndPoints`. `AcceptAsync` returns `ValueTask<IHttpConnection>` on the concrete
+listener and typed interfaces. The root interface returns `ValueTask<IConnection>`. HTTP/1.1,
+HTTP/2 and combined registrations require `IDuplexConnectionListener` or
+`Func<IDuplexConnectionListener>`. HTTP/3 uses `IMultiplexedConnectionStream` internally and in
+transport-facing consumers.
 
 ### Optional connection features (#1452)
 
@@ -118,8 +111,7 @@ HTTP/3 calls coded connection close and whole-stream reset on the multiplexed ro
 reads `IMultiplexedConnectionStream.IsInputCompleted` directly. A whole reset is one
 `Abort(code, reason)` call that ends both directions and the lifecycle. Directional
 abort stays optional, and the request-body reader keeps its fallback when that feature
-is absent. The root return-type and coded-abort changes are the Connections package's
-accepted source/binary breaks against 10.0.0-preview.1; the hierarchy changes above extend that migration to HTTP.
+is absent.
 
 ### Structural listener registration
 
@@ -638,9 +630,7 @@ or final copy. A second distinct addition promotes parse-side storage to a list;
 ordering and equality-based deduplication still use the existing merge path. An exchange with
 no added interceptor still reuses the listener's array.
 
-This is shared setup for HTTP/1.1, HTTP/2 and HTTP/3. It changes no public contract, hook order,
-or feature behavior. The per-exchange response-joining API did not exist in 10.0.0-preview.1,
-so this optimization introduces no behavior break against that release. Protocol upgrade,
+HTTP/1.1, HTTP/2 and HTTP/3 share this setup. Protocol upgrade,
 extended CONNECT and Web.Hosting's body-specific client-fault interceptor use this seam.
 The current Web host also registers response lifecycle interceptors, so its ordinary body
 request uses the mixed merge path and benefits from the smaller first-add storage; it does
@@ -665,7 +655,6 @@ the add sample includes the 32-byte interceptor array plus the unrelated 128-byt
 The factory keeps the allocation after the add sample and before the resolve sample on both
 architectures. Warming longer or disabling tiering does not establish that boundary. Product
 storage and resolution are unchanged, and the exact singleton-array assertion remains intact.
-This corrects test measurement only; it changes no behavior from 10.0.0-preview.1.
 
 Verification on Windows ARM64 with SDK 10.0.401 / runtime 10.0.12, Release builds, using
 `dotnet test --arch x64` (emulated) and `--arch arm64`, with default tiering. Each independent
@@ -750,7 +739,7 @@ request head is assembled into a context (`Http2Stream.CreateContextAsync` from
 the frame pump's END_HEADERS dispatch, `Http3ConnectionContext.CreateContextAsync`
 once a request stream's HEADERS frame decodes)
 and flows the hook-populated feature collection into the exchange through the
-(previously dormant) `features` parameter on `Http2Context` / `Http3Context`.
+`features` parameter on `Http2Context` / `Http3Context`.
 The knob each context is seeded from is the registration's shared
 `HttpConnectionListenerLimits.MaxRequestBodySize` (`Http1Limits` / `Http2Limits`
 / `Http3Limits`), so the same interceptor observes the same knob everywhere.
@@ -928,11 +917,6 @@ report its client's scheme through trusted forwarded headers, or use the explici
 h2c listener opt-out above. Plaintext HTTP/2 fixtures now use `http`; TLS and
 intentional scheme tests retain `https`.
 
-**Breaking behavior against 10.0.0-preview.1 (decision 15).** An h2c request naming
-`https` used to reach the application and now receives 421 by default. Trusted
-TLS-terminating gateways forwarding that scheme must enable the option or send
-`http` and use trusted forwarded headers. No existing public interface changes.
-
 ### Non-goals
 
 - **Mid-connection upgrade (STARTTLS / `Upgrade: TLS/1.0`).** The flag
@@ -970,11 +954,6 @@ class default is the recipient's responsibility.
 head, all interim writers with `104` and `199`, and the existing numeric final
 response guard. Invalid values below 100 or above 599 are rejected by the core
 value type before reaching a writer.
-
-**Breaking behavior against 10.0.0-preview.1 (decision 15).** Application code
-can now assign and send an unregistered in-range response status where the
-`HttpStatusCode` constructor and implicit conversion previously threw. No
-transport interface or framing rule changes; registered phrases stay intact.
 
 ## Automatic Date on final responses (#1417)
 
@@ -1025,12 +1004,6 @@ Last-Modified and date validators enabled (#1449): when Date is absent, invalid,
 it reads `TimeProvider.System.GetUtcNow()` once for the future-date clamp and all date
 validation, including the date-form If-Range strength check. A single valid response Date
 remains its reference. This fallback does not add or rewrite the Date header.
-
-**Breaking behavior against 10.0.0-preview.1 (decision 15).** Final responses now
-carry an additional Date field by default, and the application sees it before
-dispatch. Applications asserting an exact header set must account for it. An
-explicit application Date remains authoritative. No existing public interface or
-assembly dependency changes.
 
 ## The TLS session on every exchange (`ITlsConnectionInfo` facet)
 
@@ -1493,20 +1466,6 @@ invites the body:
   before its first read is not remembered, so the automatic one may follow it: a
   second interim response is legal (RFC 9110 §15.2), and every version behaves alike.
 
-**Behavior changes.**
-
-- *Observable by clients.* An HTTP/2 or HTTP/3 request that carries `Expect: 100-continue`
-  and can still carry content receives an interim `100 Continue` at the application's
-  first body read, ahead of the final response; it used to receive none, so a client that
-  waited for it stalled until its own timeout. Over the QUIC driver a request with the
-  expectation and no content receives one too (see "Which requests").
-- *Observable by applications.* On HTTP/3, the head of a streamed response started while
-  the first read writes the `100` waits for it, within the response's minimum data rate;
-  a first read whose `100` meets the client's `STOP_SENDING` throws the exchange's
-  cancellation; and so does a first read whose `100` the client grants no stream credit
-  for past the response's allowance, after the request stream is reset with
-  `H3_REQUEST_CANCELLED`.
-
 ### Application interim responses and the final head (#1428)
 
 An application `103 Early Hints` takes the same claim as automatic `100 Continue`.
@@ -1528,11 +1487,8 @@ allowance resets the request stream and cancels the waiting head. With the rate
 disabled, the claim waits until the interim finishes or cancellation occurs.
 
 After the handoff, the final response resolves its own rate gate at its first
-write and credits its own bytes. The interim's wait is not charged again. This
-corrects a post-preview.1 regression in the claim's rate enforcement; preview.1
-had neither the claim nor the response rate gate. Automatic `100 Continue` uses
-the same handoff and accounting, superseding the separate final-wait gate
-described in the earlier #1385 section above.
+write and credits its own bytes. The interim's wait is charged once. Automatic `100 Continue`
+uses the same handoff and accounting.
 
 The allowance regression (#1499) uses those numbers, with a value QPACK leaves
 uncompressed and an assertion on the encoded credit: five seconds is two beyond
@@ -1542,14 +1498,6 @@ one second, leaving at least two seconds of its fresh grace for scheduling slip.
 Charging the claim wait to the final gate exhausts it before that write. Both
 heads must reach the wire in order without cancellation or concurrent writer use.
 The test takes about six seconds, with a twenty-second overall watchdog.
-
-**Breaking behavior from 10.0.0-preview.1 (decision 15):** concurrent application
-interims and final heads now serialize or reject the interim cleanly instead of
-sharing the writer, and stalled application interims are held to the response
-rate. The released tag has the unsynchronized application write. Advisory triage:
-CWE-362, low severity; corrupt response framing or a failed exchange requires
-concurrent application operations. Unauthenticated remote exploitability is not
-established independently of that application behavior.
 
 ### AOT posture
 
@@ -1823,13 +1771,8 @@ and verify real protocol decisions under both listeners by delta and connection/
 | TLS handshakes | Runtime `System.Net.Security`, plus the listener/QUIC driver's failures. |
 | Transport rejections, client-fault outcomes and protocol codes | This source and Meter; Web sources never report them. |
 
-### Compatibility with 10.0.0-preview.1
-
-Preview.1 contained only an empty event-source placeholder and emitted none of these diagnostics.
-This adds opt-in events and metrics without public API or wire-behavior changes. A consumer already
-forwarding the assembly prefix can now receive throttled Warning entries: that operational behavior
-change is recorded against preview.1 on decision 15's terms. No logging dependency, framework member,
-or public contract is added.
+Transport events and metrics are opt-in. Consumers forwarding the assembly prefix can receive
+throttled Warning entries.
 
 ## HTTP/1.1 server limits and timeouts
 
@@ -1849,10 +1792,9 @@ be closed *inside the transport*, before a request ever reaches the application:
   body has the same shape after dispatch: its chunk-size lines (chunk extensions
   included) and its trailer section are read line by line too, by the application
   or by the keep-alive drain (#1375).
-- **Idle / slow peers (Slowloris).** The receive loop was previously bounded
-  only by the ambient connection token. A peer that connects and then dribbles
-  (or never sends) request bytes ties up a connection indefinitely; enough of
-  them starve the server of connection slots.
+- **Idle / slow peers (Slowloris).** Without a deadline, a peer sending request bytes slowly or
+  never sending them can tie up a connection indefinitely and exhaust the server's connection
+  slots.
 
 Both are wire-level concerns the application layer cannot see (by the time a
 context is dispatched the head is already parsed), so enforcement belongs here,
@@ -2619,8 +2561,7 @@ the initial grace period with an empty body.
 
 The below-rate tests retain the short grace period: they withhold DATA (or trickle
 one octet per 100 ms) and require an I/O failure plus the protocol's 408/reset outcome.
-A test deadline is not an acceptable substitute for that rejection. This changes
-test scheduling only; no transport behavior or preview.1 compatibility changes.
+A test deadline is not an acceptable substitute for that rejection.
 
 ### Malformed-stream keep-alive test scheduling (#1499)
 
@@ -2635,8 +2576,7 @@ These calls opt into a twenty-second observation watchdog in the test peers so
 even the defective ten-second total close reaches the timing assertion.
 
 The connection contexts use `TimeProvider.System` without an injectable clock.
-These tests therefore retain real timers and scale their margins; no product API,
-dependency or behavior changes, including against 10.0.0-preview.1.
+These tests therefore use real timers and scale their margins.
 
 ### Not covered
 
@@ -2706,8 +2646,7 @@ A CONNECT tunnel's octets are not a request body: its knob freezes like any othe
 
 ### Where the value type lives (decision 20)
 
-The knob needed a type core Http could name. `HttpMinDataRate` was a public type of this package, which
-core cannot reference, so there were two options:
+Core Http needs to name the rate without referencing the transport. There are two options.
 
 - **The context carries primitives** (`double` octets per second and a `TimeSpan` grace period). Core
   stays free of the type, but the knob becomes two members whose "disabled" state needs a third
@@ -2718,22 +2657,10 @@ core cannot reference, so there were two options:
   listener limits, the parse context and the typed feature, and `null` keeps meaning "no rate"
   everywhere.
 
-The type moved: `Assimalign.Cohesion.Http.HttpMinDataRate`, in `Assimalign.Cohesion.Http`. It is a value
-object of the protocol, like `HttpMethod` or `HttpPriority`, not a feature contract, so decision 20's
-rule ("core holds base contracts and generic seams only") admits it. Its constructor now also refuses a
-`NaN` rate, which compared false against zero and slipped through, and would have made every allowance
-`NaN`.
-
-**The break, accepted on decision 15's terms during the previews.** The type changed namespace and
-assembly, so:
-
-- **Source:** code that names `HttpMinDataRate` with only `using Assimalign.Cohesion.Http.Connections;`
-  adds `using Assimalign.Cohesion.Http;`. Code in a namespace under `Assimalign.Cohesion.Http` (this
-  package's own, for instance) resolves it unchanged.
-- **Binary:** an assembly compiled against 10.0.0-preview.1 that references
-  `Assimalign.Cohesion.Http.Connections.HttpMinDataRate` fails to load the type. A type forward cannot
-  bridge it, because the namespace changed with the assembly.
-- The shape is unchanged: the same constructor, `BytesPerSecond` and `GracePeriod`.
+`Assimalign.Cohesion.Http.HttpMinDataRate` belongs to core Http alongside `HttpMethod` and
+`HttpPriority`. It represents a protocol value, so it fits decision 20's restriction to base
+contracts and generic seams. The constructor validates `BytesPerSecond` and `GracePeriod`,
+rejecting `NaN` because it would make every allowance `NaN`.
 
 ### Cost
 
@@ -2750,31 +2677,19 @@ No reflection or code generation: a nullable reference on the context, a freeze 
 
 ## Minimum response data rate (#1384)
 
-### The hole this closes
+### Why the transport enforces a rate
 
-A client that never reads a response held the server's response writer for as long as it liked:
+A slow reader can retain the response writer, handler and buffers indefinitely without
+triggering a keep-alive timeout (CWE-400). HTTP/2 writers wait for send-window credit and share
+a connection write gate. HTTP/3 flushes depend on QUIC's `MAX_STREAM_DATA` and `MAX_DATA`
+credit. HTTP/1.1 needs a bound on both buffered and streamed writes, including the response
+head.
 
-- **HTTP/2.** A writer waits for send-window credit, and a peer that grants none (an initial window
-  of 0, or no `WINDOW_UPDATE` after the first 65,535 octets) parked it with no deadline. A peer that
-  stopped reading the TCP connection itself parked the writer that held the connection's write gate,
-  and every other writer behind it.
-- **HTTP/3.** QUIC paces a response with `MAX_STREAM_DATA` and `MAX_DATA`; a peer that grants no
-  credit blocked the response's flushes with no deadline. The frame headers were written octet by
-  octet through the stream adapter, whose synchronous writes flush, so a stalled write could block a
-  thread no token could reach.
-- **HTTP/1.1.** The streaming sink enforced `MinResponseDataRate`, but the buffered path, every
-  ordinary response, did not, and the sink did not bound its head write.
-
-Each blocked write kept its handler and buffers alive, up to `MaxStreamsPerConnection` per HTTP/2
-connection. The connection was never idle, so #1085's keep-alive never fired. An unauthenticated
-client could hold server resources indefinitely with ordinary requests (a slow-read denial of service,
-CWE-400). 10.0.0-preview.1 shipped every one of these paths unbounded, except the HTTP/1.1 sink.
-
-### What every version enforces now
+### Response rate enforcement
 
 `HttpConnectionListenerLimits.MinResponseDataRate` (default 240 octets per second after a 5-second
-grace period) now holds every response body on every version, buffered and streamed. The rate, as on
-the request side, is an average measured with `MinDataRateGate` over the time the transport waits for
+grace period) applies to buffered and streamed responses on every version. As on the request
+side, `MinDataRateGate` measures the average over the time the transport waits for
 the peer, and only that time: a handler that is slow to produce its response is never charged. When the
 allowance runs out, the transport releases the peer's slot with its version's signal, the exchange's
 `RequestCancelled` fires, and the stalled write throws an `OperationCanceledException` carrying that
@@ -2894,25 +2809,11 @@ is shared by every stream and the pump, so it stays held to the listener's rate.
   written to its connection (HTTP/1.1) or request stream (HTTP/3). On HTTP/2 they share the connection's
   output and are bounded with it.
 
-### Breaking changes
+### Rate configuration in Web.Hosting
 
-These are behavior breaks against 10.0.0-preview.1, accepted on decision 15's terms like #1383's type
-move:
-
-1. **Slow readers are cut by default.** HTTP/2 and HTTP/3 responses, and HTTP/1.1 buffered responses,
-   used to wait for a reader indefinitely. Under the default 240 octets per second over 5 seconds, a
-   reader slower than the rate, or one that pauses longer than its allowance, now has its response
-   cancelled with the version's signal above. On HTTP/2 a connection window left uncredited for a grace
-   period ends every stream with `GOAWAY(ENHANCE_YOUR_CALM)`, and an output that stops draining, a peer
-   that has stopped reading the connection, aborts it, whatever writer the stall holds. An endpoint
-   whose readers legitimately pause disables the rate for its own responses.
-2. **The HTTP/1.1 streaming sink fails differently.** A reader below the rate used to fail the write
-   with an `IOException` and abort the exchange. The write now throws an `OperationCanceledException`
-   carrying the exchange's `RequestCancelled`, and the connection is aborted.
-3. **Web.Hosting rejects malformed rate configuration.** `Limits:MinRequestBodyDataRate` (#1383) and
-   `Limits:MinResponseDataRate` were not bound before, so any value under them was ignored. They now
-   bind, and a value that is neither `none`/`disabled` nor a section with a positive `BytesPerSecond`
-   and `GracePeriod`, such as a bare number, fails startup.
+For `Limits:MinRequestBodyDataRate` and `Limits:MinResponseDataRate`, Web.Hosting accepts
+`none`, `disabled` or a section with positive `BytesPerSecond` and `GracePeriod`. Malformed
+values such as a bare number fail startup.
 
 ### AOT posture and cost
 
@@ -2934,11 +2835,9 @@ tuples, and a write that completes synchronously completes its async helpers syn
 
 ### The fact the boundary needs
 
-The minimum response data rate already cancels slow readers (#1384), and a peer may reset a stream
-or send HTTP/3 `STOP_SENDING` while a handler streams its response. Previously a fault boundary had
-only the response exception's type and cancellation token to distinguish those outcomes from an
-application defect. A middleware wrapper could change the exception type and make an expected
-cancellation reach `OnException` as an application fault.
+A slow reader can trigger rate enforcement (#1384), and a peer can reset the stream or send
+HTTP/3 `STOP_SENDING` during a response. Middleware can wrap the resulting exception, so its
+type and token alone cannot reliably distinguish cancellation from an application fault.
 
 Every exchange control must implement `IHttpExchangeControl.ResponseAbortedByClient`.
 Each protocol reports `false` until the transport abandons the response on the client's account,
@@ -2986,8 +2885,8 @@ feature allocation or response interceptor. Web.ErrorHandling checks the report 
 middleware wraps the transport exception and ends the exchange as `request_canceled` without
 an Error log or `OnException`.
 
-The HTTP/3 extended CONNECT transport path did not exist in 10.0.0-preview.1. Its HEADERS and DATA
-classification now follows the same behavior as ordinary responses without changing tunnel rate policy.
+HTTP/3 extended CONNECT classifies HEADERS and DATA failures the same way as ordinary responses.
+Tunnels retain their own rate policy.
 
 The implementation remains AOT compatible: interface dispatch, static delegates and value tuples,
 with no reflection. HTTP/1.1 and HTTP/3 final writes reuse the exchange token when the caller passes
@@ -3086,26 +2985,9 @@ gets the same two limits in `Http1MessageReader`, which used to throw the same e
 request-line octet check) is answered with `400`, and one longer than 32 characters with `501`,
 the status RFC 9112 §3 gives a method longer than any the server implements.
 
-**Behavior changes (#1334, #1387).** Accepted on decision 15's terms:
-
-- *Observable by clients.* HTTP/2 and HTTP/3 now reset requests they used to dispatch: `GET *`,
-  a `:path` such as `*foo` or `*?x` on any method, a classic CONNECT that carries `:scheme` or
-  `:path`, and a classic CONNECT whose `:authority` is absent or is not `host:port`. HTTP/1.1
-  already refused all of them.
-- *Observable by clients.* HTTP/2 and HTTP/3 now reset a request with obs-text (an octet above
-  `0x7F`) in `:path`, `:authority`, or `Host` (#1387). HTTP/3 dispatched it before, since QPACK
-  already decoded Latin-1; HTTP/2 dispatched it with each such octet read as `?`. HTTP/3 also
-  resets a request whose `Content-Length` carries `U+0085` or `U+00A0` beside its digits, which it
-  used to enforce as the bare number.
-- *Observable by applications.* On HTTP/2, an obs-text octet in a header value now reaches
-  `Request.Headers` as the Latin-1 character of the same value instead of `?` (#1387), as it
-  already did on HTTP/1.1 and HTTP/3.
-- *Observable by clients.* A `:method` that is not a token or is longer than 32 characters resets
-  its HTTP/2 or HTTP/3 stream instead of ending the connection or faulting the receive
-  enumeration. On HTTP/1.1 it is answered with `400` or `501` instead of throwing out of
-  `ReceiveAsync`.
-- *Public API.* `HttpFieldNormalization.ValidateRequestTarget` is a new public member of the core
-  `Assimalign.Cohesion.Http` package.
+HTTP/2 and HTTP/3 reset the stream for obs-text (octets above `0x7F`) in `:path`, `:authority`
+or `Host` (#1387). Other header values preserve obs-text as Latin-1 in `Request.Headers`. HTTP/3
+also resets a stream if `Content-Length` contains `U+0085` or `U+00A0` beside the digits.
 
 ## HTTP/2 request content-length (RFC 9113 §8.1.1, #1378)
 
@@ -3140,12 +3022,6 @@ The content check runs before the cap. A declaration over the cap was refused at
 body within its declaration is within the cap too, and a body that runs past both is reported as
 malformed, not as too large. A CONNECT's DATA is tunnel traffic (RFC 9113 §8.5), so its
 declaration binds nothing.
-
-### Behavior changes
-
-- *Observable by clients.* An HTTP/2 request whose content contradicts its `content-length`, whose
-  `content-length` is not a valid length, or whose head ends the stream while declaring content is
-  reset with `PROTOCOL_ERROR`. It used to be dispatched, and its body read as whatever arrived.
 
 ## Client faults on HTTP/2 and HTTP/3 (#1378)
 
@@ -3221,13 +3097,7 @@ the raw QUIC unread-upload stop. In the connection-loss theory, control FIN comp
 without checking connection loss; control reset and driver abort likewise only signal the failure.
 Those three triggers need no exception handling. A temporary post-flush barrier reproduced all four
 forbidden-control cases failing with `0x105` before the filter and passing after it; the barrier was
-removed. This is test reliability only, with no shipped behavior, dependency or preview.1 break.
-
-**Behavior and advisory triage (#1430).** This replaces the post-preview streaming body's former
-`IOException` contract. The scoped defect is absent from 10.0.0-preview.1, which buffered the complete
-HTTP/3 body before publishing an exchange. On the current streaming implementation an unauthenticated
-peer could cause incorrect fault logs and error handling (CWE-755, low severity). There is no public
-signature change or new dependency.
+removed.
 
 **Connection loss on HTTP/1.1 and HTTP/2 (#1439, owner decision 45).** Both versions now expose
 `OperationCanceledException` carrying the exchange's exact `RequestCancelled` token. HTTP/1.1 links
@@ -3242,16 +3112,6 @@ also observes exchange cancellation on both protocols. A failed interim flush ca
 exchange token, including failures preceding the driver's closure signal. A latched body rejection
 keeps precedence; cancellation by only the caller retains that caller's token. Web.Hosting records `request_canceled` through
 `UseErrorHandling()`, with no Error log, `OnException`, or replacement `500`.
-
-**Breaking behavior and advisory triage (#1439).** Against 10.0.0-preview.1, dispatched HTTP/1.1 body
-EOF/transport failures now cancel instead of exposing an I/O failure; incomplete EOF no longer
-latches the later #1340 `400`. HTTP/2 cancellation now carries the exchange token instead of its
-stream token. Malformed framing bytes and pre-dispatch head truncation retain their behavior. The
-released code has both cancellation gaps, reachable by unauthenticated peers on body-reading
-endpoints (CWE-755, low severity: incorrect cancellation and application fault handling). Preview.1
-had no current server Error telemetry; its exception boundary could nevertheless invoke `OnException`
-and attempt a `500`. The HTTP/1.1 lazy-interim bypass was present in preview.1; HTTP/2 lazy solicitation
-arrived later in #1385. No new public signature or dependency is introduced.
 
 ### The read reports the fault, not the reset
 
@@ -3317,9 +3177,8 @@ The control exists only in the response phase. `HttpExchangeInterceptorRequestCo
 (core Http DESIGN, "The body signal") lets a request-scoped interceptor join it only for a request whose
 body can fault, which an HTTP/2 or HTTP/3 request need not declare:
 
-- **HTTP/1.1** sets it from the framing: chunked, or a `Content-Length` above zero. The framing is now
-  decided before the head hooks run, so a request whose framing cannot be read is refused before any
-  hook sees it; it used to be refused after them.
+- **HTTP/1.1** sets it for chunked framing or a positive `Content-Length`. The transport rejects
+  unreadable framing before any head hook runs.
 - **HTTP/2** sets it when the head's HEADERS frame did not carry `END_STREAM`, whatever `content-length`
   it declares, since DATA or a trailer section may still follow. A CONNECT never has one.
 - **HTTP/3** sets it unless the request stream's FIN is already buffered behind its HEADERS frame
@@ -3335,9 +3194,7 @@ body can fault, which an HTTP/2 or HTTP/3 request need not declare:
   and does not arm automatic `100 Continue`. Real-QUIC tests pin both empty and DATA-bearing
   requests. Web.Hosting allocation coverage measures the saved client-fault registration and
   feature; its always-registered response-starting interceptor still needs the response phase.
-  There is no source break from 10.0.0-preview.1: this body signal and incremental reader were
-  introduced after that release. Compared with intervening builds, hooks now observe `false`
-  when the driver already knows there are no bytes after the head.
+  Hooks observe `false` when the driver already knows there are no bytes after the head.
 
   Part 2 validation (#1453, #1451) keeps the input-completion allocation test and its
   assertion unchanged and measures 3,200 B saved across 16 requests (200 B/request).
@@ -3355,32 +3212,10 @@ body can fault, which an HTTP/2 or HTTP/3 request need not declare:
   readonly field and the one-shot completion callback in a separate mutable field, following
   the same constructor convention as production code.
 
-### Behavior changes
-
-- *Observable by applications.* On HTTP/2, a read of a body the transport rejected now throws the
-  rejection's `IOException` even after the stream's reset fired `RequestCancelled`; it used to throw
-  `OperationCanceledException` when the reset came first.
-- *Observable by hosts.* After a malformed HTTP/2 or HTTP/3 body reset the stream, `SendAsync` leaves
-  the exchange's status at `400` instead of whatever was staged.
-- *Observable by applications.* An HTTP/3 body read that meets the client's `RESET_STREAM` throws an
-  `OperationCanceledException` with `RequestCancelled` already fired; it used to throw an `IOException`.
-  An HTTP/3 body read that finds a connection error now reports a `400` client fault, and `SendAsync`
-  writes nothing for that exchange and adopts the `400`; it used to try to send the staged response on the
-  aborted connection.
-- *Performance (HTTP/3 over the QUIC driver).* Since #1427 the default Web server's client-fault gate
-  omits its response registration and feature for a bodiless request whose FIN the driver already
-  observed. Like the in-memory driver, it retains the gate for buffered body bytes or a positive
-  declared length. Independent response interceptors can still require a response sink, exchange
-  control and response context (see "The body signal for a host's gate").
-- *Observable by clients.* An HTTP/1.1 request whose framing cannot be read (both `Content-Length` and
-  `Transfer-Encoding`, a malformed `Content-Length`, a `Transfer-Encoding` that does not end in `chunked`)
-  is refused before any head hook runs, so a hook can no longer answer it first with its own rejection, a
-  `403` or a `429`; it used to be refused after the head hooks.
-- *Public API.* Every protocol sets the required `HttpExchangeInterceptorRequestContext.CanHaveBody`
-  property from the framing it observes (see "The body signal for a host's gate").
-- *Internal.* `Http2RequestBodyStream` takes its `Http2Stream` instead of a stream id, an abort token and
-  a trailer-publishing delegate, which also saves the delegate it allocated per request.
-  `Http2Stream.ReceiveData` takes the claim for the `413` itself and reports it.
+Every protocol sets the required `HttpExchangeInterceptorRequestContext.CanHaveBody` property
+from the framing it observes (see "The body signal for a host's gate"). On HTTP/2,
+`Http2RequestBodyStream` holds its `Http2Stream` directly, avoiding a per-request trailer
+delegate. `Http2Stream.ReceiveData` claims and reports the `413`.
 
 ## HTTP/2 abuse limits
 
@@ -3456,8 +3291,7 @@ decoded sizes diverge:
 - **Raw accumulation** (`Http2Stream.AppendHeaderBytes`) bounds the on-the-wire
   header-block bytes across a HEADERS frame and all its CONTINUATION frames. It
   trips *before* HPACK decode, so a CONTINUATION flood can never pin memory in
-  the `MemoryStream` — the buffer is capped, replacing the previously-unbounded
-  growth. This is the CONTINUATION-flood defence. Only the field block fragment
+  the `MemoryStream`. Only the field block fragment
   counts: the frame reader strips a HEADERS frame's Pad Length octet and PRIORITY
   fields, and `ProcessHeadersFrameAsync` strips the trailing padding before the
   fragment reaches the stream, so the HPACK decoder never sees framing octets
@@ -3618,8 +3452,8 @@ client whose streams end with a complete response never pays it.
 
 ### PING validation
 
-`ProcessPingFrameAsync` now also enforces the two RFC 9113 §6.7 structural rules
-that were previously unchecked: a PING payload length other than 8 octets is a
+`ProcessPingFrameAsync` enforces both RFC 9113 §6.7 structural rules. A PING payload length
+other than 8 octets is a
 `FRAME_SIZE_ERROR` (checked ahead of the ACK short-circuit so a malformed ACK is
 rejected too), and a PING on any stream other than 0 is a `PROTOCOL_ERROR`.
 
@@ -4073,20 +3907,6 @@ buffered path and through the raw body sink:
   HTTP/3 never send the field, which is connection-specific there.
 - **Interim heads are out of scope.** RFC 9110 §8.6 also forbids `Content-Length` on
   a `1xx`; the interim writers send the fields the caller passes.
-
-### Behavior changes
-
-Accepted on decision 15's terms:
-
-- *Observable by applications and clients.* On every version, a `Content-Length`
-  the application set on a `204` is no longer sent, and on HTTP/1.1 neither is a
-  `Transfer-Encoding` it set there. `Response.Headers` still holds both.
-- *Observable by applications and clients.* A body staged or streamed for a `204`
-  or `304` is discarded silently instead of being sent, as a HEAD body always was.
-  No exception tells the application.
-- *Observable by clients.* An HTTP/1.1 response to HEAD with an empty buffered body
-  no longer carries `Content-Length: 0`, and no version synthesizes a length for a
-  `304` (or a `204`).
 
 ## Connection-specific fields in HTTP/2 and HTTP/3 response heads
 
@@ -4674,35 +4494,6 @@ the drain without an error of its own, so a normal teardown never reports a
 closed critical stream. A reset that arrives before SETTINGS is complete is
 `H3_CLOSED_CRITICAL_STREAM` too.
 
-Before #1083 the drain stopped quietly on the stream's end, on a malformed or
-oversized frame, and on a push `PRIORITY_UPDATE`, which it only recorded; the
-codes in the table above were never sent. `GOAWAY` and `MAX_PUSH_ID` were
-skipped unread until #1083's review, so their payload and ordering rules
-went unchecked.
-
-**Breaking changes (#1083).** These are behavior breaks against
-10.0.0-preview.1, accepted on decision 15's terms like the others in this
-document. A client that did any of the following was tolerated, and now has
-its connection closed with the code above or in "QPACK encoder/decoder
-streams":
-
-- ends or resets its control stream, or either QPACK stream, while the
-  connection is open;
-- sends on its control stream a `CANCEL_PUSH`, a push `PRIORITY_UPDATE`,
-  a request `PRIORITY_UPDATE` that names no client-initiated bidirectional
-  stream, a `DATA`, `HEADERS`, or `PUSH_PROMISE` frame, a second
-  `SETTINGS`, a reserved HTTP/2 frame type, or a frame the stream ends
-  inside;
-- sends a `GOAWAY` or `MAX_PUSH_ID` that is not exactly one integer, a
-  `GOAWAY` that raises its identifier, or a `MAX_PUSH_ID` that lowers its
-  maximum;
-- sends a Section Acknowledgment or an Insert Count Increment on its QPACK
-  decoder stream.
-
-A client that names many unopened streams in `PRIORITY_UPDATE` frames also
-has updates past the first 128 dropped, where every one was kept before (see
-"RFC 9218 extensible priorities").
-
 ### QPACK encoder/decoder streams
 
 Each of the QPACK encoder (0x02) and decoder (0x03) streams may appear
@@ -4721,12 +4512,6 @@ or allocation proportional to attacker-supplied instruction lengths. Capacity
 zero is accepted repeatedly, including across reads; FIN/reset still ends
 the connection with `H3_CLOSED_CRITICAL_STREAM`. The enabled-table parser is
 unchanged.
-
-This is a behavior break against 10.0.0-preview.1 on decision 15's terms:
-forbidden instructions that were ignored now close the connection. The tag
-left disabled-table encoder bytes unprocessed. Unauthenticated clients can
-reach that validation gap (CWE-20); no security impact beyond the requester's
-own protocol behavior has been established.
 
 The peer's decoder stream is read for the connection's lifetime too
 (`WatchQPackDecoderStreamAsync`), and its instructions are checked. The
@@ -4809,8 +4594,7 @@ flight, or whose body is still arriving, holds back no other stream. Request
 interceptor hooks run inline under the CPU-only parse-hook contract, matching
 HTTP/2. A blocking synchronous hook can stall acceptance (#1338); long work
 belongs in a lazy body wrapper or asynchronous response callback that explicitly
-offloads it. The post-preview.1 thread-isolation behavior is removed; the CPU-only
-hook contract and public surface shipped in 10.0.0-preview.1 are unchanged.
+offloads it.
 The channel is unbounded because QUIC's
 concurrent-stream limit already bounds it, and it holds request heads, never
 bodies. When acceptance stops, the loop waits for every started stream to finish
@@ -5069,11 +4853,9 @@ observed background disposal of its stream after exchange cleanup, covering a ho
 that never called `SendAsync` and a peer reset. The connection still owns the bounded
 delivery wait, including a stream disposal already started by the exchange.
 
-Preview.1 retained each wrapper until the connection closed, even after both pipes
-completed. Repeated unauthenticated requests on a long-lived opt-in HTTP/3 connection
-could therefore grow retained managed memory (CWE-401). The driver's current-streams
-gauge now falls as requests are released; this diagnostic behavior change against
-preview.1 follows decision 15. Tests pin HTTP/3's half completion over the in-memory
+Releasing completed wrappers bounds retention on long-lived connections. The driver's
+current-streams gauge falls as requests are released. Tests pin HTTP/3's half completion over
+the in-memory
 driver and verify real QUIC request-stream release and the gauge separately.
 
 ### A client's cancellation fires `RequestCancelled` (#1329)
@@ -5211,15 +4993,7 @@ and keys the QPACK Stream Cancellation the reset owes when the dynamic table is
 enabled. A unidirectional stream is handled as before, bounded by the
 connection rather than the ended enumeration. The same loop runs after the
 receive enumeration ends without a graceful close, until the host disposes the
-connection. Before #1306 such a stream was never accepted: its client waited
-until the QUIC connection closed — up to a host's whole drain window — before it
-could retry.
-
-**Breaking change (#1306).** A behavior break against 10.0.0-preview.1,
-accepted on decision 15's terms: a request stream a client opens once the
-accept loop has stopped is reset with `H3_REQUEST_REJECTED` at once. In
-10.0.0-preview.1 such a stream stayed pending, unanswered, until the QUIC
-connection closed.
+connection.
 
 ### Incremental reads off the PipeReader
 
@@ -5366,9 +5140,7 @@ capacity also fits the 62-bit prefixed integers every QPACK implementation must
 decode ([RFC 9204 §4.1.1](https://www.rfc-editor.org/rfc/rfc9204.html#section-4.1.1)),
 including the five-bit-prefix Set Dynamic Table Capacity instruction. The numeric
 options stay `long`; validation happens before assignment so a failed update retains
-the previous setting. This is a behavioral break against 10.0.0-preview.1: values
-from 2^62 through `long.MaxValue` previously succeeded, then lost their high bits in
-SETTINGS while the decoder retained the configured value. Signatures are unchanged.
+the previous setting. This keeps the SETTINGS value consistent with the decoder's limit.
 
 Opting in is a per-listener, public configuration choice:
 `options.UseHttp3(listener, o => o.QPack.MaxTableCapacity = 4096)`. The public
@@ -5706,8 +5478,8 @@ Recognition (`:protocol`), validation, and the `IsExtendedConnect` /
 every present protocol name (#1477). Internal spaces, slashes and every other non-token
 character are refused before context construction; the public context initializer also guards
 direct construction. HTTP/2 and HTTP/3 regressions verify stream-local refusal and continued
-service of sibling streams. Against 10.0.0-preview.1, accepting non-token protocol names is
-replaced by `PROTOCOL_ERROR` / `H3_MESSAGE_ERROR` stream rejection, a behavioral break.
+service of sibling streams. A non-token protocol name triggers `PROTOCOL_ERROR` on HTTP/2 and
+`H3_MESSAGE_ERROR` on HTTP/3.
 
 - A **present but empty** `:protocol` is malformed on every method. A
   protocol name is a token, `1*tchar` (RFC 9110 §5.6.2), so `""` names no
@@ -6002,16 +5774,6 @@ grant intact. The granted writer owns the gate and must release it exactly once
 in `finally`, including when its write then observes cancellation. Scheduler
 disposal cancels queued acquisitions under the same nonblocking rule.
 
-**Breaking behavior against 10.0.0-preview.1 (#1455).** A concurrent cancellation
-and grant or scheduler disposal now finish instead of deadlocking the frame pump,
-the canceller and later writes such as GOAWAY. This is the preview behavior change
-recorded on decision 15's terms; public contracts and priority ordering are unchanged.
-The released scheduler contains both blocking disposals. An unauthenticated peer
-can reach cancellation through a reset of a stream whose writer uses its request
-cancellation token; exploitation also requires concurrent write contention and
-the grant/cancellation race (CWE-833, proposed medium severity for race-dependent
-denial of service).
-
 ### HTTP/3 posture
 
 HTTP/3 multiplexes streams at the QUIC layer, so there is no shared connection
@@ -6054,11 +5816,6 @@ state**:
   or beyond that bound without treating it as permission to open a stream. This keeps
   transport facts in Connections and HTTP validation here (decision 20).
 
-**Breaking behavior against 10.0.0-preview.1 (#1425).** A request PRIORITY_UPDATE
-whose ID exceeds the transport's published allowance now closes the connection with
-`H3_ID_ERROR` (RFC 9218 §7.2); that release accepted such IDs. The optional facet is
-additive and requires no change to existing multiplexed connection implementations.
-
 ### AOT posture
 
 No reflection or dynamic dispatch. Frame parsing is span-based; the priority
@@ -6095,9 +5852,7 @@ C1 controls (`U+0080-U+009F`). This authority-specific restriction is separate f
 generic field content, which permits every obs-text character.
 Null and empty retain endpoint-derived authority behavior. Validation applies even
 when advertisement is currently disabled, so enabling it later cannot activate an
-unsafe value. Compared with 10.0.0-preview.1, control-bearing or spaced authority
-text now throws `ArgumentException` at assignment, before listener construction
-or binding, instead of failing each advertised response during encoding.
+unsafe value. Control characters or spaces in the authority cause `ArgumentException` at assignment.
 Port syntax still uses the existing binding check; no per-response work is added.
 
 ### Where the advertisement is decided and injected
@@ -6268,7 +6023,7 @@ absence is understood as intentional rather than an oversight.
 Resource names describe the failure in a short PascalCase noun phrase of at most 40
 characters, such as `Http2RequestBodyTooLarge` or `Http3RequestHeadersTimeout` (#1471).
 The identifier cleanup preserves message text, placeholders, ordering and cached lifecycle
-diagnostics; it adds no public API or breaking behavior against 10.0.0-preview.1.
+diagnostics.
 
 Exception diagnostics live in `src/Properties/ErrorMessages.resx`. The shared build targets
 use MSBuild strongly typed resource generation to produce an internal `ErrorMessages` class
@@ -6276,7 +6031,7 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.
 
 The ordinary HTTP/3 completion path may stop an unread request body with `H3_NO_ERROR`.
@@ -6308,8 +6063,5 @@ length, comparing or hashing the field, using it as a dictionary or set key, and
 formatting it are safe without running a constructor. The existing `ToString()`
 representation remains `<empty>`; the type has no ordering contract.
 
-This changes the default field's `Length` from a `NullReferenceException` in
-10.0.0-preview.1 to 32, a behavior change recorded on decision 15's terms. The type
-is internal, and constructed entries retain their existing size calculation.
-The dynamic table still tracks populated entries by its count, so empty buffer
+The dynamic table tracks populated entries by its count, so empty buffer
 slots do not contribute this overhead to the table's occupied size.

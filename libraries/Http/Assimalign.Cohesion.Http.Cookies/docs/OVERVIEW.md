@@ -65,11 +65,8 @@ case-sensitive. The original domain spelling is preserved on the wire.
 JSON null maps to default, invalid JSON text produces `JsonException`,
 and generated converters support dictionary keys.
 
-The extension collection's type change from `IList<string>` is a source
-and binary break from 10.0.0-preview.1; recompile consumers and use the
-typed list or project `.Value` for string readers. Direct string `Add`
-calls still compile, but invalid text now throws before it enters the list.
+Read an extension's text through `.Value`. Adding a string converts it to `HttpCookieExtension`
+and rejects invalid text before the list changes.
 
-See [DESIGN.md](DESIGN.md) for grammar details, lazy feature behavior,
-default semantics, the model/policy boundary, and the changes in #1472
-and #1474.
+See [DESIGN.md](DESIGN.md) for grammar details, lazy feature behavior, default semantics and the
+model/policy boundary.

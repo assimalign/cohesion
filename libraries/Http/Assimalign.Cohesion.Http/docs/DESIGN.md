@@ -20,10 +20,8 @@ Their `IsValid` methods compose the existing span-based field syntax checks;
 `TryCreate` supports non-throwing composition. Nullable string conversions preserve
 absence, and consumers reject `default` wherever an actual value is required.
 
-Neither `HttpHeaderKey` nor `HttpHeaderValue` changes, so request parsing does not
-acquire configuration validation. Compared with 10.0.0-preview.1 these two types
-and their generated constructors, conversion, comparison and JSON surfaces are
-additions. Feature packages document the configuration signatures they adopt.
+Request parsing uses `HttpHeaderKey` and `HttpHeaderValue` independently of configuration
+validation. Feature packages document their configuration signatures.
 
 ## Field sections, repeated fields, and trailers
 
@@ -57,11 +55,9 @@ view created while it is empty follows later inline insertion, dictionary growth
 removal and reuse. Mutations through the view still fail. `Add` retains an empty
 value as a present field; assigning an empty value through the indexer removes
 it. Enumeration visits the inline field and then the dictionary. Field-name order
-after removals and reinsertions is unspecified, as it was for dictionary storage;
-repeated values within a field retain their order.
+after removals and reinsertions is unspecified. Repeated values within a field retain their order.
 
-This changes no public contract from 10.0.0-preview.1. It removes the eager empty
-dictionary allocation and the first field's bucket/entry allocations. The
+Inline storage avoids allocating an empty dictionary or buckets and entries for the first field. The
 collection itself carries the inline key/value and the live-view reference;
 larger collections still allocate their ordinary dictionary. The alternative,
 putting the first field into that dictionary when the second arrives, would make
@@ -249,12 +245,10 @@ quirks.
   `IsTeValueValidInHttp2Or3`) — `Connection`, `Proxy-Connection`, `Keep-Alive`,
   `Transfer-Encoding`, and `Upgrade` are forbidden in HTTP/2 and HTTP/3, and
   `TE` may only be `trailers` (RFC 9113 §8.2.2, RFC 9114 §4.2). The HTTP/2 HPACK
-  decoder and the HTTP/3 codec share this rule — closing a real gap where the
-  HTTP/3 path previously did not reject these fields.
+  decoder and the HTTP/3 codec share this rule.
 - **Repeated-field combining** (`CombineFieldValue`) — the request `Cookie`
   field coalesces with `"; "` (RFC 9113 §8.2.3, RFC 9114 §4.2.1); `Set-Cookie`
-  is never folded; other list fields combine as distinct values. Previously the
-  HTTP/3 path combined cookies with a comma; now it matches HTTP/2.
+  is never folded. Other list fields combine as distinct values.
 - **Request-target forms** (`ValidateExtendedConnect`, `ValidateRequestTarget`)
   — the pseudo-header shapes HTTP/2 and HTTP/3 share. An extended CONNECT
   carries a non-empty `:protocol` with `:scheme`, `:path`, and `:authority`
@@ -503,16 +497,10 @@ reflection is introduced, and the value remains one reference wide. The Web
 endpoint generator emits loops over this list for supported query sequences;
 scalar bindings still use `Value`.
 
-**Breaking changes from 10.0.0-preview.1**, accepted during previews on decision
-15's terms: parsed duplicates select the first scalar instead of the last;
-`Add` appends duplicates instead of throwing; value equality observes all
-occurrences; a missing value is distinct from one explicitly empty occurrence.
-Serialization now includes every value. Supported scalar sequence parameters
-in generated endpoints infer query binding; an explicit `[FromBody]` retains
-body binding (see Web.Api's DESIGN).
+Generated endpoints infer query binding for supported scalar sequences. Use `[FromBody]` to bind
+a sequence from the request body (see Web.Api's DESIGN).
 
-**In-repository caller audit.** No caller or existing test explicitly requires
-last-wins. The following scalar readers now observe the first occurrence:
+**Scalar consumers.** These readers use the first occurrence.
 
 - `ConfigurationEndpointService` (ConfigurationStore.Hosting): `name`.
 - `SecretsEndpointService` (SecretStore.Hosting): `path`, `name`,
@@ -526,10 +514,10 @@ last-wins. The following scalar readers now observe the first occurrence:
   records the first occurrence once per key. Their disclosure/redaction scope
   is unchanged.
 
-Non-scalar consumers were checked too. `OutputCacheKeyBuilder` now includes
+Non-scalar consumers use the full sequence. `OutputCacheKeyBuilder` includes
 all occurrences in order for both all-key and selected-key variation, with
 escaped components so decoded separators cannot collide. `HttpQuery.Create`
-now writes every occurrence, covering HTTPS and directory redirects and
+writes every occurrence, covering HTTPS and directory redirects and
 `RewriteContext` serialization. `RewriteUrl` parses replacements through the
 same parser. Request wrappers retain the complete collection by reference.
 
@@ -705,11 +693,6 @@ other legal token character retain their spelling; optional parameter values kee
 their existing quoted-string semantics. Existing null/empty argument guards remain.
 No public member or value type is added (decision V3).
 
-**Breaking behavior from 10.0.0-preview.1:** these constructors previously retained
-non-empty invalid names and tokens even though their parsers discarded or rejected
-them. They now refuse those inputs during construction. Parser behavior and valid
-inputs are unchanged.
-
 ### Why static parsers/selectors, not interfaces
 
 `HttpAcceptParser` and `HttpContentNegotiation` are `static` helper classes, following
@@ -786,13 +769,9 @@ where the `Try` forms return `false`.
   at least one character, none of them a dot or a path separator, which is exactly what
   the file-name lookup can extract. `css`, `site.css`, and `.tar.gz` map to nothing.
 
-The single `TryGetContentType(fileNameOrExtension)` it replaces accepted both forms and
-could not tell a file named `json` from the bare extension token `json`, so it read every
-dotless name as an extension. `Web.StaticFiles` passes file names, so an upload named
-`html` under the static root was served as `text/html` — stored XSS from a file name —
-and passed the `ServeUnknownContentTypes = false` gate meant to block it. The bare-token
-form is gone rather than kept beside the split: a lookup that guesses is the defect. The
-source break is accepted during the previews.
+The two lookups distinguish dotless file names from bare extension tokens. Serving an upload
+named `html` as `text/html` would bypass the `Web.StaticFiles` check for
+`ServeUnknownContentTypes = false` and expose the application to stored XSS.
 
 `CreateMap` still accepts a key with or without its leading dot. A key is always an
 extension, so there is nothing to disambiguate: the key `gltf` maps `.gltf`, and a file
@@ -802,12 +781,6 @@ An empty key, a dot without a suffix, an interior dot (`.tar.gz`) or a path sepa
 therefore throws a resource-backed `ArgumentException` during map creation. No new
 extension type or public member is needed. Empty mapping values retain the existing
 skip behavior once their key has passed validation.
-
-**Breaking behavior from 10.0.0-preview.1:** invalid keys previously ignored or
-retained by `CreateMap` now throw. In particular `.tar.gz` and `.` could never be
-matched even by preview.1's combined lookup. Keys containing path separators could
-match that older permissive lookup but cannot match either current lookup; they are
-also refused at composition. Valid bare and dotted single extensions are unchanged.
 
 ### AOT posture
 
@@ -924,10 +897,8 @@ valid surrogate pairs, empty strings, and Unicode scalar boundaries still
 serialize and parse without replacement. Validation scans without allocating an
 encoded byte array, leaving encoding to serialization.
 
-**Breaking from 10.0.0-preview.1:** decimals that round out of range now throw
-`ArgumentOutOfRangeException` at `FromDecimal`, and unpaired surrogates now throw
-`ArgumentException` at `FromDisplayString`, rather than allowing an instance
-whose later serialization throws `HttpException`. Public signatures are unchanged.
+`FromDecimal` throws `ArgumentOutOfRangeException` if rounding puts the value outside the range.
+`FromDisplayString` throws `ArgumentException` for an unpaired surrogate.
 
 ### AOT posture
 
@@ -1023,9 +994,7 @@ restriction does not apply to generic field content, which permits all obs-text.
 Null and empty hosts retain same-host meaning;
 case-insensitive host equality and quoted-string escaping remain unchanged.
 `TryParse` checks the same rule before construction and returns false for an unsafe
-host. This is a behavioral break from 10.0.0-preview.1: control-bearing or spaced
-hosts now fail before formatting or advertising a response. Public signatures stay
-unchanged; the rule is a composition check on the shared grammar type.
+host.
 
 ### Tolerant parsing, strict port
 
@@ -1064,10 +1033,7 @@ accepts its RFC 9110 token grammar (#1477); spaces, `/`, delimiters and controls
 throw a resource-backed `ArgumentException`. Null continues to mean absent.
 `ValidateExtendedConnect` applies that rule before the transport constructs a context,
 so malformed peer input follows the existing stream-error path. `IsExtendedConnect`
-also requires a token. The `Protocol` initializer postdates 10.0.0-preview.1;
-the validator and classifier existed then, so refusing a non-token protocol on the
-wire or returning false from classification is a breaking behavior change against
-that release. No public surface is added.
+also requires a token.
 
 The application-facing feature, `IHttpExtendedConnectFeature` (`context.ExtendedConnect`), ships in
 `Assimalign.Cohesion.Http.ExtendedConnect`. Its interceptor installs the feature from `Protocol` and
@@ -1079,13 +1045,9 @@ tunnel exists.
 
 Only the transport can perform the accept: it writes a HEADERS block without `END_STREAM` through the
 connection's shared HPACK or QPACK state and frames `DATA` under the stream's flow-control windows.
-#1316 therefore put the feature contract in the core, so that the transport could install its own
-implementation without referencing a feature package. That contradicted the rule in "Why the seam is
-core and the features are not" below, and owner decision 20 (2026-10-09) reversed it in #1368: the
-accept became a mechanism on `IHttpExchangeControl`, the generic control that exists so that a new
-wire mechanism needs no per-capability contract, and the feature returned to `Http.ExtendedConnect`,
-its preview.1 home. The TLS session feature that sat beside it moved to `Assimalign.Cohesion.Http.Tls`
-in #1367, so the core now holds no transport-produced feature contract.
+The generic `IHttpExchangeControl` exposes the wire operation without a dependency on feature
+packages (owner decision 20, #1368). `Http.ExtendedConnect` owns the feature contract and
+`Http.Tls` owns the TLS session feature.
 
 Two consequences follow:
 
@@ -1097,13 +1059,11 @@ Two consequences follow:
   `AddResponseInterceptor`, so the transport builds a response sink and an exchange control for each
   extended CONNECT, once per WebSocket handshake. Every other exchange keeps the fast path.
 
-`IHttpExchangeControl` shipped in preview.1, and the two members were added as plain interface
-members, not default implementations: a throwing default on a public seam would hide an unsupported
-mechanism behind a runtime failure. The only shipped implementers are the transport's three
-controls. For an implementer outside this repository the addition is a source break: a class
-written against preview.1's interface no longer compiles until it implements `CanAcceptTunnel` and
-`AcceptTunnelAsync` (Http.ExtendedConnect DESIGN, "Behavior change from 10.0.0-preview.1", which also
-records that the feature now needs its interceptor registered).
+Every `IHttpExchangeControl` implementation must supply `CanAcceptTunnel` and
+`AcceptTunnelAsync`. A throwing default would defer the discovery of an unsupported mechanism
+until runtime. The three transport controls implement both members. The listener registers the
+interceptor described in
+[Http.ExtendedConnect](../../Assimalign.Cohesion.Http.ExtendedConnect/docs/DESIGN.md#the-interceptor).
 
 ### What it does not do
 
@@ -1139,9 +1099,8 @@ faults on HTTP/2 and HTTP/3").
 A connection lost before the dispatched body completes instead cancels the exchange on every
 protocol (#1430, #1439; owner decision 45). `RequestCancelled` fires, the read throws
 `OperationCanceledException` carrying that exchange token, and `ClientFaultStatusCode` remains
-`null`. This includes HTTP/1.1 EOF before its declared body ends, replacing #1340's incomplete-body
-`400`. The read's exception and token change from 10.0.0-preview.1 under decision 15; malformed
-framing bytes and configured limits retain their client-fault status.
+`null`. This includes HTTP/1.1 EOF before the declared body ends. Malformed framing and
+configured limits retain their client-fault status.
 
 ### Why a probe on the control, not a typed exception or a feature contract
 
@@ -1249,9 +1208,7 @@ boundary.
   The first added interceptor is held in one singleton array (#1389). With no
   listener response interceptors, the transport retains that same array; a
   second distinct addition promotes the parse-side storage to a list. Equality
-  deduplication and listener-first order remain unchanged. This changes neither
-  public contracts nor preview.1 behavior: per-exchange response joining was
-  introduced after preview.1.
+  deduplication and listener-first order apply in both cases.
 - **The sync/async split encodes pump safety.** The four parse-path hooks are
   synchronous and must be CPU-only — on HTTP/2 they run on the connection's single
   frame pump, where a stalled hook stalls every multiplexed stream; the two
@@ -1368,8 +1325,7 @@ out in #1367 (TLS) and #1368 (extended CONNECT).
   knob at dispatch but this one only at its reader's first read, so the two freeze independently.
   `HttpMinDataRate` is a core value object for this reason: the context, the transport's listener
   limits and the typed feature in `Http.RequestLimits` all name it, and core can name nothing in
-  `Http.Connections`. Moving it from there was a source and binary break (the transport's DESIGN,
-  "Per-request data rates (#1383)", records it).
+  `Http.Connections`.
 - **And the response rate cell (#1384).** `MinResponseDataRate` is the slow-read defence's knob: seeded
   the same way, frozen at the response's first write (`FreezeMinResponseDataRate()` /
   `IsMinResponseDataRateReadOnly`), independently of the request-body knobs. The context therefore
@@ -1753,14 +1709,7 @@ Three correctness details:
   do not splice with its copy. The strong `ETag` form has no such case and is the
   reliable path for resuming a transfer. The caller passes `responseDate`,
   normally the current time, because the core reads no ambient clock (the
-  `HttpFreshness` rule). Through 10.0.0-preview.1 the date form applied the range
-  whenever `Last-Modified ≤ If-Range date`, the rule ASP.NET Core's StaticFiles
-  and `RangeHelper` use. A client holding a *later* date (a file replaced by an
-  older copy, or a client clock ahead of the server's) then got a `206` of a
-  representation its partial copy does not splice with. The two-argument `Matches` was replaced
-  rather than kept beside the new one, since it cannot decide strength without a
-  date. That is a source break for a caller outside this repository, accepted
-  during the previews on the terms of the HTTP/Web program's decision 15.
+  `HttpFreshness` rule).
 - **One-second granularity.** The date comparison and the strength test both run
   on whole Unix seconds, because an HTTP-date carries only whole seconds. A
   sub-second write therefore does not read as "modified", and a date built in code
@@ -1843,17 +1792,16 @@ pass with zero after this fix.
 exchanges with code warmed on a separate collection, four hits and four misses
 per exchange; construction and stamping are outside the measured region:
 
-| Features / initial capacity | preview.1 LINQ lookup expression | Stage 14 base fast path | #1337 entry scan |
+| Features / initial capacity | LINQ lookup expression | Stage 14 base fast path | #1337 entry scan |
 |---|---:|---:|---:|
 | 4 | 1,112 B/exchange | 24 B/exchange | 0 B/exchange |
 | 16 | 1,112 B/exchange | 24 B/exchange | 0 B/exchange |
 
-The comparison evaluates the original LINQ expression against today's collection,
-not a whole-server benchmark of preview.1. The repeated-lookup cost is 136 bytes
+The comparison measures the LINQ expression against the same collection as the entry scan. It
+excludes the rest of the server. The repeated-lookup cost is 136 bytes
 per LINQ lookup plus the first 24-byte Values wrapper; the entry scan allocates
 zero on the first lookup and thereafter. Run the core tests filtered to
 `HttpFeatureLookupTests` with the normal console logger to reproduce the numbers.
-Lookup semantics and the public surface are unchanged from 10.0.0-preview.1.
 
 ## Forwarding headers (RFC 7239 `Forwarded` + `X-Forwarded-*`)
 
@@ -1955,14 +1903,8 @@ header, and the forwarding middleware can apply a trusted hop's scheme and host
 while retaining the original remote endpoint. Node, whole-header (`for` and
 `by`) and resolver regressions cover this case.
 
-**Breaking from 10.0.0-preview.1:** the factory previously accepted every
-nonnegative `int`, and the parser accepted numeric ports through 99999 based
-only on digit count. The factory now rejects numbers above 65535 immediately;
-`TryParse` returns false and `Parse` throws `HttpException` for IP-node numeric
-ports 65536–99999 that previously parsed. Forwarded elements containing those
-IP nodes are consequently malformed too. Addressless nodes retain preview.1's
-five-digit port behavior; this correction removes the overly broad rejection
-introduced during #1478. Public signatures are unchanged.
+For an out-of-range numeric port on an IP node, `TryParse` returns false and `Parse` throws
+`HttpException`. A Forwarded element containing that node is malformed.
 
 ### Deterministic rejection is a security property
 
@@ -2067,12 +2009,9 @@ the phrase, so the table sends `510 Not Extended`.
   `Error` below 500 and `Internal Server Error` for 5xx. An explicit title is
   preserved. This title policy is independent of the empty wire phrase.
 
-**Breaking behavior from 10.0.0-preview.1** (decision 15): a caller that relied
-on `IsValid` returning false, or construction throwing, for an unregistered
-100–599 value now gets a valid status. Core tests cover every integer in the
-range, invalid boundaries, named accessors and phrase rendering. Transport
-tests exercise buffered and streamed responses on all three protocols and
-the unregistered interim encoders.
+Core tests cover every integer in the range, invalid boundaries, named accessors
+and phrase rendering. Transport tests exercise buffered and streamed responses on
+all three protocols and the unregistered interim encoders.
 
 ## Methods are case-sensitive (RFC 9110 §9.1)
 
@@ -2106,12 +2045,6 @@ holds on HTTP/1.1, HTTP/2 and HTTP/3 alike, and so does every consumer that
 compares against the standard instances (routing, CORS, antiforgery, output
 caching, telemetry). Telemetry now reports `get` as `_OTHER` with
 `http.request.method_original` = `get`, as the semantic convention intends.
-
-**Breaking change** (accepted during the previews on decision 15's terms). A method
-built from a token that is not upper case, including through the implicit
-conversion from `string`, no longer equals the standard method it spells, and
-`Value` keeps the case it was given. Code that wrote `request.Method == "get"`
-or mapped a route with `new HttpMethod("get")` now names a different method.
 
 **Alternatives considered.**
 
@@ -2161,11 +2094,8 @@ conservative classification is "no property assumed". This makes the properties
 total (a default-constructed `HttpMethod`, whose `Value` is `null`, also reports
 `false` across the board via the switch's default arm).
 
-`HttpMethod.Query` and the `"QUERY"` arm in `GetCanonicalizedValue` were the only
-other additions. Adding the constant is **non-breaking**: `HttpMethod` equality
-is over the token, so any pre-existing `new HttpMethod("QUERY")` already compared
-equal to the new canonical value. (Equality was `OrdinalIgnoreCase` then and is
-ordinal since #1301, so `new HttpMethod("query")` no longer does.)
+`HttpMethod.Query` is the canonical instance for `"QUERY"`. Ordinal comparison makes it equal to
+`new HttpMethod("QUERY")` and distinct from `new HttpMethod("query")`.
 
 ### `Accept-Query` is an SFV consumer, projected onto `HttpMediaType`
 
@@ -2266,7 +2196,7 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.
 
 The request-target and structured-field parsers also use these resources for error strings
@@ -2298,11 +2228,8 @@ Default-safe hashing does not make a default `HttpHeaderKey` a valid header name
 `HttpHeaderCollection.Add` rejects its null `Value` with `ArgumentNullException`
 before choosing inline or dictionary storage. Non-empty indexer insertion delegates
 to `Add` and has the same validation. Empty and populated collections, including
-capacity-backed and supplied-dictionary collections, therefore preserve the rejection
-from 10.0.0-preview.1 without mutating their contents. The exception's `ParamName`
-is now `key.Value` instead of the comparer's `obj`: code inspecting this diagnostic
-observes a behavior change from preview.1 (decision 15). `HttpHeaderCollectionTests`
-covers these paths; empty inline collections already rejected the key before this fix.
+capacity-backed and supplied-dictionary collections, reject the key without mutation. The
+exception's `ParamName` is `key.Value`. `HttpHeaderCollectionTests` covers these paths.
 
 `HttpPath` treats default as an empty path for `Concat` and `StartsWith`: concatenating
 it returns the other operand, it is a prefix of every path, and only an empty prefix
@@ -2312,12 +2239,8 @@ returns an empty string when no raw target was stored. No constructor, validatio
 public signature, generator declaration or non-default comparison rule changes.
 Null guards introduce no allocation or validation on populated-value paths.
 
-**Breaking behavior from 10.0.0-preview.1** (decision 15): default values that previously
-threw during hashing, path operations or suffix access now produce the results above;
-string formatting and conversion that returned null now return an empty string.
-Default forwarding elements and lists now hash like their equal empty values, so
-dictionary and hash-set lookups work across both representations.
-Callers relying on those exceptions or null strings observe different behavior.
+Default forwarding elements and lists hash like their equal empty values, so dictionary and
+hash-set lookups work across both representations.
 `HttpDefaultValueTests` covers every repaired core type, existing ordering where
 available, equality/hash consistency and dictionary/hash-set round trips. Each per-type
 regression fails with the implementation restored to the session's base commit.

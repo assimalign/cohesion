@@ -58,12 +58,7 @@ public sealed class HealthEndpointOptions
     /// <see cref="Exception.Data"/> are never written.
     /// </para>
     /// <para>
-    /// The option does not reproduce the 10.0.0-preview.1 output. A thrown or timed-out check keeps
-    /// the fixed description under either setting, where preview.1 wrote the exception's message or
-    /// <c>The health check '&lt;name&gt;' timed out after &lt;timeout&gt;.</c>; a timed-out check
-    /// now also carries the cancellation's message in <c>exception</c>, which preview.1 omitted; and
-    /// an exception in <see cref="HealthReportEntry.Data"/> is written as its message, where
-    /// preview.1 wrote its <see cref="Exception.ToString"/> form.
+    /// A thrown or timed-out check keeps its fixed description under either setting.
     /// </para>
     /// <para>
     /// The setting applies only to the default writer. When <see cref="ResponseWriter"/> is a

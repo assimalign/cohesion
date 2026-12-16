@@ -47,10 +47,11 @@ flowchart LR
 
 ## Direction is structural: a listener and a factory
 
-Preview.1 shipped `AmqpServerTransport` and `AmqpClientTransport`, the shape of the retired
-transport design. The Connections design dissolved that abstraction (its `DESIGN.md`, "Why the old
-transport abstraction dissolved"): a server is an `IConnectionListener<T>`, a client an
-`IConnectionFactory<T>`, and the direction is the type. The AMQP pair follows it (#1890).
+The server implements `IConnectionListener<T>` and the client implements `IConnectionFactory<T>`
+(#1890). Both support duplex and multiplexed carriers. Custom duplex carriers can derive from
+`DuplexConnectionListener`, `DuplexConnectionFactory` and `DuplexConnection`. The listener and
+factory implement `AcceptCoreAsync` and `ConnectCoreAsync`, respectively. A test double for an
+AMQP connection implements `IAmqpConnection`.
 
 - **`AmqpConnectionListener`** derives from `ConnectionListener<IAmqpConnection>`. Its `Id` is the
   carrier listener's, because both represent one bound endpoint. `BindAsync` binds the carrier
@@ -62,20 +63,14 @@ transport abstraction dissolved"): a server is an `IConnectionListener<T>`, a cl
 - **Both carry a container identifier** (`ContainerId`), which every connection they produce sends
   in its `open`. Left unset, each listener or factory takes a unique one when it is created; a
   service that restarts sets its own, so peers that resume links recognize it.
-- **Rejected: keeping the names over the new base classes.** "Transport" is the word the
-  Connections design retired, and an object that is both a server transport and a listener reads
-  as two concepts. References to the AMQP 1.0 Part 2 transport layer stay, because that is the
-  specification's own name.
 
 ## A connection is open when it is produced
 
 `AcceptAsync` and `ConnectAsync` return a connection whose protocol headers, SASL exchange (when
 configured) and `open` frames are done. The application begins and accepts sessions on it at once.
 
-- **Preview.1's connection was a frame pipe.** It exposed the protocol headers (`NegotiateAsync`,
-  `SwitchProtocolAsync`) and raw frames (`SendAsync`, `ReceiveAsync`), and left the `open`
-  exchange, sessions, links and SASL to a layer that did not exist. Every consumer would have
-  rebuilt the state machines, and any of them could send a frame the protocol state did not allow.
+- **The engine owns the protocol state machines.** Sessions, links and deliveries keep
+  applications from sending frames that the protocol state forbids.
 - **`IAmqpConnection` is an `IConnection`, not an `IDuplexConnection`.** Its traffic is frames
   multiplexed into sessions, not a byte stream, so it exposes no pipe. It shares the carrier's id,
   endpoints and capabilities, and its feature collection falls back to the carrier's, so the facts
@@ -749,8 +744,9 @@ What the suite does not cover, and why:
   a SASL frame (type 1) then is a framing error.
 - **Channels are bounded.** A frame on a channel above the declared `ChannelMax` is a framing error,
   empty or not (§2.7.1).
-- **The message codec is the one public codec.** `AmqpMessageCodec` encodes and decodes the root
-  `AmqpMessage` and, for intermediaries, returns the bare message's bytes as received
+- **The message codec is the one public codec.** `AmqpMessageCodec` encodes the root
+  `AmqpMessage` and decodes it from `ReadOnlyMemory<byte>`. For intermediaries, the codec
+  returns the bare message's original bytes
   (`GetBareMessage`) and replaces the annotated sections around them without re-encoding them
   (`Reannotate`). A broker needs it without a connection; the frame and performative codecs it never
   needs stay internal.
@@ -854,6 +850,10 @@ begins a described value), each supported CLR type, and each refusal, checked in
 `IsValid`: [Part 1 §1.6.21](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-types-v1.0-os.html#type-symbol)
 defines a symbol as seven-bit ASCII, empty text is valid, and identity is ordinal. Wire decoding
 uses `TryCreate` and refuses invalid symbol text with `amqp:decode-error`, inside arrays too.
+Construction and implicit conversion reject null and non-ASCII text with `ArgumentException`.
+`default(AmqpSymbol)` formats as an empty string but compares distinct from an empty symbol. It
+supports hashing and comparison. The wire encoder rejects it. The JSON converter writes a symbol
+as a string and the default as null.
 
 Maximum frame sizes stay numeric. Both options classes reject values below 512 with
 `ArgumentOutOfRangeException` when assigned, as
@@ -884,8 +884,7 @@ requires. A peer's `open` that declares less is taken as 512 (H20), the size eve
 - **One exception type, the root's.** Protocol failures are `AmqpException` with an
   `AmqpErrorCode` (`ProtocolViolation`, `ConnectionClosed`, `SessionEnded`, `LinkDetached`,
   `AuthenticationFailed`, `MessageSizeExceeded`, `TransactionFailed`) and, when the peer sent
-  one, its `AmqpError`. Preview.1's `AmqpProtocolException` is gone: a second root would have split
-  one failure into two catch clauses.
+  one, its `AmqpError`. One exception root lets callers handle a failure in one catch clause.
 - **On the wire, violations are error conditions.** The engine ends the smallest scope the
   violation touches with the condition the specification names (`amqp:decode-error`,
   `amqp:invalid-field`, `amqp:illegal-state`, `amqp:connection:framing-error`,
@@ -965,47 +964,3 @@ any IL warning, a non-zero exit, or a summary line that does not report every ch
   reference it to negotiate real TLS.
 - **`Assimalign.Cohesion.Http.Connections`**: the sibling application protocol. Both consume the
   connection contracts by capability, with TLS composed below them.
-
-## Breaking changes from 10.0.0-preview.1 (#1459, #1890, #398)
-
-These are source and binary breaks, accepted during previews under owner decisions 15 and 58.
-#1459 moved the package onto the carrier hierarchy, #1890 replaced the transport shape, and #398
-split the model into the root package and made the engine's wire surface internal. AMQP 1.0 on the
-wire is unchanged: a peer of preview.1 interoperates with this version.
-
-| Preview.1 | Replacement |
-| --- | --- |
-| `new AmqpServerTransport(listener, AmqpTransportOptions?)` | `AmqpConnectionListener.Create(listener, AmqpConnectionListenerOptions?)`, for an `IDuplexConnectionListener` or an `IMultiplexedConnectionListener` |
-| `new AmqpClientTransport(factory, EndPoint, AmqpTransportOptions?)`, then `ConnectAsync()` | `AmqpConnectionFactory.Create(factory, AmqpConnectionFactoryOptions?)`, then `ConnectAsync(EndPoint)` |
-| `AmqpTransportOptions` | `AmqpConnectionListenerOptions` and `AmqpConnectionFactoryOptions` |
-| `IAmqpConnection` (`Assimalign.Cohesion.Amqp.Connections`), `Open()` / `OpenAsync()`, and `IAmqpConnectionContext` | `IAmqpConnection : IConnection` in `Assimalign.Cohesion.Amqp`, open when produced, with sessions instead of frames |
-| `AmqpConnection` and `AmqpConnectionContext` guided bases | Removed: a test double implements `IAmqpConnection` |
-| `SendAsync(AmqpFrame)`, `ReceiveAsync()`, `NegotiateAsync`, `SwitchProtocolAsync`, `LocalProtocolHeader`, `RemoteProtocolHeader` | Removed: establishment runs the headers, SASL and `open`; sessions, links and deliveries carry the traffic |
-| `AmqpFrame`, `AmqpFrameType`, `AmqpProtocolHeader`, `AmqpProtocolId`, the 14 performative classes | Internal |
-| `AmqpFrameCodec`, `AmqpProtocolCodec` | Internal |
-| `AmqpMessage` (flat properties) and `AmqpMessageCodec.Decode(ReadOnlySpan<byte>)` | `AmqpMessage` in `Assimalign.Cohesion.Amqp`, one property per section; `AmqpMessageCodec.Decode(ReadOnlyMemory<byte>)`, plus `GetBareMessage` and `Reannotate` |
-| `AmqpSource`, `AmqpTarget`, `AmqpError`, `AmqpSymbol`, `AmqpDescribedValue`, `AmqpSenderSettleMode`, `AmqpReceiverSettleMode`, `AmqpSaslCode` | The same names in `Assimalign.Cohesion.Amqp` |
-| `AmqpProtocolException` | `AmqpException` with `AmqpErrorCode`, in `Assimalign.Cohesion.Amqp` |
-| `AmqpServerTransport.Connections` / `AmqpClientTransport.Connections` | `AmqpConnectionListener.Connections`, from `ConnectionListener<T>`; the factory tracks nothing |
-
-Behavior changes that keep a signature or have none:
-
-- **Disposing the listener leaves returned connections open.** Their owners dispose them.
-- **Establishment has a deadline.** A peer that does not complete the headers, SASL and `open`
-  within `HandshakeTimeout`, 10 seconds by default, loses its connection. On a listener it never
-  reaches `AcceptAsync`; on a factory `ConnectAsync` throws `TimeoutException`.
-- **`AcceptAsync` does not throw for one connection's failure**, and returns connections in the
-  order their establishment completes, not the order they arrived.
-- **Received frames are held to the local maximum frame size**, and SASL frames to 512 bytes, in
-  both directions.
-- **An idle peer is closed.** A connection closes a peer that sends nothing for its `IdleTimeout`
-  (one minute by default) and keeps the peer's own timeout with empty frames.
-- **`AmqpSymbol` validates its text (#1484).** Non-ASCII or null text throws `ArgumentException` on
-  construction and implicit conversion, and decoding refuses it with `amqp:decode-error`.
-  `default(AmqpSymbol)` holds no value: its `ToString()` returns an empty string, it hashes and
-  compares (distinct from an empty symbol), and encoding refuses it. The generated JSON converter
-  writes a symbol as a JSON string and `default` as null.
-
-Rebuild callers against the new types. Custom carriers implement the duplex or multiplexed
-contracts, or derive from `DuplexConnectionListener`, `DuplexConnectionFactory` and
-`DuplexConnection`, whose bases use `AcceptCoreAsync` and `ConnectCoreAsync`.

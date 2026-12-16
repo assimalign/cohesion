@@ -141,13 +141,11 @@ The transport's snapshot never references the connection that ran the handshake.
 `QuicMultiplexedConnection` is public, so a handler that could cast the connection info back to it
 could open streams that only the transport may open.
 
-## Behavior change from the core placement
+## Feature discovery
 
-The transport no longer installs the feature, so `Features.Get<IHttpTlsConnectionFeature>()` returns
-`null` until `context.TlsConnection` has been read. Code reads the session through the accessor, or
-reads the facet directly with `context.ConnectionInfo is ITlsConnectionInfo`. Neither type shipped in
-v10.0.0-preview.1, so nothing released breaks. A binary built against core Http while the types
-lived there has to be rebuilt, because they moved assembly while keeping their namespace.
+`Features.Get<IHttpTlsConnectionFeature>()` returns `null` until the first read of
+`context.TlsConnection`. Read the session through that accessor or check the underlying facet
+with `context.ConnectionInfo is ITlsConnectionInfo`.
 
 ## What it does not do
 
