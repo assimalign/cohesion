@@ -66,7 +66,7 @@ public sealed class DocumentIndexDocumentationTests
         string registry = File.ReadAllText(Path.Combine(project, "../Assimalign.Cohesion.Database/docs/ERROR-CODES.md"));
 
         // Assert.
-        registry.ShouldContain("| New (#1530) | CD03025 |", Case.Sensitive);
+        registry.ShouldContain("| CD03025 | Schema/constraints — multiple array keys", Case.Sensitive);
         design.ShouldContain("ArgumentException", Case.Sensitive);
         design.ShouldContain("Double", Case.Sensitive);
         design.ShouldContain("OQ-I2's DDL", Case.Sensitive);

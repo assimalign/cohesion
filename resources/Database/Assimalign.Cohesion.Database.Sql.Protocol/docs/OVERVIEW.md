@@ -16,10 +16,10 @@ Existing SQLSTATE meanings, numeric wire error kinds, frame layouts and disk for
 Structured diagnostics keep their code outside the message. Compiler diagnostic identifiers and
 standard .NET argument guards retain their own contracts.
 
-## Rules audit after main cleanup
+## Message identifiers
 
-The model protocol extension container is partial. Its public Family and message extensions,
-identifiers, capabilities and encoded payloads are unchanged.
+`SqlProtocolMessageType` defines the SQL message identifiers. The shared frame
+reader and writer use `ProtocolMessageType` for the same byte values.
 
 ## Debugger inspection
 

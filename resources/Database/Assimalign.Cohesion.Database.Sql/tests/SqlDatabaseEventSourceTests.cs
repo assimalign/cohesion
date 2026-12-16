@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 
 using Shouldly;
 using Xunit;
@@ -357,6 +358,12 @@ public sealed partial class SqlDatabaseEventSourceTests
         // Assert
         manifest.ShouldNotBeNull();
         manifest.ShouldContain("Assimalign.Cohesion.Database.Sql", Case.Sensitive);
+        var ids = XDocument.Parse(manifest).Descendants()
+            .Where(element => element.Name.LocalName == "event")
+            .Select(element => (int)element.Attribute("value")!)
+            .Where(id => id != 0)
+            .Order().ToArray();
+        ids.ShouldBe(Enumerable.Range(1, ids.Length));
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - SqlDatabaseEventSource: Should report an accepted session and its close once each and restore the gauge")]
@@ -663,7 +670,7 @@ public sealed partial class SqlDatabaseEventSourceTests
         if (malformedParameter)
         {
             var message = new ProtocolExecuteMessage("SELECT id FROM users", new Dictionary<string, byte[]> { ["broken"] = [] });
-            await client.SendAsync(ProtocolMessageType.Execute, message.Encode());
+            await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, message.Encode());
         }
         else
         {

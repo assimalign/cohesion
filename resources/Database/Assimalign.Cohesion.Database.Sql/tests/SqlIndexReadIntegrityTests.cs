@@ -119,7 +119,7 @@ public sealed class SqlIndexReadIntegrityTests
         try
         {
             // Act
-            await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users").Encode());
+            await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users").Encode());
             var frame = await client.ExpectAsync(ProtocolMessageType.Error);
             var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
 
@@ -147,7 +147,7 @@ public sealed class SqlIndexReadIntegrityTests
         {
             if (readCommitted)
             {
-                await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("COMMIT").Encode());
+                await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("COMMIT").Encode());
                 var commit = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
                 commit.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
                 commit.Message.ShouldStartWith("CS04005: ", Case.Sensitive);
@@ -157,11 +157,11 @@ public sealed class SqlIndexReadIntegrityTests
         }
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(serverSession.Id);
 
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT id FROM users").Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Conformance: corrupt pages fail scans and seeks with the database and page (#1160)")]
@@ -331,7 +331,7 @@ public sealed class SqlIndexReadIntegrityTests
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(corruptRead ? "CK06003" : "CS06041");
             if (corruptRead) { failure.ShouldBeOfType<DatabaseCorruptionException>(); }
             transaction.CreateStatementRefusal().InnerException.ShouldBeSameAs(failure);
-            var cleanup = recorder.Events.Where(item => item.EventId == 25).ShouldHaveSingleItem();
+            var cleanup = recorder.Events.Where(item => item.EventId == 24).ShouldHaveSingleItem();
             cleanup.EventName.ShouldBe("TransactionCleanupFailed");
             cleanup.Level.ShouldBe(EventLevel.Warning);
             cleanup.PayloadNames.ShouldNotBeNull().ShouldBe(["transactionId", "exceptionType", "exceptionMessage"]);

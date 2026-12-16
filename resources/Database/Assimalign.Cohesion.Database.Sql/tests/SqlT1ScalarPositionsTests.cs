@@ -203,7 +203,7 @@ public sealed class SqlT1ScalarPositionsTests
             await server.StartAsync(CancellationToken.None);
             await using var client = new ProtocolTestClient(await listener.CreateFactory().ConnectAsync(listener.EndPoint, CancellationToken.None));
             await client.HandshakeAsync(database: "db");
-            await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("INSERT INTO t VALUES ('ab', GEN_RANDOM_UUID())").Encode());
+            await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("INSERT INTO t VALUES ('ab', GEN_RANDOM_UUID())").Encode());
             var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             error.Message.ShouldContain("CHECK constraint 'ck_code'", Case.Sensitive);

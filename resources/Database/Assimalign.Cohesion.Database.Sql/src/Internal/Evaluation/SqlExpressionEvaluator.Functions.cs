@@ -185,9 +185,9 @@ internal sealed partial class SqlExpressionEvaluator
             SqlArrayExpression array => new DatabaseTypeInfo(DatabaseType.Array, elementType: ArrayElement(array)),
             SqlArraySubscriptExpression subscript => ElementOf(subscript.Operand) is { } element
                 ? subscript.IsSlice ? ArrayType(element) : element : null,
-            SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } concat when
-                StaticTypeOf(concat.Left) == DatabaseType.Array || StaticTypeOf(concat.Right) == DatabaseType.Array
-                => ArrayType(ArrayConcatType(concat).Element),
+            SqlBinaryExpression { Operator: SqlBinaryOperator.DoublePipe } doublePipe when
+                StaticTypeOf(doublePipe.Left) == DatabaseType.Array || StaticTypeOf(doublePipe.Right) == DatabaseType.Array
+                => ArrayType(ArrayConcatType(doublePipe).Element),
             SqlParameterExpression parameter when TryGetParameterValue(parameter, out var value) && value is SqlArray supplied
                 => new DatabaseTypeInfo(DatabaseType.Array, elementType: supplied.Element),
             SqlColumnReferenceExpression column => ColumnMetadata(column).Type,
@@ -369,8 +369,8 @@ internal sealed partial class SqlExpressionEvaluator
                 return StaticTypeOf(doubleAmpersand.Left) == DatabaseType.Array ||
                     StaticTypeOf(doubleAmpersand.Right) == DatabaseType.Array
                     ? DatabaseType.Boolean : DatabaseType.String;
-            case SqlBinaryExpression { Operator: SqlBinaryOperator.Concat } concat:
-                return StaticTypeOf(concat.Left) == DatabaseType.Array || StaticTypeOf(concat.Right) == DatabaseType.Array
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.DoublePipe } doublePipe:
+                return StaticTypeOf(doublePipe.Left) == DatabaseType.Array || StaticTypeOf(doublePipe.Right) == DatabaseType.Array
                     ? DatabaseType.Array : DatabaseType.String;
             case SqlBinaryExpression { Operator: SqlBinaryOperator.Add or SqlBinaryOperator.Subtract or SqlBinaryOperator.Multiply
                 or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo } arithmetic:

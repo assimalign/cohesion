@@ -75,7 +75,7 @@ public sealed class SavepointFailureWireTests
         // Act
         try
         {
-            await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("ROLLBACK TO scope").Encode());
+            await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("ROLLBACK TO scope").Encode());
             var error = await Read();
             if (error.Type == ProtocolMessageType.Diagnostics) { error = await Read(); }
             error.Type.ShouldBe(ProtocolMessageType.Error);
@@ -91,7 +91,7 @@ public sealed class SavepointFailureWireTests
         var retained = session.CurrentTransaction.ShouldNotBeNull();
         foreach (string refused in new[] { "SELECT n FROM items", "COMMIT", "BEGIN", "SAVEPOINT refused", "RELEASE scope", "ROLLBACK TO child", "INSERT INTO items VALUES (9, 9)", "UPDATE items SET n = 9 WHERE id = 1", "DELETE FROM items WHERE id = 1", "CREATE TABLE refused_table (n INT)", "DROP TABLE items" })
         {
-            await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(refused).Encode());
+            await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(refused).Encode());
             var rejected = await Read();
             if (rejected.Type == ProtocolMessageType.Diagnostics) { rejected = await Read(); }
             rejected.Type.ShouldBe(ProtocolMessageType.Error);
@@ -126,7 +126,7 @@ public sealed class SavepointFailureWireTests
         async Task<ProtocolFrame> Read() => (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
         async Task Execute(string statement, ProtocolTransactionStatus expectedStatus)
         {
-            await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
+            await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
             ProtocolFrame frame;
             do { frame = await Read(); frame.Type.ShouldNotBe(ProtocolMessageType.Error); }
             while (frame.Type != ProtocolMessageType.Ready);
@@ -180,7 +180,7 @@ public sealed class SavepointFailureWireTests
         {
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT 1").Encode());
+                await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT 1").Encode());
                 var error = await Read();
                 if (error.Type == ProtocolMessageType.Diagnostics) { error = await Read(); }
                 error.Type.ShouldBe(ProtocolMessageType.Error);
@@ -200,7 +200,7 @@ public sealed class SavepointFailureWireTests
         async Task<ProtocolFrame> Read() => (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
         async Task Execute(string statement, ProtocolTransactionStatus expectedStatus)
         {
-            await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
+            await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(statement).Encode());
             ProtocolFrame frame;
             do { frame = await Read(); } while (frame.Type != ProtocolMessageType.Ready);
             ProtocolTransactionStatusMessage.Decode(frame.Payload.Span).Status.ShouldBe(expectedStatus);
@@ -439,7 +439,7 @@ public sealed class SavepointFailureWireTests
         var factory = tcp ? (IDuplexConnectionFactory)new Assimalign.Cohesion.Connections.Tcp.TcpConnectionFactory() : ((Assimalign.Cohesion.Connections.InMemory.InMemoryConnectionListener)harness.Listener).CreateFactory();
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        var wire = new SavepointWireControl(channel, ProtocolMessageType.Execute, ProtocolMessageType.Error,
+        var wire = new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
             statement => ProtocolExecuteMessage.Create(statement).Encode(),
             frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
         await wire.StartAsync("app");
@@ -479,7 +479,7 @@ public sealed class SavepointFailureWireTests
         var factory = tcp ? (IDuplexConnectionFactory)new Assimalign.Cohesion.Connections.Tcp.TcpConnectionFactory() : ((Assimalign.Cohesion.Connections.InMemory.InMemoryConnectionListener)harness.Listener).CreateFactory();
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), SqlProtocol.Family, true);
-        var wire = new SavepointWireControl(channel, ProtocolMessageType.Execute, ProtocolMessageType.Error,
+        var wire = new SavepointWireControl(channel, (ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolMessageType.Error,
             statement => ProtocolExecuteMessage.Create(statement).Encode(),
             frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
         await wire.StartAsync("app");

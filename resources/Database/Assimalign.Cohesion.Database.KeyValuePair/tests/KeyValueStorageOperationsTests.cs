@@ -120,7 +120,7 @@ public sealed class KeyValueStorageOperationsTests
         };
 
         // Over the wire: a command on a session opened before the failure, and a new session.
-        await wire.SendAsync(ProtocolMessageType.Execute, new ProtocolExecuteMessage("SCAN", new Dictionary<string, byte[]>()).Encode());
+        await wire.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("SCAN", new Dictionary<string, byte[]>()).Encode());
         var commandError = ProtocolErrorMessage.Decode((await wire.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         await using var late = await harness.DialAsync();
         await late.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, name, "late").Encode());

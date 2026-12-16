@@ -37,9 +37,9 @@ public sealed class SqlJsonbOperatorParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - JSONB operators share the generic operator precedence")]
-    [InlineData("a @> b || c", SqlBinaryOperator.Concat, SqlBinaryOperator.Contains, false)]
-    [InlineData("a || b <@ c", SqlBinaryOperator.ContainedBy, SqlBinaryOperator.Concat, false)]
-    [InlineData("a ? (b || c)", SqlBinaryOperator.JsonExists, SqlBinaryOperator.Concat, true)]
+    [InlineData("a @> b || c", SqlBinaryOperator.DoublePipe, SqlBinaryOperator.Contains, false)]
+    [InlineData("a || b <@ c", SqlBinaryOperator.ContainedBy, SqlBinaryOperator.DoublePipe, false)]
+    [InlineData("a ? (b || c)", SqlBinaryOperator.JsonExists, SqlBinaryOperator.DoublePipe, true)]
     [InlineData("a -> 'b' ?| c", SqlBinaryOperator.JsonExistsAny, SqlBinaryOperator.JsonAccess, false)]
     [InlineData("a ?& b + c", SqlBinaryOperator.JsonExistsAll, SqlBinaryOperator.Add, true)]
     [InlineData("a ? b = c", SqlBinaryOperator.Equal, SqlBinaryOperator.JsonExists, false)]

@@ -386,8 +386,8 @@ also recognized solely to report CK00001. Integer arguments
 now use the parser's Int32 rule rather than the previous nine-digit shape check. DIALECT.md is the
 range contract. C# int/string parameters and the raw compiled
 records cannot express these ranges at compile time; runtime declaration validation and the SDK's
-COHDBSDK106 provide parity without new public signatures. COHSQLS is the engine's script-history
-family, not this package's validation codes.
+COHDBSDK106 provide parity without new public signatures. The engine uses CS03201–CS03205
+for script history.
 
 Compiled table and schema snapshots normalize raw decimal columns and domains with a precision
 but no scale to scale zero, including records made with `with` and deserialized documents.

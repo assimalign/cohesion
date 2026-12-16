@@ -214,18 +214,18 @@ public sealed class SqlT1TemporalTests
         await using var harness = await ServerTestHarness.StartAsync(configureEngine: options => options.TimeProvider = clock);
         await using var client = await harness.DialAsync();
         await client.HandshakeAsync();
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("BEGIN").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("BEGIN").Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
         clock.Instant += TimeSpan.FromDays(1);
 
         // Act / Assert
         for (int index = 0; index < 2; index++)
         {
-            await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT NOW() FROM users WHERE id = 1").Encode());
-            await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-            var row = await client.ExpectAsync(ProtocolMessageType.ResultRow);
+            await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT NOW() FROM users WHERE id = 1").Encode());
+            await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+            var row = await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
             DatabaseValueCodec.DecodeComponent(row.Payload.Span).ShouldBe(SqlT1ScalarTests.Instant);
-            await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+            await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
             clock.Instant += TimeSpan.FromDays(1);
         }
     }

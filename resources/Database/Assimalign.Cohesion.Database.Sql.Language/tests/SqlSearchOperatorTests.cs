@@ -31,7 +31,7 @@ public sealed class SqlSearchOperatorTests
     [InlineData("a<->b", "a < -> b", SqlBinaryOperator.QueryPhrase)]
     [InlineData("a<b", "a < b", SqlBinaryOperator.LessThan)]
     [InlineData("a<<b", "a < < b", SqlBinaryOperator.ShiftLeft)]
-    [InlineData("a||b", "a || b", SqlBinaryOperator.Concat)]
+    [InlineData("a||b", "a || b", SqlBinaryOperator.DoublePipe)]
     [InlineData("a->b", "a -> b", SqlBinaryOperator.JsonAccess)]
     [InlineData("a->>b", "a -> > b", SqlBinaryOperator.JsonTextAccess)]
     [InlineData("a?&b", "a ? & b", SqlBinaryOperator.JsonExistsAll)]

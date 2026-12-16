@@ -84,8 +84,9 @@ the typed client omits empty clauses and their parameters from the wire command.
 ## Diagnostic codes (#1105)
 
 Statement Error text is `CODE: message`. In-process DatabaseParseException.Message
-remains code-free and Diagnostics carries the code. These codes are append-only;
-all parser refusals use ParseFailure and keep the session ready. CV04019 is the
+remains code-free and Diagnostics carries the code. The [database error code
+registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md) defines how codes are assigned.
+All parser refusals use ParseFailure and keep the session ready. CV04019 is the
 ExecutionFailure fallback when the engine supplies no structured error code.
 
 | Code | Refusal |

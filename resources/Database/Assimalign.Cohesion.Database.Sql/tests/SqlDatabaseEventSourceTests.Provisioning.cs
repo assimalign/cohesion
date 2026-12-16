@@ -44,8 +44,8 @@ public sealed partial class SqlDatabaseEventSourceTests
         foreach (var (owner, pages) in owners)
         {
             pages.ShouldBe(1);
-            var started = recorder.Events.Single(entry => entry.EventId == 23 && Equals(entry.Payload![2], owner));
-            var completed = recorder.Events.Single(entry => entry.EventId == 24 && Equals(entry.Payload![2], owner));
+            var started = recorder.Events.Single(entry => entry.EventId == 22 && Equals(entry.Payload![2], owner));
+            var completed = recorder.Events.Single(entry => entry.EventId == 23 && Equals(entry.Payload![2], owner));
             started.EventName.ShouldBe("TableReclamationStarted");
             completed.EventName.ShouldBe("TableReclamationCompleted");
             started.PayloadNames.ShouldBe(["engineName", "database", "objectId"]);
@@ -54,9 +54,9 @@ public sealed partial class SqlDatabaseEventSourceTests
             completed.Payload!.Take(3).ShouldBe(started.Payload);
             ((long)completed.Payload![3]!).ShouldBe(pages);
         }
+        recorder.Events.Count(entry => entry.EventId == 22).ShouldBe(owners.Length);
         recorder.Events.Count(entry => entry.EventId == 23).ShouldBe(owners.Length);
-        recorder.Events.Count(entry => entry.EventId == 24).ShouldBe(owners.Length);
-        recorder.Events.Where(entry => entry.EventId == 30).Sum(entry => (int)entry.Payload![3]!).ShouldBe(2);
+        recorder.Events.Where(entry => entry.EventId == 29).Sum(entry => (int)entry.Payload![3]!).ShouldBe(2);
         recorder.Events.ShouldNotContain(entry => entry.EventId == 0);
     }
 
@@ -71,10 +71,10 @@ public sealed partial class SqlDatabaseEventSourceTests
         await using var engine = await builder.BuildAsync();
         await engine.DeclaredDatabases.Single().ProvisionAsync(engine, CancellationToken.None);
         // Assert
-        var applied = NewEvent(recorder, 22, "ScriptApplied", ["engineName", "database", "script", "hash"]);
+        var applied = NewEvent(recorder, 21, "ScriptApplied", ["engineName", "database", "script", "hash"]);
         applied.Payload!.Take(3).ShouldBe([engine.Name, "traced", "001"]);
         ((string)applied.Payload![3]!).Length.ShouldBe(64);
-        recorder.Events.Count(entry => entry.EventId == 22).ShouldBe(1);
+        recorder.Events.Count(entry => entry.EventId == 21).ShouldBe(1);
     }
 
     private static readonly string[] _provisioningStartPayload = ["engineName", "database", "schema", "schemaHash", "mode", "stepCount"];
@@ -213,11 +213,11 @@ public sealed partial class SqlDatabaseEventSourceTests
         // Assert
         NewEvent(recorder, 13, "ProvisioningStart", _provisioningStartPayload);
         NewEvent(recorder, 14, "ProvisioningStop", _provisioningStopPayload).Payload![5].ShouldBe("Deferred");
-        var bound = NewEvent(recorder, 18, "DeferredStepBound", _deferredPayload);
+        var bound = NewEvent(recorder, 17, "DeferredStepBound", _deferredPayload);
         bound.Payload!.Take(7).ShouldBe([engine.Name, "traced", "items", "ck_trace", "Joint/AddConstraint", 1, 1]);
         bound.Level.ShouldBe(EventLevel.Informational);
         callbacks.ShouldBeGreaterThanOrEqualTo(fail ? 130 : 132);
-        var progress = recorder.Events.Where(entry => entry.EventId == 19).ToArray();
+        var progress = recorder.Events.Where(entry => entry.EventId == 18).ToArray();
         progress.ShouldNotBeEmpty();
         foreach (var entry in progress)
         {
@@ -228,12 +228,12 @@ public sealed partial class SqlDatabaseEventSourceTests
             ((long)entry.Payload![7]!).ShouldBeInRange(0, 130);
             entry.Payload[8].ShouldBe(-1L);
         }
-        var completed = NewEvent(recorder, 20, "DeferredStepCompleted", [.. _deferredPayload, "outcome", "durationMilliseconds"]);
+        var completed = NewEvent(recorder, 19, "DeferredStepCompleted", [.. _deferredPayload, "outcome", "durationMilliseconds"]);
         completed.Payload![9].ShouldBe(fail ? "Error" : "Applied");
         completed.Payload[8].ShouldBe(fail ? -1L : 130L);
         if (fail)
         {
-            var failed = NewEvent(recorder, 21, "DeferredStepFailed", [.. _deferredPayload, "code", "exceptionType"]);
+            var failed = NewEvent(recorder, 20, "DeferredStepFailed", [.. _deferredPayload, "code", "exceptionType"]);
             failed.Level.ShouldBe(EventLevel.Error);
             failed.Payload![9].ShouldBe("CS03402");
             ((string)failed.Payload[10]!).ShouldNotBeNullOrEmpty();
@@ -243,9 +243,8 @@ public sealed partial class SqlDatabaseEventSourceTests
         {
             completed.Payload[7].ShouldBe(130L);
             database.Provisioning.ShouldBeNull();
-            recorder.Events.ShouldNotContain(entry => entry.EventId == 21);
+            recorder.Events.ShouldNotContain(entry => entry.EventId == 20);
         }
-        recorder.Events.ShouldNotContain(entry => entry.EventId == 17);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - DeferredStep: a listener attached during a real step sees remaining progress and completion")]
@@ -313,10 +312,10 @@ public sealed partial class SqlDatabaseEventSourceTests
             }
             database.IsOffline.ShouldBeFalse();
             recorder.ShouldNotBeNull();
-            recorder.Events.ShouldNotContain(entry => entry.EventId == 13 || entry.EventId == 14 || entry.EventId == 18);
+            recorder.Events.ShouldNotContain(entry => entry.EventId == 13 || entry.EventId == 14 || entry.EventId == 17);
             if (!attachAfterProgress && outcome != "Cancelled")
             {
-                var progress = recorder.Events.Where(entry => entry.EventId == 19).ToArray();
+                var progress = recorder.Events.Where(entry => entry.EventId == 18).ToArray();
                 progress.ShouldNotBeEmpty();
                 foreach (var entry in progress)
                 {
@@ -326,7 +325,7 @@ public sealed partial class SqlDatabaseEventSourceTests
                     entry.Payload![8].ShouldBe(-1L);
                 }
             }
-            var completed = NewEvent(recorder, 20, "DeferredStepCompleted", [.. _deferredPayload, "outcome", "durationMilliseconds"]);
+            var completed = NewEvent(recorder, 19, "DeferredStepCompleted", [.. _deferredPayload, "outcome", "durationMilliseconds"]);
             completed.Payload!.Take(7).ShouldBe([engine.Name, "traced", "items", "ck_trace", "Joint/AddConstraint", 1, 1]);
             completed.Payload![9].ShouldBe(outcome == "Cancelled" ? "Error" : outcome);
             completed.Payload[10].ShouldBe(0d);
@@ -345,13 +344,13 @@ public sealed partial class SqlDatabaseEventSourceTests
             }
             if (outcome != "Applied")
             {
-                var failed = NewEvent(recorder, 21, "DeferredStepFailed", [.. _deferredPayload, "code", "exceptionType"]);
+                var failed = NewEvent(recorder, 20, "DeferredStepFailed", [.. _deferredPayload, "code", "exceptionType"]);
                 failed.Payload!.Take(9).ShouldBe(completed.Payload.Take(9));
                 failed.Payload![9].ShouldBe("CS03402");
             }
             else
             {
-                recorder.Events.ShouldNotContain(entry => entry.EventId == 21);
+                recorder.Events.ShouldNotContain(entry => entry.EventId == 20);
             }
         }
         finally
@@ -382,9 +381,9 @@ public sealed partial class SqlDatabaseEventSourceTests
         await database.SchemaProvisioner.StopDeferredAsync();
 
         // Assert
-        NewEvent(recorder, 18, "DeferredStepBound", _deferredPayload);
-        NewEvent(recorder, 20, "DeferredStepCompleted", [.. _deferredPayload, "outcome", "durationMilliseconds"]).Payload![9].ShouldBe("Error");
-        NewEvent(recorder, 21, "DeferredStepFailed", [.. _deferredPayload, "code", "exceptionType"]).Payload![9].ShouldBe("CS03402");
+        NewEvent(recorder, 17, "DeferredStepBound", _deferredPayload);
+        NewEvent(recorder, 19, "DeferredStepCompleted", [.. _deferredPayload, "outcome", "durationMilliseconds"]).Payload![9].ShouldBe("Error");
+        NewEvent(recorder, 20, "DeferredStepFailed", [.. _deferredPayload, "code", "exceptionType"]).Payload![9].ShouldBe("CS03402");
         database.IsOffline.ShouldBeFalse();
     }
 
@@ -448,7 +447,7 @@ public sealed partial class SqlDatabaseEventSourceTests
         // Assert
         callbacks.ShouldBeGreaterThanOrEqualTo(130);
         elapsed.Elapsed.ShouldBeGreaterThan(TimeSpan.FromSeconds(1));
-        var progress = recorder.Events.Where(entry => entry.EventId == 19).ToArray();
+        var progress = recorder.Events.Where(entry => entry.EventId == 18).ToArray();
         progress.Length.ShouldBeGreaterThanOrEqualTo(2);
         progress.Length.ShouldBeLessThanOrEqualTo((int)elapsed.Elapsed.TotalSeconds + 1);
         progress.Length.ShouldBeLessThan(callbacks / 10);
@@ -456,7 +455,7 @@ public sealed partial class SqlDatabaseEventSourceTests
         {
             (progress[index].TimeStamp - progress[index - 1].TimeStamp).ShouldBeGreaterThan(TimeSpan.FromMilliseconds(950));
         }
-        NewEvent(recorder, 20, "DeferredStepCompleted", [.. _deferredPayload, "outcome", "durationMilliseconds"]).Payload![7].ShouldBe(130L);
+        NewEvent(recorder, 19, "DeferredStepCompleted", [.. _deferredPayload, "outcome", "durationMilliseconds"]).Payload![7].ShouldBe(130L);
         recorder.Events.ShouldNotContain(entry => entry.EventId == 0);
     }
 

@@ -7132,9 +7132,8 @@ supply a floating operand, cast text to REAL or DOUBLE first.
   binary aliases permit the same optional length in bytes. Other targets follow the
   shared [type-modifier rules](#type-modifiers-at-declaration-1438); domains take no parameters.
 - **Diagnostics and metadata:** a name that is not a built-in type and that the
-  engine does not register as a domain fails while planning with `CS02010`
-  (`CS00004` is retired: the parser no longer knows which names exist); invalid
-  target arguments produce `CS00005`; recognized but unsupported temporal precision
+  engine does not register as a domain fails while planning with `CS02010`.
+  Invalid target arguments produce `CS00005`. Recognized but unsupported temporal precision
   produces `CK00001`; malformed CAST syntax produces `CS00003`.
   A pair no registered cast converts is `CS02011` (SQLSTATE 42846). A conversion
   that fails on the value (a `FormatException`, `OverflowException` or
@@ -7391,7 +7390,6 @@ and an update to any existing refusal test for that spelling.
 | `CS00001` | Error | Empty query text |
 | `CS00002` | Error | Unknown command (recognized unsupported clauses use `CK00001`) |
 | `CS00003` | Error | Malformed syntax: text after a complete statement or after its terminating `;`; a missing expression, closing token, keyword, name or `VALUES` row; an unterminated string, quoted identifier or block comment; a character outside the dialect, such as `?` or a non-ASCII digit, which binds no alias or column (#1101); a numeric literal whose exponent has no digits; an incomplete or malformed IS predicate; `NOT` after an operand without a recognized predicate; an incomplete LIKE ESCAPE; mixed or duplicate pagination clauses, incomplete FETCH, or malformed TOP; an incomplete `IF [NOT] EXISTS`; `ALTER` without `TABLE`; an unknown or incomplete `ALTER TABLE` action; and missing set operands or an unparenthesized operand window before a set operator; malformed transaction-control, JOIN, GROUP BY, HAVING, CAST, COLLATE, or constraint/DDL syntax |
-| `CS00004` | — | Retired (E3): an unknown CAST target type was a parse error; a name that is not a built-in type is now resolved by the engine, and one it does not know is `CS02010` |
 | `CS00005` | Error | Invalid type modifiers at any declaration or CAST: malformed arguments (including CHAR(MAX)), out-of-range length/precision/scale (including FLOAT outside 1..53 bits), arguments a type does not take, or a rejected type spelling (BIT, SMALLDATETIME, TIME WITH TIME ZONE); names the declaration and reason. Temporal precision and INTERVAL qualifiers use CK00001 |
 | `CS00006` | Error | Expression nesting exceeds the limit (256 levels by default, configurable within 32..4096), or parentheses nest deeper than the limit; an `AND`/`OR` chain counts one level. The rest of the statement is not parsed. An engine also reports it for a typed request whose statement nests deeper than the engine's limit (#1151) |
 | `CS00007` | Error | The statement is within the nesting limit, but the thread parsing it has too little stack left to recurse that deep; the same text parses on a thread with more stack. An engine parsing statement text reports this as `CS05004` (#1151) |
@@ -7504,8 +7502,8 @@ Session catalog mutations keep the immediate CK04014 refusal. Index-owner reserv
 Code-first migrations instead wait outside the physical and publication gates and resume the
 same prepared job, preserving completed copy/index work. ApplySchemaAsync, inline Build and
 deferred Build retain cancellation and lock timeouts, with coded admission failures.
-CS03104 is retired: schema apply uses joint publication and CS03402/CS03403 for preparation
-failure and unconfirmed publication respectively (#1778).
+Schema apply uses joint publication and reports CS03402 for failed preparation
+or CS03403 for unconfirmed publication.
 
 | Code | Severity | Provisioning condition |
 | --- | --- | --- |
@@ -7566,9 +7564,9 @@ counts at relation startup, where their arithmetic faults (`CS02001`, `CS02002`)
 Any planner walk can report `CS05004`. Comparison-literal coercion for an access path falls back
 to residual evaluation if the value fails the destination's declared bounds.
 
-The `COHSQLE` codes are engine diagnostics, not parser diagnostics. They are structured
-in process, with source offsets when planning has an offending AST location; a runtime
-failure without a source location leaves its offsets null. The wire's
+The engine supplies structured diagnostics in process. Planning errors include source
+offsets when the syntax tree identifies the offending expression. A runtime failure
+without a source location leaves its offsets null. The wire's
 `ExecutionFailure` text leads with the code. The arithmetic fault contract above
 defines when each of `CS02001`–`CS02003` is raised, the expression
 nesting limit when `CS05004` is, the column-scope rule for VALUES and

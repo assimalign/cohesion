@@ -113,7 +113,7 @@ public sealed partial class SqlDefinedFunctionTests
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - A missing recorded native overload never redirects to an available overload")]
-    public async Task OpenAsync_MissingRecordedOverload_ShouldRefuseEveryUseWithCohsqle009()
+    public async Task OpenAsync_MissingRecordedOverload_ShouldRefuseEveryUseWithCS01009()
     {
         // Arrange
         string root = Path.Combine(Path.GetTempPath(), "cohesion-e4-identities", Guid.NewGuid().ToString("N"));

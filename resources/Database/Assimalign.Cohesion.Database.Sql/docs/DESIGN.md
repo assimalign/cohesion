@@ -743,7 +743,7 @@ The existing Sql event source reports each successful tightening exactly once:
 
 | ID | Event | Level | Payload |
 |---|---|---|---|
-| 31 | EngineRootPermissionsTightened | Warning | path, oldMode (octal), newMode (0700) |
+| 30 | EngineRootPermissionsTightened | Warning | path, oldMode (octal), newMode (0700) |
 
 ## Journal admission backstop (#1283, EN-C2)
 
@@ -823,9 +823,6 @@ It does not reserve blocks against unrelated writers.
 
 One directory belongs to one spilling engine. Two engines over one root start and can open
 different databases; the second spill refuses with CK05005 and names TempDirectory as the way out.
-On a shared root an earlier version left at 0755, run `chmod 700 "<RootPath>"` before using
-different TempDirectory values: another engine's custom temp directory is not engine data
-to this one, so it prevents automatic root tightening.
 Lease, probe and sweep I/O failures (including overlong optional paths) warn at startup when
 present, or at first failed use for a previously absent directory, and are retried by CreateRun, preserving
 database availability. All temporary I/O failures have CK05005 and retain their original cause.
@@ -5249,8 +5246,8 @@ DIALECT.md records precision 1..28, scale 0..precision, and explicit string/bina
 Invalid SQL modifiers are CS00005 naming the column, domain, function parameter/result or CAST
 target. Text execution throws DatabaseParseException; the server sends ParseFailure and keeps the
 connection usable. Declared scripts parse in Build before database I/O, so the same failure precedes
-any script effects. Typed schema declarations use their existing UnsupportedType validation enum;
-COHSQLS codes remain reserved for script receipts/ownership. There is no persisted-catalog upgrade
+any script effects. Typed schema declarations use their existing UnsupportedType validation enum.
+Script receipts and ownership use CS03201–CS03205. There is no persisted-catalog upgrade
 or compatibility reader: nothing has shipped. Both the full-definition ALTER COLUMN form and
 PostgreSQL's TYPE/USING form use this modifier admission; TYPE/USING rewrites through #1447's
 shared exclusive copier.
@@ -5598,7 +5595,7 @@ codec belongs to the catalog alone. The review's narrow catalog snapshot/complet
 identities, never record locations or a mutable collection; no friend assembly grant is added.
 The #1443 review kept format 11 unchanged; #1437 advances it to 12 for CHAR. Pending space alone does **not** report Degraded: the requested catalog is complete
 and the database is usable. Existing worker failure health still applies to actual cleanup failures.
-EventSource IDs 23/24 report reclamation started/completed with engine, database and retired id;
+EventSource IDs 22/23 report reclamation started/completed with engine, database and retired id;
 completion includes pages reclaimed by that process (after a crash it counts remaining work).
 
 Context-count assertions in SQL tests capture the coordinator's unchanged open-context snapshot
@@ -5785,11 +5782,10 @@ reason the imperative `SqlDatabase.ApplySchemaAsync` refuses (operation `APPLY S
 schema than the one a declared database is declared with: the engine's next build would plan it
 away, or refuse it as destructive. A database declared without a schema, and one the builder did
 not declare, accept any schema. A database declared twice is refused at the second `AddDatabase`,
-including one its own callback declares again. The provisioning codes are a new family,
-`CS03101` to `CS03105`, each a `SqlSchemaMigrationException` whose message leads with the
-code and names the engine and the database; the stored-definition verification's failure is the
-same exception led by `CS01009`, the code its writes would raise, so one code names one cause. The provisioning events are the SQL event source's,
-added by the EventSource track.
+including one its own callback declares again. Provisioning failures use
+`CS03101`, `CS03102`, `CS03103` or `CS03105`. The `SqlSchemaMigrationException` message
+starts with the code and names the engine and database. Stored-definition verification uses
+`CS01009`, the same code a write would raise. The SQL event source reports provisioning events.
 
 `SqlDatabaseServer` keeps a copy of its `SqlDatabaseServerOptions`, checked when it is created, as
 the engine keeps a copy of its options: an `AddServer(configure)` callback that captured the options
@@ -7495,7 +7491,7 @@ Dropping that owner preserves the heap and a second index, whose 80,000 keys rem
 
 Crash boundaries include the owner-intent commit, root commit, each chunk before/after commit,
 registration/description publication, every reclamation page-batch commit and intent removal.
-PagesReclaimed (30) reports nonempty committed owner-page batches of at most 32 pages. IndexBuildBegan/IndexBuildEnded (28/29) report
+PagesReclaimed (29) reports nonempty committed owner-page batches of at most 32 pages. IndexBuildBegan/IndexBuildEnded (27/28) report
 every physical index-owner build, including schema provisioning, CREATE INDEX, TRUNCATE and table rewrites, with engineName, database, physical index objectId and succeeded on end. These Informational events use no Start/Stop activity semantics; end fires once at publication (true) or failure/abandonment (false). An unconfirmed joint attempt ends with false without abandoning any tree or changing recovery state. Payloads never
 contain indexed values. No new diagnostic identity or wire format is introduced.
 
@@ -8283,7 +8279,7 @@ can therefore delay the final join; ShutdownDrainTimeout bounds graceful work, n
 abandonment of cleanup. The controlled unwind gate verifies this ordering with the 20 s safety
 token, without elapsed-time margins.
 
-TerminalDrainTimedOut warns when the outer terminal deadline aborts a session. Event 26 carries
+TerminalDrainTimedOut warns when the outer terminal deadline aborts a session. Event 25 carries
 sessionId, drainTimeoutMilliseconds and suppressedCount, at most once per second per source.
 The total-terminal-drain-timeouts counter counts every expiry, including suppressed warnings.
 Normal peer-close linger expiry and a server hard abort do not emit this event.
@@ -8396,8 +8392,8 @@ record moves with the machinery):
   Ready — `DatabaseParseException` → `ParseFailure`, any other
   `DatabaseException` → `ExecutionFailure` (an execution error is not a protocol
   violation). Evaluation faults (division by zero, numeric overflow) are
-  `DatabaseException`s carrying a `COHSQLE` code, so they take this path and
-  the session stays ready (#1069; before that fix a raw `DivideByZeroException`
+  `DatabaseException`s carrying `CS02001` or `CS02002`, respectively. They take
+  this path and the session stays ready (#1069; before that fix a raw `DivideByZeroException`
   reached the `Internal` catch-all and closed the session, and so did the
   `InvalidOperationException` the runtime sort wraps around an `ORDER BY` key
   comparison that fails). A statement nested deeper than the engine's expression
@@ -8471,8 +8467,8 @@ registration before their creation bracket ends. UNIQUE/PRIMARY KEY publication 
 LockManager.EnterLockTimeout scopes a duration to the execution flow, so nested BTreeIndex
 unique-key acquisitions use the same policy. Each contended wait arms a fresh timer; granted
 requests allocate no timer. Lock expiration becomes SqlTimeoutException with CS04044 /
-SQLSTATE 55P03. Both errors carry a statement location and a public SqlState; existing negotiated
-wire diagnostics carry the COHSQLE code and ExecutionFailure without a wire-format change.
+SQLSTATE 55P03. Both errors carry a statement location and a public SqlState. Negotiated
+wire diagnostics carry the corresponding CS code and the error kind is ExecutionFailure.
 The kernel's LockWaitStop outcome is Timeout for a lock timer, Cancelled for a statement token.
 The cause that removes a queued wait fixes its exception and event outcome. A later statement
 deadline cannot overwrite an earlier lock timeout while a continuation is delayed (PostgreSQL
@@ -9666,11 +9662,13 @@ application function the engine no longer resolves does not fail the open (it bi
 unresolved, above), but fails the build of an engine that declares the database with a
 `SqlSchemaMigrationException` led by `CS01009`. No runtime
 `ArithmeticException` escapes expression evaluation. Provisioning a declared database fails with
-`SqlSchemaMigrationException` led by a `COHSQLP` code (`Internal/Provisioning/SqlProvisioningCodes`):
-`CS03101` a declaration refused before any file is touched, `CS03102` an existing database's
-collation that is not the declared one, `CS03103` a `Verify` declaration that drifted or does not
-exist, `CS03402` failed unpublished joint preparation, `CS03403` unconfirmed publication,
-`CS03105` an apply refused before any step runs (a destructive step not allowed, or a table or index the schema did not create).
+`SqlSchemaMigrationException` carrying a code from `Internal/Provisioning/SqlProvisioningCodes`.
+`CS03101` means the engine refused a declaration before touching any file. `CS03102` reports
+a mismatch between the existing and declared collations. `CS03103` means `Verify` found
+drift or a missing database. `CS03105` means the engine refused to apply a plan before
+running any step, for example because the plan would make a disallowed destructive change
+or adopt a table or index the schema did not create. For joint migrations, `CS03402` reports
+a preparation failure before publication and `CS03403` reports unconfirmed publication.
 
 A statement that tries to fetch an unreadable row page fails with the storage
 library's own error. A covered scan reads only index pages. A row page that fails its checksum or
@@ -10077,7 +10075,6 @@ bounded peer-sent names) are in the area's
 
 | Id | Event | Level | Keyword | Payload |
 | --- | --- | --- | --- | --- |
-| 26 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
 | 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions` |
 | 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters) |
@@ -10094,21 +10091,22 @@ bounded peer-sent names) are in the area's
 | 14 | `ProvisioningStop` | Informational | — | `engineName`, `database`, `schema`, `schemaHash`, `stepCount`, `outcome` (`Applied`, `Skipped`, `Deferred`, `Verified`, `Restarted`, `Discarded`, `Held`, `Error`, `Cancelled`), `durationMilliseconds` |
 | 15 | `ProvisioningFailed` | Error | — | `engineName`, `database`, `schema`, `position`, `kind`, `code`, `exceptionType` (no message) |
 | 16 | `ExtensionRegistered` | Verbose | — | `kind` (`Scalar`, `Aggregate`, `Type`, `Cast`), `name` (cut to 256 characters per identifier; a cast is `source -> target`) |
-| 17 | *(retired)* | — | — | `IndexRegistrationsSaved` reported a separate registration save; B2 publishes an index's registration atomically with its description (#1355), so the id is retired, never reused |
-| 18 | `DeferredStepBound` | Informational | — | `engineName`, `database`, `table`, `objectName`, `kind`, `position`, `stepCount`, `rowsProcessed`, `totalRows` |
-| 19 | `DeferredStepProgress` | Verbose | — | same as 18 |
-| 20 | `DeferredStepCompleted` | Informational | — | same as 18, `outcome` (`Applied`, `Error`, `Unconfirmed`), `durationMilliseconds` |
-| 21 | `DeferredStepFailed` | Error | — | same as 18, `code` (`CS03402` before publication or `CS03403` for unconfirmed publication, for every deferred migration), `exceptionType` (no message) |
-| 22 | `ScriptApplied` | Informational | — | `engineName`, `database`, `script`, `hash`; never the script body |
-| 23 | `TableReclamationStarted` | Informational | — | `engineName`, `database`, `objectId` (retired identity) |
-| 24 | `TableReclamationCompleted` | Informational | — | same as 23, `pages` (durable data/index frees in this process) |
-| 27 | `TableReclamationYielded` | Verbose | — | `engineName`, `database`, `objectId` (each poll yielding to a due or pending checkpoint) |
-| 28 | `IndexBuildBegan` | Informational | — | `engineName`, `database`, `objectId` (physical index owner; every build, including schema provisioning, TRUNCATE and rewrites) |
-| 29 | `IndexBuildEnded` | Informational | — | `engineName`, `database`, `objectId`, `succeeded` (publication true; failure, cancellation or abandonment false) |
-| 30 | `PagesReclaimed` | Informational | — | `engineName`, `database`, `objectId` (physical owner), `pages` |
-| 25 | `TransactionCleanupFailed` | Warning | — | `transactionId`, `exceptionType`, `exceptionMessage` (bounded to 1024 characters) |
+| 17 | `DeferredStepBound` | Informational | — | `engineName`, `database`, `table`, `objectName`, `kind`, `position`, `stepCount`, `rowsProcessed`, `totalRows` |
+| 18 | `DeferredStepProgress` | Verbose | — | same as 17 |
+| 19 | `DeferredStepCompleted` | Informational | — | same as 17, `outcome` (`Applied`, `Error`, `Unconfirmed`), `durationMilliseconds` |
+| 20 | `DeferredStepFailed` | Error | — | same as 17, `code` (`CS03402` before publication or `CS03403` for unconfirmed publication, for every deferred migration), `exceptionType` (no message) |
+| 21 | `ScriptApplied` | Informational | — | `engineName`, `database`, `script`, `hash`; never the script body |
+| 22 | `TableReclamationStarted` | Informational | — | `engineName`, `database`, `objectId` (retired identity) |
+| 23 | `TableReclamationCompleted` | Informational | — | same as 22, `pages` (durable data/index frees in this process) |
+| 24 | `TransactionCleanupFailed` | Warning | — | `transactionId`, `exceptionType`, `exceptionMessage` (bounded to 1024 characters) |
+| 25 | `TerminalDrainTimedOut` | Warning | — | `sessionId`, `drainTimeoutMilliseconds`, `suppressedCount` |
+| 26 | `TableReclamationYielded` | Verbose | — | `engineName`, `database`, `objectId` (each poll yielding to a due or pending checkpoint) |
+| 27 | `IndexBuildBegan` | Informational | — | `engineName`, `database`, `objectId` (physical index owner; every build, including schema provisioning, TRUNCATE and rewrites) |
+| 28 | `IndexBuildEnded` | Informational | — | `engineName`, `database`, `objectId`, `succeeded` (publication true; failure, cancellation or abandonment false) |
+| 29 | `PagesReclaimed` | Informational | — | `engineName`, `database`, `objectId` (physical owner), `pages` |
+| 30 | `EngineRootPermissionsTightened` | Warning | — | `path`, `oldMode`, `newMode` (octal) |
 
-`Sessions = 0x1`; `Statements = 0x2`. Provisioning has no keyword. Id 17 stays retired.
+`Sessions = 0x1`; `Statements = 0x2`. Provisioning has no keyword.
 
 Each admitted Apply/Verify owns its Start/Stop on the same async flow, including the O(1)
 already-applied skip. **Decision:** use the Informational pair with `Skipped`, accepting two
@@ -10163,7 +10161,7 @@ with 130 rows, including reservation, scheduling, worker execution, cleanup and 
 The worker is claimed synchronously before the build-ready signal, using existing internal
 entry points; no shipped measurement switch or visibility change was added. Probe and logs are
 under `_out/provisioning-tracing`. The source tests also check zero allocation for 10,000 disabled
-writes, real success/failure/cancellation payloads, late listener attachment, no event 0 or 17,
+writes, real success/failure/cancellation payloads, late listener attachment, no event 0,
 and throttling over more than one second of real row callbacks. Lifecycle coverage accepts one
 or more progress events and validates each payload; scheduling delays can legitimately permit
 another event, so only the dedicated throttle test asserts timing.
@@ -10206,8 +10204,7 @@ for an execution stack failure. `ExtensionRegistered` follows a successful regis
 including built-in scalar and aggregate overloads, types and casts and schema-declared domains.
 A rejected duplicate or a schema domain already present writes nothing. The shared standard
 catalogs register once when first initialized; a builder's collections register their own entries.
-Index registrations are no longer saved on their own: they publish with the index DDL that event 12
-reports, so event 17 is retired.
+Index registrations publish with the index DDL that event 12 reports.
 No new counters.
 
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
@@ -10496,7 +10493,7 @@ generation after script execution or receipt-chain recovery.
 Scripts and their preceding typed migration run inline to preserve order, so data-scaling
 scripts add Build latency (owner decision 80, 2026-10-15). The
 [SDK script artifact decision](../../../../sdks/Assimalign.Cohesion.Sdk.Database/Tasks/docs/DESIGN.md#e4-script-artifact-decision)
-governs deployment. Informational ScriptApplied event 22 contains engine, database, name and
+governs deployment. Informational ScriptApplied event 21 contains engine, database, name and
 SHA-256, never SQL text. COHESION_SCHEMA.FUNCTIONS adds IS_SQL_DEFINED; new TYPES and DOMAINS views
 show the merged type environment with the same provenance. SQL view rows use the statement/transaction
 catalog snapshot, while native registrations stay frozen. INFORMATION_SCHEMA.ROUTINES remains
@@ -11686,7 +11683,7 @@ the last completed checkpoint, excluding its own record, so even C=1 permits pro
 A size-due reclamation release runs the checkpoint before another admission. Pre-admission
 yields leave interval-due or pending-wake work to the worker. A still-due batch also wakes the
 worker after gate release, so busy or failed checkpoints retain its existing retry policy.
-Verbose event 27, TableReclamationYielded, makes each stalled drain poll observable.
+Verbose event 26, TableReclamationYielded, makes each stalled drain poll observable.
 Its complete two-image/page and framing bound is
 U=32*2*(B+46)+152=527384 bytes, independent of O, poll cadence and refused attempts. Define
 W=min(max(A,R*(B+46))+152*(ceil(P/32)+O), C+U), or the whole first term if C=0.
@@ -11776,9 +11773,8 @@ Every failure before publication discards the kind-9 intent while leaving each u
 owner's durable kind-14 record eligible for reclamation. No step is compensated, no old object
 or committed row is removed, all reservations are released and the old applied marker remains
 trusted. CS03402 reports this failure through Provisioning, Hosting health and DeferredStepFailed.
-The database remains online at its old schema, superseding 49a's CS03104 deferred
-step failure/offline contract (#1778). It does not retry automatically. Explicit apply or a subsequent
-Build declaring the new target may try again. Late cancellation cannot reverse a publication.
+The database remains online at its old schema. It does not retry automatically.
+Explicit apply or a subsequent Build declaring the new target may try again. Late cancellation cannot reverse a publication.
 
 Read errors, conversion/constraint failures, cancellation and prepared data-page write errors
 stay online when no independent kernel/worker latch fired. Storage policy is unchanged:
@@ -12014,7 +12010,7 @@ Every job reuses JointSpace's metadata floor, measured admission, engine reserve
 watchdog, including index-only jobs. Constraint-only validation reports an unknown total while
 scanning and the exact count on completion; it adds no counting scan. Provisioning and DeferredStep
 events describe the complete joint job using Joint/ kinds. Cancellation reports CS03402 and Error
-after discarding unpublished work; CS03104 is retired on every provisioning entry point. A different-target
+after discarding unpublished work. A different-target
 Build discards kind 9, reports CS03402, and replans from the stored schema. Discard ends the prior
 trace with Restarted and uses Replan; recovery completes that trace with Discarded. A no-target
 open discards without parsing the abandoned target and sets no provisioning report or trace.
@@ -12100,8 +12096,8 @@ write, flush and length mutation plus IntentDurable, LocksReserved, Handoff, Own
 TreesDurable, KeepPrepared, Validated, Publishing, CatalogPublished and Published. Reopen converges to exactly
 the old or complete new declaration. Failure before publication reports CS03402 online at the
 old schema; unconfirmed publication retains CS03403 and recovery's old/new decision. The old
-ordinary-intent resume fallback, per-step execution/compensation, compensation result carrier,
-step-failure tracing and CS03104 production identity are removed. Prospective joint binding and
+ordinary-intent resume fallback, per-step execution/compensation, compensation result carrier
+and step-failure tracing are removed. Prospective joint binding and
 catalog invariants establish the final shape; FirstCatalogDifference remains verification's
 read-only drift diagnostic, without an extra post-commit traversal or debug-only assertion.
 
@@ -14004,7 +14000,7 @@ TransactionTimestamp. Neither view retains a ref struct, span, context, or cance
 The SQL value view reads Type and IsNull without decoding its payload. Internal-only plan or
 metrics state stays hidden rather than being promoted to a public debugger projection.
 
-Index reclamation events 23 and 24 fire once per reclaimed physical owner, whether table or index. Indexing IndexCreated/IndexDropped objectId identifies SQL's physical index owner. Events 28–30 carry engineName, database and the physical objectId; build success fires only after catalog publication.
+Index reclamation events 22 and 23 fire once per reclaimed physical owner, whether table or index. Indexing IndexCreated/IndexDropped objectId identifies SQL's physical index owner. Events 27–29 carry engineName, database and the physical objectId; build success fires only after catalog publication.
 
 Index publication refuses CS05060 before catalog persistence when the resolved physical owner equals the table identity, is absent from the live owner directory, or has an unprepared pending intent. A dropped registration cannot be republished. Prepared owners remain valid for KeepOwner, provisioning, TRUNCATE and rewrite. Every index owner is reserved before entering the data apply bracket, so admission retries are idempotent and perform no catalog I/O under that gate. Chunked builds wait for admission outside gates and retry, including ordinary CREATE INDEX and constraints. An ordinary build decodes the heap once; only a progress consumer requests the counting pass. DROP and abandon request reclamation themselves. Prepared owners do not keep the purge worker polling; abandonment requests discovery again.
 A catalog-only DROP can leave a stale manager handle until reopen. Pruning reads an immutable retiring-owner set published by the catalog at commit and abandonment, without taking the catalog monitor under the data apply gate. Open-time writer purge visits registered live owners; its former retirement/empty-owner skips were unreachable. Detached undo/read handles remain protected by their existing context and statement fences.

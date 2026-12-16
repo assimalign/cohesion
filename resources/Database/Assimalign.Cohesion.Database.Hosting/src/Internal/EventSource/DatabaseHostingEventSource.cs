@@ -302,35 +302,29 @@ internal sealed class DatabaseHostingEventSource : EventSource
     private void ApplicationDisposeFailed(string hostId, int failureCount, string exceptionType, string exceptionMessage)
         => WriteEvent(12, hostId, failureCount, exceptionType, exceptionMessage);
 
-    // Ids 13 (ResourceCommandHandled) and 14 (ResourceCommandRejected) stay retired: the resource
-    // command handler that raised them was removed with the application-model restart (#1759).
-
-    [Event(15, Level = EventLevel.Error, Message = "Database admin endpoint {0} failed during {1}: {2}: {3}")]
+    [Event(13, Level = EventLevel.Error, Message = "Database admin endpoint {0} failed during {1}: {2}: {3}")]
     private void AdminEndpointFailed(string endpoint, string operation, string exceptionType, string exceptionMessage)
-        => WriteEvent(15, endpoint, operation, exceptionType, exceptionMessage);
+        => WriteEvent(13, endpoint, operation, exceptionType, exceptionMessage);
 
-    [Event(16, Level = EventLevel.Warning, Message = "HealthDegraded {1}/{2}: {3} {4}, {5} {6}, step {7} of {8}, {9} of {10} rows. {11} {12}")]
+    [Event(14, Level = EventLevel.Warning, Message = "HealthDegraded {1}/{2}: {3} {4}, {5} {6}, step {7} of {8}, {9} of {10} rows. {11} {12}")]
     private void HealthDegraded(string hostId, string engineName, string database, string reason, string cause, string operation, string objectName, int position, int stepCount, long rowsProcessed, long totalRows, string failureCode, string detail)
-        => WriteEvent(16, hostId, engineName, database, reason, cause, operation, objectName, position, stepCount, rowsProcessed, totalRows, failureCode, detail);
+        => WriteEvent(14, hostId, engineName, database, reason, cause, operation, objectName, position, stepCount, rowsProcessed, totalRows, failureCode, detail);
 
-    [Event(17, Level = EventLevel.Informational, Message = "HealthRestored {1}/{2}: {3} {4}, {5} {6}, step {7} of {8}, {9} of {10} rows. {11} {12}")]
+    [Event(15, Level = EventLevel.Informational, Message = "HealthRestored {1}/{2}: {3} {4}, {5} {6}, step {7} of {8}, {9} of {10} rows. {11} {12}")]
     private void HealthRestored(string hostId, string engineName, string database, string reason, string cause, string operation, string objectName, int position, int stepCount, long rowsProcessed, long totalRows, string failureCode, string detail)
-        => WriteEvent(17, hostId, engineName, database, reason, cause, operation, objectName, position, stepCount, rowsProcessed, totalRows, failureCode, detail);
+        => WriteEvent(15, hostId, engineName, database, reason, cause, operation, objectName, position, stepCount, rowsProcessed, totalRows, failureCode, detail);
 
-    // Ids 18 (HealthEndpointAssignmentSkipped) and 19 (HealthEndpointOverridden) are retired
-    // with implicit health endpoint binding.
-
-    [Event(20, Level = EventLevel.Informational, Message = "Published local connection file {0} with {1} resource(s).")]
+    [Event(16, Level = EventLevel.Informational, Message = "Published local connection file {0} with {1} resource(s).")]
     private void ConnectionFilePublished(string fileName, int resourceCount)
-        => WriteEvent(20, fileName, resourceCount);
+        => WriteEvent(16, fileName, resourceCount);
 
-    [Event(21, Level = EventLevel.Informational, Message = "Removed local connection file {0}.")]
+    [Event(17, Level = EventLevel.Informational, Message = "Removed local connection file {0}.")]
     private void ConnectionFileRemoved(string fileName)
-        => WriteEvent(21, fileName);
+        => WriteEvent(17, fileName);
 
-    [Event(22, Level = EventLevel.Warning, Message = "Local connection file operation {0} failed: {1}: {2}")]
+    [Event(18, Level = EventLevel.Warning, Message = "Local connection file operation {0} failed: {1}: {2}")]
     private void ConnectionFileFailed(string operation, string exceptionType, string exceptionMessage)
-        => WriteEvent(22, operation, exceptionType, exceptionMessage);
+        => WriteEvent(18, operation, exceptionType, exceptionMessage);
 
     private static double Elapsed(long started) => started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 

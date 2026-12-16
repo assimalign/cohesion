@@ -11,11 +11,9 @@ incompatible majors are refused before authentication. Key-value identifiers, pa
 order, authentication and error codes are unchanged by that bump. The model's Client package owns
 parameter encoding and result materialization; the shared Client only runs exchanges.
 
-For source compatibility, this model exports C# static extension properties on the
-core ProtocolMessageType for its legacy identifiers. They live in this assembly,
-not the core enum. New code uses the model enum and casts to ProtocolMessageType at
-the frame boundary. Code referencing both model namespaces should use qualified
-model enum names. No registry can switch the family of an existing channel.
+Use `KeyValueProtocolMessageType` for model messages and cast to
+`ProtocolMessageType` at the frame boundary. The channel keeps the same
+message family for its lifetime.
 
 ## Exchange
 

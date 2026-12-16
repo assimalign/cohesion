@@ -39,21 +39,9 @@ public enum SqlBinaryOperator
     GreaterOrEqual,
 
     /// <summary>
-    /// Logical AND. The parser no longer builds a binary node with this operator: every
-    /// <c>AND</c> chain is a <see cref="SqlLogicalExpression"/> (#1151).
+    /// <c>||</c> concatenates strings or arrays, or forms the disjunction of two full-text queries.
     /// </summary>
-    And,
-
-    /// <summary>
-    /// Logical OR. The parser no longer builds a binary node with this operator: every
-    /// <c>OR</c> chain is a <see cref="SqlLogicalExpression"/> (#1151).
-    /// </summary>
-    Or,
-
-    /// <summary>
-    /// Concatenation or full-text query disjunction (<c>||</c>), according to the operand types.
-    /// </summary>
-    Concat,
+    DoublePipe,
 
     /// <summary>Integer bitwise AND (<c>&amp;</c>).</summary>
     BitwiseAnd,

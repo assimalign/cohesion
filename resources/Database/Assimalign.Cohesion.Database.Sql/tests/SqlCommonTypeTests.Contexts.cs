@@ -110,17 +110,17 @@ public sealed partial class SqlCommonTypeTests
         await Expect(ProtocolMessageType.Ready);
 
         // Act
-        await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create(
+        await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create(
             "SELECT CASE WHEN FALSE THEN 1 ELSE 2.5 END, COALESCE(NULL::INT, '3'), COALESCE(NULL,NULL), COALESCE(NULL::NUMERIC, 1::REAL)").Encode());
-        var frame = await Expect(ProtocolMessageType.ResultHeader);
+        var frame = await Expect((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
         var header = ProtocolResultHeaderMessage.Decode(frame.Payload.Span);
 
         // Assert
         header.Columns.Select(column => (DatabaseType)column.Item2).ShouldBe(new[] { DatabaseType.Decimal, DatabaseType.Int32, DatabaseType.String, DatabaseType.Float32 });
-        var values = DecodeRow((await Expect(ProtocolMessageType.ResultRow)).Payload);
+        var values = DecodeRow((await Expect((ProtocolMessageType)SqlProtocolMessageType.ResultRow)).Payload);
         values.ShouldBe(new object?[] { 2.5m, 3, null, 1f });
-        await Expect(ProtocolMessageType.ResultComplete);
-        await Send(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT COALESCE(1,'x')").Encode());
+        await Expect((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
+        await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT COALESCE(1,'x')").Encode());
         var error = ProtocolErrorMessage.Decode((await Expect(ProtocolMessageType.Error)).Payload.Span);
         error.Message.ShouldContain("CS02022", Case.Sensitive);
 

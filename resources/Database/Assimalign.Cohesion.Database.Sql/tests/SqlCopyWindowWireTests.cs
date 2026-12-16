@@ -232,7 +232,7 @@ public sealed class SqlCopyWindowWireTests
         await NegotiateAsync(client, legacy ? ["sql.outbound-stream"] : []);
 
         // Act and assert for ordinary Execute and a peer sending the gated request directly.
-        foreach (var type in new[] { ProtocolMessageType.Execute, copyTo })
+        foreach (var type in new[] { (ProtocolMessageType)SqlProtocolMessageType.Execute, copyTo })
         {
             await client.SendAsync(type, new ProtocolCopyToMessage("COPY users TO STDOUT").Encode());
             var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
@@ -293,9 +293,9 @@ public sealed class SqlCopyWindowWireTests
 
     private static async Task AssertQueryAsync(ProtocolTestClient client)
     {
-        await client.SendAsync(ProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT 1").Encode());
-        await client.ExpectAsync(ProtocolMessageType.ResultHeader);
-        await client.ExpectAsync(ProtocolMessageType.ResultRow);
-        await client.ExpectAsync(ProtocolMessageType.ResultComplete);
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT 1").Encode());
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
+        await client.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
     }
 }
