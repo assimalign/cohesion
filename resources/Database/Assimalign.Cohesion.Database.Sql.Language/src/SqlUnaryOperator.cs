@@ -20,4 +20,9 @@ public enum SqlUnaryOperator
     /// unless a postfix cast follows that literal.
     /// </summary>
     Plus,
+
+    /// <summary>
+    /// Query negation (!!).
+    /// </summary>
+    QueryNot,
 }

@@ -107,7 +107,27 @@ covers default ORDER BY against default indexes on primary keys and filtered nul
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
-The current record-space format is 46. Sql persists index predicates independently
+### Text search syntax
+
+FULLTEXT and config are read by spelling in CREATE INDEX after USING and WITH.
+An absent FullTextConfig denotes a conventional index. An omitted config on
+a full-text index becomes english, so a rendered definition is self-contained.
+The type parser accepts TSVECTOR and TSQUERY as expression cast targets and
+rewrites typed literals to the same cast node. Declaration types stay closed.
+The lexer keeps `@@` together in `v@@q` and splits `<@@q` after the first
+at sign to preserve the parameter. The parser combines adjacent `<` and
+`@` for inverse containment only when the second token is exactly `@`.
+It combines `<` and `->` into a three-character phrase operator. These
+binary operators share concatenation precedence. Prefix `!!` has its own
+unary node. The parser uses `DoubleAmpersand` for `&&`, `Contains` for `@>`
+and `ContainedBy` for `<@`. The binder uses operand types to distinguish
+array overlap from query conjunction and array containment from JSONB
+containment in either direction. Likewise, `Concat` represents both
+concatenation and query disjunction. The renderer needs only the spelling
+and precedence.
+No search word becomes reserved.
+
+The current record-space format is 47. Sql persists index predicates independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -243,7 +263,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 46's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 47's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -1560,7 +1580,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 46 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 47 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries
@@ -1607,7 +1627,7 @@ The scalar regular-expression names use the ordinary identifier-call grammar.
 The function catalog supplies their 21 overloads. Keeping the names out of the
 lexical function table lets columns, aliases and migration identifiers with
 these spellings retain their canonical SQL. Including `generate_series`, there are
-82 measured executable function names, 76 lexical function tokens, 115 keywords
+121 measured executable function names, 115 lexical function tokens, 115 keywords
 and 98 declared clauses.
 The existing function-call node and renderer handle views, CHECK constraints,
 defaults and partial-index predicates. SQL record-space format 40 and

@@ -137,6 +137,7 @@ internal sealed partial class SqlPlanner
             var value = sourceScope.Bind(select.GroupBy[i], out SqlBoundCollation collation);
             keys[i] = new SqlBoundKey(value, collation);
         }
+        sourceScope.RememberSearchKeys(keys);
 
         var boundAggregates = new SqlGroupAggregate[aggregates.Count];
         for (int i = 0; i < boundAggregates.Length; i++)
@@ -447,6 +448,12 @@ internal sealed partial class SqlPlanner
         {
             var first = evaluator.Bind(a);
             var second = evaluator.Bind(b);
+            // Derived search columns restore the query or vector around their text slot.
+            if (first is SqlBoundSpecialForm { Name: "TSQUERY" or "TSVECTOR", Arguments: [SqlBoundColumn source] } search)
+            {
+                return second is SqlBoundSpecialForm { Arguments: [SqlBoundColumn other] } candidate
+                    && search.Name == candidate.Name && source.Ordinal == other.Ordinal;
+            }
             if (first is SqlBoundVirtualColumn left && second is SqlBoundVirtualColumn right)
             { return left.Ordinal == right.Ordinal; }
             return first is SqlBoundColumn x && second is SqlBoundColumn y
@@ -565,14 +572,15 @@ internal sealed partial class SqlPlanner
         SqlUnaryExpression { Operator: SqlUnaryOperator.Not } => DatabaseType.Boolean,
         // Unary plus returns its operand unchanged; only negation widens exact integers.
         SqlUnaryExpression { Operator: SqlUnaryOperator.Plus } plus => GroupExpressionType(plus.Operand, columns, evaluator, grouped),
-        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot } bitwise => evaluator.StaticTypeOf(bitwise),
+        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot or SqlUnaryOperator.QueryNot } unary => evaluator.StaticTypeOf(unary),
         SqlUnaryExpression unary => GroupExpressionType(unary.Operand, columns, evaluator, grouped) switch
         {
             DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64 => DatabaseType.Int64,
             DatabaseType.Float32 => DatabaseType.Float64,
             var type => type,
         },
-        SqlBinaryExpression binary when binary.Operator == SqlBinaryOperator.Concat => evaluator.StaticTypeOf(binary),
+        SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.Concat or SqlBinaryOperator.DoubleAmpersand
+            or SqlBinaryOperator.QueryPhrase => evaluator.StaticTypeOf(binary),
         SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.Add or SqlBinaryOperator.Subtract
             or SqlBinaryOperator.Multiply or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo
             => SqlExpressionEvaluator.ArithmeticType(binary.Operator, GroupExpressionType(binary.Left, columns, evaluator, grouped), GroupExpressionType(binary.Right, columns, evaluator, grouped)),

@@ -165,7 +165,7 @@ structured-carrier messages remain unprefixed.
 | New (#1012, SQ-I1) | CS00012 | Malformed or incomplete transaction isolation mode (42601) |
 | New (#1792) | CS00013 | LATERAL introduces an invalid source, such as a bare table name or a parenthesized join |
 | COHSQLE005 | CS01005 | Invalid column reference in INSERT VALUES or a row count, including a count subquery referencing its owner or an ancestor. Also used for a generated column in a COPY table list (42P10). |
-| COHSQLE006 | CS01006 | Binding/names, including an invalid ARRAY_TO_JSON argument or arity and unresolved polymorphic JSON input |
+| COHSQLE006 | CS01006 | Binding/names, including an invalid ARRAY_TO_JSON argument or arity and unresolved polymorphic JSON input, or a missing search signature such as array `&&` query (42883) |
 | COHSQLE008 | CS01008 | Binding/names |
 | COHSQLE009 | CS01009 | Binding/names |
 | COHSQLE014 | CS01014 | Binding/names |
@@ -414,7 +414,18 @@ structured-carrier messages remain unprefixed.
 | New (#1792, SQ-J3 fix) | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | New | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | New | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
-| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 46. The marker check precedes any file write |
+| New | CS05100 | Expression-only TSVECTOR or TSQUERY in a declaration, array or JSON constructor, or collection aggregate (0A000) |
+| New | CS05101 | Unknown text search configuration (42704) |
+| New | CS05102 | Nonconstant text search configuration (0A000) |
+| New | CS05103 | FULLTEXT requires 1 to 32 distinct character columns. Array, JSONB and enum keys are invalid (42804) |
+| New | CS05104 | Malformed text vector or query (42601) |
+| New | CS05105 | Invalid phrase distance or rank weight (22023) |
+| New | CS05106 | Text vector, query or operand exceeds its representation limit (54000) |
+| New | CS05107 | Text query nesting exceeds 4,096 (54001) |
+| New | CS05108 | Rank weight array has fewer than four entries (2202E) |
+| New | CS05109 | Rank weight array contains NULL (22004) |
+| New | CS05110 | Indexed term exceeds 1,024 UTF-8 bytes (54000) |
+| COHSQLE041 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 47. The marker check precedes any file write |
 | COHSQLE058 | CS06058 | Storage/durability |
 
 SQLSTATE meanings remain those in [the SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md); the Cohesion identities changed, not ISO/PostgreSQL SQLSTATE values.
@@ -719,6 +730,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK07005 | SQL export has invalid request parameters, response ordering, payload size or terminal counters | — |
 | CS06059 | Persisted SQL catalog metadata is malformed | XX001 |
 | CS06060 | SQL catalog metadata format/version is unsupported | 0A000 |
+| CS06062 | Recorded text analyzer or version is unavailable | 0A000 |
 | CS06061 | Sequence catalog definition, reservation or ownership is malformed | XX001 |
 | CS07001 | A full COPY window waited 30 seconds without delivery progress | — |
 | CS07002 | A COPY acknowledgment is malformed, decreases, exceeds the frames sent or arrives out of order | — |

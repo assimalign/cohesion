@@ -489,6 +489,7 @@ internal sealed partial class SqlPlanExecutor
         var bound = _definitions.Get(key.Table);
         foreach (var metadata in preparedIndexes ?? _catalog.GetIndexes(key.Table.ObjectId))
         {
+            if (metadata.Analyzer is not null) { continue; }
             if (metadata.Predicate is not null)
             {
                 var restrictions = key.Ordinals.Select(ordinal => (SqlBoundExpression)new SqlBoundIsNull(new SqlBoundColumn(ordinal), true)).ToArray();
@@ -1517,8 +1518,9 @@ internal sealed partial class SqlPlanExecutor
             bool boolean = expression switch
             {
                 SqlLogicalExpression => true,
-                SqlBinaryExpression binary => SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsOperator(binary.Operator)
-                    || binary.Operator is SqlBinaryOperator.ArrayOverlap or SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
+                SqlBinaryExpression binary => SqlBoundRegex.IsOperator(binary.Operator) || SqlJsonbOperators.IsContainmentOrExistence(binary.Operator)
+                    || binary.Operator == SqlBinaryOperator.DoubleAmpersand && _scope.StaticTypeOf(binary) == DatabaseType.Boolean
+                    || binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or SqlBinaryOperator.LessThan
                         or SqlBinaryOperator.GreaterThan or SqlBinaryOperator.LessOrEqual or SqlBinaryOperator.GreaterOrEqual,
                 SqlUnaryExpression unary => unary.Operator == SqlUnaryOperator.Not,
                 SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlLikeExpression

@@ -131,6 +131,7 @@ internal sealed partial class SqlPlanner
             var value = sourceScope.Bind(groupKeys[i], out SqlBoundCollation collation);
             keys[i] = new SqlBoundKey(value, collation);
         }
+        sourceScope.RememberSearchKeys(keys);
 
         var boundAggregates = new SqlGroupAggregate[aggregates.Count];
         for (int i = 0; i < boundAggregates.Length; i++)

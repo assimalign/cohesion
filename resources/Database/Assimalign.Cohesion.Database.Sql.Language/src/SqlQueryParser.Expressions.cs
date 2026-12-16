@@ -262,9 +262,10 @@ public sealed partial class SqlQueryParser
                 AdvanceBinaryOperator(ref lexer, arithmeticOperator, extraTokens);
                 var right = ParseOperand(ref lexer, arithmetic.Item2);
                 int end = generic && (IsRegexOperator(arithmeticOperator) || arithmeticOperator is
-                    SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy or SqlBinaryOperator.JsonExists
-                    or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll or SqlBinaryOperator.ArrayOverlap)
-                    ? pos + operatorWidth + extraTokens : pos;
+                    SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy or SqlBinaryOperator.JsonExists
+                    or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll or SqlBinaryOperator.DoubleAmpersand
+                    or SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryPhrase)
+                    ? pos + operatorWidth + (arithmeticOperator == SqlBinaryOperator.QueryPhrase ? 2 : extraTokens) : pos;
                 left = Nest(ref lexer, new SqlBinaryExpression(left, arithmeticOperator, right, Location.Create(1, 1, pos, end)));
                 previous = 0;
                 continue;
@@ -451,7 +452,7 @@ public sealed partial class SqlQueryParser
         while (!IsAtEnd(ref lexer) && TryGetGenericOperator(lexer, out var op, out int extraTokens))
         {
             int pos = lexer.Current.Position;
-            int end = op == SqlBinaryOperator.Concat ? pos : CurrentTokenEnd(ref lexer) + extraTokens;
+            int end = op == SqlBinaryOperator.Concat ? pos : CurrentTokenEnd(ref lexer) + (op == SqlBinaryOperator.QueryPhrase ? 2 : extraTokens);
             AdvanceBinaryOperator(ref lexer, op, extraTokens);
             var right = ParseOperand(ref lexer, OperandRule.Addition);
             left = Nest(ref lexer, new SqlBinaryExpression(left, op, right, Location.Create(1, 1, pos, end)));
@@ -467,9 +468,8 @@ public sealed partial class SqlQueryParser
         for (int i = 0; i < extraTokens; i++) { Advance(ref lexer); }
     }
 
-    // Keep the shared lexer's tokenization byte-for-byte unchanged for OQL and GQL.
-    // Extra tokens are adjacent single-code-unit punctuation. SQL recognizes their
-    // combined spelling here, including the optional ! and * of a regex operator.
+    // Combine adjacent punctuation in the SQL parser. Each extra token is
+    // one character except for the two-character arrow in <->.
     private bool TryGetGenericOperator(TokenLexer lexer, out SqlBinaryOperator op, out int extraTokens)
     {
         extraTokens = 0;
@@ -494,11 +494,15 @@ public sealed partial class SqlQueryParser
                 };
                 return true;
             case TokenType.Concat: op = SqlBinaryOperator.Concat; return true;
+            case TokenType.Parameter when lexer.Current.Value.SequenceEqual("@@"):
+                op = SqlBinaryOperator.TextMatch;
+                return true;
             case TokenType.Ampersand:
                 int ampersandEnd = lexer.Current.Position + 1;
-                bool overlap = lexer.MoveNext() && lexer.Current.Type == TokenType.Ampersand && lexer.Current.Position == ampersandEnd;
-                extraTokens = overlap ? 1 : 0;
-                op = overlap ? SqlBinaryOperator.ArrayOverlap : SqlBinaryOperator.BitwiseAnd;
+                bool doubleAmpersand = lexer.MoveNext() && lexer.Current.Type == TokenType.Ampersand
+                    && lexer.Current.Position == ampersandEnd;
+                extraTokens = doubleAmpersand ? 1 : 0;
+                op = doubleAmpersand ? SqlBinaryOperator.DoubleAmpersand : SqlBinaryOperator.BitwiseAnd;
                 return true;
             case TokenType.Pipe: op = SqlBinaryOperator.BitwiseOr; return true;
             case TokenType.Unrecognized when lexer.Current.Value.SequenceEqual("#"):
@@ -526,7 +530,7 @@ public sealed partial class SqlQueryParser
                 int atEnd = lexer.Current.Position + 1;
                 if (lexer.MoveNext() && lexer.Current.Position == atEnd && lexer.Current.Type == TokenType.GreaterThan)
                 {
-                    op = SqlBinaryOperator.JsonContains;
+                    op = SqlBinaryOperator.Contains;
                     extraTokens = 1;
                     return true;
                 }
@@ -536,6 +540,12 @@ public sealed partial class SqlQueryParser
                 int end = lexer.Current.Position + 1;
                 if (lexer.MoveNext() && lexer.Current.Position == end)
                 {
+                    if (type == TokenType.LessThan && lexer.Current.Type == TokenType.RightArrow)
+                    {
+                        op = SqlBinaryOperator.QueryPhrase;
+                        extraTokens = 1;
+                        return true;
+                    }
                     if (lexer.Current.Type == type)
                     {
                         op = type == TokenType.LessThan ? SqlBinaryOperator.ShiftLeft : SqlBinaryOperator.ShiftRight;
@@ -545,7 +555,7 @@ public sealed partial class SqlQueryParser
                     // A named parameter remains a whole token, so a<@p still compares a to @p.
                     if (type == TokenType.LessThan && lexer.Current.Type == TokenType.Parameter && lexer.Current.Value.SequenceEqual("@"))
                     {
-                        op = SqlBinaryOperator.JsonContainedBy;
+                        op = SqlBinaryOperator.ContainedBy;
                         extraTokens = 1;
                         return true;
                     }
@@ -646,6 +656,19 @@ public sealed partial class SqlQueryParser
     // ISO SQL.
     private SqlExpression ParseUnary(ref TokenLexer lexer)
     {
+        if (lexer.Current.Type == TokenType.Bang)
+        {
+            var lookahead = lexer;
+            int start = lexer.Current.Position;
+            if (lookahead.MoveNext() && lookahead.Current.Type == TokenType.Bang && lookahead.Current.Position == start + 1)
+            {
+                Advance(ref lexer);
+                Advance(ref lexer);
+                var operand = ParseOperand(ref lexer, OperandRule.Addition);
+                return Nest(ref lexer, new SqlUnaryExpression(operand, SqlUnaryOperator.QueryNot, Location.Create(1, 1, start, start + 2)));
+            }
+        }
+
         // Only the single ~ is a prefix operator. Compound spellings retain one
         // diagnostic over the entire operator. Adjacent ~~ never becomes two NOTs.
         if (TildeOperatorLength(lexer, out _, out _, out _) > 1)

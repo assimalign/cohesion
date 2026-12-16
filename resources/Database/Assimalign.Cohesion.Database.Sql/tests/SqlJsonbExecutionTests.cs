@@ -130,7 +130,7 @@ public sealed class SqlJsonbExecutionTests
             await using var engine = SqlDatabaseEngine.Create("jsonb-refusal", new() { RootPath = directory });
             var error = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync("legacy"));
             error.Diagnostics.ShouldContain(d => d.Code == "CS06041");
-            error.Message.ShouldContain("uses data-storage format 41, but this engine supports only format 46");
+            error.Message.ShouldContain("uses data-storage format 41, but this engine supports only format 47");
             FormatProbeCrash.AssertUnchanged(directory, before);
         }
         finally { if (Directory.Exists(directory)) { Directory.Delete(directory, true); } }

@@ -12,18 +12,18 @@ namespace Assimalign.Cohesion.Database.Sql.Language.Tests;
 public sealed class SqlJsonbOperatorParserTests
 {
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - JSONB operators preserve parameter and token boundaries")]
-    [InlineData("a @> @p", "a @> @p", SqlBinaryOperator.JsonContains)]
-    [InlineData("a@>@p", "a @> @p", SqlBinaryOperator.JsonContains)]
-    [InlineData("@p @> a", "@p @> a", SqlBinaryOperator.JsonContains)]
-    [InlineData("a <@ @p", "a <@ @p", SqlBinaryOperator.JsonContainedBy)]
-    [InlineData("@p<@@q", "@p <@ @q", SqlBinaryOperator.JsonContainedBy)]
+    [InlineData("a @> @p", "a @> @p", SqlBinaryOperator.Contains)]
+    [InlineData("a@>@p", "a @> @p", SqlBinaryOperator.Contains)]
+    [InlineData("@p @> a", "@p @> a", SqlBinaryOperator.Contains)]
+    [InlineData("a <@ @p", "a <@ @p", SqlBinaryOperator.ContainedBy)]
+    [InlineData("@p<@@q", "@p <@ @q", SqlBinaryOperator.ContainedBy)]
     [InlineData("a<@p", "a < @p", SqlBinaryOperator.LessThan)]
     [InlineData("a < @1", "a < @1", SqlBinaryOperator.LessThan)]
     [InlineData("a?@p", "a ? @p", SqlBinaryOperator.JsonExists)]
     [InlineData("@p ?/* key */'a'", "@p ? 'a'", SqlBinaryOperator.JsonExists)]
     [InlineData("a?|$1", "a ?| $1", SqlBinaryOperator.JsonExistsAny)]
     [InlineData("a?&$keys", "a ?& $keys", SqlBinaryOperator.JsonExistsAll)]
-    [InlineData("a <@'{}'::JSONB", "a <@ CAST('{}' AS JSONB)", SqlBinaryOperator.JsonContainedBy)]
+    [InlineData("a <@'{}'::JSONB", "a <@ CAST('{}' AS JSONB)", SqlBinaryOperator.ContainedBy)]
     public void Parse_AdjacentOperatorsAndParameters_ShouldRoundTrip(string sql, string canonical, SqlBinaryOperator op)
     {
         var binary = ParseColumn(sql).ShouldBeOfType<SqlBinaryExpression>();
@@ -37,8 +37,8 @@ public sealed class SqlJsonbOperatorParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - JSONB operators share the generic operator precedence")]
-    [InlineData("a @> b || c", SqlBinaryOperator.Concat, SqlBinaryOperator.JsonContains, false)]
-    [InlineData("a || b <@ c", SqlBinaryOperator.JsonContainedBy, SqlBinaryOperator.Concat, false)]
+    [InlineData("a @> b || c", SqlBinaryOperator.Concat, SqlBinaryOperator.Contains, false)]
+    [InlineData("a || b <@ c", SqlBinaryOperator.ContainedBy, SqlBinaryOperator.Concat, false)]
     [InlineData("a ? (b || c)", SqlBinaryOperator.JsonExists, SqlBinaryOperator.Concat, true)]
     [InlineData("a -> 'b' ?| c", SqlBinaryOperator.JsonExistsAny, SqlBinaryOperator.JsonAccess, false)]
     [InlineData("a ?& b + c", SqlBinaryOperator.JsonExistsAll, SqlBinaryOperator.Add, true)]

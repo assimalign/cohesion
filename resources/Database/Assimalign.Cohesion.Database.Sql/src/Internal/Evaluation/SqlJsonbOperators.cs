@@ -15,15 +15,16 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </summary>
 internal static class SqlJsonbOperators
 {
-    internal static bool IsOperator(SqlBinaryOperator op) => op is SqlBinaryOperator.JsonContains or SqlBinaryOperator.JsonContainedBy
+    internal static bool IsContainmentOrExistence(SqlBinaryOperator op) => op is
+        SqlBinaryOperator.Contains or SqlBinaryOperator.ContainedBy
         or SqlBinaryOperator.JsonExists or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll;
 
     internal static bool UsesKeys(SqlBinaryOperator op) => op is SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll;
 
     internal static string Text(SqlBinaryOperator op) => op switch
     {
-        SqlBinaryOperator.JsonContains => "@>",
-        SqlBinaryOperator.JsonContainedBy => "<@",
+        SqlBinaryOperator.Contains => "@>",
+        SqlBinaryOperator.ContainedBy => "<@",
         SqlBinaryOperator.JsonExists => "?",
         SqlBinaryOperator.JsonExistsAny => "?|",
         SqlBinaryOperator.JsonExistsAll => "?&",
@@ -81,8 +82,8 @@ internal static class SqlJsonbOperators
             using var second = Read((SqlJsonbValue)right, work);
             return op switch
             {
-                SqlBinaryOperator.JsonContains => ContainsRoot(first.RootElement, second.RootElement, work),
-                SqlBinaryOperator.JsonContainedBy => ContainsRoot(second.RootElement, first.RootElement, work),
+                SqlBinaryOperator.Contains => ContainsRoot(first.RootElement, second.RootElement, work),
+                SqlBinaryOperator.ContainedBy => ContainsRoot(second.RootElement, first.RootElement, work),
                 _ => ExistsMany(first.RootElement, second.RootElement, op, location, work),
             };
         }
