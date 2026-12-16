@@ -356,6 +356,43 @@ public sealed class IdentityHubProtocolTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [IdentityHub.Hosting] - OAuth: oversized and malformed forms return invalid_request")]
+    [InlineData("/oauth2/token")]
+    [InlineData("/oauth2/device_authorization")]
+    [InlineData("/oauth2/device")]
+    public async Task PostFormAsync_UnreadableForm_ShouldReturnInvalidRequest(string path)
+    {
+        // Arrange
+        using var data = new TemporaryDirectory();
+        Uri endpoint = IdentityHubTestHost.GetEndpoint();
+        await using IdentityHubApplication application = CreateConfiguredBuilder(data.Path, endpoint).Build();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await ((IHost)application).StartAsync(timeout.Token);
+
+        try
+        {
+            using var client = new HttpClient { BaseAddress = endpoint };
+            using var oversized = new FormUrlEncodedContent(new Dictionary<string, string> { [new string('k', 2049)] = "v" });
+            using var malformed = new StringContent("--B\r\ninvalid header\r\n\r\nv\r\n--B--\r\n");
+            malformed.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=B");
+
+            foreach (HttpContent form in new HttpContent[] { oversized, malformed })
+            {
+                // Act
+                using HttpResponseMessage response = await client.PostAsync(path, form, timeout.Token);
+
+                // Assert
+                response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+                using JsonDocument error = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
+                error.RootElement.GetProperty("error").GetString().ShouldBe("invalid_request");
+            }
+        }
+        finally
+        {
+            await ((IHost)application).StopAsync(timeout.Token);
+        }
+    }
+
     [Fact(DisplayName = "Cohesion Test [IdentityHub.Hosting] - Security headers: the approval page and the JSON endpoints carry one strict policy")]
     public async Task SecurityHeaders_OnApprovalPageAndDiscovery_ShouldCarryTheStrictPolicy()
     {

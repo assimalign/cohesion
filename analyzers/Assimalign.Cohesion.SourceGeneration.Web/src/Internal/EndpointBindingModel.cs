@@ -167,11 +167,6 @@ internal readonly record struct InterceptorShape(
 /// <c>Nullable&lt;T&gt;</c> — when the consuming compilation can name the validation entry point
 /// (<c>Assimalign.Cohesion.Web.Validation.HttpContextValidationExtensions</c>); empty otherwise.
 /// </para>
-/// <para>
-/// <c>ReportsFormLimit</c> is set for a form-bound endpoint when the consuming compilation can name
-/// <c>Assimalign.Cohesion.Http.HttpFormLimitExceededException</c>, the cause a form parse records when the
-/// body exceeds a configured limit; the thunk then answers that failure with <c>413</c>.
-/// </para>
 /// </remarks>
 internal readonly record struct EndpointBinding(
     string InterceptsAttribute,
@@ -190,8 +185,7 @@ internal readonly record struct EndpointBinding(
     int BodyParameterIndex,
     bool UsesForm,
     bool RequiresAntiforgery,
-    string ValidatedBodyType,
-    bool ReportsFormLimit) : IEquatable<EndpointBinding>;
+    string ValidatedBodyType) : IEquatable<EndpointBinding>;
 
 /// <summary>
 /// The outcome of analyzing one typed <c>Map*</c> call site: the binding to emit, or the diagnostics that

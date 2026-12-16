@@ -13,9 +13,9 @@ namespace Assimalign.Cohesion.Http;
 /// Default <see cref="IHttpFormFeature"/> implementation. Parses request bodies
 /// in <c>application/x-www-form-urlencoded</c> and <c>multipart/form-data</c>
 /// flavours via the streaming <see cref="HttpFormReader"/> and
-/// <see cref="HttpMultipartFormReader"/> ports, caches the result for subsequent
-/// reads, and throws when individual headers / values exceed the configured
-/// <see cref="HttpFormOptions"/> limits.
+/// <see cref="HttpMultipartFormReader"/> readers and caches the result for subsequent reads.
+/// A configured limit violation throws <see cref="HttpFormLimitExceededException"/>.
+/// A malformed form throws <see cref="InvalidDataException"/>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -165,7 +165,7 @@ public sealed class HttpFormFeature : IHttpFormFeature
                 // wildly long boundary is either malformed or an attempt to
                 // grow the look-ahead buffer unboundedly. Reject it up front.
                 string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.MultipartBoundaryLengthLimitExceeded, _options.MultipartBoundaryLengthLimit);
-                throw new InvalidDataException(message, new HttpFormLimitExceededException(HttpFormLimit.MultipartBoundaryLength, message));
+                throw new HttpFormLimitExceededException(HttpFormLimit.MultipartBoundaryLength, message);
             }
 
             await ReadMultipartAsync(request.Body, boundary, form, cancellationToken).ConfigureAwait(false);
@@ -214,7 +214,7 @@ public sealed class HttpFormFeature : IHttpFormFeature
             if (sectionCount >= _options.ValueCountLimit)
             {
                 string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.MultipartSectionCountLimitExceeded, _options.ValueCountLimit);
-                throw new InvalidDataException(message, new HttpFormLimitExceededException(HttpFormLimit.MultipartSectionCount, message));
+                throw new HttpFormLimitExceededException(HttpFormLimit.MultipartSectionCount, message);
             }
             sectionCount++;
 
