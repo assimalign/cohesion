@@ -20,12 +20,19 @@ public sealed class CellOracleTests
 
     public CellOracleTests(ITestOutputHelper output) => _output = output;
 
-    [Fact(DisplayName = "Cohesion Test [Database.Spatial] - Cell scans agree with every planar row for 5000 queries of each kind")]
-    public async Task Scan_PlanarTree_ShouldMatchFullScan()
+    // Each data set runs as five cases of 1000 queries, which together cover queries
+    // 0 to 4999. One case of 5000 ran close to the test host's hang limit on a slow machine.
+    [Theory(DisplayName = "Cohesion Test [Database.Spatial] - Cell scans agree with every planar row for 5000 queries of each kind")]
+    [InlineData(0)]
+    [InlineData(1000)]
+    [InlineData(2000)]
+    [InlineData(3000)]
+    [InlineData(4000)]
+    public async Task Scan_PlanarTree_ShouldMatchFullScan(int first)
     {
         var index = SpatialCellIndex.CreatePlanar(default, new(4096, 4096));
         var values = CellData.PlanarValues(new Random(94237), 20_000);
-        await CompareAsync(index, values, 5000, (shape, d) => index.Cover(shape, d),
+        await CompareAsync(index, values, 1000, (shape, d) => index.Cover(shape, d),
             i =>
             {
                 var random = new Random(7381 + i);
@@ -33,18 +40,26 @@ public sealed class CellOracleTests
                 return (p, CellData.Point(p), CellData.Triangle(p, random.Next(1, 33)), random.Next(81));
             },
             (a, b) => PlanarGeometry.Intersects(a, b), (a, b, d) => PlanarGeometry.WithinDistance(a, b, d),
-            (a, b) => PlanarGeometry.Distance(a, b)!.Value);
+            (a, b) => PlanarGeometry.Distance(a, b)!.Value, first);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Spatial] - Geographic cell scans agree with every row across seams and poles")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Scan_GeographyTree_ShouldMatchFullScan(bool spherical)
+    [InlineData(true, 0)]
+    [InlineData(true, 1000)]
+    [InlineData(true, 2000)]
+    [InlineData(true, 3000)]
+    [InlineData(true, 4000)]
+    [InlineData(false, 0)]
+    [InlineData(false, 1000)]
+    [InlineData(false, 2000)]
+    [InlineData(false, 3000)]
+    [InlineData(false, 4000)]
+    public async Task Scan_GeographyTree_ShouldMatchFullScan(bool spherical, int first)
     {
         const double radius = SphericalGeography.PostGisRadius;
         var index = SpatialCellIndex.CreateGeography(radius: spherical ? radius : null);
         var values = CellData.GeographicValues(new Random(72789), 256);
-        await CompareAsync(index, values, 5000, (shape, d) => index.Cover(shape, d),
+        await CompareAsync(index, values, 1000, (shape, d) => index.Cover(shape, d),
             i =>
             {
                 var random = new Random((spherical ? 8435 : 13268) + i);
@@ -53,12 +68,12 @@ public sealed class CellOracleTests
             },
             (a, b) => SphericalGeography.Intersects(a, b),
             (a, b, d) => spherical ? SphericalGeography.WithinDistance(a, b, d, radius) : Wgs84Geography.WithinDistance(a, b, d),
-            (a, b) => (spherical ? SphericalGeography.Distance(a, b, radius) : Wgs84Geography.Distance(a, b))!.Value);
+            (a, b) => (spherical ? SphericalGeography.Distance(a, b, radius) : Wgs84Geography.Distance(a, b))!.Value, first);
     }
 
     private async Task CompareAsync<T>(SpatialCellIndex index, T[] values, int count, Func<T, double, SpatialCell[]> cover,
         Func<int, (DatabaseCoordinate Position, T Point, T Region, double Radius)> query,
-        Func<T, T, bool> intersects, Func<T, T, double, bool> within, Func<T, T, double> distance)
+        Func<T, T, bool> intersects, Func<T, T, double, bool> within, Func<T, T, double> distance, int first = 0)
     {
         using var tree = new CellTree();
         foreach (var value in values.Take(64)) { cover(value, 0); }
@@ -69,7 +84,7 @@ public sealed class CellOracleTests
         string[] operations = ["intersects", "within distance", "nearest"];
         var costs = new Cost[count, operations.Length];
 
-        await Parallel.ForEachAsync(Enumerable.Range(0, count), new ParallelOptions { MaxDegreeOfParallelism = 3 },
+        await Parallel.ForEachAsync(Enumerable.Range(first, count), new ParallelOptions { MaxDegreeOfParallelism = 3 },
             async (i, token) =>
             {
                 var (position, point, region, radius) = query(i);
@@ -85,15 +100,15 @@ public sealed class CellOracleTests
                     all[id] = (distance(point, values[id]), id);
                 }
 
-                costs[i, 0] = await CheckAsync(cover(region, 0), id => intersects(region, values[id]), intersections, token);
-                costs[i, 1] = await CheckAsync(cover(target, radius), id => within(target, values[id], radius), close, token);
+                costs[i - first, 0] = await CheckAsync(cover(region, 0), id => intersects(region, values[id]), intersections, token);
+                costs[i - first, 1] = await CheckAsync(cover(target, radius), id => within(target, values[id], radius), close, token);
                 int reads = 0;
                 var visited = new HashSet<ulong>();
                 var nearest = await index.NearestAsync(position, index.Srid, k, int.MaxValue,
                     Scan, (id, _) => new(distance(point, values[id])), token);
                 nearest.LimitReached.ShouldBeFalse();
                 nearest.Matches.ShouldBe(all.Order().Take(k).Select(m => (m.Reference, m.Distance)).ToArray(), $"nearest {i} at {position}");
-                costs[i, 2] = new(reads, nearest.Candidates, visited.Count, k);
+                costs[i - first, 2] = new(reads, nearest.Candidates, visited.Count, k);
 
                 // Only the test collects every reference, to measure duplicate reads.
                 async IAsyncEnumerable<ulong> Scan(SpatialKeyRange range, [EnumeratorCancellation] CancellationToken ct)
