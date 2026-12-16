@@ -57,16 +57,16 @@ public sealed class IsolatedStorageFileSystem : IFileSystem
     /// <param name="options">Configuration for the store and its read-only behavior.</param>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is null.</exception>
     public IsolatedStorageFileSystem(IsolatedStorageFileSystemOptions options)
-        : this(options, TimeProvider.System)
+        : this(nameof(IsolatedStorageFileSystem), options, TimeProvider.System)
     {
     }
 
-    internal IsolatedStorageFileSystem(IsolatedStorageFileSystemOptions options, TimeProvider timeProvider)
+    internal IsolatedStorageFileSystem(string name, IsolatedStorageFileSystemOptions options, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
-        _name = options.Name ?? nameof(IsolatedStorageFileSystem);
+        _name = name;
         _isReadOnly = options.IsReadOnly;
         _removeStoreOnDispose = options.RemoveStoreOnDispose;
         _watchPollInterval = options.WatchPollInterval;

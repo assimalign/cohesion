@@ -83,7 +83,7 @@ public class Http3ExchangeControlClientFaultTests
         // Assert
         beforeRead.ShouldBeNull();
         failure.ShouldBeAssignableTo<IOException>();
-        control.ClientFaultStatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        control.ClientFaultStatusCode.ShouldBe(HttpStatusCode.ContentTooLarge);
         (await ReadStatusAsync(request)).ShouldBe("413");
     }
 

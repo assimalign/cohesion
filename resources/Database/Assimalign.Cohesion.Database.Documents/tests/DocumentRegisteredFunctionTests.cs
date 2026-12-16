@@ -157,7 +157,7 @@ public sealed partial class DocumentRegisteredFunctionTests
     public async Task Catalog_NativeFunctions_ShouldUseScalarAndAggregateContractsAsync()
     {
         await using var engine = DocumentDatabaseEngine.Create("native-functions", new());
-        var expected = OqlFunctions.All.Where(function => function.WindowKind == OqlWindowFunctionKind.None && function.Name is not ("META" or "COALESCE" or "IFMISSING" or "IFNULL" or "IFMISSINGORNULL")).Select(function => function.Name).Order().ToArray();
+        var expected = OqlFunctions.All.Where(function => function.WindowKind == OqlWindowFunctionKind.None && function.Name is not ("SEARCH" or "SEARCH_SCORE" or "META" or "COALESCE" or "IFMISSING" or "IFNULL" or "IFMISSINGORNULL")).Select(function => function.Name).Order().ToArray();
         engine.Functions.Select(function => function.Name.ToString()).Distinct(StringComparer.OrdinalIgnoreCase).Order().ShouldBe(expected);
         var upper = engine.Functions.GetOverloads("UPPER").ShouldHaveSingleItem().ShouldBeAssignableTo<DocumentScalarFunction>();
         var values = new[] { DocumentValue.FromString("native") };

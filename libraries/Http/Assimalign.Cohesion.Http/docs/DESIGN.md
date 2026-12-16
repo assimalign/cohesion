@@ -2062,12 +2062,11 @@ the phrase, so the table sends `510 Not Extended`.
   renders `200 OK`, or `299 ` with the separating space and no phrase, for the
   HTTP/1.1 status line (the transport's head writer and the Http.ProtocolUpgrade
   `101`/`200` writer). A default-constructed instance still renders an empty
-  string. Web.ProblemDetails and Web.OpenApi read the phrase too. Before #1204
-  Web.OpenApi kept a private RFC 9110 copy,
-  because the core still had pre-RFC 9110 wording ("Ok", "Redirect Keep Verb",
-  "Request Entity Too Large", "Request Uri Too Long", "Requested Range Not
-  Satisfiable", "Un-Processable Entity", "Http Version Not Supported"). That
-  wording reached HTTP/1.1 status lines and problem titles in 10.0.0-preview.1.
+  string. Web.ProblemDetails and Web.OpenApi read the same phrase.
+- **Named accessors follow RFC 9110 §15.** `HttpStatusCode` exposes
+  `TemporaryRedirect` (307), `ContentTooLarge` (413), `UriTooLong` (414),
+  `RangeNotSatisfiable` (416) and `UnprocessableContent` (422). Each returns
+  the same value as constructing the code from its number.
 - **Every code from 100 through 599 is valid (#1414).** `IsValid`, the constructor
   and implicit conversion from `int` accept the inclusive numeric range in
   [RFC 9110 §15](https://www.rfc-editor.org/rfc/rfc9110.html#section-15). Anything
@@ -2096,10 +2095,10 @@ the phrase, so the table sends `510 Not Extended`.
 
 **Breaking behavior from 10.0.0-preview.1** (decision 15): a caller that relied
 on `IsValid` returning false, or construction throwing, for an unregistered
-100–599 value now gets a valid status. The public members and registered
-phrases are unchanged. Core tests cover every integer in the range, invalid
-boundaries and phrase rendering; transport tests exercise buffered and streamed
-responses on all three protocols, and the unregistered interim encoders.
+100–599 value now gets a valid status. Core tests cover every integer in the
+range, invalid boundaries, named accessors and phrase rendering. Transport
+tests exercise buffered and streamed responses on all three protocols and
+the unregistered interim encoders.
 
 ## Methods are case-sensitive (RFC 9110 §9.1)
 
