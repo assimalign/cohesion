@@ -2227,7 +2227,7 @@ internal sealed partial class Http2ConnectionContext : HttpStreamConnectionConte
             // not delivered; its flow-control cost stays consumed until the stream's removal reclaims it
             // to the connection window, which every rejection path below ends in. The stream took its final
             // response for the 413 before it failed the body pipe (#1378), so the claim is already settled.
-            await AnswerRequestBodyRejectionAsync(stream, HttpStatusCode.RequestEntityTooLarge, rejectionClaimed, cancellationToken).ConfigureAwait(false);
+            await AnswerRequestBodyRejectionAsync(stream, HttpStatusCode.ContentTooLarge, rejectionClaimed, cancellationToken).ConfigureAwait(false);
         }
 
         return null;
@@ -2395,7 +2395,7 @@ internal sealed partial class Http2ConnectionContext : HttpStreamConnectionConte
             // dispose it first, which runs the exchange's disposal walk over the hook-attached
             // features and the body-wrapper chain (no context will ever own them), then answer 413.
             await context.DisposeAsync().ConfigureAwait(false);
-            await RejectRequestBodyAsync(stream, HttpStatusCode.RequestEntityTooLarge, cancellationToken).ConfigureAwait(false);
+            await RejectRequestBodyAsync(stream, HttpStatusCode.ContentTooLarge, cancellationToken).ConfigureAwait(false);
             return null;
         }
 

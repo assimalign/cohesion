@@ -69,7 +69,7 @@ public class Http3StreamedResponseRejectionTests
         await using Http3InMemoryPeer peer = await Http3InMemoryPeer.StartAsync(
             http3 => http3.Limits.MaxRequestBodySize = 16,
             static options => options.Interceptors.Add(new HttpResponseStreamingInterceptor()));
-        (IDuplexConnection request, IHttpContext context) = await StartStreamedResponseAsync(peer, HttpStatusCode.RequestEntityTooLarge);
+        (IDuplexConnection request, IHttpContext context) = await StartStreamedResponseAsync(peer, HttpStatusCode.ContentTooLarge);
 
         // Act
         await request.Output.WriteAsync(HttpProtocolPayloadFactory.CreateHttp3Frame(0x0, new byte[64]));
