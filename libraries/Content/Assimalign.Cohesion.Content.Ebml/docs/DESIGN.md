@@ -216,9 +216,10 @@ master-sized array. The public streaming writer leaves checksum production to th
 
 ## Errors and limits
 
-Messages come from the build-generated ErrorMessages resources. EbmlDataFormatException derives
-from ContentFormatException; legacy constructors remain unclassified for compatibility, while parsing
-uses a classified constructor and an absolute position.
+`EbmlDataFormatException` derives from `ContentFormatException` and requires a
+`ContentFormatErrorCode` and an absolute byte offset. The reader counts bytes even on
+forward-only inputs. When it wraps a failed exact read, it preserves the code and cause
+and supplies the counted offset. Messages come from the build-generated `ErrorMessages` resources.
 
 | Code | Typical causes |
 | --- | --- |

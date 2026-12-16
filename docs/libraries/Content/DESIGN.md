@@ -186,19 +186,22 @@ The [Exe scope table](../../../libraries/Content/Assimalign.Cohesion.Content.Exe
 
 ## Error model
 
-Plan D3 defines one malformed-input vocabulary: `ContentFormatException` (or a format-derived
-type) carries `ContentFormatErrorCode` and the absolute source position, an absolute byte offset
-for binary readers. The codes are `Truncated`, `InvalidStructure`, `InvalidValue`,
-`LimitExceeded` and `Unsupported`, with `Unspecified` for the legacy constructors. Text formats may add line and column diagnostics. This lets
-consumers handle failures without depending on localized message wording or a proliferation of
-exception classes. Tests assert codes and positions, never message text. Argument misuse and
-underlying I/O failure remain distinct from malformed format bytes.
+Every `ContentFormatException`, including `EbmlDataFormatException` and `YamlException`, requires
+a defined `ContentFormatErrorCode`. The five codes are `Truncated`, `InvalidStructure`,
+`InvalidValue`, `LimitExceeded` and `Unsupported`. This lets callers distinguish failures
+independently of the localized message. See
+[plan D3 and its 2026-12-16 reversal](../../programs/CONTENT_FOUNDATION_PLAN.md#d3--one-malformed-input-vocabulary).
+
+Readers report the absolute source position whenever available. EBML requires a byte offset.
+YAML requires a decoded UTF-16 offset and one-based line and column. A failure without a known
+origin, such as an exact read on an untracked forward-only stream, can have a null `Position`.
+Tests assert codes and positions. Argument misuse and underlying I/O failures remain distinct
+from malformed format bytes.
 
 Readers must not leak `IndexOutOfRangeException`, `ArgumentOutOfRangeException`,
-`OverflowException`, `EndOfStreamException` or `InvalidCastException` for malformed input. The
-shared code enum is used by Binary and all retained format readers. EBML's derived errors now
-carry the shared code and absolute position. Text strict decoding normalizes decoder failures to
-`InvalidValue` with a byte position when known; lenient decoding retains replacement behavior.
+`OverflowException`, `EndOfStreamException` or `InvalidCastException` for malformed input.
+`Content.Binary` and all format readers use the shared codes. Strict text decoding reports
+`InvalidValue` with a byte position when known. Lenient decoding uses replacement characters.
 Caller-supplied readers and transport failures keep their own contracts. The executed scans and
 malformed-input corpora below establish the reviewed scope of this claim.
 

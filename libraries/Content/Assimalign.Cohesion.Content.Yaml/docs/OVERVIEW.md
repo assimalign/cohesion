@@ -95,10 +95,9 @@ Catch `YamlException` (or `ContentFormatException`) and inspect `ErrorCode`:
 | `Truncated` | Unterminated collection, quoted scalar, tag or escape |
 | `Unsupported` | Retained-scope exclusions, including supplementary Unicode escapes |
 
-YAML syntax diagnostics provide one-based `Line`/`Column` and an absolute UTF-16
-`Position` in the decoded source, preserving BOM and CRLF offsets. Strict decoding failures
-propagate separately with `InvalidValue`, a byte position when known, and the original decoder
-exception. The existing three-argument `YamlException` constructor uses `InvalidStructure`
-with an unknown offset.
+Every `YamlException` requires an error code, one-based `Line` and `Column`, and an absolute
+UTF-16 `Position` in the decoded source, preserving BOM and CRLF offsets. Strict decoding failures
+propagate separately as `ContentFormatException` with `InvalidValue`, a byte position when known,
+and the original decoder exception.
 
 See [DESIGN.md](./DESIGN.md) for the architecture and the conformance/known-gaps statement.
