@@ -38,7 +38,7 @@ namespace Assimalign.Cohesion.Database;
 /// <para>
 /// The commit whose flush failed is reported to its caller as
 /// <see cref="DatabaseTransactionCommitUnconfirmedException"/>; this exception is what every
-/// operation after it gets. The diagnostic carrier holds the model's code (<see cref="Code"/>):
+/// operation after it gets. <see cref="DatabaseException.Diagnostics"/> holds the model code
 /// <c>CS04004</c> (SQL), <c>CV06102</c> (key-value), <c>CD06102</c> (documents),
 /// <c>CG06012</c> (graph) and <c>CB06002</c> (blob). The storage's own
 /// <c>CK06002</c> error is the inner exception.
@@ -60,14 +60,7 @@ public sealed class DatabaseOfflineException : DatabaseException
             Severity = DiagnosticSeverity.Error,
         }], innerException)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        Code = code;
     }
-
-    /// <summary>
-    /// Gets the model's structured code, also available in Diagnostics.
-    /// </summary>
-    public string Code { get; }
 
     private static string Unprefixed(string code, string message)
     {

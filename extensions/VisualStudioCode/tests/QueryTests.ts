@@ -24,12 +24,13 @@ test("Documents_SaveAndClose_ShouldTrackOnlyOriginalBinding", () => {
 test("QueryName_HostLabel_ShouldStayWithinOnePathComponent", () => {
     assert.equal(queryName("sample", "sql", 1), "sample 1.csql");
     assert.equal(queryName("../abc", "gql", 2), "___abc 2.cgql");
+    assert.equal(queryName("orders", "http", 4), "orders 4.chttp");
     assert.equal(queryName("", "oql", 3), "Query 3.coql");
 });
 
-test("QueryRequest_EmptySelection_ShouldOmitBounds", () => {
+test("QueryRequest_EmptySelection_ShouldSendCaret", () => {
     const text = "SELECT 42";
-    assert.deepEqual(queryRequest(target, text, 3, 3), { text, language: "sql", targetNodeId: "id:1" });
+    assert.deepEqual(queryRequest(target, text, 3, 3), { text, language: "sql", targetNodeId: "id:1", selectionStart: 3, selectionEnd: 3 });
 });
 
 test("QueryRequest_Selection_ShouldKeepFullTextAndHalfOpenUtf16Bounds", () => {

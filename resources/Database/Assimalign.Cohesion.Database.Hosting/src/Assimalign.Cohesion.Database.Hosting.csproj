@@ -26,6 +26,6 @@
 		<CohesionPrivateProjectReference Include="Assimalign.Cohesion.Web.Health" />
 	</ItemGroup>
 	<ItemGroup>
-		<CohesionSharedSource Include="Assimalign.Cohesion.Database.Hosting" Module="ConnectionFiles" />
+		<CohesionSharedSource Include="Assimalign.Cohesion.Hosting" Module="RunFiles" />
 	</ItemGroup>
 </Project>

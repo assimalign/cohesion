@@ -35,4 +35,17 @@
   <Folder Name="/Ide/Assimalign.Cohesion.Ide.Host/tests/">
     <Project Path="Assimalign.Cohesion.Ide.Host/tests/Assimalign.Cohesion.Ide.Host.Tests.csproj" />
   </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Web/docs/">
+    <File Path="Assimalign.Cohesion.Ide.Web/docs/OVERVIEW.md" />
+    <File Path="Assimalign.Cohesion.Ide.Web/docs/DESIGN.md" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Web/src/">
+    <Project Path="Assimalign.Cohesion.Ide.Web/src/Assimalign.Cohesion.Ide.Web.csproj" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Web/tests/">
+    <Project Path="Assimalign.Cohesion.Ide.Web/tests/Assimalign.Cohesion.Ide.Web.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Ide/Assimalign.Cohesion.Ide.Web/fixtures/">
+    <Project Path="Assimalign.Cohesion.Ide.Web/fixtures/Assimalign.Cohesion.Ide.Web.WebFixture/Assimalign.Cohesion.Ide.Web.WebFixture.csproj" />
+  </Folder>
 </Solution>

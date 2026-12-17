@@ -281,10 +281,10 @@ needs the same boundary calls `IsLineTerminator` instead of keeping its own list
 
 ## Diagnostics carrier and executable functions (#1103)
 
-`DatabaseException.Diagnostics` is a non-null, read-only snapshot of the complete diagnostic
-list, ordered stably by start offset (unlocated entries follow located entries). Legacy
-constructors supply an empty list. `Diagnostic`, its severity and location enum remain plain
-data in `Database.Types`; no reflection or runtime discovery is involved.
+Every `DatabaseException` carries at least one diagnostic. Each diagnostic must have a
+nonblank code from the [error registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md).
+`Diagnostics` is a read-only snapshot, ordered stably by start offset with unlocated entries
+last. The diagnostic, severity and location types live in `Database.Types`.
 
 SQL, OQL and GQL text factories, including `GraphPathsQueryRequest.FromGql`, retain their
 first-error Message and carry every diagnostic on `DatabaseParseException`. A session rejects

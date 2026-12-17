@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Database.Types;
+
 namespace Assimalign.Cohesion.Database.Embedded;
 
 /// <summary>
@@ -45,12 +47,15 @@ public sealed class EmbeddedDatabase : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(configure);
 
+        static DatabaseException InvalidRegistration(string message)
+            => new(message, [new Diagnostic { Code = "CK08004", Message = message, Severity = DiagnosticSeverity.Error }]);
+
         var options = new EmbeddedDatabaseOptions();
         configure(options);
 
         if (options.Engines.Count == 0)
         {
-            throw new DatabaseException(ErrorMessages.EmbeddedDatabaseCreateDatabase);
+            throw InvalidRegistration(ErrorMessages.EmbeddedDatabaseCreateDatabase);
         }
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -58,11 +63,11 @@ public sealed class EmbeddedDatabase : IAsyncDisposable
         {
             if (engine is null)
             {
-                throw new DatabaseException(ErrorMessages.EmbeddedDatabaseCreateDatabase2);
+                throw InvalidRegistration(ErrorMessages.EmbeddedDatabaseCreateDatabase2);
             }
             if (!names.Add(engine.Name))
             {
-                throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EmbeddedDatabaseCreateDatabase3, engine.Name));
+                throw InvalidRegistration(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EmbeddedDatabaseCreateDatabase3, engine.Name));
             }
         }
 

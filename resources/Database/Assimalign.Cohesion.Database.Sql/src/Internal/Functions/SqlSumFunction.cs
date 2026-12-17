@@ -64,7 +64,7 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
                     DatabaseType.Float32 => Convert.ToDecimal(value.AsSingle()),
                     DatabaseType.Float64 => Convert.ToDecimal(value.AsDouble()),
                     DatabaseType.Decimal => value.AsDecimal(),
-                    _ => throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreDatabase, _name)),
+                    _ => throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreDatabase, _name)),
                 };
                 _sum = checked(_sum + number);
             }

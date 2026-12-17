@@ -1,7 +1,7 @@
 # Cohesion for VS Code
 
-Browse a running Cohesion database, edit SQL, OQL or GQL and inspect results beside
-the editor. This preview requires VS Code 1.148 or later. It includes a native host
+Browse running Cohesion databases and Web APIs. Edit SQL, OQL, GQL or HTTP
+requests and inspect results beside the editor. This preview requires VS Code 1.148 or later. It includes a native host
 for Windows, Linux or macOS on x64 or Arm64. In SSH, WSL and Dev Containers the
 host runs on the workspace machine.
 
@@ -23,6 +23,18 @@ For a Blob database, open a container by name and choose **Upload files...** fro
 its actions. Use **Browse blobs → Upload files** for an optional name prefix or
 content type. In a local window you can also drop files onto the container.
 Existing names trigger one question for the batch. [Upload files to a Blob container](docs/OVERVIEW.md#upload-files-to-a-blob-container).
+
+## Call a Web API
+
+Start a Cohesion Web program in Local. Choose **Switch Tool → Web APIs** and expand
+**Running locally**. Browse the program by route segment or, when it publishes OpenAPI,
+by operation tag. Use the inline play button on a leaf or choose **New request**
+on the application. Fill in any empty variables in the `.chttp` editor.
+
+Use **Run Query** to send the request at the caret. Separate requests with `###`
+and select across them to run several. **Cohesion Results** shows status, headers
+and a read-only, scrollable monospace body. The target must be a loopback listener
+published by that program. A warning identifies accepted development certificates.
 
 ## Build and debug
 
@@ -66,8 +78,8 @@ xvfb-run -a npm run test:e2e
 
 With a desktop display, run `npm run test:e2e` directly. The test uses the VS Code
 version in [`tests/vscode-test.env`](tests/vscode-test.env) by default. Set
-`VSCODE_TEST_VERSION` to exercise another release. It builds the SQL and Blob fixtures,
-checks discovery, runs queries, and verifies picker uploads, conflict handling and drops
+`VSCODE_TEST_VERSION` to exercise another release. It builds the SQL, Blob and Web fixtures,
+checks discovery, runs queries and an HTTP request, and verifies picker uploads, conflicts and drops
 in an isolated workspace. On Windows,
 run this suite on a fresh GitHub Actions runner because .NET uses the Windows account's
 profile for discovery. The plain Node tests need neither a display nor the host.

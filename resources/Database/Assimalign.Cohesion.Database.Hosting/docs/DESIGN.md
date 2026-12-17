@@ -277,10 +277,11 @@ sequenceDiagram
 ```
 
 The [version 1 schema](../../../../assets/schemas/cohesion.run.json) describes the snapshot.
-Each publisher reserves its name at construction. The first publisher in a process uses
+Each publisher reserves its name at construction. The first Database publisher in a process uses
 `<processId>-<application>.json`. Later publishers use `<processId>-<application>.<n>.json`
 with a process-wide sequence starting at 1. This lets applications sharing an entry assembly
-start and stop independently. Each removes only its own file.
+start and stop independently. Each removes only its own file. [Web programs](../../../Web/Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file)
+insert `.web` before the optional sequence, so their separate counter cannot collide with Database's.
 
 The entry assembly name defaults to `database`. For the file name only, the publisher replaces
 characters outside `[A-Za-z0-9._-]` with `_` and keeps the first 64 characters before adding
@@ -294,9 +295,10 @@ for `EngineModel.KeyValuePair`, the spelling the IDE reads. Wildcards become loo
 The file contains no credentials, principals, connection strings or authenticator details.
 Hosting cannot determine authentication requirements from the model-neutral server API, so
 the format leaves room for a future authentication property. The writer also omits the
-optional `projectPath`. Hosting and [the IDE Database tool](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
-both compile [the same internal module](../shared/ConnectionFiles) for encoding, bounded
-parsing, naming and process checks. The sequence counter lives in the publisher.
+optional `projectPath`. Both runtimes and [the IDE Database tool](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+compile Hosting's [RunFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/shared/RunFiles)
+for encoding, bounded parsing (1 MiB), naming and process checks. The Database sequence
+counter lives in the publisher.
 Readers ignore unknown properties and skip other resource kinds. Adding a kind or a
 model keeps schema version 1. Only a breaking change requires a new version. If the
 complete snapshot exceeds the format limits, the publisher raises a warning and writes no file.

@@ -239,6 +239,7 @@ public class DatabaseSessionTests
         transaction.State.ShouldBe(TransactionState.RolledBack);
         transaction.Rollbacks.ShouldBe(1);
         commit.Message.ShouldEndWith("Cause: The session closed before the transaction ended.");
+        commit.InnerException.ShouldBeOfType<DatabaseException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK07004");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Session: a session closed while a BEGIN runs ends that transaction and refuses the BEGIN")]

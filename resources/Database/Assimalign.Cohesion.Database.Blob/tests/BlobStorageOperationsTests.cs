@@ -158,10 +158,10 @@ public sealed class BlobStorageOperationsTests
         unconfirmed.Diagnostics.ShouldContain(d => d.Code == "CB06002");
         unconfirmed.Message.ShouldStartWith("Database 'blobs' went offline while a transaction was committing", Case.Sensitive);
         StorageOfflineException.Find(unconfirmed).ShouldNotBeNull();
-        refusals.ShouldAllBe(refusal => refusal.Code == "CB06002" && refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CB06002" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
+        refusals.ShouldAllBe(refusal => refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CB06002" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
         activeBegin.Message.ShouldBe("A transaction or operation is already active on this session.");
         canceledCalls.ShouldAllBe(refusal => refusal.CancellationToken == canceled.Token);
-        containerRefusals.ShouldAllBe(refusal => refusal.Code == "CB06002");
+        containerRefusals.ShouldAllBe(refusal => refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CB06002");
         closedState.ShouldBe(TransactionState.Faulted);
         operationError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
         operationError.Message.ShouldNotContain("CB06002:", Case.Sensitive);

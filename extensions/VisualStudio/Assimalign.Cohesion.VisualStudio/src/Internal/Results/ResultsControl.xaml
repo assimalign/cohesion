@@ -9,6 +9,13 @@
         <BooleanToVisibilityConverter x:Key="VisibleWhen" />
         <Style TargetType="Button" BasedOn="{StaticResource {x:Static styles:VsResourceKeys.ThemedDialogButtonStyleKey}}" />
 
+        <DataTemplate x:Key="Text">
+            <TextBox Text="{Binding Text, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas"
+                     MaxHeight="420" Margin="0,6" Padding="6" TextWrapping="NoWrap"
+                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                     Style="{StaticResource {x:Static styles:VsResourceKeys.ThemedDialogTextBoxStyleKey}}" />
+        </DataTemplate>
+
         <DataTemplate x:Key="Line">
             <Grid Margin="0,2" Background="Transparent">
                 <Grid.InputBindings>
@@ -166,6 +173,9 @@
                                     <ContentControl x:Name="View" Content="{Binding}" HorizontalContentAlignment="Stretch"
                                                     ContentTemplate="{StaticResource Line}" />
                                     <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Kind}" Value="Text">
+                                            <Setter TargetName="View" Property="ContentTemplate" Value="{StaticResource Text}" />
+                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding Kind}" Value="Table">
                                             <Setter TargetName="View" Property="ContentTemplate" Value="{StaticResource Table}" />
                                         </DataTrigger>

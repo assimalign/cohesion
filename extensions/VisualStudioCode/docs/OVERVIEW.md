@@ -32,6 +32,18 @@ the query text. Normal Save keeps the live binding. If a new path cannot be asso
 with the original editor, or the document has closed, open a fresh query from the
 tree and copy in the text. Selecting another node never redirects an open query.
 
+## Send an HTTP request
+
+Choose **Web APIs**, expand **Running locally** and select a Local Web program.
+Use the inline action on a route or OpenAPI operation to open a bound `.chttp` editor.
+**New request** on the program starts with `GET /`. Type a value after each empty
+`@name =` declaration. Completion offers HTTP methods, paths, headers and variables.
+
+Use **Run Query** at the caret or select across `###` separators to send several
+requests in order. **Cohesion Results** lists status, response headers and a
+scrollable, read-only body. Only advertised loopback listeners are eligible.
+An accepted untrusted or mismatched development certificate produces a warning.
+
 ## Query colors and IntelliSense
 
 Open a query from the tree for suggestions from its database. In SQL, request

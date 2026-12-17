@@ -30,7 +30,8 @@ public sealed partial class SqlJointTypeMigrationTests
 
         // Assert
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS03105");
-        database.Provisioning!.FailureCode.ShouldBe("CS03105");
+        failure.Diagnostics.ShouldBe(failure.InnerException.ShouldBeOfType<SqlSchemaMigrationException>().Diagnostics);
+        database.Provisioning.ShouldNotBeNull().FailureCode.ShouldBe("CS03105");
         database.Catalog.PendingMigration.ShouldBeNull();
         database.Catalog.SchemaState!.ContentHash.ShouldBe(proposed.Hash);
         database.OfflineError.ShouldBeNull();

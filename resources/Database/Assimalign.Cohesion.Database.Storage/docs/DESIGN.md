@@ -567,6 +567,10 @@ and an all-zero extension page. `StorageCorruptionException.Code` is `CK06003` a
 iterative, cycle-safe walk, so deeply wrapped integrity failures and shared aggregate branches
 receive the same engine translation as direct failures.
 
+Invalid UTF-8 in the database name of a verified identity block is `CK06003` on
+page zero. A malformed UTF-8 field name in `StorageTuple.FromBytes` raises the
+same code without a page location. Tuple field values remain opaque bytes.
+
 ### Checksums
 
 A stored page checksum reserves zero for entirely zero pages by mapping a raw CRC of zero to

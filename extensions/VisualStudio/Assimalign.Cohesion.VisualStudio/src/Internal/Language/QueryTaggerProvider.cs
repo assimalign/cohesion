@@ -14,6 +14,7 @@ internal sealed class QueryTaggerProvider : TextViewTaggerProvider<Classificatio
     {
         AppliesTo = [DocumentFilter.FromDocumentType(QueryDocumentTypes.Sql),
             DocumentFilter.FromDocumentType(QueryDocumentTypes.Oql),
-            DocumentFilter.FromDocumentType(QueryDocumentTypes.Gql)]
+            DocumentFilter.FromDocumentType(QueryDocumentTypes.Gql),
+            DocumentFilter.FromDocumentType(QueryDocumentTypes.Http)]
     };
 }

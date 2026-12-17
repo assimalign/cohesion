@@ -33,7 +33,8 @@ public sealed class GraphDatabaseScopeTests
         await Should.ThrowAsync<DatabaseException>(async () => await other.DeleteNodeAsync(session, a.Id));
         await Should.ThrowAsync<DatabaseException>(async () => await other.CreateRelationshipAsync(session, a.Id, b.Id, "KNOWS"));
         await Should.ThrowAsync<DatabaseException>(async () => await other.DeleteRelationshipAsync(session, edge.Id));
-        await Should.ThrowAsync<DatabaseException>(async () => { await foreach (var node in other.TraverseAsync(session, new(a.Id))) { } });
+        var wrongSession = await Should.ThrowAsync<DatabaseException>(async () => { await foreach (var node in other.TraverseAsync(session, new(a.Id))) { } });
+        wrongSession.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG07005");
         Should.Throw<DatabaseException>(() => GraphSchema.Open(other, session));
         (await other.GetNodeAsync(otherSession, a.Id)).ShouldNotBeNull();
         engine.TryGetDatabase("other", out _).ShouldBeTrue();

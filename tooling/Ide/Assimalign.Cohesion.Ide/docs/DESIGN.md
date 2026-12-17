@@ -15,6 +15,8 @@ flowchart LR
     Host["Assimalign.Cohesion.Ide.Host"] --> Contract["Assimalign.Cohesion.Ide"]
     Host --> Db["Assimalign.Cohesion.Ide.Database"]
     Db --> Contract
+    Host --> Web["Assimalign.Cohesion.Ide.Web"]
+    Web --> Contract
     VS["Assimalign.Cohesion.VisualStudio"] --> Contract
 ```
 
@@ -23,9 +25,10 @@ flowchart LR
 | `Assimalign.Cohesion.Ide` | Owns tool interfaces, views, JSON payloads and framing. |
 | `Assimalign.Cohesion.Ide.Host` | Owns one window's session, cancellation, request routing and retained rows. |
 | `Assimalign.Cohesion.Ide.Database` | Owns Database settings, wire sessions and presentation of results. |
+| `Assimalign.Cohesion.Ide.Web` | Browses local Web APIs and sends HTTP requests to their loopback listeners. |
 | [`Assimalign.Cohesion.VisualStudio`](../../../../extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md) | Renders host views and binds editor documents to opaque targets. |
 
-All four projects are non-packable. The contract also targets .NET 10 for the Visual
+All five projects are non-packable. The contract also targets .NET 10 for the Visual
 Studio extension host. Both builds use the same generated wire metadata and framing.
 The host composes tools explicitly so that the
 native compiler can see every implementation. No tool registration or view uses
@@ -99,6 +102,11 @@ offsets. A `TextRange` has an exclusive end. Tools return diagnostics, a complet
 list that can indicate missing items, or a Markdown description and its range.
 A null hover means there is no description. LSP types stay inside the host.
 
+Both shells send the primary selection offsets on every Run. A caret has
+`selectionStart == selectionEnd`. Database executes the complete script at a caret.
+Web APIs runs the HTTP request at the caret, or each request touched by a nonempty
+selection in document order. Clients without a position may omit both offsets.
+
 The optional `ILanguageTool.ClassifyAsync` accepts the same snapshot and defaults to
 an empty list. Each `LanguageToken` has a zero-based UTF-16 start and a positive
 UTF-16 length. Spans are ordered, non-overlapping and may cross lines. Leave gaps
@@ -125,7 +133,7 @@ additions and the classification request keep the contract at version 1.
 contracts register their own discriminator too, since they also travel in typed
 responses outside a panel. A panel groups views under an identifier and title.
 Panel ids must be unique across all tools in a window because paging and close
-requests identify the panel without a tool id. The Database tool generates GUIDs.
+requests identify the panel without a tool id. Database and Web APIs generate GUIDs.
 Reusing an id replaces that panel's contents.
 
 - `node` supplies a stable opaque identifier, label, optional description, context,
@@ -153,6 +161,9 @@ Reusing an id replaces that panel's contents.
   zero-based offset. Use `hasMore` to stop, since a truncation warning can accompany
   a larger total. Close the panel to release it.
 - `properties` supplies ordered name and value pairs.
+- `text` (`TextView`) carries literal `text` and an optional `language` identifier.
+  Display it read-only in a scrollable monospace control. A response body is
+  untrusted text, including when it contains HTML or XAML.
 - `form` supplies `text`, `multiline`, `password`, `number`, `boolean`, `choice` or `filePath`
   controls. The shell submits the values under their field ids to the advertised
   command, preserving the originating node and panel. A field's optional `hint`
