@@ -76,9 +76,9 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
     // Per-owner record chains: which data pages belong to which owner, and each
     // owner's current write page. Rebuilt from page headers on open (the same scan
-    // that rebuilds the free-space map); maintained on allocation and commit-time
-    // frees. Guarded by _ownerLock — page headers on disk stay the source of truth.
-    // Commit-time frees take _ownerLock inside _transactionLock; nothing takes
+    // that rebuilds the free-space map), maintained on allocation and release.
+    // Page headers on disk stay the source of truth.
+    // Releases take _ownerLock inside _transactionLock. Nothing takes
     // _transactionLock while it holds _ownerLock.
     private readonly Dictionary<ulong, SortedSet<long>> _ownerPages = new();
     private readonly Dictionary<ulong, SortedSet<long>> _indexOwnerPages = new();
@@ -1531,8 +1531,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Allocates a fresh page inside a transaction, covered by the write-ahead log.
-    /// If the transaction rolls back, the page content reverts to its freshly
-    /// allocated (empty) image; the allocation itself is not undone — a safe leak.
+    /// Rollback returns the page to the allocator. Recovery also finds it
+    /// reclaimed unless this storage transaction committed.
     /// </summary>
     /// <param name="transaction">The owning storage transaction.</param>
     /// <param name="type">The type of page to allocate.</param>
@@ -1588,20 +1588,28 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         transaction.EnlistLatch(latch);
     }
 
-    private StoragePageHandle AllocateTouchedPage(StorageTransaction owner, PageType type, ulong ownerId)
+    private StoragePageHandle AllocateTouchedPage(StorageTransaction owner, PageType type, ulong ownerId, bool initializeSlots = false)
     {
-        var handle = _pageManager!.AllocatePage(type, publish: false);
+        var handle = _pageManager!.AllocatePage(PageType.Reclaimed, publish: false);
 
         try
         {
+            // Recovery always applies the first image. Keep initialization in the
+            // commit delta and the reservation private until it has a write lock.
+            RegisterTouch(owner, handle, allocationOwnerId: ownerId);
             var page = handle.Page;
+            page.Type = type;
             page.OwnerId = ownerId;
-            if (type == PageType.Index && ownerId != 0)
+            if (initializeSlots)
+            {
+                new SlottedPage(page).Initialize();
+                RegisterOwnerPage(ownerId, handle.Id, empty: true);
+            }
+            else if (type == PageType.Index && ownerId != 0)
             {
                 RegisterIndexOwnerPage(ownerId, handle.Id);
             }
-            RegisterTouch(owner, handle, allocationOwnerId: ownerId);
-            handle.BeginWrite(owner);
+            handle.MarkDirty();
             _freeSpaceMap.Publish(handle.Id);
             return handle;
         }
@@ -1668,8 +1676,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         // journal truncation. Lock order is transaction lock → header → pool flush gate.
         // Mapping snapshots briefly take the pool monitor; I/O then takes its stripe →
         // journal with the monitor released. Eviction never takes
-        // the flush gate. Also transaction lock → owner lock → free-space map for commit-time
-        // frees; no other path takes them in the opposite order.
+        // the flush gate. Page release takes transaction lock → owner lock → free-space
+        // map on commit and rollback. No path takes those in the opposite order.
         (string Class, long Owner, long Sequence)[]? busy = null;
         long busyRefusal = 0;
         try
@@ -2064,9 +2072,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// check is pinned anyway and fails the type, owner or slot check.
     /// </para>
     /// <para>
-    /// A page a failed bracket's rollback is restoring is not reclaimed either, though for the
-    /// moment of the restore it does not look like the page it was or the page it will be. The
-    /// read is confirmed against the page's restore and made again when a restore overlapped it,
+    /// A rollback can also restore an existing page that holds committed records.
+    /// The read is confirmed against the page's restore and repeated if it overlapped the copy,
     /// so a committed record beside the failed bracket's changes is always found (#1371).
     /// </para>
     /// </remarks>
@@ -2180,8 +2187,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         }
 
         // Reclaim through the same commit-time free path as FreeOwnerPages.
-        // Until commit the allocator cannot reuse the page, and rollback restores
-        // the complete pre-image and leaves its owner directory intact.
+        // Rollback restores an existing page or returns a new allocation.
         var page = handle.Page;
         ulong pageOwner = page.OwnerId;
         RecordPageReclaiming?.Invoke(pageId);
@@ -2416,9 +2422,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// <summary>
     /// Releases a bounded batch of the specified owner's data and index pages inside a
     /// transaction: each page is retyped <see cref="PageType.Reclaimed"/> under the
-    /// write-ahead log (a rollback restores the chain from the pre-image), and
-    /// the pages return to the free-space map when the transaction commits, never
-    /// before, so an in-flight release can never be reallocated.
+    /// write-ahead log. Commit returns the pages to the free-space map. Rollback
+    /// restores the original chain and returns only new allocations to the map.
     /// </summary>
     /// <param name="transaction">The owning storage transaction.</param>
     /// <param name="ownerId">The owner whose chain to release.</param>
@@ -2476,11 +2481,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 continue;
             }
 
-            // Retype under the transaction: the pre-image covers the whole page
-            // (records included), so rollback restores the chain and recovery redoes
-            // the release only once its transaction committed;
-            // a committed release replays as a Free page and the open-time header
-            // scan rebuilds both the free-space map and the directory accordingly.
+            // Retype under the transaction. A committed release replays as
+            // Reclaimed, and the header scan rebuilds the map and directory.
             if (!TryTouchPage(owner, pageId, out var handle, generation))
             {
                 continue;
@@ -2586,31 +2588,31 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         {
             foreach (var (pageId, ownerId) in pendingFrees)
             {
-                _recordFreeBytes.Remove(pageId);
-                if (_ownerPages.TryGetValue(ownerId, out var pages))
-                {
-                    pages.Remove(pageId);
-
-                    if (pages.Count == 0)
-                    {
-                        _ownerPages.Remove(ownerId);
-                    }
-                }
-
-                if (_currentWritePages.TryGetValue(ownerId, out var current) && (long)current == pageId)
-                {
-                    _currentWritePages.Remove(ownerId);
-                }
-
-                if (_indexOwnerPages.TryGetValue(ownerId, out var indexes))
-                {
-                    indexes.Remove(pageId);
-                    if (indexes.Count == 0) { _indexOwnerPages.Remove(ownerId); }
-                }
-
-                _freeSpaceMap.Free((PageId)pageId);
+                ReleasePage(pageId, ownerId);
             }
         }
+    }
+
+    // Caller holds _transactionLock and _ownerLock, with the page unlocked.
+    // Free publishes the id immediately, so nothing here may touch it afterwards.
+    private void ReleasePage(long pageId, ulong ownerId)
+    {
+        _recordFreeBytes.Remove(pageId);
+        if (_ownerPages.TryGetValue(ownerId, out var pages))
+        {
+            pages.Remove(pageId);
+            if (pages.Count == 0) { _ownerPages.Remove(ownerId); }
+        }
+        if (_currentWritePages.TryGetValue(ownerId, out var current) && (long)current == pageId)
+        {
+            _currentWritePages.Remove(ownerId);
+        }
+        if (_indexOwnerPages.TryGetValue(ownerId, out var indexes))
+        {
+            indexes.Remove(pageId);
+            if (indexes.Count == 0) { _indexOwnerPages.Remove(ownerId); }
+        }
+        _freeSpaceMap.Free((PageId)pageId);
     }
 
     /// <summary>
@@ -2758,9 +2760,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Ends a bracket whose commit record is in the journal: its page write locks and its place in
-    /// the active count are released, then its page releases take effect (the freed pages re-enter
-    /// the allocator and leave their owner chains), in one hold of the transaction lock.
+    /// Ends a bracket whose commit record is in the journal. Its page locks are
+    /// released before its pending frees take effect, all under the transaction lock.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -2783,7 +2784,14 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// </para>
     /// </remarks>
     private void CompleteCommitted(StorageTransaction transaction)
-        => ReleasePageWriteLocks(transaction, applyPendingFrees: true);
+    {
+        lock (_transactionLock)
+        {
+            ReleasePageWriteLocks(transaction);
+            ApplyPendingFrees(transaction);
+            EndBracket(transaction);
+        }
+    }
 
     /// <summary>
     /// Restores a page's pre-image into <paramref name="destination"/>: the content outside the LSN
@@ -2867,6 +2875,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
         handle.MarkDirty();
         _consistency?.RolledBack(pageId, page);
+        // ReleasePage removes new pages' hints with their directory entries.
+        if (preImage.AllocationOwnerId.HasValue) { return; }
         lock (_ownerLock)
         {
             if (handle.Page.Type == PageType.Data && _ownerPages.TryGetValue(handle.Page.OwnerId, out var pages) && pages.Contains(pageId))
@@ -2969,6 +2979,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         }
 
         byte[] image = ArrayPool<byte>.Shared.Rent(Page.Size);
+        List<StoragePageLatch>? latches = null;
         try
         {
             // Pages read under a pin first, with no latch held: their readers need no latch, and
@@ -2977,8 +2988,10 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             // inline payload on the latched page itself. Mutable pages referenced by an
             // unversioned entry must share its latch to restore atomically.
             bool latchedPages = false;
+            bool allocations = false;
             foreach (var (pageId, preImage) in transaction.PreImages)
             {
+                allocations |= preImage.AllocationOwnerId.HasValue;
                 if (transaction.IsLatchedPage(pageId))
                 {
                     latchedPages = true;
@@ -2990,39 +3003,61 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
             if (latchedPages)
             {
-                var latches = transaction.EnterLatchesForRestore();
-                try
+                latches = transaction.EnterLatchesForRestore();
+                // A child can have been allocated before its parent was touched.
+                // Remove every existing pointer before reclaiming the new pages.
+                foreach (var (pageId, preImage) in transaction.PreImages)
+                {
+                    if (!preImage.AllocationOwnerId.HasValue && transaction.IsLatchedPage(pageId))
+                    {
+                        RestorePage(transaction, pageId, preImage, image);
+                    }
+                }
+                if (allocations)
                 {
                     foreach (var (pageId, preImage) in transaction.PreImages)
                     {
-                        if (transaction.IsLatchedPage(pageId))
+                        if (preImage.AllocationOwnerId.HasValue && transaction.IsLatchedPage(pageId))
                         {
                             RestorePage(transaction, pageId, preImage, image);
                         }
                     }
                 }
-                finally
+            }
+
+            // A failed restore can still be retried up to here. Once any id is
+            // reusable, this bracket must never restore another pre-image.
+            _consistency?.Abandon(transaction.Sequence);
+            lock (_transactionLock)
+            {
+                ReleasePageWriteLocks(transaction);
+                if (allocations)
                 {
-                    StorageTransaction.ExitLatches(latches);
+                    lock (_ownerLock)
+                    {
+                        foreach (var (pageId, preImage) in transaction.PreImages)
+                        {
+                            if (preImage.AllocationOwnerId is ulong ownerId) { ReleasePage(pageId, ownerId); }
+                        }
+                    }
                 }
             }
         }
         finally
         {
+            StorageTransaction.ExitLatches(latches);
             ArrayPool<byte>.Shared.Return(image);
         }
 
-        // A commit that failed before its commit record may have journaled page records: recovery
-        // applies none of them.
-        _consistency?.Abandon(transaction.Sequence);
-
+        // Keep checkpoints excluded through the advisory record without holding
+        // a structure latch or a storage monitor across the journal append.
         try
         {
             _journal!.AppendRollback(transaction.Sequence);
         }
         finally
         {
-            ReleasePageWriteLocks(transaction);
+            lock (_transactionLock) { EndBracket(transaction); }
         }
     }
 
@@ -3419,72 +3454,23 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Allocates and initializes a fresh data page for an owner's chain inside a
-    /// transaction. The owner tag is stamped before the pre-image is captured, so
-    /// rollback restores an allocated-but-empty page still belonging to the chain —
-    /// a safe leak the owner's next insert reuses.
+    /// Initializes the slots and owner tag after first touch so rollback and
+    /// recovery both restore an unowned, reclaimed page.
     /// </summary>
     private StoragePageHandle AllocateDataPage(StorageTransaction transaction, ulong ownerId, out SlottedPage slotted)
     {
-        var handle = _pageManager!.AllocatePage(PageType.Data, publish: false);
-
-        try
-        {
-            slotted = new SlottedPage(handle.Page);
-            slotted.Initialize();
-
-            var page = handle.Page;
-            page.OwnerId = ownerId;
-
-            RegisterOwnerPage(ownerId, handle.Id, empty: true);
-            RegisterTouch(transaction, handle, allocationOwnerId: ownerId);
-            handle.BeginWrite(transaction);
-            _freeSpaceMap.Publish(handle.Id);
-            return handle;
-        }
-        catch
-        {
-            handle.Dispose();
-            throw;
-        }
+        var handle = AllocateTouchedPage(transaction, PageType.Data, ownerId, initializeSlots: true);
+        slotted = new SlottedPage(handle.Page);
+        return handle;
     }
 
-    private unsafe void ReleaseFailedAllocation(StoragePageHandle handle, ulong ownerId)
+    private void ReleaseFailedAllocation(StoragePageHandle handle)
     {
-        // No first touch completed, so the bracket has no pre-image that could undo
-        // this reservation. Remove its directory entries before making it reusable.
-        // RegisterTouch still holds _transactionLock after releasing our write lock:
-        // no rival can claim or commit this allocation between refusal and cleanup.
-        lock (_ownerLock)
-        {
-            long pageId = (long)handle.Id;
-            _recordFreeBytes.Remove(pageId);
-            if (_ownerPages.TryGetValue(ownerId, out var pages))
-            {
-                pages.Remove(pageId);
-                if (pages.Count == 0) { _ownerPages.Remove(ownerId); }
-            }
-            if (_currentWritePages.TryGetValue(ownerId, out var current) && current == handle.Id)
-            {
-                _currentWritePages.Remove(ownerId);
-            }
-            if (_indexOwnerPages.TryGetValue(ownerId, out var indexes))
-            {
-                indexes.Remove(pageId);
-                if (indexes.Count == 0) { _indexOwnerPages.Remove(ownerId); }
-            }
-
-            // As with allocation itself, no committed content belongs to this page.
-            // Keep a valid reclaimed header for the next open, without device I/O
-            // that could mask the registration failure (the journal may be offline).
-            var page = handle.Page;
-            new Span<byte>(page.Pointer, Page.Size).Clear();
-            page.Id = pageId;
-            page.Type = PageType.Reclaimed;
-            handle.MarkDirty();
-            handle.Dispose();
-            _freeSpaceMap.Free((PageId)pageId);
-        }
+        // RegisterTouch has dropped the write lock under _transactionLock.
+        // The page is still Reclaimed and has never entered an owner directory.
+        var id = handle.Id;
+        handle.Dispose();
+        lock (_ownerLock) { _freeSpaceMap.Free(id); }
     }
 
     private unsafe bool RegisterTouch(StorageTransaction transaction, StoragePageHandle handle, long? freeGeneration = null, ulong? allocationOwnerId = null, bool skipLocked = false)
@@ -3574,13 +3560,13 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
                 if (spill)
                 {
-                    transaction.RecordSpilledPreImage(pageId, location);
+                    transaction.RecordSpilledPreImage(pageId, location, allocationOwnerId);
                     Interlocked.Increment(ref _spilledPreImages);
                     StorageEventSource.Log.CountPreImageSpilled();
                     return true;
                 }
 
-                AccountPreImage(transaction.RecordPreImage(pageId, runs.ToArray(), lsn));
+                AccountPreImage(transaction.RecordPreImage(pageId, runs.ToArray(), lsn, allocationOwnerId));
                 return true;
             }
 
@@ -3602,9 +3588,9 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 lock (_transactionLock)
                 {
                     _pageWriteLocks.Remove(pageId);
-                    if (allocationOwnerId is ulong ownerId)
+                    if (allocationOwnerId.HasValue)
                     {
-                        ReleaseFailedAllocation(handle, ownerId);
+                        ReleaseFailedAllocation(handle);
                     }
                 }
             }
@@ -3647,49 +3633,31 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     private static unsafe void ClearBody(Page page)
         => new Span<byte>(page.Pointer + Page.HeaderSize, Page.Size - Page.HeaderSize).Clear();
 
-    /// <summary>
-    /// Ends a bracket: releases its page write locks and its place in the active count and, for a
-    /// committed bracket, then returns the pages it released to the allocator
-    /// (<see cref="CompleteCommitted"/>).
-    /// </summary>
-    /// <param name="transaction">The bracket to end.</param>
-    /// <param name="applyPendingFrees">True when the bracket committed, so its page releases take effect.</param>
-    private void ReleasePageWriteLocks(StorageTransaction transaction, bool applyPendingFrees = false)
+    // Caller holds _transactionLock through the subsequent frees. Marking
+    // the writer inactive retires even a mutable handle that outlives its bracket.
+    private void ReleasePageWriteLocks(StorageTransaction transaction)
     {
-        lock (_transactionLock)
+        foreach (long pageId in transaction.PreImages.Keys)
         {
-            foreach (long pageId in transaction.PreImages.Keys)
+            if (_pageWriteLocks.TryGetValue(pageId, out var owner) && ReferenceEquals(owner, transaction))
             {
-                if (_pageWriteLocks.TryGetValue(pageId, out var owner) && ReferenceEquals(owner, transaction))
-                {
-                    _pageWriteLocks.Remove(pageId);
-                }
+                _pageWriteLocks.Remove(pageId);
             }
+        }
+        Interlocked.Add(ref _preImageBytes, -transaction.PreImageBytes);
+        transaction.MarkCompleted();
+    }
 
-            // The transaction's pre-images are released with it.
-            Interlocked.Add(ref _preImageBytes, -transaction.PreImageBytes);
-
-            // Commit and rollback each end exactly one begun transaction (the scope
-            // guards double completion), so the active count pairs with
-            // BeginTransaction's increment. The scope completes in the same step, so a
-            // completion that throws after this point is never repeated by Dispose.
-            _activeBrackets.Remove(transaction);
-            _activeTransactionCount--;
-            transaction.MarkCompleted();
-
-            // After the locks above and under the same lock, so no page is on the free list while
-            // it is write-locked (CompleteCommitted).
-            if (applyPendingFrees)
-            {
-                ApplyPendingFrees(transaction);
-            }
-
-            if (_activeTransactionCount == 0)
-            {
-                // No bracket can retain a learned generation. Begin takes this same
-                // lock, so resetting cannot race the next bracket's first lookup.
-                _freeSpaceMap.ResetFreeGenerations();
-            }
+    // Paired with BeginTransaction under _transactionLock, after the last journal operation.
+    private void EndBracket(StorageTransaction transaction)
+    {
+        _activeBrackets.Remove(transaction);
+        _activeTransactionCount--;
+        if (_activeTransactionCount == 0)
+        {
+            // No bracket can retain a learned generation. Begin takes this same
+            // lock, so resetting cannot race the next bracket's first lookup.
+            _freeSpaceMap.ResetFreeGenerations();
         }
     }
 
@@ -3773,8 +3741,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             var overflow = anchor[inline..];
             var retired = ResizeAnchorChain(target, (overflow.Length + StorageHeaderPage.AnchorPageCapacity - 1) / StorageHeaderPage.AnchorPageCapacity);
 
-            // Read after the chain's allocations: every free that returned one of its pages to
-            // the allocator appended its commit record before it did.
+            // Read after allocation to cover the prior free's commit or the
+            // reclaimed image of a rolled-back allocation that supplied the id.
             long writeAheadLsn = _journal.LastLsn;
             long chainHead = WriteAnchorChain(target, generation, overflow, writeAheadLsn);
             long lsnFloor = Math.Max(_lsnFloor, writeAheadLsn);

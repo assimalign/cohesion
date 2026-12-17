@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Indexing.Tests;
@@ -419,13 +420,14 @@ public sealed class HnswScanTests
 
         await harness.RollbackAsync(change);
 
-        using (var blank = harness.Storage.PageManager.GetPage(unseen.Element))
-        { blank.Page.AsBodySpan().IndexOfAnyExcept((byte)0).ShouldBe(-1); }
+        harness.Storage.FreeSpaceMap.IsAllocated(unseen.Element).ShouldBeFalse();
         if (damagePage)
         {
+            // Reuse the released address for a malformed page of this graph.
             using var damage = harness.Storage.BeginTransaction();
-            using (var pin = harness.Storage.OpenPageForWrite(damage, unseen.Element))
+            using (var pin = harness.Storage.AllocatePageForWrite(damage, PageType.Index, HnswTestModel.Owner))
             {
+                pin.Id.Value.ShouldBe(unseen.Element);
                 pin.Page.AsBodySpan()[3] = 1;
                 pin.MarkDirty();
             }

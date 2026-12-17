@@ -125,10 +125,11 @@ public sealed class StorageTransaction : IDisposable
     /// <param name="pageId">The page.</param>
     /// <param name="runs">The page's full image encoding (<see cref="PageImageCodec.EncodeImage"/>).</param>
     /// <param name="baseLsn">The LSN of the page's last record once touched (<see cref="StoragePreImage.BaseLsn"/>).</param>
+    /// <param name="allocationOwnerId">The owner for a new allocation, including zero, or null for an existing page.</param>
     /// <returns>The bytes the pre-image costs.</returns>
-    internal long RecordPreImage(long pageId, byte[] runs, long baseLsn)
+    internal long RecordPreImage(long pageId, byte[] runs, long baseLsn, ulong? allocationOwnerId = null)
     {
-        _preImages.Add(pageId, new StoragePreImage(runs, default, baseLsn));
+        _preImages.Add(pageId, new StoragePreImage(runs, baseLsn, allocationOwnerId));
         long cost = runs.Length + PreImageOverhead;
         _preImageBytes += cost;
         return cost;
@@ -138,9 +139,9 @@ public sealed class StorageTransaction : IDisposable
     /// Records that a page's pre-image was spilled: journaled as a full page image whose frame
     /// lies at <paramref name="location"/>, which is also the page's base LSN.
     /// </summary>
-    internal void RecordSpilledPreImage(long pageId, StorageJournalLocation location)
+    internal void RecordSpilledPreImage(long pageId, StorageJournalLocation location, ulong? allocationOwnerId)
     {
-        _preImages.Add(pageId, new StoragePreImage(null, location, location.Lsn));
+        _preImages.Add(pageId, new StoragePreImage(location, allocationOwnerId));
         _spilledPreImages++;
     }
 
@@ -257,9 +258,9 @@ public sealed class StorageTransaction : IDisposable
         => (_pendingFrees ??= new Dictionary<long, ulong>()).TryAdd(pageId, ownerId);
 
     /// <summary>
-    /// Marks the transaction completed. The storage calls it in the step that releases the
-    /// transaction's page write locks and active count, so a rollback whose record append
-    /// then fails is complete already, and <see cref="Dispose"/> does not roll it back again.
+    /// Retires the transaction with its write locks, before any page can be reused.
+    /// A failed rollback record append cannot cause <see cref="Dispose"/> to repeat
+    /// the restore over a later allocation.
     /// </summary>
     internal void MarkCompleted() => Volatile.Write(ref _active, false);
 

@@ -1,21 +1,39 @@
 namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 /// <summary>
-/// A page's pre-image as a storage transaction holds it: its full image encoding in memory
-/// (<see cref="PageImageCodec.EncodeImage"/>), or, when it was spilled past the storage's
-/// pre-image budget, where the full page image record that carries it lies in the journal; and
-/// the LSN of the page's last record when the transaction first touched it.
+/// The encoded first touch or the location of its spilled image. The dictionary key
+/// supplies the page id. An allocating touch also remembers the original owner, even
+/// when a later free in the same bracket clears the page's owner tag.
 /// </summary>
-/// <param name="Runs">The encoded image, or null when spilled.</param>
-/// <param name="Location">The full page image record, when spilled.</param>
-/// <param name="BaseLsn">
-/// The LSN of the page's last record once the transaction touched it: its full page image when
-/// the touch journaled one, otherwise the record that last changed it (or the LSN recovery
-/// stamped). The pre-image is the page as recovery rebuilds it at this LSN, so the commit's
-/// delta names it as its base and a rollback restores it with the content.
-/// </param>
-internal readonly record struct StoragePreImage(byte[]? Runs, StorageJournalLocation Location, long BaseLsn)
+internal readonly struct StoragePreImage
 {
+    // The spilled frame's LSN is the base LSN. Store it once so tracking allocations
+    // fits in the same dictionary entry for every touch, including ordinary updates.
+    private readonly long _offset;
+    private readonly int _length;
+    private readonly bool _allocated;
+    private readonly ulong _ownerId;
+
+    internal StoragePreImage(byte[]? runs, long baseLsn, ulong? allocationOwnerId)
+    {
+        Runs = runs;
+        BaseLsn = baseLsn;
+        _allocated = allocationOwnerId.HasValue;
+        _ownerId = allocationOwnerId.GetValueOrDefault();
+    }
+
+    internal StoragePreImage(StorageJournalLocation location, ulong? allocationOwnerId)
+        : this(null, location.Lsn, allocationOwnerId)
+    {
+        _offset = location.Offset;
+        _length = location.Length;
+    }
+
+    internal byte[]? Runs { get; }
+    internal long BaseLsn { get; }
+    internal StorageJournalLocation Location => new(BaseLsn, _offset, _length);
+    internal ulong? AllocationOwnerId => _allocated ? _ownerId : null;
+
     /// <summary>
     /// Gets whether the pre-image lives in the journal rather than in memory.
     /// </summary>

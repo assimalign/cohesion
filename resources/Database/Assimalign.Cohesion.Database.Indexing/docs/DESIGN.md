@@ -765,9 +765,8 @@ A reader arriving during linking waits. After the latch is released it can trave
 complete uncommitted element, but returns it only if its writer is visible and its
 deleter is absent or invisible. A tombstone can route a search until maintenance detaches it.
 Its bit always excludes it from results. Storage takes the enlisted latch before restoring page pre-images on rollback,
-so readers see restored links and slot boundaries together. Storage can retain a newly
-allocated page as an empty, owner-tagged page after rollback. No published link reaches
-that page, and retirement reclaims it with the rest of the owner.
+so readers see restored links and slot boundaries together. A physical rollback
+restores the links before returning newly allocated pages to Storage.
 
 As with postings, insert needs an absent latest version or a deletion visible to its
 writer. Delete needs a live latest version whose creator is visible. A stale snapshot,
@@ -1255,11 +1254,12 @@ reach the B-tree format fence without disabling page integrity checks or grantin
 to storage internals.
 
 All newly allocated root and split pages carry their object's identity in the storage header
-(#1443). The tag is set before the WAL pre-image, including an allocation later rolled back.
+(#1443). Storage sets the tag after first touch, so recovery applies it only on commit.
 The storage owner directory for index pages is separate from its row directory. SQL's deferred
-table reclamation uses these tags to free complete retired trees, including abandoned allocations,
-after its reader horizon; no B-tree traversal or tree-wide latch is needed once that identity is
-unreachable. SQL format 11 requires this tagging, with no upgrade reader. The B-tree node format
+table reclamation uses these tags to free complete retired trees, including trees committed
+before registration failed. Once the reader horizon passes and the identity is unreachable,
+no traversal or tree-wide latch is needed. SQL format 11 requires this tagging, with no
+upgrade reader. The B-tree node format
 is unchanged. Standalone DROP INDEX removes the registration and reclaims its own physical owner after the model's reader horizon.
 
 `BTreeIndexManager.Create(options)` composes B+Trees over `PageType.Index` pages —
@@ -1625,9 +1625,10 @@ use the same paths while the failed bracket awaits rollback.
 
 The writer claims every existing page on the split path before allocating
 the first sibling, so a write conflict leaves no new pages behind. On failure
-the writer disposes the page handles it holds. Any pages already allocated
-stay owned by the index until it is dropped because Storage does not undo
-allocations on rollback. Storage tracks this behavior in issue #2143.
+the writer disposes the page handles it holds. When the physical bracket rolls
+back, Storage restores the parent links, reclaims the new split pages and
+returns their ids under the tree latch. A split in a committed statement stays
+linked if the user later rolls back the logical transaction.
 
 - **Inserts into a duplicate run keep append locality only while references grow
   with insertion order.** An entry now goes to its reference's place in the run,
