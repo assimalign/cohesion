@@ -74,7 +74,7 @@ internal sealed class SqlDeferredForeignKeys
                 null, cancellationToken).ConfigureAwait(false);
         }
         catch (TransactionDeadlockException error) { throw SqlExecutionException.Deadlock(error); }
-        catch (TransactionAbortedException error) { throw new DatabaseTransactionAbortedException(error.Message, error); }
+        catch (TransactionAbortedException error) { throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, error); }
     }
 
     internal bool HasPending => _pending.Count != 0;

@@ -14,14 +14,14 @@ internal static class GraphCompositeValues
 {
     internal static bool IsComposite(object? value) => value is IList and not byte[] or IReadOnlyDictionary<string, object?>;
 
-    internal static void RefuseVectorParameter(object? value)
+    internal static void ValidateParameterTypes(object? value)
     {
         int remaining = GraphValueCodec.MaxValueCount;
         Visit(value, 0, ref remaining);
 
         static void Visit(object? current, int depth, ref int remaining)
         {
-            if (current is DatabaseVector or DatabaseGeometry or DatabaseGeography) { throw new GraphPlanningException("CG03003", ErrorMessages.VectorUnsupported); }
+            if (current is DatabaseGeometry or DatabaseGeography) { throw new GraphPlanningException("CG03003", ErrorMessages.PropertyKindUnsupported); }
             // Irregular or oversize containers retain the ordinary binding refusal when used.
             if (depth == GraphValueCodec.MaxDepth || --remaining <= 0) { return; }
             if (current is IList list and not byte[])

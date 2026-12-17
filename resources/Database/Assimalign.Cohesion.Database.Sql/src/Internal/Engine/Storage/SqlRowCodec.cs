@@ -1,6 +1,7 @@
 using System;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -137,6 +138,21 @@ internal static class SqlRowCodec
     /// </summary>
     internal static byte[] WithoutDeleter(ReadOnlySpan<byte> record)
         => RecordVersionStamp.WithoutDeleter(record);
+
+    /// <summary>Attaches the physical location to a confirmed row that fails to decode.</summary>
+    internal static object?[] DecodeStored(ReadOnlySpan<byte> record, PageId pageId, int slotIndex,
+        SqlCatalogTable table, out TransactionSequence writer, out TransactionSequence deleter, out int storedColumnCount)
+    {
+        try
+        {
+            return Decode(record, table, out writer, out deleter, out storedColumnCount);
+        }
+        catch (DatabaseTypeException defect)
+        {
+            throw new StorageCorruptionException(pageId, slotIndex, string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.StoredRowDecodeFailed, table.Schema, table.Name, table.ObjectId, defect.Message), defect);
+        }
+    }
 
     /// <summary>
     /// Decodes a stamped record of a table through one of the table's definitions. Every
@@ -372,7 +388,7 @@ internal static class SqlRowCodec
             case DatabaseType.TimeSpan: writer.AppendTimeSpan((TimeSpan)value); break;
             case DatabaseType.Guid: writer.AppendGuid((Guid)value); break;
             default:
-                throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlRowCodecAppendValueDatabase, type));
+                throw DatabaseException.CreateEngineFailure(SqlExecutionException.UnsupportedCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlRowCodecAppendValueDatabase, type));
         }
     }
 

@@ -412,6 +412,7 @@ public sealed class DocumentEngineTests
             // Assert: the storage's coded refusal, named for the database; nothing written.
             failure.Message.ShouldStartWith("Database 'legacy' cannot be opened. " + StorageFormatException.ErrorCode + ": ", Case.Sensitive);
             failure.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06001");
             failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
             reopened.TryGetDatabase("legacy", out _).ShouldBeFalse();
             await reopened.DisposeAsync();

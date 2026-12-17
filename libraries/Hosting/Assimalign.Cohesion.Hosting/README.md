@@ -3,7 +3,7 @@
 `Assimalign.Cohesion.Hosting` is Cohesion's dependency-light host lifecycle package. It owns host
 construction, service startup and shutdown, restartable run state, and the complete run:
 `RunAsync` starts the host, waits for a shutdown request or signal, and drains it. It depends on
-`Assimalign.Cohesion.Core` and `Assimalign.Cohesion.Hosting.Agent`.
+`Assimalign.Cohesion.Core`.
 
 The base `Assimalign.Cohesion.App` framework includes this package.
 

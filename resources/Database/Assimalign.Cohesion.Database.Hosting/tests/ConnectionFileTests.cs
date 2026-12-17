@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.Hosting.Internal;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
@@ -140,8 +140,64 @@ public sealed class ConnectionFileTests
 
         // Assert
         accepted.ShouldBeTrue();
-        file.ShouldNotBeNull().Resources.ShouldHaveSingleItem().Engine.ShouldBe("orders");
+        file.ShouldNotBeNull().Resources.ShouldHaveSingleItem().ShouldBeOfType<DatabaseResource>().Engine.ShouldBe("orders");
         aboveLimit.ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// The shared format keeps both known kinds in order and skips unrelated resources.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - TryParse: mixed Web and Database resources round-trip without unknown kinds")]
+    public void TryParse_MixedResources_ShouldPreserveBothKnownKinds()
+    {
+        // Arrange
+        var database = new DatabaseResource("orders", "Sql", ["cohesion-db://127.0.0.1:5740"], ["sales"]);
+        var web = new WebResource(["https://[::1]:5001"],
+            [new WebRoute(["GET", "HEAD"], "/items/{id:int}", "item"), new WebRoute([], "/status")],
+            [new OpenApiRoute("/orders.yml", "yaml")]);
+        var expected = new ConnectionFile(42, DateTime.UtcNow, "Shop", [web, database]);
+        var root = JsonNode.Parse(expected.Serialize())!;
+        root["resources"]!.AsArray().Insert(1, new JsonObject { ["kind"] = "future", ["routes"] = 42 });
+        byte[] bytes = Encoding.UTF8.GetBytes(root.ToJsonString());
+
+        // Act
+        ConnectionFile.TryParse(bytes, out var parsed).ShouldBeTrue();
+        ConnectionFile.TryParse(bytes, out var filtered, resourceKind: "database").ShouldBeTrue();
+
+        // Assert
+        expected.HasSameContent(parsed.ShouldNotBeNull()).ShouldBeTrue();
+        parsed.Serialize().ShouldBe(expected.Serialize());
+        filtered.ShouldNotBeNull().Resources.ShouldHaveSingleItem().ShouldBeOfType<DatabaseResource>().Engine.ShouldBe("orders");
+    }
+
+    /// <summary>
+    /// A Database-only reader does not depend on the shape of Web fields.
+    /// </summary>
+    /// <param name="invalid">An invalid Web resource body.</param>
+    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - TryParse: only readers of Web validate its fields")]
+    [InlineData("""{"endpoints":[]}""")]
+    [InlineData("""{"endpoints":["https://user@127.0.0.1:5001"],"routes":[]}""")]
+    [InlineData("""{"endpoints":[],"routes":[{"pattern":"/","methods":["get"]}]}""")]
+    [InlineData("""{"endpoints":[],"routes":[{"pattern":42,"methods":[]}]}""")]
+    [InlineData("""{"endpoints":[],"routes":[],"routesTruncated":"true"}""")]
+    [InlineData("""{"endpoints":[],"routes":[],"openApi":[{"document":"/api","format":"xml"}]}""")]
+    public void TryParse_InvalidWebFields_ShouldStillAllowDatabaseDiscovery(string invalid)
+    {
+        // Arrange
+        var root = JsonNode.Parse(document)!;
+        var web = JsonNode.Parse(invalid)!;
+        web["kind"] = "web";
+        root["resources"]!.AsArray().Add(web);
+        byte[] bytes = Encoding.UTF8.GetBytes(root.ToJsonString());
+
+        // Act
+        bool complete = ConnectionFile.TryParse(bytes, out _);
+        bool filtered = ConnectionFile.TryParse(bytes, out var file, resourceKind: "database");
+
+        // Assert
+        complete.ShouldBeFalse();
+        filtered.ShouldBeTrue();
+        file.ShouldNotBeNull().Resources.ShouldHaveSingleItem().Kind.ShouldBe("database");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - TryParse: Should preserve an unknown database model exactly")]
@@ -155,7 +211,7 @@ public sealed class ConnectionFileTests
 
         // Assert
         accepted.ShouldBeTrue();
-        file.ShouldNotBeNull().Resources.ShouldHaveSingleItem().Model.ShouldBe("sql");
+        file.ShouldNotBeNull().Resources.ShouldHaveSingleItem().ShouldBeOfType<DatabaseResource>().Model.ShouldBe("sql");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - TryParse: Should reject invalid UTF-8 even in an unknown property")]
@@ -175,11 +231,11 @@ public sealed class ConnectionFileTests
         file.ShouldBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - TryParse: Should enforce the 64 KiB UTF-8 limit before parsing")]
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - TryParse: Should enforce the 1 MiB UTF-8 limit before parsing")]
     public void TryParse_WithPaddedDocument_ShouldAcceptExactlyTheByteLimit()
     {
         // Arrange
-        byte[] bytes = Encoding.UTF8.GetBytes(document.PadRight(64 * 1024 + 1));
+        byte[] bytes = Encoding.UTF8.GetBytes(document.PadRight(1024 * 1024 + 1));
 
         // Act
         bool atLimit = ConnectionFile.TryParse(bytes.AsMemory(0, bytes.Length - 1), out _);
@@ -246,10 +302,14 @@ public sealed class ConnectionFileTests
         // Act
         string name = file.FileName;
         string numbered = ConnectionFile.GetFileName(file.ProcessId, file.Application, 12);
+        string web = ConnectionFile.GetFileName(file.ProcessId, file.Application, 0, web: true);
+        string numberedWeb = ConnectionFile.GetFileName(file.ProcessId, file.Application, 12, web: true);
 
         // Assert
         name.ShouldBe("42-Aa9._-___" + new string('z', 55) + ".json");
         numbered.ShouldBe("42-Aa9._-___" + new string('z', 55) + ".12.json");
+        web.ShouldBe("42-Aa9._-___" + new string('z', 55) + ".web.json");
+        numberedWeb.ShouldBe("42-Aa9._-___" + new string('z', 55) + ".web.12.json");
         ConnectionFile.TryParse(file.Serialize(), out var parsed).ShouldBeTrue();
         parsed.ShouldNotBeNull().Application.ShouldBe(application);
     }
@@ -257,6 +317,9 @@ public sealed class ConnectionFileTests
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - TryGetProcessId: Should restrict a sweep to owned file shapes")]
     [InlineData("42-Shop.json", true)]
     [InlineData("42-Shop.1.json", true)]
+    [InlineData("42-Shop.web.json", true)]
+    [InlineData("42-Shop.web.1.json", true)]
+    [InlineData("42-Shop.web.12.json.b130.tmp", true)]
     [InlineData("42-Shop.12.json.b130.tmp", true)]
     [InlineData("42-Shop.json.b130.tmp", true)]
     [InlineData("42.tmp", true)]

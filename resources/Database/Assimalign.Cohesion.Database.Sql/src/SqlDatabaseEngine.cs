@@ -845,7 +845,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
                     {
                         // Build's ordinary open-or-create handles the same precise absence signal.
                         var refusal = RefuseIncompleteCreation(name);
-                        throw new DatabaseNotFoundException(refusal.Message, refusal);
+                        throw new DatabaseNotFoundException(refusal.Message, refusal.Diagnostics, refusal);
                     }
                     if (restartData) { storage = _strategy.RestartStorage(name, catalog: false); }
                     catalogStorage = shortCatalog
@@ -1022,7 +1022,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         }
         catch (Exception exception) when (exception is StorageIOException or IOException)
         {
-            throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            throw DatabaseException.CreateEngineFailure("CS06041", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                 ErrorMessages.CreationProbeFailed, name, exception.Message), exception);
         }
     }
@@ -1070,7 +1070,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     /// <param name="storageName">The file set's storage name.</param>
     /// <param name="exception">The storage's refusal.</param>
     private static SqlDataStorageFormatException RefuseStorageFormat(string name, string role, string storageName, StorageFormatException exception)
-        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineRefuseStorageFormatFailure, name, role, storageName, exception.Message), exception);
+        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EngineRefuseStorageFormatFailure, name, role, storageName, exception.Message), StorageFormatException.ErrorCode, exception);
 
     // The area's one name rule, in the create, open and drop cores, after the base's checks of an
     // empty name, disposal and the token: a database's files live in a directory named for it under

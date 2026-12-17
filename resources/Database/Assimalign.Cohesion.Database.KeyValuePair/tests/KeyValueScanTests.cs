@@ -110,6 +110,16 @@ public class KeyValueScanTests
 
         // Assert
         entries.ShouldHaveSingleItem().ShouldBe(maxKey);
+
+        // Neither the key nor a prefix cut inside a UTF-8 sequence is text.
+        byte[] binary = [0xE2, 0x82, 0, 0x80];
+        (await database.PutAsync(session, binary, Bytes("raw"), cancellationToken: TestTimeout.Token())).Applied.ShouldBeTrue();
+        entries.Clear();
+        await foreach (var entry in database.ScanAsync(session, new KeyValueScanOptions { Prefix = binary[..1] }, TestTimeout.Token()))
+        {
+            entries.Add(entry.Key.ToArray());
+        }
+        entries.ShouldHaveSingleItem().ShouldBe(binary);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Scan: A limit should truncate the result in order")]

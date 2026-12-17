@@ -58,7 +58,7 @@ public sealed partial class GraphStore
 
     private GraphRecord DecodeRead(ReadOnlyMemory<byte> bytes, PageId page, int slot)
     {
-        var record = GraphRecordCodec.Decode(bytes, page, slot);
+        var record = GraphRecordCodec.Decode(Expand(bytes, page, slot), page, slot);
         if (record.Kind == 1) { Interlocked.Increment(ref _nodeRecordsDecoded); }
         return record;
     }

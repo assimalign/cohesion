@@ -58,6 +58,8 @@ error and has no production diagnostic code.
 | Code | Condition family |
 |---|---|
 | CK00001 | Unsupported language clause, including COPY FROM, array use in VIRTUAL generation, JSON_TABLE PLAN or PLAN DEFAULT and a direct LATERAL source item in UPDATE FROM, DELETE USING or MERGE USING |
+| CK03003 | Schema ownership or a conflicting schema operation prevents the requested change |
+| CK04015 | The transaction kernel selected a deadlock victim in Blob, Documents, Graph or KeyValuePair |
 | CK05001 | Engine temporary physical-byte quota exceeded |
 | CK05002 | Statement temporary physical-byte quota exceeded |
 | CK05003 | Temporary page would cross the engine free-space reserve |
@@ -84,6 +86,7 @@ error and has no production diagnostic code.
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |
+| CK08004 | Embedded engine registration is empty, contains a null engine or repeats an engine name |
 
 SQL root sort spilling (#1789, SQ-L2b) carries CK05001–CK05006 as located SQL execution or
 delivery errors, retaining each identity. Temporary I/O never becomes a durable-storage
@@ -142,8 +145,8 @@ subquery shape condition. No new diagnostic identity is allocated.
 Within category 03, condition bands 000–099 cover catalog/DDL, 100–199 provisioning,
 200–299 declared scripts, 300–399 registered definitions, and 400–499 generic constraint failures.
 These bands make allocation predictable while callers continue to match the complete identity.
-The declared-script `CS03201`–`CS03205` refusals retain their existing message-only contract;
-structured-carrier messages remain unprefixed.
+Declared-script failures carry `CS03201`–`CS03205` in their diagnostics. A script message
+may include the code for display. Consumers branch on the structured diagnostic.
 
 | Code | Category |
 |---|---|
@@ -318,20 +321,21 @@ structured-carrier messages remain unprefixed.
 | CS03088 | An explicit write targets a generated column. Use DEFAULT or omit the target. |
 | CS03089 | DROP EXPRESSION targets an ordinary column without IF EXISTS. |
 | CS03090 | A virtual generated column uses a user-defined function, conversion or type, appears in an index key, predicate, INCLUDE, primary key, UNIQUE or foreign key, or is the target of DROP EXPRESSION. |
-| CS03101 | Schema/constraints |
-| CS03102 | Schema/constraints |
-| CS03103 | Schema/constraints |
+| CS03101 | Typed schema validation or declared database configuration failed |
+| CS03102 | The stored and declared default collations differ |
+| CS03103 | Verification found a missing database or a schema that differs from the declaration |
 | CS03105 | The typed schema would adopt an index with SQL INCLUDE columns, or another compiled-schema policy refuses the change, including explicit apply of an earlier first-applied declaration with non-Safe steps, dropped-table/column re-creation or existing-data validation; rollback ignores destructive opt-in; non-literal compiled DEFAULT (imperative apply and script generation; Build phase 3 leads its message with CS03101) (#1779, #1788) |
+| CS03106 | A migration plan has a mismatched source hash or an invalid operation payload |
 | CS03402 | Joint preparation/space admission failed or unpublished target/route discarded; old schema retained, unsafe-storage latches still apply |
 | CS03403 | Joint publication commit unconfirmed; recovery determines old/new schema |
 | CS03404 | Session relation creation or table rename names an unpublished table reserved by a pending joint plan |
 | CS03405 | Build holds an earlier first-applied schema whose reversal is non-Safe, re-creates a dropped table/column or validates existing data; stored schema stays online, Degraded, with hashes and refused steps |
 | CS03406 | SET CONSTRAINTS DEFERRED names a nondeferrable constraint (42809) |
-| CS03201 | Schema/constraints |
-| CS03202 | Schema/constraints |
-| CS03203 | Schema/constraints |
-| CS03204 | Schema/constraints |
-| CS03205 | Schema/constraints |
+| CS03201 | Declared script checksum, target, ownership or receipt is inconsistent |
+| CS03202 | Verification found an incomplete or missing script receipt |
+| CS03203 | Declared script contains transaction control |
+| CS03204 | A declared script statement was refused |
+| CS03205 | A declared script would alter or drop typed schema objects |
 | CS03301 | Invalid SQL definition, including recursive calls, incompatible volatility or a result incompatible with a declared array or set result |
 | CS03302 | A dependent object blocks DROP or ALTER, including a query in a SQL function or a function or domain used in stored generation (2BP01) |
 | CS03303 | Schema/constraints |
@@ -591,13 +595,13 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG01023 | Warning — statically named entity property is unknown database-wide in a read-only statement |
 | CG01024 | Binding/names — a CALL result shadows an outer binding, including imported names and star expansion |
 | CG01025 | Warning — OPTIONAL modifies a unit CALL, which already preserves each incoming row |
-| CG02009 | Values/types |
-| CG02013 | Values/types |
+| CG02009 | Graph element size limit, including the 8,092-byte ordinary fields and 16 MiB logical record |
+| CG02013 | Value error including invalid point coordinates, CRS, point member, vector dimension or component, and vector inequality |
 | CG02014 | Values/types — invalid list-operation source or numeric slice-bound kind/range |
 | CG02015 | Values/types — reduce or list predicate source is neither list nor NULL |
 | CG02016 | Values/types — runtime correlated argument has an incompatible entity kind |
 | CG02017 | Composite operand result shapes are incompatible |
-| CG03003 | Schema/constraints, including inspecting, updating, matching or returning an entity deleted earlier in a statement with a writing CALL |
+| CG03003 | Schema, parameter or constraint mismatch, invalid GraphPoint construction, unsupported exact index key including point or vector, and inspecting, updating, matching or returning an entity deleted earlier in a statement with a writing CALL |
 | CG03004 | Constraints — MERGE equality is null, non-finite or non-scalar |
 | CG03005 | Constraints — bound MERGE node is null, absent or incompatible with its node pattern |
 | CG03006 | Constraints — repeated or already-bound MERGE node has labels or properties |
@@ -617,7 +621,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05001 | Execution/budgets |
 | CG05004 | Execution/budgets — physical work or qualifying 65th hop, including selector search |
 | CG05008 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open |
-| CG05020 | Execution/budgets — retained statement memory, including selector history and output |
+| CG05020 | Execution/budgets — retained statement memory, including vectors, points, selector history and output |
 | CG05022 | Execution — selected shortest-path record is absent while reconstruction's operation remains active |
 | CG05023 | Execution — invalid bound MERGE pattern lock identity |
 | CG05024 | Execution — aggregate inside a list comprehension predicate or projection |
@@ -632,10 +636,10 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
 | CG06006 | Storage/durability |
 | CG06012 | Storage/durability |
-| CG06017 | Storage/durability |
+| CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
 | CG06018 | Storage/durability |
 | CG06019 | Format — the graph catalog record version differs from 6. Recreate the database. The engine has no legacy reader |
-| CG07005 | Protocol/transport |
+| CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
 | CG08021 | Configuration |
 | CG09019 | Lifecycle |
 
@@ -650,6 +654,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CB06004 | Storage/durability |
 | CB06005 | Storage/durability |
 | CB06006 | Storage/durability |
+| CB09003 | The engine state prevents a Blob session from starting an exchange |
 
 | Code | Condition | Client behavior |
 |---|---|---|
@@ -707,6 +712,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK02013 | Invalid or inconsistent spatial reference identifier | — |
 | CK02014 | Unsupported geographic SRID or out-of-range longitude or latitude | — |
 | CK02015 | Length, precision or scale on a spatial type descriptor | — |
+| CK02016 | Invalid UTF-8 in a string component read or skipped in a key, value or array | — |
 | CK03001 | Logical database or storage already exists | — |
 | CK03002 | Logical database is absent | — |
 | CK04001 | Requested isolation level is unsupported | — |
@@ -788,7 +794,8 @@ failures use the binding category; return-type failures use the value category.
 `SpatialErrorCode` independently. `IsValid` reports a `SpatialValidity`
 reason for invalid topology without throwing.
 
-Geometry and geography remain unsupported in model columns and parameters.
+General geometry and geography remain unsupported in model columns and parameters.
+Graph accepts its own point value with a shared XY coordinate and optional Z.
 The model refusal codes are `CS05057` for SQL, `CD02008` for Documents,
 `CG03003` for Graph and `CV02017` for KeyValuePair. SQL compiled schemas
 report `UnsupportedType`.

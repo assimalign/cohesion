@@ -298,7 +298,7 @@ public sealed partial class SqlFunctionExtensibilityTests
         await using var engine = await BuildAsync(functions => functions
             .Add(new ClampFunction())
             .Add(SqlScalarFunction.Create("refuse", static (long value) => value < 0
-                ? throw new DatabaseException("refuse: negative input")
+                ? throw DatabaseException.CreateEngineFailure("CS05007", "refuse: negative input")
                 : value)));
         await using var session = await SessionAsync(engine);
         await ExecuteAsync(session, "CREATE TABLE t (id INT, low BIGINT, high BIGINT)");

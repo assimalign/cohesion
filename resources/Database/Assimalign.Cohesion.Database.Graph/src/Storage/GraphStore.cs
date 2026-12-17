@@ -46,8 +46,12 @@ public sealed partial class GraphStore
         while (iterator.MoveNext())
         {
             var unit = iterator.Current;
-            var record = GraphRecordCodec.Decode(unit.Data, unit.PageId, unit.SlotIndex);
-            var (writer, _) = RecordVersionStamp.ReadStamps(unit.Data.Span);
+            GraphRecordCodec.EnsureFormat(unit.Data.Span, unit.PageId, unit.SlotIndex);
+            var (writer, deleter) = RecordVersionStamp.ReadStamps(unit.Data.Span);
+            // After recovery, committed tombstones have no surviving readers. A
+            // checkpoint may have captured purge partway through their chunks.
+            if (deleter != TransactionSequence.None && IsOverflow(unit.Data.Span)) { continue; }
+            var record = GraphRecordCodec.Decode(Expand(unit.Data, unit.PageId, unit.SlotIndex), unit.PageId, unit.SlotIndex);
             Add(record, GraphStorage.PackLocation(unit.PageId, unit.SlotIndex), writer, prune: false);
             if (record.Kind == 3) { _definitionIds.Add(record.Id); }
         }
@@ -149,7 +153,7 @@ public sealed partial class GraphStore
     }
 
     /// <summary>
-    /// Checks graph record format 5, physical index-definition discriminators and recovered
+    /// Checks graph record format 6, physical index-definition discriminators and recovered
     /// retirement-receipt liveness, and that every registered tree is in the B-tree page format
     /// this engine reads (<see cref="BTreeIndexManager.FormatVersion"/>), reading record
     /// headers, registrations and each tree's root page. An engine calls it before the
@@ -583,6 +587,8 @@ public sealed partial class GraphStore
 
     private ulong Insert(StorageTransaction bracket, byte[] bytes, TransactionContext context)
     {
+        if (bytes.Length > Assimalign.Cohesion.Database.Storage.Units.SlottedPage.MaxRecordSize)
+        { bytes = Spill(bracket, bytes, context); }
         var location = _storage.InsertOwned(bracket, 2, bytes);
         _coordinator.VersionStore.RecordCreated(context.Sequence, location.PageId, location.SlotIndex);
         return GraphStorage.PackLocation(location.PageId, location.SlotIndex);
@@ -593,6 +599,8 @@ public sealed partial class GraphStore
         var bytes = _storage.ReadEntry(reference.PageId, reference.SlotIndex);
         _storage.UpdateEntry(bracket, reference.PageId, reference.SlotIndex, RecordVersionStamp.WithDeleter(bytes.Span, context.Sequence));
         _coordinator.VersionStore.RecordTombstoned(context.Sequence, reference.PageId, reference.SlotIndex);
+        if (IsOverflow(bytes.Span))
+        { WalkChain(bytes.Span, reference.PageId, reference.SlotIndex, bracket, context.Sequence); }
     }
 
     private bool PublishMarked(GraphRecord record, ulong location, TransactionSequence writer)

@@ -67,6 +67,8 @@ internal static class GraphCatalogIntrospection
                     DatabaseType.Float32 => GqlSchemaPropertyType.Float32,
                     DatabaseType.Float64 => GqlSchemaPropertyType.Float64,
                     DatabaseType.Decimal => GqlSchemaPropertyType.Decimal,
+                    DatabaseType.Geometry => GqlSchemaPropertyType.Point,
+                    DatabaseType.Vector => GqlSchemaPropertyType.Vector,
                     DatabaseType.String => GqlSchemaPropertyType.String,
                     _ => throw DatabaseException.CreateGraphFailure("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                         ErrorMessages.ConstraintTypeUnsupported, property.Type)),
