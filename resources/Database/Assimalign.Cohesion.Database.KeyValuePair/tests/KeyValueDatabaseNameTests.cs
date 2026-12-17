@@ -8,6 +8,8 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 
@@ -179,6 +181,135 @@ public sealed class KeyValueDatabaseNameTests : IDisposable
         recreated.Name.ToString().ShouldBe("Sales");
         (await ReadAsync(recreated)).ShouldBeNull();
         await engine.DisposeAsync();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Enumeration recovers both databases and omits a dropped database after restart")]
+    public async Task GetDatabasesAsync_AfterRestart_ShouldRecoverOnlyRemainingDatabases()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using (var first = CreateEngine(onDisk: true))
+        {
+            await WriteAsync(await first.CreateDatabaseAsync("Zulu", token), "last");
+            await WriteAsync(await first.CreateDatabaseAsync("alpha", token), "first");
+        }
+
+        // Act and assert
+        await using (var restarted = CreateEngine(onDisk: true))
+        {
+            var databases = await restarted.GetDatabasesAsync(token).ToArrayAsync(token);
+            databases.Select(database => database.Name.ToString()).ShouldBe(["alpha", "Zulu"]);
+            (await ReadAsync(databases[0])).ShouldBe("first");
+            (await ReadAsync(databases[1])).ShouldBe("last");
+            await restarted.DropDatabaseAsync("alpha", token);
+        }
+
+        await using var remaining = CreateEngine(onDisk: true);
+        var survivor = (await remaining.GetDatabasesAsync(token).ToArrayAsync(token)).ShouldHaveSingleItem();
+        survivor.Name.ToString().ShouldBe("Zulu");
+        (await ReadAsync(survivor)).ShouldBe("last");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Enumeration reopens a database its holder closed in memory")]
+    public async Task GetDatabasesAsync_ClosedInMemory_ShouldReopenWithData()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using var engine = CreateEngine(onDisk: false);
+        var created = await engine.CreateDatabaseAsync("Sales", token);
+        await WriteAsync(created, "first");
+        await created.DisposeAsync();
+        engine.OpenDatabases.ShouldBeEmpty();
+        engine.TryGetDatabase("Sales", out _).ShouldBeFalse();
+
+        // Act
+        var reopened = (await engine.GetDatabasesAsync(token).ToArrayAsync(token)).ShouldHaveSingleItem();
+
+        // Assert
+        reopened.ShouldNotBeSameAs(created);
+        reopened.Name.ToString().ShouldBe("Sales");
+        engine.OpenDatabases.ShouldHaveSingleItem().ShouldBeSameAs(reopened);
+        (await ReadAsync(reopened)).ShouldBe("first");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Listing requires the data file set in a valid storage location")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetDatabaseNames_WithoutDataFileSet_ShouldOmitName(bool onDisk)
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        KeyValueStorageStrategy strategy = onDisk
+            ? new FileSystemKeyValueStorageStrategy(_rootPath)
+            : new InMemoryKeyValueStorageStrategy();
+        await using var engine = KeyValueDatabaseEngine.Create("names", new() { StorageStrategy = strategy });
+        await engine.CreateDatabaseAsync("valid", token);
+        using (strategy.CreateStorage("orphan", catalog: true)) { }
+        if (onDisk)
+        {
+            string claim = Directory.CreateDirectory(Path.Combine(_rootPath, "claimed")).FullName;
+            await File.WriteAllTextAsync(Path.Combine(claim, "sql.create"), "COHSQLCREATE1\n", token);
+            string stray = Directory.CreateDirectory(Path.Combine(_rootPath, "Stray")).FullName;
+            await File.WriteAllBytesAsync(DatabaseFileNames.GetFiles(stray, KeyValueStorageStrategy.DataFileSet).Data, [], token);
+        }
+
+        // Act
+        var names = strategy.GetDatabaseNames().Select(name => name.ToString()).ToArray();
+        var databases = await engine.GetDatabasesAsync(token).ToArrayAsync(token);
+
+        // Assert
+        names.ShouldBe(["valid"]);
+        databases.ShouldHaveSingleItem().Name.ToString().ShouldBe("valid");
+        engine.FailedOpens.ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Enumeration skips a name dropped after listing and continues without a failed open")]
+    public async Task GetDatabasesAsync_NameDroppedAfterListing_ShouldSkipItAndContinue()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        var strategy = new FaultInjectingJournalStorageStrategy();
+        await using var engine = KeyValueDatabaseEngine.Create("names", new() { StorageStrategy = strategy });
+        await engine.CreateDatabaseAsync("alpha", token);
+        var middle = await engine.CreateDatabaseAsync("middle", token);
+        var last = await engine.CreateDatabaseAsync("zulu", token);
+        await middle.DisposeAsync();
+        await last.DisposeAsync();
+
+        // Act after the engine has captured the strategy's names but before it opens the second.
+        await using var databases = engine.GetDatabasesAsync(token).GetAsyncEnumerator();
+        (await databases.MoveNextAsync()).ShouldBeTrue();
+        databases.Current.Name.ToString().ShouldBe("alpha");
+        strategy.DropStorage("middle");
+
+        // Assert
+        (await databases.MoveNextAsync()).ShouldBeTrue();
+        databases.Current.Name.ToString().ShouldBe("zulu");
+        (await databases.MoveNextAsync()).ShouldBeFalse();
+        engine.FailedOpens.ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Enumeration propagates a refused file set and records the failed open")]
+    public async Task GetDatabasesAsync_RefusedFileSet_ShouldThrowAndRecordFailure()
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using (var first = CreateEngine(onDisk: true))
+        {
+            await first.CreateDatabaseAsync("legacy", token);
+        }
+        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, "legacy", "keyvalue.dat"), version: 4);
+        await using var engine = CreateEngine(onDisk: true);
+        await using var databases = engine.GetDatabasesAsync(token).GetAsyncEnumerator();
+
+        // Act
+        var refusal = await Should.ThrowAsync<DatabaseException>(async () => await databases.MoveNextAsync());
+
+        // Assert
+        refusal.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
+        var failure = engine.FailedOpens.ShouldHaveSingleItem();
+        failure.Name.ToString().ShouldBe("legacy");
+        failure.ExceptionType.ShouldBe(nameof(DatabaseException));
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.KeyValuePair] - Names: opens under two spellings list one database, by the name it was created with (#1392)")]

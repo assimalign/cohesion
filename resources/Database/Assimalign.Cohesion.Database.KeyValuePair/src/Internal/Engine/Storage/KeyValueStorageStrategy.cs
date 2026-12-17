@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
 
 using Assimalign.Cohesion.Database.KeyValuePair.Storage;
@@ -97,4 +99,10 @@ internal abstract class KeyValueStorageStrategy
     /// <param name="catalog">True for the catalog set; false for the data set.</param>
     /// <returns><c>true</c> if the file set exists; otherwise <c>false</c>.</returns>
     public abstract bool StorageExists(string databaseName, bool catalog);
+
+    /// <summary>
+    /// Enumerates the names with a data file set.
+    /// </summary>
+    /// <returns>The stored database names.</returns>
+    internal abstract IEnumerable<DatabaseName> GetDatabaseNames();
 }

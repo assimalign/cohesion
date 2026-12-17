@@ -90,8 +90,9 @@ never enter health detail. Successful open/create/drop, absence or disposal clea
 Open instances outrank pending reopens, which outrank failed-open records: one component per name.
 An offline instance keeps its cause and merges pending reopen attempts and fault; an online
 instance stays Healthy despite a stale pending entry.
-GetDatabasesAsync retains each model's enumeration semantics,
-including opening stored Documents, Graph and Blob databases through recovery.
+In all five models, GetDatabasesAsync opens every stored database through recovery, skips only
+names whose open throws DatabaseNotFoundException and returns each database once in ordinal name
+order ignoring case.
 
 HealthComponentNames builds live membership synchronously from the registry frozen at Build,
 each engine's OpenDatabases, its pending reopens and FailedOpens. Discovery evaluates no health, awaits no
