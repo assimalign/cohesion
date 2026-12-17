@@ -132,6 +132,13 @@ public sealed partial class GraphStore
         // Preserve exact-key validation in label-scan order, then admit buffered insertions
         // before the first page allocation. Oversized keys retain their original error order.
         if (!text) { foreach (var entry in entries) { cancellationToken.ThrowIfCancellationRequested(); visit?.Invoke(1); } }
+        await BuildTreeAsync(record, bytes, entries, context, reserve, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask BuildTreeAsync(GraphRecord record, byte[] bytes, List<(Reference Reference, IndexKey Key)> entries,
+        TransactionContext context, Action<long>? reserve, CancellationToken cancellationToken)
+    {
+        ulong id = record.Id;
         reserve?.Invoke(80L + IndexBuildLoop.ChunkSize * 96L);
         bool buildSucceeded = false;
         try
@@ -169,6 +176,7 @@ public sealed partial class GraphStore
                 {
                     var location = Insert(bracket, bytes, context);
                     published = PublishMarked(record, location, context.Sequence);
+                    if (record.Revision == 4) { AfterTextIndexMutation?.Invoke("publish-definition"); }
                     return new ValueTask<ulong>(location);
                 }, token).ConfigureAwait(false);
                 if (!published) { Add(record, inserted, context.Sequence); }
@@ -415,6 +423,18 @@ public sealed partial class GraphStore
             _postings = PostingIndexManager.Create(_indexes, postings);
             _vectors = vectors is null ? null : HnswIndexManager.Create(_indexes, vectors);
             _hasSearchIndexes = postings.Count != 0 || vectors is not null;
+            lock (_sync)
+            {
+                // Include dropped generations until their last reader releases the tree.
+                bool points = false;
+                foreach (ulong id in _definitionIds)
+                {
+                    if (_registrations.TryGetValue(id, out var entry) && entry.Root > 0 &&
+                        _records.TryGetValue((3, id), out var versions) && versions.Head.Revision == 4)
+                    { points = true; break; }
+                }
+                _hasPointIndexes = points;
+            }
             // Labeled nodes and relationships require their persisted token trees; never reopen a graph
             // whose tree registration was lost, or treat a pre-index development file as empty.
             if (_labelTokens.Count != 0) { _ = ResolveIndex(labelsId); }

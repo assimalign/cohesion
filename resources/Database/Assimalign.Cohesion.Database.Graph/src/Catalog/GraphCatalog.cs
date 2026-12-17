@@ -475,7 +475,7 @@ public sealed partial class GraphCatalog
     /// <exception cref="DatabaseObjectLockedException">The label is schema-owned.</exception>
     public ValueTask SaveIndexAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken = default)
     {
-        if (index.Kind is GraphIndexKind.FullText or GraphIndexKind.Vector) { throw new ArgumentException(ErrorMessages.TextIndexKindInvalid, nameof(index)); }
+        if (index.Kind is GraphIndexKind.FullText or GraphIndexKind.Vector or GraphIndexKind.Point) { throw new ArgumentException(ErrorMessages.TextIndexKindInvalid, nameof(index)); }
         return SaveIndexCoreAsync(index, context, cancellationToken);
     }
 

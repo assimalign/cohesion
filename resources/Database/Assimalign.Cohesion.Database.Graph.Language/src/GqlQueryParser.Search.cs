@@ -42,6 +42,48 @@ public sealed partial class GqlQueryParser
         return new(owners.AsReadOnly(), keys.AsReadOnly(), analyzer);
     }
 
+    private GqlSchemaCommand ParsePointOptions(GqlSchemaCommand command)
+    {
+        if (Failed || !Take("OPTIONS")) { return command; }
+        if (Current.Type == TokenType.Parameter) { Unsupported("POINT INDEX OPTIONS", Current); return command; }
+        Expect(TokenType.LeftBrace, "'{'");
+        (double X, double Y)? min = null, max = null;
+        while (!Failed && Current.Type != TokenType.RightBrace)
+        {
+            bool lower = Take("CARTESIANMIN");
+            if (!lower && !Take("CARTESIANMAX")) { Unsupported("POINT INDEX OPTION", Current); break; }
+            if ((lower ? min : max) is not null) { Error("CG00002", ErrorMessages.PointOptions, Current); break; }
+            Expect(TokenType.Colon, "':'");
+            Expect(TokenType.LeftBracket, "'['");
+            double x = Ordinate();
+            Expect(TokenType.Comma, "','");
+            double y = Ordinate();
+            Expect(TokenType.RightBracket, "']'");
+            if (lower) { min = (x, y); }
+            else { max = (x, y); }
+            if (!Take(TokenType.Comma)) { break; }
+            if (Current.Type == TokenType.RightBrace) { Error("CG00002", ErrorMessages.PointOptions, Current); }
+        }
+        if (!Failed && (min.HasValue != max.HasValue ||
+            min is { } a && max is { } b && (a.X >= b.X || a.Y >= b.Y)))
+        { Error("CG00002", ErrorMessages.PointOptions, Current); }
+        Expect(TokenType.RightBrace, "'}'");
+        return command with { CartesianMin = min, CartesianMax = max };
+
+        double Ordinate()
+        {
+            if (Failed) { return 0; }
+            bool negative = Take(TokenType.Minus);
+            if (!negative) { Take(TokenType.Plus); }
+            if (Current.Type is not (TokenType.Integer or TokenType.Float) ||
+                !double.TryParse(Current.Text, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double value) || !double.IsFinite(value))
+            { Error("CG00002", ErrorMessages.PointOptions, Current); return 0; }
+            Advance();
+            return negative ? -value : value;
+        }
+    }
+
     private GqlSchemaCommand ParseVectorOptions(GqlSchemaCommand command)
     {
         if (Failed) { return command; }

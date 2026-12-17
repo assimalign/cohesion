@@ -7,7 +7,9 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
 
 using static Assimalign.Cohesion.Database.Graph.Tests.GraphTypedValueTests;
@@ -17,9 +19,10 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 [Collection(nameof(GraphConcurrencyCollection))]
 public sealed class GraphVectorRecoveryTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph] - Vector crash images converge on the committed generation and agree with a rebuild")]
-    [InlineData(false)] [InlineData(true)]
-    public async Task OpenAsync_CrashAtPublicationMaintenanceOrRetirement_ShouldRecover(bool edge)
+    [Theory(DisplayName = "Cohesion Test [Graph] - Vector and point crash images converge on the committed generation and agree with a rebuild")]
+    [InlineData(false, false)] [InlineData(true, false)]
+    [InlineData(false, true)] [InlineData(true, true)]
+    public async Task OpenAsync_CrashAtPublicationMaintenanceOrRetirement_ShouldRecover(bool edge, bool point)
     {
         var strategy = new FaultInjectingJournalStorageStrategy(durable: true);
         var options = GraphTextIndexTests.Quiet();
@@ -27,11 +30,17 @@ public sealed class GraphVectorRecoveryTests
         await using var engine = GraphDatabaseEngine.Create("images", options);
         var db = await engine.CreateDatabaseAsync("source");
         await using var writer = await db.CreateSessionAsync();
-        string ddl = edge ? "CREATE VECTOR INDEX ix FOR ()-[n:R]-() ON n.p OPTIONS {dimension:2}" : "CREATE VECTOR INDEX ix FOR (n:N) ON n.p OPTIONS {dimension:2}";
+        string target = edge ? "()-[n:R]-()" : "(n:N)";
+        string ddl = point ? $"CREATE POINT INDEX ix FOR {target} ON (n.p)"
+            : $"CREATE VECTOR INDEX ix FOR {target} ON n.p OPTIONS {{dimension:2}}";
+        string initial = point ? "point({x:1,y:0})" : "vector([1,0])";
+        string moved = point ? "point({x:0,y:1})" : "vector([0,1])";
         string pattern = edge ? "MATCH ()-[n:R]->()" : "MATCH (n:N)";
-        string search = pattern + " SEARCH n IN (VECTOR INDEX ix FOR [1,0] LIMIT 66) SCORE AS s RETURN n.k,s";
+        string search = point
+            ? pattern + " WHERE point.distance(n.p,point({x:1,y:0}))<=2 RETURN n.k,n.p"
+            : pattern + " SEARCH n IN (VECTOR INDEX ix FOR [1,0] LIMIT 66) SCORE AS s RETURN n.k,s";
         await writer.ExecuteAsync("FOR k IN [" + string.Join(',', Enumerable.Range(1, 65)) +
-            "] INSERT (:N {p:vector([1,0]),k:k})-[:R {p:vector([1,0]),k:k}]->(:Sink)");
+            $"] INSERT (:N {{p:{initial},k:k}})-[:R {{p:{initial},k:k}}]->(:Sink)");
         var baseline = GraphTextIndexTests.Registrations(db).Select(entry => entry.Id).ToArray();
         var images = new List<(string Name, string Stage, int State)>();
         int state = 0;
@@ -56,9 +65,9 @@ public sealed class GraphVectorRecoveryTests
         try
         {
             await Commit("build", ddl);
-            await Commit("update", pattern + " WHERE n.k=1 SET n.p=vector([0,1])");
+            await Commit("update", pattern + " WHERE n.k=1 SET n.p=" + moved);
             await Commit("delete", pattern + " WHERE n.k=2 " + (edge ? "DELETE n" : "DETACH DELETE n"));
-            await Commit("insert", edge ? "MATCH (a:N {k:1}) INSERT (a)-[:R {p:vector([1,0]),k:66}]->(a)" : "INSERT (:N {p:vector([1,0]),k:66})");
+            await Commit("insert", edge ? $"MATCH (a:N {{k:1}}) INSERT (a)-[:R {{p:{initial},k:66}}]->(a)" : $"INSERT (:N {{p:{initial},k:66}})");
             await Commit("drop", "DROP INDEX ix");
             for (int i = 0; i < 12; i++) { db.Coordinator.RunVersionPurgePass(CancellationToken.None); }
         }
@@ -73,10 +82,14 @@ public sealed class GraphVectorRecoveryTests
         images.Count(image => image.Stage == "build-chunk").ShouldBeGreaterThanOrEqualTo(2);
         images.Count(image => image.Stage == "build-entry").ShouldBe(65);
         foreach (string stage in new[] { "owner", "catalog", "property", "root-allocation", "build-root", "build-entry",
-            "publish-root", "publish-definition", "build-published",
-            "vector-insert", "vector-delete", "drop-catalog", "drop-tree", "retire-registration", "reclaim-pages",
+            "publish-definition", "build-published",
+            point ? "point-insert" : "vector-insert", point ? "point-delete" : "vector-delete", "drop-catalog", "drop-tree", "retire-registration", "reclaim-pages",
             "reclaim-batch", "reclaim-registration", "reclaimed" })
         { images.ShouldContain(item => item.Stage == stage, stage); }
+
+        if (!point) { images.ShouldContain(item => item.Stage == "publish-root"); }
+        foreach (var stage in new[] { "build", "insert", "update", "delete", "drop" })
+        { images.ShouldContain(item => item.Stage == stage + "-committed"); }
 
         foreach (var image in images)
         {
@@ -103,17 +116,37 @@ public sealed class GraphVectorRecoveryTests
                 var pin = await recovered.Coordinator.BeginSnapshotPinAsync();
                 try
                 {
-                    // Check the graph directly too. An exact completion could otherwise mask lost entries.
-                    var index = recovered.Store.FindVectorIndex("ix", pin.Snapshot)!;
-                    var matches = index.Search(pin.Snapshot, DatabaseVector.Create([1, 0]), 100).ToArray();
-                    matches.Length.ShouldBe(keys.Length, image.Stage);
-                    foreach (var match in matches)
+                    if (point)
                     {
-                        var record = recovered.Store.PostingElement(match.EntryReference, pin.Snapshot).ShouldNotBeNull();
-                        var fields = record.Node?.Properties ?? record.Relationship!.Value.Properties;
-                        double expected = image.State >= 2 && (long)fields["k"]! == 1 ? 1d : 0d;
-                        match.Distance.ShouldBe(expected, image.Stage);
-                        fields["p"].ShouldBe(expected == 1 ? DatabaseVector.Create([0, 1]) : DatabaseVector.Create([1, 0]));
+                        var tree = recovered.Store.FindPointIndex("ix", pin.Snapshot)!;
+                        await using var cursor = tree.OpenCursor(pin.Snapshot, IndexKeyRange.All);
+                        int count = 0;
+                        while (await cursor.MoveNextAsync(CancellationToken.None))
+                        {
+                            var record = recovered.Store.PostingElement(cursor.CurrentEntryReference, pin.Snapshot).ShouldNotBeNull();
+                            var fields = record.Node?.Properties ?? record.Relationship!.Value.Properties;
+                            bool changed = image.State >= 2 && (long)fields["k"]! == 1;
+                            fields["p"].ShouldBe(changed ? GraphPoint.Create(7203, 0, 1) : GraphPoint.Create(7203, 1, 0));
+                            count++;
+                        }
+                        count.ShouldBe(keys.Length, image.Stage);
+                        (await RowsAsync(reader, pattern + " WHERE n.p=point({x:0,y:1}) RETURN n.k"))
+                            .Count.ShouldBe(image.State >= 2 ? 1 : 0);
+                    }
+                    else
+                    {
+                        // Check the graph directly too. An exact completion could otherwise mask lost entries.
+                        var index = recovered.Store.FindVectorIndex("ix", pin.Snapshot)!;
+                        var matches = index.Search(pin.Snapshot, DatabaseVector.Create([1, 0]), 100).ToArray();
+                        matches.Length.ShouldBe(keys.Length, image.Stage);
+                        foreach (var match in matches)
+                        {
+                            var record = recovered.Store.PostingElement(match.EntryReference, pin.Snapshot).ShouldNotBeNull();
+                            var fields = record.Node?.Properties ?? record.Relationship!.Value.Properties;
+                            double expected = image.State >= 2 && (long)fields["k"]! == 1 ? 1d : 0d;
+                            match.Distance.ShouldBe(expected, image.Stage);
+                            fields["p"].ShouldBe(expected == 1 ? DatabaseVector.Create([0, 1]) : DatabaseVector.Create([1, 0]));
+                        }
                     }
                 }
                 finally { await recovered.Coordinator.RollbackAsync(pin); }
@@ -156,14 +189,16 @@ public sealed class GraphVectorRecoveryTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - Failed or cancelled vector builds retire their committed registrations")]
-    [InlineData(false)] [InlineData(true)]
-    public async Task Execute_AbandonedBuild_ShouldReclaimAfterPurge(bool cancel)
+    [Theory(DisplayName = "Cohesion Test [Graph] - Failed or cancelled vector and point builds retire their committed registrations")]
+    [InlineData(false, false)] [InlineData(true, false)]
+    [InlineData(false, true)] [InlineData(true, true)]
+    public async Task Execute_AbandonedBuild_ShouldReclaimAfterPurge(bool cancel, bool point)
     {
         await using var engine = GraphDatabaseEngine.Create("abandon", GraphTextIndexTests.Quiet());
         var db = await engine.CreateDatabaseAsync("graph");
         await using var session = await db.CreateSessionAsync();
-        await session.ExecuteAsync("FOR k IN [" + string.Join(',', Enumerable.Range(1, 66)) + "] INSERT (:N {p:vector([1,0])})");
+        string value = point ? "point({x:1,y:0})" : "vector([1,0])";
+        await session.ExecuteAsync("FOR k IN [" + string.Join(',', Enumerable.Range(1, 66)) + $"] INSERT (:N {{p:{value}}})");
         using var interruption = new CancellationTokenSource();
         int chunks = 0;
         ulong owner = 0;
@@ -173,7 +208,7 @@ public sealed class GraphVectorRecoveryTests
             if (cancel && stage == "build-chunk" && ++chunks == 2) { interruption.Cancel(); }
             if (!cancel && stage == "build-published") { throw new InvalidOperationException("Publication interrupted"); }
         };
-        const string statement = "CREATE VECTOR INDEX ix FOR (n:N) ON n.p OPTIONS {dimension:2}";
+        string statement = point ? "CREATE POINT INDEX ix FOR (n:N) ON n.p" : "CREATE VECTOR INDEX ix FOR (n:N) ON n.p OPTIONS {dimension:2}";
         try
         {
             if (cancel)
@@ -188,6 +223,6 @@ public sealed class GraphVectorRecoveryTests
         db.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
         GraphTextIndexTests.Registrations(db).ShouldNotContain(entry => entry.Id == owner);
         await session.ExecuteAsync(statement);
-        (await RowsAsync(session, "MATCH (n) SEARCH n IN (VECTOR INDEX ix FOR [1,0] LIMIT 66) RETURN n.p")).Count.ShouldBe(66);
+        (await RowsAsync(session, point ? "MATCH (n:N) WHERE n.p=point({x:1,y:0}) RETURN n.p" : "MATCH (n) SEARCH n IN (VECTOR INDEX ix FOR [1,0] LIMIT 66) RETURN n.p")).Count.ShouldBe(66);
     }
 }

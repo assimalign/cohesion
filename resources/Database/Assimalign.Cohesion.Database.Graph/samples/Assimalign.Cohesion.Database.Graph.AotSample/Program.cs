@@ -37,6 +37,9 @@ await Check("MATCH (n:TypedSmoke) RETURN n.v=$embedding,n.p=$location,n.p.srid,n
 await session.ExecuteAsync("CREATE VECTOR INDEX nearest FOR (n:TypedSmoke) ON n.v OPTIONS {dimension:2000}", cancellationToken: CancellationToken.None);
 await Check("MATCH (n) SEARCH n IN (VECTOR INDEX nearest FOR $embedding LIMIT 1) SCORE AS s RETURN s=vector.similarity.cosine(n.v,$embedding)", [[1]]);
 await session.ExecuteAsync("DROP INDEX nearest", cancellationToken: CancellationToken.None);
+await session.ExecuteAsync("CREATE POINT INDEX position FOR (n:TypedSmoke) ON (n.p)", cancellationToken: CancellationToken.None);
+await Check("MATCH (n:TypedSmoke) WHERE point.distance(n.p,$location)<=0 RETURN point.withinBBox(n.p,$location,$location)", [[1]]);
+await session.ExecuteAsync("DROP INDEX position", cancellationToken: CancellationToken.None);
 await session.ExecuteAsync("MATCH (n:TypedSmoke) DELETE n", cancellationToken: CancellationToken.None);
 parameters.Remove("embedding");
 parameters.Remove("location");

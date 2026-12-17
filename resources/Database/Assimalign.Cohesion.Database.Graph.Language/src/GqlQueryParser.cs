@@ -87,8 +87,8 @@ public sealed partial class GqlQueryParser : QueryParser
                 else if (token.Type == TokenType.Unrecognized && token.Value[0] != '?')
                 {
                     // Preserve the unsupported-option diagnostic for Cypher's backtick-quoted
-                    // vector keys. The token stays unrecognized and cannot bind as a name.
-                    if (token.Value[0] == '`' && IsWordAt(0, "CREATE") && IsWordAt(1, "VECTOR") && IsWordAt(2, "INDEX"))
+                    // index keys. The token stays unrecognized and cannot bind as a name.
+                    if (token.Value[0] == '`' && IsWordAt(0, "CREATE") && (IsWordAt(1, "VECTOR") || IsWordAt(1, "POINT")) && IsWordAt(2, "INDEX"))
                     { continue; }
                     // A character GQL does not use is never a name or an expression, so the
                     // statement is not parsed and nothing is bound (#1101).

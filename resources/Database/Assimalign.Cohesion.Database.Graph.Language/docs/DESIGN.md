@@ -125,10 +125,27 @@ The vector branch requires LIMIT and owns GqlSearchClause.Predicate.
 The renderer emits that predicate before LIMIT, leaving the MATCH predicate outside.
 Both families use the same MATCH shape and binding checks.
 
-Only the complete calls vector.similarity.cosine and vector.similarity.euclidean
+The complete calls vector.similarity.cosine and vector.similarity.euclidean
 consume a dotted name. Both map to fixed binary scalar signatures. The name validator
 allows those built-ins alongside ordinary identifiers. The lexer keeps member
 access unchanged. No keyword is added. See the [vector dialect](DIALECT.md#vector-indexes-and-search).
+
+## Point syntax
+
+The profile adds `CREATE POINT INDEX` and the functions `point.distance` and
+`point.withinBBox`. The parser recognizes the dotted names only with an opening
+parenthesis. The signature table fixes their arities at two and three. Other
+uses of the identifiers keep their token classes, including the constructor
+`point(…)`, the field `point.distance` and chained point member access.
+The functions produce ordinary scalar calls in expressions.
+
+`GqlSchemaCommand.IsPoint` selects the single-owner, single-property grammar
+shared with vector indexes. Nullable coordinate pairs `CartesianMin` and
+`CartesianMax` retain explicit options. Canonical text uses invariant round-trip
+numbers, minimum first, an undirected edge and a parenthesized property.
+The engine supplies defaults, hashes the effective coordinates, validates
+programmatic trees and owns catalog format 9. The [point dialect](DIALECT.md#point-indexes)
+lists refusals and access paths. No reserved word or SEARCH variant is added.
 
 ## Text index grammar (#1644)
 
@@ -140,7 +157,7 @@ node-only, single-property grammar, name and conditional rules; unsupported comp
 relationship forms keep CK00001. CreateTextIndex is advertised beside CreateIndex and has
 parser, profile execution, Unicode differential and InMemory/TCP conformance cases. No
 ordinary query-expression layout, lexer keyword or wire encoding changes. Graph DESIGN owns
-posting maintenance, runtime parameter selection and the v8 catalog fence. Text access preserves
+posting maintenance, runtime parameter selection and the v9 catalog fence. Text access preserves
 the anchor node and label selected without text indexes, substituting only an eligible
 label scan after exact and relationship candidates compete. DIALECT records the tie rule.
 
@@ -169,7 +186,7 @@ the typed model contract, deliberately broader than Neo4j's nonempty-node semant
 GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTests pin execution,
 canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
 CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.
-Catalog format 8 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
+Catalog format 9 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
 with CG06019 before writing. Graph entities use format 6 and SHOW uses existing wire row framing.
 
 Reference grammar: local Neo4j Cypher25Parser.g4:1280-1410 under
@@ -199,7 +216,7 @@ conditionals, naming, transaction policy and token lifetime; Graph DESIGN owns c
 
 Relationship constraint patterns accept optional incoming and outgoing arrows, including both,
 and render as undirected patterns because constraints apply to a relationship type regardless
-of direction. Relationship exact and trigram indexes give CK00001. Vector and
+of direction. Relationship exact and trigram indexes give CK00001. Point, vector and
 full-text index DDL accept the same four direction spellings with empty endpoints
 and render the undirected pattern. Neo4j's constraint
 grammar is documented at
@@ -350,7 +367,7 @@ The function table advertises the aggregates and core scalar functions listed be
 | `DETACH DELETE` | Bound node/relationship variables following a match | Deletes incident relationships with the node in one transaction |
 | `SHOW` | `LABELS`, `RELATIONSHIP TYPES`, `PROPERTY KEYS`, `INDEXES`, `CONSTRAINTS`, `CURRENT GRAPH TYPE`, or `OBJECT OWNERSHIP`; Cohesion extension | Returns typed, read-only metadata from the session database's catalog snapshot |
 | `ALTER CURRENT GRAPH TYPE` | Mode alone or SET, ADD, ALTER or DROP with a flat type body and optional mode suffix | Validates and atomically publishes declarations and mode |
-| `CREATE/DROP INDEX` | Exact and text node indexes, full-text and vector indexes on nodes or relationships, optional names and conditionals | Transactional discovery and physical/catalog coordination |
+| `CREATE/DROP INDEX` | Exact and text node indexes, full-text, vector and point indexes on nodes or relationships, optional names and conditionals | Transactional discovery and physical/catalog coordination |
 | `SEARCH` | One named element after MATCH, an index identifier, a FOR expression and optional score alias | Full-text accepts an optional limit. Vector requires a limit and allows a predicate inside the scan |
 | `CREATE/DROP CONSTRAINT` | Named type/existence rules for one node or relationship property | Independent rules; validates existing owner data |
 | `CREATE/DROP LABEL` | Cohesion definition commands with optional conditionals | Creates an empty definition or drops an unused one |
