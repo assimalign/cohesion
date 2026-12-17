@@ -3295,6 +3295,10 @@ by those bytes; length -1 means null where explicitly allowed. Strings use stric
 are the 16 bytes produced by `Guid.ToByteArray()` (the .NET mixed-endian layout). These choices
 are explicit so a reader in another language can decode the format without .NET serialization.
 
+Invalid UTF-8 in collection names, document identifiers or index names (including
+physical registrations) raises `CD06105` at the catalog boundary. The underlying
+`CK06003` identifies the page and slot of the malformed record.
+
 The fields below appear consecutively beginning at offset 18. No trailing fields are accepted.
 
 | Kind | Owner pages | Payload fields, in order |

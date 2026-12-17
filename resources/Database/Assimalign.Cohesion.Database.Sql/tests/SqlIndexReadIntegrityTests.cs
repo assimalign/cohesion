@@ -60,6 +60,43 @@ public sealed class SqlIndexReadIntegrityTests
             faults.RottenPageReads.ShouldBeGreaterThan(0);
         }
         finally { faults.RottenPage = null; }
+
+        session.ForceHeapForCoveredReads = false;
+        await CheckMalformedCoveredKeyAsync(db, session, Collation.Binary);
+        await CheckMalformedCoveredKeyAsync(db, session, Collation.CaseInsensitive);
+    }
+
+    private static async Task CheckMalformedCoveredKeyAsync(SqlDatabase db, SqlDatabaseSession session, Collation collation)
+    {
+        // A single entry keeps the entire key in one leaf. The heap remains readable.
+        string table = $"words{collation.Id}";
+        string index = $"ix_words{collation.Id}";
+        await session.ExecuteAsync($"CREATE TABLE {table} (label TEXT COLLATE {collation.Name}, id INT)");
+        await session.ExecuteAsync($"INSERT INTO {table} VALUES ('café', 1)");
+        await session.ExecuteAsync($"CREATE INDEX {index} ON {table}(label) INCLUDE(id)");
+        // A binary label can be reconstructed. A folded label is skipped to read the included id.
+        bool binary = collation == Collation.Binary;
+        string query = $"SELECT {(binary ? "label" : "id")} FROM {table}";
+        (await SqlPartialIndexTests.Rows(session, query)).ShouldHaveSingleItem()[0].ShouldBe(binary ? (object)"café" : 1);
+        session.LastStatementMetrics!.BaseRowsFetched.ShouldBe(0);
+        var registration = db.IndexManager.ExportRegistrations().Single(entry => entry.Definition.Name == index);
+        using (var bracket = db.DataStorage.BeginTransaction())
+        {
+            using (var page = db.DataStorage.OpenPageForWrite(bracket, (PageId)registration.RootPageId))
+            {
+                var body = page.Page.AsBodySpan();
+                int offset = body.IndexOf(new DatabaseKeyWriter().AppendString("café", collation).WrittenSpan);
+                offset.ShouldBeGreaterThanOrEqualTo(0);
+                body[offset + 2] = 0x80;
+                page.MarkDirty();
+            }
+            bracket.Commit();
+        }
+
+        var failure = await Should.ThrowAsync<DatabaseCorruptionException>(() => SqlPartialIndexTests.Rows(session, query));
+        failure.Code.ShouldBe("CK06003");
+        var corruption = failure.InnerException.ShouldBeOfType<StorageCorruptionException>();
+        corruption.InnerException.ShouldBeOfType<DatabaseTypeException>().Message.ShouldStartWith("CK02016:", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Conformance: storage read failures abort transactions and keep the wire session (#1364)")]

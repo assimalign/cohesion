@@ -4297,6 +4297,10 @@ A well-formed different identity still invalidates the old reference. The two da
 tests returned absence before the fix and now report damage; repairing the bytes restores the
 same cached lookup. A separate valid-replacement control still returns absence.
 
+Graph records use strict UTF-8 for labels, property names and string values.
+Malformed text raises `CK06003` with the record's page and slot and retains the
+decoder failure. Exact string index keys use a separate binary ordering.
+
 Neo4j likewise checks decode errors after its cursor retry and before verifying record use:
 `community/record-storage-engine/src/main/java/org/neo4j/kernel/impl/store/CommonAbstractStore.java:785-792`,
 `:861-865`, and `record/RecordLoad.java:31-40`, `:155-175`. No code copied. Graph format 4 and
