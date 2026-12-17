@@ -7,7 +7,7 @@ using Assimalign.Cohesion.Database.Language;
 namespace Assimalign.Cohesion.Database.Documents.Language;
 
 /// <summary>
-/// A <c>CREATE INDEX</c> statement for a tree or full-text index.
+/// An index creation statement for a tree, full-text or vector index.
 /// Tree indexes can include one <c>DISTINCT ARRAY</c> key.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("OqlCreateIndexExpression")]
@@ -78,9 +78,19 @@ public sealed class OqlCreateIndexExpression : OqlExpression
 
     /// <summary>
     /// Gets the analyzer name for <c>USING FTS</c>, which defaults to <c>simple</c>,
-    /// or <see langword="null"/> for a tree index.
+    /// or <see langword="null"/> for other index kinds.
     /// </summary>
     public string? FullTextAnalyzer { get; internal init; }
+
+    /// <summary>
+    /// Gets the coordinate count for a vector index, or <see langword="null"/> for other index kinds.
+    /// </summary>
+    public int? VectorDimension { get; internal init; }
+
+    /// <summary>
+    /// Gets the canonical vector metric (default <c>L2_SQUARED</c>), or <see langword="null"/> for other index kinds.
+    /// </summary>
+    public string? VectorSimilarity { get; internal init; }
 
     /// <summary>Gets whether the leading scalar key includes MISSING documents.</summary>
     public bool IncludeMissing { get; }
@@ -105,6 +115,8 @@ public sealed class OqlCreateIndexExpression : OqlExpression
         public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Documents.Language.OqlPathExpression> Paths => _target.Paths;
         public IReadOnlyList<OqlExpression> Keys => _target.Keys;
         public string? FullTextAnalyzer => _target.FullTextAnalyzer;
+        public int? VectorDimension => _target.VectorDimension;
+        public string? VectorSimilarity => _target.VectorSimilarity;
         public bool IncludeMissing => _target.IncludeMissing;
         public bool IsUnique => _target.IsUnique;
         public bool IfNotExists => _target.IfNotExists;

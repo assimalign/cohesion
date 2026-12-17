@@ -193,6 +193,16 @@ internal sealed partial class DocumentExpressionEvaluator
         {
             return (await AggregateAsync(call, aggregate, group ?? throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing), nested).ConfigureAwait(false));
         }
+        if (DocumentVectors.IsDistance(call.Name))
+        {
+            var operands = new object?[3];
+            for (int i = 0; i < operands.Length; i++)
+            {
+                if (i < 2 && TryVectorInput(call.Arguments[i], out operands[i])) { continue; }
+                operands[i] = await EvaluateAsync(call.Arguments[i], document, group, nested).ConfigureAwait(false);
+            }
+            return InvokeScalar((DocumentScalarFunction)function, operands);
+        }
         var values = (await EvaluateArgumentsAsync(call.Arguments, document, group, nested).ConfigureAwait(false));
         return InvokeScalar((DocumentScalarFunction)function, values);
     }
