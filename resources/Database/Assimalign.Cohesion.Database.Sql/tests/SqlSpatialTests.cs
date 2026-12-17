@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,7 +9,9 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Types.Spatial;
@@ -53,7 +56,7 @@ public sealed class SqlSpatialTests
                 // By hand, each shape is valid and normalized. Nonempty shapes cover
                 // themselves with zero separation. An empty set has no nearest point.
                 row.ShouldBe(new object?[] { "ST_" + kind, empty, true, 4326, shape, text, text,
-                    shape, shape, text, shape, 0, shape, empty ? null : 0d, !empty, !empty,
+                    shape, shape, text, shape, family == "geography" ? 4326 : 0, shape, empty ? null : 0d, !empty, !empty,
                     !empty, !empty, empty, !empty, empty ? null : 0d }, cast);
                 var measures = (await RowsAsync(session, $"SELECT ST_Length(v),ST_Area(v) FROM (SELECT {cast} AS v) AS t")).Single();
                 bool line = !empty && kind is "LineString" or "MultiLineString" or "GeometryCollection";
@@ -268,7 +271,8 @@ public sealed class SqlSpatialTests
         rows[1].ShouldBe(new object?[] { 2, "SRID=3857;POINT(2 3)", "POINT(0 0)", null, null });
         await RefuseAsync(reader, "UPDATE landmarks SET g='LINESTRING(1 1,2 2)'", "CS02055", "POINT", "LineString");
         await RefuseAsync(reader, "UPDATE landmarks SET p='SRID=3857;LINESTRING(1 1,2 2)'", "CS02055", "POINT", "LineString");
-        await RefuseAsync(reader, "UPDATE landmarks SET g='SRID=0;POINT(1 2)'", "CS02055", "4326", "0");
+        await ExecuteAsync(reader, "UPDATE landmarks SET g='SRID=0;POINT(0 0)'");
+        (await RowsAsync(reader, "SELECT ST_SRID(g) FROM landmarks")).ShouldAllBe(row => (int)row[0]! == 4326);
         await RefuseAsync(reader, "INSERT INTO landmarks(id,p) VALUES(3,ST_Point(1,2,4326))", "CS02055", "3857", "4326");
         await RefuseAsync(reader, "INSERT INTO landmarks(id,g) VALUES(3,'LINESTRING(0 0,1 1)')", "CS02055", "POINT", "LineString");
         await RefuseAsync(reader, "UPDATE landmarks SET p=ST_Point(-1,2,3857)", "CS03038");
@@ -321,6 +325,14 @@ public sealed class SqlSpatialTests
         await using var session = await db.CreateSessionAsync();
         await ExecuteAsync(session, $"CREATE TABLE t(id INT,p {family})");
         // Dialect choice, all spatial comparison constructs refuse even with zero rows.
+        await RefuseAsync(session, "SELECT row_number() OVER w FROM t WINDOW w AS (PARTITION BY p)", "CS05057");
+        await RefuseAsync(session, "SELECT id FROM t WINDOW w AS (PARTITION BY p)", "CS05057");
+        foreach (string key in new[] { "p", $"CAST(NULL AS {family})" })
+        {
+            var error = await Should.ThrowAsync<SqlPlanningException>(() =>
+                ExecuteAsync(session, $"SELECT row_number() OVER (PARTITION BY {key} ORDER BY id) FROM t"));
+            error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS05057");
+        }
         foreach (string op in new[] { "=", "<>", "<", "<=", ">", ">=", "IS DISTINCT FROM" })
         {
             await RefuseAsync(session, $"SELECT p {op} p FROM t", "CS05057");
@@ -345,15 +357,15 @@ public sealed class SqlSpatialTests
         await using var engine = SqlDatabaseEngine.Create("spatial-errors", new());
         var db = await engine.CreateDatabaseAsync("db");
         await using var session = await db.CreateSessionAsync();
+        const string a = "'SRID=0;POINT EMPTY'::geometry", b = "'SRID=4326;POINT(0 0)'::geometry";
+        foreach (string op in new[] { "Distance", "Intersects", "Within", "Contains", "Covers", "Disjoint", "DWithin" })
+        {
+            await RefuseAsync(session, $"SELECT ST_{op}({a},{b}{(op == "DWithin" ? ",1" : "")})", "CS02055", "4326", "SRID");
+        }
+        await RefuseAsync(session, $"SELECT {a} && {b}", "CS02055", "4326", "SRID");
+        await RefuseAsync(session, $"SELECT {a} <-> {b}", "CS02055", "4326", "SRID");
         foreach (string family in new[] { "geometry", "geography" })
         {
-            string a = $"'SRID=0;POINT EMPTY'::{family}", b = $"'SRID=4326;POINT(0 0)'::{family}";
-            foreach (string op in new[] { "Distance", "Intersects", "Within", "Contains", "Covers", "Disjoint", "DWithin" })
-            {
-                await RefuseAsync(session, $"SELECT ST_{op}({a},{b}{(op == "DWithin" ? ",1" : "")})", "CS02055", "4326", "SRID");
-            }
-            await RefuseAsync(session, $"SELECT {a} && {b}", "CS02055", "4326", "SRID");
-            await RefuseAsync(session, $"SELECT {a} <-> {b}", "CS02055", "4326", "SRID");
             await RefuseAsync(session, $"SELECT 'POINT(no)'::{family}", "CS02022", "CK02009");
             await RefuseAsync(session, $"SELECT X'0101'::{family}", "CS02022", "CK02009");
             await RefuseAsync(session, $"SELECT ST_X('LINESTRING(0 0,1 1)'::{family})", "CS02055", "Point", "LineString");
@@ -410,7 +422,7 @@ public sealed class SqlSpatialTests
         rows[1][4].ShouldBe(3857);
         // Explicit casts enforce the same kind/SRID constraint as a column.
         await RefuseAsync(session, "SELECT ST_Point(1,2)::geometry(LINESTRING)", "CS02055", "LINESTRING", "Point");
-        await RefuseAsync(session, "SELECT 'SRID=0;POINT(1 2)'::geography(POINT)", "CS02055", "4326", "0");
+        (await RowsAsync(session, "SELECT ST_SRID('SRID=0;POINT(1 2)'::geography(POINT))")).ShouldBe([[4326]]);
         await RefuseAsync(session, "SELECT ST_Point(1,2,3857)::geography", "CS02022", "CK02014");
         await RefuseAsync(session, "SELECT ST_Distance(ST_Point(0,0),'POINT(0 0)'::geography)", "CS01006");
         await RefuseAsync(session, "SELECT ST_Point(0,0) && 'POINT(0 0)'::geography", "CS02055");
@@ -461,6 +473,262 @@ public sealed class SqlSpatialTests
         SqlTempRowCodec.TryDecode(bytes, out var decoded).ShouldBeTrue();
         decoded.ShouldBe(original);
         for (int i = 0; i < bytes.Length; i++) { SqlTempRowCodec.TryDecode(bytes.AsSpan(0, i), out _).ShouldBeFalse(); }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Geography normalizes SRID zero at each input boundary")]
+    [InlineData("'SRID=0;POINT(1 2)'::geography")]
+    [InlineData("ST_GeogFromText('SRID=0;POINT(1 2)')")]
+    [InlineData("ST_SetSRID('POINT(1 2)'::geography,0)")]
+    [InlineData("ST_Point(1,2)::geography(POINT,0)")]
+    [InlineData("ST_AsBinary(ST_Point(1,2))::geography(POINT,0)")]
+    [InlineData("X'010100002000000000000000000000F03F0000000000000040'::geography")]
+    public async Task Select_ZeroGeography_ShouldUseWgs84(string input)
+    {
+        await using var engine = SqlDatabaseEngine.Create("spatial-earth-input", new());
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        // PostGIS gives unlabeled geography SRID 4326. The EWKB above explicitly encodes
+        // an SRID of zero and little-endian doubles 1 and 2. Planar zero remains zero.
+        (await RowsAsync(session, $"SELECT ST_SRID({input}),ST_SRID(ST_Point(1,2))")).ShouldBe([[4326, 0]]);
+        (await RowsAsync(session, $"SELECT {input} <-> ST_GeogFromText('POINT(1 2)')")).ShouldBe([[0d]]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Explicit geography SRID zero and defaults persist as WGS84")]
+    public async Task OpenAsync_ZeroGeography_ShouldStoreWgs84()
+    {
+        var storage = new CrashCaptureSqlStorageStrategy();
+        await using (var engine = SqlDatabaseEngine.Create("spatial-earth-store", new() { StorageStrategy = storage }))
+        {
+            await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            await ExecuteAsync(session, "CREATE TABLE t(id INT,g geography(Point,0) DEFAULT 'SRID=0;POINT(1 2)')");
+            await ExecuteAsync(session, "INSERT INTO t(id) VALUES(1)");
+            await ExecuteAsync(session, "ALTER TABLE t ADD COLUMN h geography DEFAULT ST_GeogFromText('SRID=0;POINT(1 2)')");
+        }
+        await using var opened = SqlDatabaseEngine.Create("spatial-earth-store", new() { StorageStrategy = storage.CaptureDurableImages() });
+        await using var reader = await (await opened.OpenDatabaseAsync("db")).CreateSessionAsync();
+        (await RowsAsync(reader, "SELECT ST_SRID(g),ST_SRID(h) FROM t")).ShouldBe([[4326, 4326]]);
+        await ExecuteAsync(reader, "INSERT INTO t(id,g) VALUES(2,ST_GeogFromText('POINT(1 2)'))");
+        await ExecuteAsync(reader, "UPDATE t SET g='SRID=4326;POINT(1 2)'");
+        (await RowsAsync(reader, "SELECT g <-> h FROM t")).ShouldBe([[0d], [0d]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Domain assignments retain the declared spatial subtype and SRID")]
+    [InlineData("INSERT INTO t VALUES(2,'LINESTRING(0 0,1 1)')")]
+    [InlineData("INSERT INTO t VALUES(2,'SRID=3857;POINT(1 1)')")]
+    [InlineData("UPDATE t SET p=ST_Point(1,2,3857)")]
+    [InlineData("UPDATE t SET p='LINESTRING(0 0,1 1)'")]
+    [InlineData("MERGE INTO t USING s ON t.id=s.id WHEN MATCHED THEN UPDATE SET p=s.g")]
+    [InlineData("MERGE INTO t USING s ON t.id=s.id WHEN NOT MATCHED THEN INSERT VALUES(s.id,s.g)")]
+    [InlineData("ALTER TABLE s ALTER COLUMN g TYPE pt")]
+    [InlineData("ALTER TABLE s ADD COLUMN bad pt DEFAULT 'LINESTRING(0 0,1 1)'")]
+    [InlineData("SELECT 'LINESTRING(0 0,1 1)'::pt")]
+    [InlineData("SELECT ST_Point(1,1,3857)::pt")]
+    [InlineData("SELECT accept_pt(g) FROM s")]
+    [InlineData("SELECT make_pt(g) FROM s")]
+    public async Task ExecuteAsync_DomainAssignment_ShouldRejectIncompatibleShape(string sql)
+    {
+        await using var engine = SqlDatabaseEngine.Create("spatial-domain-write", new());
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await ExecuteAsync(session, "CREATE DOMAIN pt AS GEOMETRY(POINT,4326)");
+        await ExecuteAsync(session, "CREATE TABLE t(id INT PRIMARY KEY,p pt DEFAULT 'POINT(2 3)')");
+        await ExecuteAsync(session, "INSERT INTO t VALUES(1,'POINT(1 1)')");
+        await ExecuteAsync(session, "CREATE TABLE s(id INT,g geometry)");
+        await ExecuteAsync(session, "INSERT INTO s VALUES(1,'SRID=4326;LINESTRING(0 0,1 1)'),(2,'SRID=3857;POINT(2 2)')");
+        await ExecuteAsync(session, "CREATE FUNCTION accept_pt(v pt) RETURNS INT IMMUTABLE RETURN ST_SRID(v)");
+        await ExecuteAsync(session, "CREATE FUNCTION make_pt(v geometry) RETURNS pt IMMUTABLE RETURN v");
+        // A domain assignment has the same mismatch diagnostic as GEOMETRY(POINT,4326).
+        await RefuseAsync(session, sql, "CS02055", "4326");
+        (await RowsAsync(session, "SELECT id,ST_SRID(p) FROM t")).ShouldBe([[1, 4326]]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - A column default respects its spatial domain during DDL")]
+    public async Task ExecuteAsync_IncompatibleDomainDefault_ShouldRejectTable()
+    {
+        await using var engine = SqlDatabaseEngine.Create("spatial-column-default", new());
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await ExecuteAsync(session, "CREATE DOMAIN pt AS geometry(POINT,4326)");
+        // DEFAULT expression conversion uses the same planning error as a direct column.
+        foreach (string type in new[] { "geometry(POINT,4326)", "pt" })
+        {
+            await RefuseAsync(session, $"CREATE TABLE bad(p {type} DEFAULT ST_Point(2,3,3857))", "CS05013", "4326", "3857");
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Opening a geography modifier requires a stored SRID of 4326")]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Open_InvalidGeographyModifier_ShouldRefuseDamagedCatalog(int srid)
+    {
+        // Arrange a complete single-column table record. Verify the image opens
+        // before changing only the last field, the SRID (-1 means absent).
+        static byte[] TableRecord(int storedSrid)
+            => new DatabaseKeyWriter().AppendInt32(1).AppendInt64(1)
+                .AppendString("dbo", Collation.Binary).AppendString("places", Collation.Binary).AppendInt32(1)
+                .AppendString("g", Collation.Binary).AppendInt8((sbyte)DatabaseType.Geography)
+                .AppendInt32(-1).AppendInt32(-1).AppendInt32(-1).AppendBoolean(true).AppendNull()
+                .AppendInt32(0).AppendInt8((sbyte)DatabaseObjectOwner.Adhoc).AppendNull()
+                .AppendInt32(10).AppendInt32(0).AppendInt32(-1).AppendInt32(0).AppendNull().AppendInt32(0)
+                .AppendInt8(0).AppendNull().AppendBoolean(false)
+                .AppendBoolean(true).AppendInt32((int)DatabaseGeometryKind.Point).AppendInt32(storedSrid).ToArray();
+
+        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "spatial-catalog");
+        var location = storage.InsertRow(TableRecord(4326));
+        SqlCatalog.Open(storage).Tables.ShouldHaveSingleItem().Name.ShouldBe("places");
+        storage.UpdateRow(location.PageId, location.SlotIndex, TableRecord(srid));
+
+        // Act
+        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Geography declarations show the same SRID before and after reopen")]
+    public async Task OpenAsync_GeographyDeclarations_ShouldKeepCanonicalColumnTypes()
+    {
+        // Arrange
+        var storage = new CrashCaptureSqlStorageStrategy();
+        await using (var engine = SqlDatabaseEngine.Create("spatial-columns", new() { StorageStrategy = storage }))
+        {
+            await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            await ExecuteAsync(session, "CREATE DOMAIN pt AS geography(POINT)");
+            await ExecuteAsync(session, """
+                CREATE TABLE places(a GEOGRAPHY(POINT), b GEOGRAPHY(POINT,0),
+                    c GEOGRAPHY(POINT,4326), d GEOGRAPHY, e pt)
+                """);
+            await CheckColumnsAsync(session);
+        }
+
+        // Act
+        await using var opened = SqlDatabaseEngine.Create("spatial-columns", new() { StorageStrategy = storage.CaptureDurableImages() });
+        await using var reader = await (await opened.OpenDatabaseAsync("db")).CreateSessionAsync();
+
+        // Assert
+        await CheckColumnsAsync(reader);
+
+        static async Task CheckColumnsAsync(SqlDatabaseSession session)
+        {
+            const string point = "GEOGRAPHY(POINT,4326)";
+            (await RowsAsync(session, """
+                SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_NAME='places' ORDER BY ORDINAL_POSITION
+                """)).ShouldBe([[point], [point], [point], ["GEOGRAPHY"], [point]]);
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Domain modifiers and checks survive reopen and interrupted writes")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenAsync_SpatialDomain_ShouldPreserveChecksAndSrid(bool nested)
+    {
+        var storage = new CrashCaptureSqlStorageStrategy();
+        CrashCaptureSqlStorageStrategy.CrashPointRecorder cuts;
+        string name = nested ? "child" : "pt";
+        await using (var engine = SqlDatabaseEngine.Create("spatial-domain-store", new() { StorageStrategy = storage }))
+        {
+            var db = await engine.CreateDatabaseAsync("db");
+            await using var session = await db.CreateSessionAsync();
+            await ExecuteAsync(session, "CREATE DOMAIN pt AS geometry(POINT,4326) CHECK (ST_X(VALUE)>0)");
+            if (nested) { await ExecuteAsync(session, "CREATE DOMAIN child AS pt CHECK (ST_Y(VALUE)>0)"); }
+            await ExecuteAsync(session, $"CREATE TABLE t(id INT,p {name} DEFAULT 'POINT(2 3)')");
+            await ExecuteAsync(session, "INSERT INTO t(id) VALUES(1)");
+            await ExecuteAsync(session, $"ALTER TABLE t ADD COLUMN q {name} DEFAULT 'POINT(5 6)'");
+            await ExecuteAsync(session, $"CREATE FUNCTION label(v {name}) RETURNS INT IMMUTABLE RETURN ST_SRID(v)");
+            await ExecuteAsync(session, $"CREATE FUNCTION origin() RETURNS {name} IMMUTABLE RETURN 'POINT(1 1)'");
+            db.CheckpointDataStorage(CancellationToken.None);
+            using (cuts = storage.RecordCrashPoints())
+            {
+                await ExecuteAsync(session, "UPDATE t SET p='POINT(4 5)'");
+                db.CheckpointDataStorage(CancellationToken.None);
+            }
+        }
+
+        // Check both the durable store and every image captured while the UPDATE committed.
+        var states = new HashSet<string>();
+        for (int i = -1; i < cuts.Count; i++)
+        {
+            await using var engine = SqlDatabaseEngine.Create("spatial-domain-store",
+                new() { StorageStrategy = i < 0 ? storage.CaptureDurableImages() : cuts.Open(i) });
+            await using var reader = await (await engine.OpenDatabaseAsync("db")).CreateSessionAsync();
+            var row = (await RowsAsync(reader, "SELECT p::text,ST_SRID(q) FROM t")).Single();
+            string state = (string)row[0]!;
+            state.ShouldBeOneOf("SRID=4326;POINT(2 3)", "SRID=4326;POINT(4 5)");
+            if (i >= 0) { states.Add(state); }
+            row[1].ShouldBe(4326);
+            (await RowsAsync(reader, $"SELECT ST_SRID('POINT(1 2)'::{name}),label('POINT(1 2)'),ST_SRID(origin())"))
+                .ShouldBe([[4326, 4326, 4326]]);
+            await RefuseAsync(reader, "UPDATE t SET p='SRID=3857;POINT(1 1)'", "CS02055");
+            await RefuseAsync(reader, "INSERT INTO t(id,p) VALUES(2,'LINESTRING(0 0,1 1)')", "CS02055");
+            await RefuseAsync(reader, "UPDATE t SET q='POINT(-1 2)'", "CS03038");
+            if (nested) { await RefuseAsync(reader, "SELECT 'POINT(1 -1)'::child", "CS03038"); }
+        }
+        states.Count.ShouldBe(2);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - CREATE TABLE AS keeps declared spatial modifiers across reopen")]
+    [InlineData("p", "t")]
+    [InlineData("CAST(p AS geometry(POINT,4326))", "t")]
+    [InlineData("'POINT(1 2)'::geometry(POINT,4326)", "t")]
+    [InlineData("b.p", "t a LEFT JOIN t b ON a.id=b.id")]
+    [InlineData("a.p", "t a RIGHT JOIN t b ON a.id=b.id")]
+    [InlineData("p", "(SELECT p FROM t) a")]
+    public async Task OpenAsync_TableAs_ShouldKeepDeclaredSpatialType(string projection, string source)
+    {
+        var storage = new CrashCaptureSqlStorageStrategy();
+        await using (var engine = SqlDatabaseEngine.Create("spatial-table-as", new() { StorageStrategy = storage }))
+        {
+            await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            await ExecuteAsync(session, "CREATE TABLE t(id INT,p geometry(POINT,4326) NOT NULL)");
+            await ExecuteAsync(session, "INSERT INTO t VALUES(1,'POINT(1 2)')");
+            await ExecuteAsync(session, $"CREATE TABLE c AS SELECT {projection} AS saved, ST_Point(3,4,4326) AS loose FROM {source}");
+        }
+        await using var opened = SqlDatabaseEngine.Create("spatial-table-as", new() { StorageStrategy = storage.CaptureDurableImages() });
+        await using var reader = await (await opened.OpenDatabaseAsync("db")).CreateSessionAsync();
+        await RefuseAsync(reader, "UPDATE c SET saved='LINESTRING(1 2,3 4)'", "CS02055");
+        await RefuseAsync(reader, "INSERT INTO c(saved) VALUES(ST_Point(1,2,3857))", "CS02055");
+        await ExecuteAsync(reader, "UPDATE c SET saved='POINT(1 2)', loose='SRID=3857;LINESTRING(0 0,1 1)'");
+        (await RowsAsync(reader, "SELECT ST_SRID(saved),ST_SRID(loose) FROM c")).ShouldBe([[4326, 3857]]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - An empty table copy keeps geography and spatial domains")]
+    public async Task ExecuteAsync_TableAsNoData_ShouldRetainGeographyAndDomain()
+    {
+        await using var engine = SqlDatabaseEngine.Create("spatial-table-copy", new());
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await ExecuteAsync(session, "CREATE DOMAIN pt AS geometry(POINT,4326) CHECK (ST_X(VALUE)>0)");
+        await ExecuteAsync(session, "CREATE TABLE t(p pt,g geography(POINT,0))");
+        await ExecuteAsync(session, "CREATE TABLE c AS SELECT *, 'POINT(2 3)'::pt AS q FROM t WITH NO DATA");
+        await RefuseAsync(session, "INSERT INTO c(g) VALUES('LINESTRING(0 0,1 1)')", "CS02055");
+        await RefuseAsync(session, "INSERT INTO c(q) VALUES('POINT(-1 2)')", "CS03038");
+        await RefuseAsync(session, "INSERT INTO c(p) VALUES('SRID=3857;POINT(1 2)')", "CS02055");
+        await ExecuteAsync(session, "INSERT INTO c VALUES('POINT(1 2)','POINT(1 2)','POINT(1 2)')");
+        (await RowsAsync(session, "SELECT ST_SRID(p),ST_SRID(g),ST_SRID(q) FROM c")).ShouldBe([[4326, 4326, 4326]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - A spatial domain validates its own default")]
+    [InlineData("geometry(POINT,4326)", "LINESTRING(1 2,3 4)")]
+    [InlineData("geometry(POINT,4326)", "SRID=3857;POINT(1 2)")]
+    [InlineData("geography(POINT)", "LINESTRING(1 2,3 4)")]
+    public async Task ExecuteAsync_SpatialDomain_ShouldValidateDefault(string type, string value)
+    {
+        await using var engine = SqlDatabaseEngine.Create("spatial-domain-default", new());
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await RefuseAsync(session, $"CREATE DOMAIN pt AS {type} DEFAULT '{value}'", "CS02055");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Nested geography domains inherit the SRID, default and checks")]
+    public async Task ExecuteAsync_NestedGeography_ShouldInheritDomain()
+    {
+        await using var engine = SqlDatabaseEngine.Create("spatial-domain-earth", new());
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        await ExecuteAsync(session, "CREATE DOMAIN pt AS geography(POINT,0) DEFAULT 'SRID=0;POINT(1 2)' NOT NULL CHECK (ST_X(VALUE)>0)");
+        await ExecuteAsync(session, "CREATE DOMAIN child AS pt");
+        await ExecuteAsync(session, "CREATE TABLE t(p child)");
+        await ExecuteAsync(session, "INSERT INTO t DEFAULT VALUES");
+        (await RowsAsync(session, "SELECT p::text FROM t")).ShouldBe([["SRID=4326;POINT(1 2)"]]);
+        await RefuseAsync(session, "SELECT NULL::child", "CS03038");
+        await RefuseAsync(session, "SELECT 'POINT(-1 2)'::child", "CS03038");
+        await RefuseAsync(session, "UPDATE t SET p='LINESTRING(0 0,1 1)'", "CS02055");
+        await RefuseAsync(session, "DROP DOMAIN pt", "CS03302");
     }
 
     private static async Task RefuseAsync(SqlDatabaseSession session, string sql, string code, params string[] details)

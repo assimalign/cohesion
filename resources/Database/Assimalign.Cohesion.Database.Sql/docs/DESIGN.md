@@ -15,14 +15,30 @@ oversized row fails with CS05042 before heap mutation.
 
 Format 49 adds these component types. After each spatial column's
 default-recast flag, a Boolean records whether it has modifiers. When true,
-two Int32 fields carry the kind (zero means any) and SRID (minus one means
-unconstrained). SQL modifiers never occupy a shared scalar length or precision field. Older markers including 48 fail
+two Int32 fields carry the kind (zero means any) and SRID. Only a planar
+modifier can omit the SRID, encoded as -1. Every geography modifier stores
+4326. Any other stored geography modifier SRID fails catalog open with
+CS06059. Bare GEOGRAPHY has no modifier record. SQL modifiers never occupy
+a shared scalar length or precision field. Older markers including 48 fail
 the read-only open probe. The same catalog and row transactions protect
 spatial writes and the persisted expressions in defaults, checks, views
 and SQL functions. The result header and Execute components reuse the
 same wire identifiers in both transports. Temporary rows use a separate
 length-delimited component because the private tags 22 and 23 already
 denote unsigned integers.
+
+The catalog records a domain name independently of the spatial modifier.
+The in-memory column shares its existing type metadata slot between a plain
+modifier, a domain name and a pair containing both. A spatial domain inherits
+its base modifier and applies it before any parent and child checks. The same
+conversion handles function parameters, results and defaults. Derived output
+and `CREATE TABLE AS` carry modifiers from column references and declared
+casts. A computed expression with no declared modifier stays unconstrained.
+
+SQL normalizes geography SRID 0 to 4326 at input boundaries, including
+parameters, casts and defaults. Relabeling covers every part of a collection
+and leaves the caller's value unchanged. Row reads return the stored value
+directly. Planar SRID 0 retains its original meaning.
 
 Geometry operations call `PlanarGeometry`. For nonempty valid sets A and B,
 A covers B exactly when the collection of A and B is within A. The copy of
@@ -33,7 +49,8 @@ explicitly requests the PostGIS sphere. No geographic envelope implementation
 is available for lines or polygons. The point case uses geographic position
 identity including the pole and antimeridian aliases.
 
-SQL refuses equality and ordering for both families. Structural identity
+SQL refuses equality and ordering for both families. The planner also
+rejects spatial window partition keys with CS05057 before reading rows. Structural identity
 would make vertex order significant and would need an agreed hash and
 comparison contract across joins, grouping, set operations and spills.
 The existing CLR value objects retain their structural equality. SQL callers
@@ -5048,7 +5065,8 @@ flowchart LR
   and returns BOOLEAN, the rule E2 holds a CHECK's functions to (decision 64). A native registration's
   name is an ASCII identifier, the rule the typed schema, `Sdk.Database` and the DDL renderer apply, that is
   not a keyword, a built-in type name or alias, or a pseudo-type's name, since a built-in name
-  resolves first. A domain over a domain is refused in this iteration. A
+  resolves first. Native registrations require a built-in base. SQL also
+  permits a domain over an enum or a constrained spatial domain. A
   function parameter or result of a domain type is its base type for resolution and signature
   identity, as `func_get_detail` reduces one. SQL-defined domains also admit delimited names with
   punctuation. Function type text retains its quotes until resolution, so separators inside a
@@ -5197,10 +5215,9 @@ flowchart LR
 
 **E3 scope.** E4 subsequently added SQL `CREATE DOMAIN`, domain `NOT NULL` and literal
 `DEFAULT`, and the `COHESION_SCHEMA.TYPES` and `DOMAINS` views. The remaining exclusions are
-a domain over a domain; registered application casts in assignment coercion or overload
-resolution; a volatility on `SqlCast`, which a phase that runs casts
-in a CHECK, an index or a generated expression, or applies `Implicit` contexts, needs first;
-a `COHESION_SCHEMA` view of casts. JSON scalar conversions are specified below (#1722).
+general domain nesting outside the enum and constrained spatial cases,
+registered application casts in assignment coercion or overload resolution,
+volatility declarations on `SqlCast` and a `COHESION_SCHEMA` view of casts. JSON scalar conversions are specified below (#1722).
 
 ### Open questions
 

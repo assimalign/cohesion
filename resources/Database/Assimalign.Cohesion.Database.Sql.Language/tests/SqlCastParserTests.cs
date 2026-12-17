@@ -219,10 +219,18 @@ public class SqlCastParserTests
     [InlineData("geometry ( Point )", "GEOMETRY(POINT)", DatabaseType.Geometry)]
     [InlineData("geometry(GeometryCollection, 2147483647)", "GEOMETRY(GEOMETRYCOLLECTION, 2147483647)", DatabaseType.Geometry)]
     [InlineData("geography", "GEOGRAPHY", DatabaseType.Geography)]
-    [InlineData("geography(multiPoint)", "GEOGRAPHY(MULTIPOINT)", DatabaseType.Geography)]
-    [InlineData("Geography(geometry, /* id */ 0)", "GEOGRAPHY(GEOMETRY, 0)", DatabaseType.Geography)]
+    [InlineData("geography(multiPoint)", "GEOGRAPHY(MULTIPOINT, 4326)", DatabaseType.Geography)]
+    [InlineData("geography(Point)", "GEOGRAPHY(POINT, 4326)", DatabaseType.Geography)]
+    [InlineData("geography(Point,0)", "GEOGRAPHY(POINT, 4326)", DatabaseType.Geography)]
+    [InlineData("geography(Point,4326)", "GEOGRAPHY(POINT, 4326)", DatabaseType.Geography)]
+    [InlineData("Geography(geometry, /* id */ 0)", "GEOGRAPHY(GEOMETRY, 4326)", DatabaseType.Geography)]
     public void Parse_SpatialTargets_ShouldKeepModifiers(string type, string expected, DatabaseType family)
     {
+        var table = Parse($"CREATE TABLE t(p {type})");
+        table.Diagnostics.ShouldNotContain(item => item.Severity == DiagnosticSeverity.Error);
+        table.SqlExpression.ShouldBeOfType<SqlCreateTableExpression>().Columns[0].DataType
+            .ToUpperInvariant().ShouldBe(expected.Replace(", ", ","));
+
         foreach (string sql in new[] { $"SELECT CAST('POINT EMPTY' AS {type})",
             $"SELECT 'POINT EMPTY'::{type}", $"SELECT {type} 'POINT EMPTY'" })
         {
@@ -232,7 +240,7 @@ public class SqlCastParserTests
             cast.TargetTypeInfo.ShouldNotBeNull().Type.ShouldBe(family);
             cast.TargetTypeInfo.MaxLength.ShouldBeNull();
             cast.TargetTypeInfo.Precision.ShouldBeNull();
-            // Hand-normalized SQL, including an explicit zero rather than an omitted SRID.
+            // PostGIS displays the WGS84 SRID for a geography subtype even when omitted.
             string text = SqlExpressionRenderer.Render(cast);
             text.ShouldBe($"CAST('POINT EMPTY' AS {expected})");
             GetCast(Parse("SELECT " + text)).TargetTypeInfo.ShouldNotBeNull().Type.ShouldBe(family);

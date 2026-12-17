@@ -18,13 +18,14 @@ internal static class SqlSpatialModifierParser
         int comma = arguments.IndexOf(',');
         string name = (comma < 0 ? arguments : arguments[..comma]).Trim().ToString();
         if (!SqlTypeModifiers.TrySpatialKind(name, out var kind)) { return null; }
-        int? srid = family == DatabaseType.Geography ? 4326 : null;
+        int? srid = null;
         if (comma >= 0)
         {
-            if (!int.TryParse(arguments[(comma + 1)..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int id) ||
-                family == DatabaseType.Geography && id is not (0 or 4326)) { return null; }
+            if (!int.TryParse(arguments[(comma + 1)..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int id))
+            { return null; }
             srid = id;
         }
+        if (family == DatabaseType.Geography && !SqlTypeModifiers.TryNormalizeGeographySrid(ref srid)) { return null; }
         return new SqlSpatialModifier(kind, srid);
     }
 }

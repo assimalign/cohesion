@@ -30,6 +30,30 @@ public sealed class SqlSpatialWireTests
         Reject([(byte)DatabaseType.Vector], DatabaseType.Vector);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Geography parameter SRID zero becomes 4326 before evaluation and storage")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_ZeroSridGeography_ShouldNormalizeBeforeEvaluation(bool tcp)
+    {
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        var token = SqlClientTestHarness.Timeout();
+        await using var connection = await harness.Client.ConnectAsync(token);
+        var zero = DatabaseGeography.Parse("SRID=0;POINT(1 2)");
+        zero.Geometry.Srid.ShouldBe(0);
+        var arguments = new Dictionary<string, object?> { ["g"] = zero };
+        await connection.ExecuteAsync("CREATE TABLE t(g geography)", cancellationToken: token);
+        await connection.ExecuteAsync("INSERT INTO t VALUES(@g)", arguments, token);
+        var result = await connection.QueryAsync("SELECT @g,ST_SRID(@g),g,ST_SRID(g) FROM t", arguments, token);
+        var row = result.ShouldHaveSingleItem();
+        // PostGIS assigns WGS84 to unlabeled geography. The caller's input stays unchanged.
+        var expected = DatabaseGeography.Parse("SRID=4326;POINT(1 2)");
+        row.GetValue(0).ShouldBe(expected);
+        row.GetValue(1).ShouldBe(4326);
+        row.GetFieldValue<DatabaseGeography>(2).ShouldBe(expected);
+        row.GetValue(3).ShouldBe(4326);
+        zero.Geometry.Srid.ShouldBe(0);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - Spatial casts and functions agree over both transports")]
     [InlineData(false)]
     [InlineData(true)]

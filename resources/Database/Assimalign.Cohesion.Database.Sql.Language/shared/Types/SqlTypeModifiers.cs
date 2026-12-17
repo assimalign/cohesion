@@ -70,6 +70,14 @@ internal static class SqlTypeModifiers
         name.Equals("GEOMETRY", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("GEOGRAPHY", StringComparison.OrdinalIgnoreCase);
 
+    // Only a declared subtype has a modifier. Bare GEOGRAPHY bypasses this rule.
+    internal static bool TryNormalizeGeographySrid(ref int? srid)
+    {
+        if (srid is not (null or 0 or 4326)) { return false; }
+        srid = 4326;
+        return true;
+    }
+
     internal static bool TrySpatialKind(string name, out DatabaseGeometryKind kind)
     {
         kind = name.ToUpperInvariant() switch

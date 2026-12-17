@@ -452,7 +452,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     {
         SqlEnumValue label => new(DatabaseType.String, label, default),
         DatabaseGeometry geometry => new(DatabaseType.Geometry, geometry, default),
-        DatabaseGeography geography => new(DatabaseType.Geography, geography, default),
+        DatabaseGeography geography => new(DatabaseType.Geography, SqlSpatial.NormalizeGeography(geography), default),
         SqlArray array => new(DatabaseType.Array, array, default),
         SqlCharacter character => new(DatabaseType.Character, character, default),
         SqlJsonbValue jsonb => new(DatabaseType.JsonBinary, jsonb, default),

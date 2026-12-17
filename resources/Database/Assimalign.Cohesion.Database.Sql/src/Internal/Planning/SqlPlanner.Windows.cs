@@ -130,7 +130,11 @@ internal sealed partial class SqlPlanner
         {
             var keys = WindowKeysOf(definition.Specification, names);
             _ = BindFrame(keys.Frame, scope, keys.Order);
-            foreach (var key in definition.Specification.PartitionBy) { ValidateExpression(key, scope, _subqueryTypes); }
+            foreach (var key in definition.Specification.PartitionBy)
+            {
+                ValidateExpression(key, scope, _subqueryTypes);
+                SqlSpatial.RequireComparable(scope.StaticTypeOf(key));
+            }
             foreach (var key in definition.Specification.OrderBy) { ValidateExpression(key.Expression, scope, _subqueryTypes); }
         }
     }
@@ -180,7 +184,11 @@ internal sealed partial class SqlPlanner
             if (group is null)
             {
                 var partition = keys.Partition.Select(key =>
-                { var value = scope.Bind(key, out SqlBoundCollation collation); return new SqlBoundOrdering(value, false, true, collation); }).ToArray();
+                {
+                    var value = scope.Bind(key, out SqlBoundCollation collation);
+                    scope.RequireComparable(key, value);
+                    return new SqlBoundOrdering(value, false, true, collation);
+                }).ToArray();
                 group = new(keys.Partition, keys.Order, partition, BindOrdering(keys.Order, scope), []);
                 groups.Add(group);
             }
