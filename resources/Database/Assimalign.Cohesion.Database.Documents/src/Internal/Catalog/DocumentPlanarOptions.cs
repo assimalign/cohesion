@@ -7,7 +7,15 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-internal sealed record DocumentSpatialIndexOptions(DocumentPlanarOptions? Planar);
+internal sealed record DocumentSpatialIndexOptions(DocumentPlanarOptions? Planar)
+{
+    // A spatial method without a planar extent is GEO. No per-index settings.
+    internal static DocumentSpatialIndexOptions Geo { get; } = new(Planar: null);
+
+    // Part of the v7 posting format. Changes require a rebuild, including
+    // changes to the shared covering algorithm at this same limit.
+    internal const int GeoCoveringLimit = 16;
+}
 
 internal readonly record struct DocumentPlanarOptions(double Min, double Max, int Bits)
 {

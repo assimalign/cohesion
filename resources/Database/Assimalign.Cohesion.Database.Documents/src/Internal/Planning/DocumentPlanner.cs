@@ -45,14 +45,14 @@ internal sealed partial class DocumentPlanner
         _estimateSinglePath = estimateSinglePath;
     }
 
-    internal DocumentStatementPlan Plan(OqlExpression expression, string? statementText = null)
+    internal DocumentStatementPlan Plan(OqlExpression expression, string? statementText = null, DocumentOperation? operation = null)
     {
         try
         {
             if (expression is OqlMergeExpression or OqlInsertExpression { Select: OqlSetOperationExpression } or OqlUpsertExpression { Select: OqlSetOperationExpression } ||
                 HasSubquery(expression, _cancellationToken)) { return PlanNested(expression); }
             _cancellationToken.ThrowIfCancellationRequested();
-            return PlanCore(expression);
+            return PlanCore(expression, operation: operation);
         }
         catch (DocumentPlanningException error) when (error.Diagnostics[0] is { Code: "CD00008", Start: int start } &&
             (statementText ?? expression.Text) is { } text && (uint)start < (uint)text.Length)
@@ -74,15 +74,15 @@ internal sealed partial class DocumentPlanner
 
     private DocumentStatementPlan PlanCore(OqlExpression expression,
         IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? nested = null, IReadOnlySet<string>? outerNames = null,
-        IReadOnlyDictionary<OqlQueryExpression, IReadOnlySet<string>>? queryOuterNames = null)
+        IReadOnlyDictionary<OqlQueryExpression, IReadOnlySet<string>>? queryOuterNames = null, DocumentOperation? operation = null)
     {
-        var plan = PlanStatement(expression, nested, outerNames, queryOuterNames);
+        var plan = PlanStatement(expression, nested, outerNames, queryOuterNames, operation);
         return nested is not null && MayContainSearch(expression) ? BindSearch(expression, plan) : plan;
     }
 
     private DocumentStatementPlan PlanStatement(OqlExpression expression,
         IReadOnlyDictionary<OqlSubqueryExpression, DocumentNestedQueryPlan>? nested, IReadOnlySet<string>? outerNames,
-        IReadOnlyDictionary<OqlQueryExpression, IReadOnlySet<string>>? queryOuterNames) => expression switch
+        IReadOnlyDictionary<OqlQueryExpression, IReadOnlySet<string>>? queryOuterNames, DocumentOperation? operation) => expression switch
     {
         OqlInsertExpression insert => PlanWrite(insert, insert.Collection, insert.Values, insert.Select, insert.KeyName, insert.ValueName, nested, queryOuterNames),
         OqlUpsertExpression upsert => PlanWrite(upsert, upsert.Collection, upsert.Values, upsert.Select, upsert.KeyName, upsert.ValueName, nested, queryOuterNames),
@@ -94,7 +94,7 @@ internal sealed partial class DocumentPlanner
         OqlSelectExpression { Source: not null } select => PlanFrom(select, nested, outerNames),
         OqlSelectExpression select when DocumentSystemCollections.Find(select.Collection) is string name =>
             PlanSystemCollection(select, name, outerNames),
-        OqlSelectExpression select => Plan(select, outerNames),
+        OqlSelectExpression select => Plan(select, outerNames, operation),
         OqlCreateCollectionExpression createCollection => PlanCreateCollection(createCollection),
         OqlDropCollectionExpression dropCollection => PlanDropCollection(dropCollection),
         OqlCreateIndexExpression createIndex => PlanCreateIndex(createIndex),
@@ -102,16 +102,16 @@ internal sealed partial class DocumentPlanner
         _ => throw new DocumentPlanningException("CD05001", ErrorMessages.DocumentPlannerPlanFailure, expression.Location),
     };
 
-    internal DocumentPlan Plan(OqlSelectExpression query, IReadOnlySet<string>? outerNames = null)
+    internal DocumentPlan Plan(OqlSelectExpression query, IReadOnlySet<string>? outerNames = null, DocumentOperation? operation = null)
     {
         var logical = CreateLogicalPlan(query, _cancellationToken, _parameters, _functions, outerNames);
         var collection = ResolveCollection(query.Collection, query.Location);
         var indexes = _catalog.GetIndexes(collection.Id, _snapshot);
         var nonSourceNames = NonSourceNames(logical.UnnestVariables, outerNames);
         var access = ChooseAccess(query.Predicate, DocumentSourceName.Of(query), indexes, out var accessCandidates, nonSourceNames, query.Unnest, outerNames);
-        var fallback = access as DocumentExactPlanarPath;
+        var fallback = access as DocumentExactSpatialPath;
         access = fallback?.Input ?? access;
-        if (access is not DocumentPlanarRangePath &&
+        if (access is not DocumentSpatialRangePath &&
             !HasWindows(logical.Query) && logical.Query.OrderBy.Count > 0 && (_estimateSinglePath || indexes.Count > 0 &&
             access is not DocumentIntersectionPath && !logical.IsGrouped && !query.IsDistinct && query.Bindings.Count == 0 &&
             logical.Query.OrderBy.All(order => order.Expression is OqlPathExpression)))
@@ -129,9 +129,9 @@ internal sealed partial class DocumentPlanner
         if (fallback is not null) { access = fallback with { Input = access }; }
         for (int position = 0; position < logical.Query.OrderBy.Count; position++)
         {
-            if (logical.Query.OrderBy[position].Expression is OqlCallExpression { Name: "PLANAR_DISTANCE" } distance)
+            if (logical.Query.OrderBy[position].Expression is OqlCallExpression { Name: "PLANAR_DISTANCE" or "GEO_DISTANCE" } distance)
             {
-                access = PlanarNearest(logical, distance, position, indexes, access, outerNames is not null);
+                access = SpatialNearest(logical, distance, position, indexes, access, outerNames is not null, operation);
                 break;
             }
             if (logical.Query.OrderBy[position].Expression is OqlCallExpression call && DocumentVectors.IsDistance(call.Name))
@@ -140,12 +140,16 @@ internal sealed partial class DocumentPlanner
                 break;
             }
         }
-        if (_estimateSinglePath && access is not (DocumentPlanarRangePath or DocumentPlanarNearestPath or DocumentExactPlanarPath))
+        if (_estimateSinglePath && access is not (DocumentSpatialRangePath or DocumentSpatialNearestPath or DocumentExactSpatialPath))
         {
-            if (logical.Query.OrderBy.Any(order => ContainsPlanar(order.Expression)))
-            { access = new DocumentExactPlanarPath(access, "distance_order_required"); }
-            else if (logical.Query.Projections.Any(projection => ContainsPlanar(projection.Expression)))
-            { access = new DocumentExactPlanarPath(access, "projection_only"); }
+            if (logical.Query.OrderBy.Any(order => ContainsSpatial(order.Expression, true)))
+            { access = new DocumentExactSpatialPath(access, "distance_order_required") { Geo = true }; }
+            else if (logical.Query.Projections.Any(projection => ContainsSpatial(projection.Expression, true)))
+            { access = new DocumentExactSpatialPath(access, "projection_only") { Geo = true }; }
+            else if (logical.Query.OrderBy.Any(order => ContainsSpatial(order.Expression, false)))
+            { access = new DocumentExactSpatialPath(access, "distance_order_required"); }
+            else if (logical.Query.Projections.Any(projection => ContainsSpatial(projection.Expression, false)))
+            { access = new DocumentExactSpatialPath(access, "projection_only"); }
         }
         return new DocumentPlan(logical, collection, access);
     }
@@ -203,7 +207,8 @@ internal sealed partial class DocumentPlanner
         return new DocumentCreateIndexPlan(ResolveCollection(create.Collection, create.Location), create.IndexName, keys, create.IsUnique, create.IfNotExists, create.IncludeMissing,
             DocumentTextAnalysis.AnalyzerId(create.FullTextAnalyzer), (ushort)(create.VectorDimension ?? 0),
             create.VectorSimilarity is null ? default : DocumentVectors.Similarity(create.VectorSimilarity),
-            create.PlanarBits is int bits ? new DocumentPlanarOptions(create.PlanarMin!.Value, create.PlanarMax!.Value, bits) : null);
+            create.IsGeo ? DocumentSpatialIndexOptions.Geo : create.PlanarBits is int bits
+                ? new DocumentSpatialIndexOptions(new DocumentPlanarOptions(create.PlanarMin!.Value, create.PlanarMax!.Value, bits)) : null);
     }
 
     private DocumentDropIndexPlan PlanDropIndex(OqlDropIndexExpression drop)
@@ -379,14 +384,16 @@ internal sealed partial class DocumentPlanner
     {
         string? reason = null;
         if (outerNames is null && unnest is not { Count: > 0 } &&
-            PlanarRange(predicate, alias, indexes, ref reason) is { } planar)
+            SpatialRange(predicate, alias, indexes, ref reason) is { } spatial)
         {
             analyzed = [];
-            return planar;
+            return spatial;
         }
         var input = ChooseScalarAccess(predicate, alias, indexes, out analyzed, variables, unnest, outerNames);
-        return _estimateSinglePath && ContainsPlanar(predicate)
-            ? new DocumentExactPlanarPath(input, reason ?? "mandatory_conjunct_required") : input;
+        if (!_estimateSinglePath) { return input; }
+        bool geo = ContainsSpatial(predicate, true);
+        return geo || ContainsSpatial(predicate, false)
+            ? new DocumentExactSpatialPath(input, reason ?? "mandatory_conjunct_required") { Geo = geo } : input;
     }
 
     private DocumentAccessPath ChooseScalarAccess(OqlExpression? predicate, string? alias, IReadOnlyList<DocumentIndexMetadata> indexes,
@@ -405,7 +412,7 @@ internal sealed partial class DocumentPlanner
         foreach (var index in indexes.OrderBy(index => index.Name, StringComparer.Ordinal))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (index.AnalyzerId != 0 || index.Dimension != 0 || index.Planar.HasValue) { continue; }
+            if (index.AnalyzerId != 0 || index.Dimension != 0 || index.Spatial is not null) { continue; }
             // Paths is empty for array indexes. Scalar-only queries never allocate
             // array scope state or enumerate keys merely to detect an array key.
             if (index.Paths.Count > 0) { AddCandidate(index, null); continue; }

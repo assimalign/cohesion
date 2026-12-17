@@ -525,6 +525,7 @@ payload accepts rows plus a matching affected count without capability negotiati
 | CD02031 | Analyzed document vector exceeds the full-text payload limit |
 | CD02032 | A well-formed document point falls outside a planar index's half-open extent during creation or maintenance |
 | CD02033 | Invalid planar query point, box, circle radius or polygon |
+| CD02034 | Invalid GEO query geometry or a negative or nonfinite distance in metres |
 | CD03010 | Schema/constraints |
 | CD03011 | Schema/constraints |
 | CD03012 | Schema/constraints |

@@ -1286,6 +1286,107 @@ carry structured diagnostics. OQL index DDL is autocommit-only; an explicit tran
 it with CD04105 before catalog access. After a failed autocommit statement the next can run immediately.
 PATHS in COHESION_SCHEMA.INDEXES is the ordered array, PATH is its first entry, and IS_UNIQUE is real.
 
+### Geospatial indexes and queries
+
+```sql
+CREATE INDEX [IF NOT EXISTS] name ON collection (path) USING GEO
+DROP INDEX [IF EXISTS] name ON collection
+
+CREATE INDEX places ON shops (address.location) USING GEO
+SELECT META(s).id AS id, GEO_DISTANCE(s.address.location, @here) AS metres
+FROM shops s
+WHERE s.open = TRUE AND GEO_WITHIN_DISTANCE(s.address.location, @here, 5000)
+ORDER BY GEO_DISTANCE(s.address.location, @here) ASC NULLS LAST LIMIT 10 OFFSET 5
+
+SELECT META().id FROM shops
+WHERE GEO_INTERSECTS(address.location, {type:'Point', coordinates:[179.5,10]})
+```
+
+`GEO` is contextual. The four function names remain identifiers outside calls.
+Use one path, with no UNIQUE, INCLUDE MISSING, array projection, second key,
+WITH options or trailing WHERE (CD03029). Normal conditional DDL, autocommit,
+ownership and DROP rules apply. `COHESION_SCHEMA.INDEXES` reports
+`INDEX_KIND = 'GEO'` with NULL MIN, MAX and BITS.
+
+#### Values and topology
+
+Use one GeoJSON geometry object at the path and an OQL object literal or JSON
+object parameter for the query. A query object accepts single- or double-quoted
+strings. Repeated names in a query literal reach the reader in source order.
+The shared GeoJSON reader and spherical validity check govern both operands.
+The case-sensitive `type` is Point, LineString, Polygon, MultiPoint, MultiLineString,
+MultiPolygon or GeometryCollection. Supply `coordinates`, or `geometries` for a
+collection. A position is exactly two finite numbers in WGS84 degrees, longitude
+in [−180,180] followed by latitude in [−90,90]. A third ordinate is refused.
+
+The reader rejects `features`, `geometry`, `properties`, `crs`, duplicate recognized
+members, the wrong payload and malformed arrays. An optional `bbox` must contain
+four finite numbers. It skips foreign members as RFC 7946 §6.1 permits.
+For Polygon and MultiPolygon, `cohesion:reversedRings` lists strictly increasing
+zero-based ring numbers to reverse when restoring their original order.
+
+Edges follow minor great-circle arcs across the antimeridian and over poles.
+An antipodal pair cannot define an edge. A polygon has a closed simple shell
+followed by holes. Either winding selects each ring's smaller side. An exact
+hemisphere is ambiguous and invalid, and reversing a ring cannot write a polygon
+larger than a hemisphere. See the [spherical validity rules](../../Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md#edges-boundaries-and-validity).
+
+Missing, NULL, malformed and invalid stored values contribute no key and all four
+functions return NULL. This includes Feature and FeatureCollection, out-of-range
+positions, refused members and invalid rings. A valid empty geometry such as
+`{type:'Point',coordinates:[]}` also contributes no key. With either operand
+empty, distance is NULL and all three relations are false for valid operands.
+An invalid query geometry or negative or nonfinite metre threshold raises
+CD02034 during binding, even over an empty collection.
+
+| Expression | Exact result |
+|---|---|
+| `GEO_DISTANCE(path, geojson)` | Minimum great-circle distance as a decimal in metres, on a sphere of radius 6,378,100 metres. |
+| `GEO_WITHIN(path, geojson)` | The query geometry covers every point of the stored geometry, including its boundary. |
+| `GEO_INTERSECTS(path, geojson)` | Shared spherical intersection, including contact and gaps of at most ten micrometres on the shared PostGIS sphere. |
+| `GEO_WITHIN_DISTANCE(path, geojson, metres)` | The minimum distance on the same sphere as GEO_DISTANCE is at most the finite nonnegative threshold, including equality. No intersection tolerance is added. |
+
+#### Access and paging
+
+The functions give the same exact results without an index. A required WHERE
+term (alone or under AND) using one of the three predicates with literal or
+parameter arguments on the indexed path can drive `GeoRangeScan`. It scans the
+query covering, buffered by the metre threshold for GEO_WITHIN_DISTANCE,
+removes duplicate documents and checks the original predicate.
+
+`GeoNearest` requires a single ascending GEO_DISTANCE key, a nonempty Point
+origin and LIMIT with **LIMIT + OFFSET ≤ 4,096**. Stored shapes may be of any
+supported kind. The full WHERE runs before ranking. Ties use ascending ordinal
+document ID. NULL distances sort first by default. Use NULLS LAST or a distance
+IS NOT NULL predicate to keep them off a full page. When NULLs can contribute,
+the executor checks the same catalog snapshot for unindexed values. When column
+types depend on data, inference must see all matches before paging, as
+`paging_reason=result_type_inference` indicates. EXPLAIN gives the reason for
+`ExactGeo`, including non-point origins, descending or additional sort keys,
+a missing index or LIMIT, and a larger window.
+
+#### Differences from MongoDB 2dsphere
+
+- MongoDB declares a `2dsphere` key, including compound and partial definitions. Cohesion uses one path with USING GEO and no options or partial filter.
+- MongoDB also indexes legacy coordinate pairs and arrays of locations. Cohesion requires one geometry object, with multipart values expressed as GeoJSON.
+- MongoDB can ignore ordinates after longitude and latitude in a GeoJSON point. Cohesion rejects a third ordinate.
+- MongoDB rejects malformed indexed geometries on write. Cohesion accepts the document, omits its key and returns NULL for that value.
+- MongoDB skips empty field arrays but rejects an indexed GeoJSON Point with empty coordinates. Cohesion accepts a valid empty geometry and returns NULL distance and false relations.
+- MongoDB can use a custom strict-winding CRS for a large single-ring polygon in `$geoWithin` and `$geoIntersects`. Cohesion refuses `crs` and always takes the smaller side.
+- MongoDB's `$geoWithin` uses an enclosing region and does not guarantee inclusion along shared boundaries. Cohesion uses boundary-inclusive coverage for any supported query geometry.
+- MongoDB's `$geoIntersects` does not guarantee edge-only or vertex-only matches. Cohesion includes those contacts and uses the shared ten-micrometre tolerance.
+- MongoDB's GeoJSON `$near` and `$nearSphere` require an index and a point and return matching locations in proximity order. Cohesion can sort any shapes without an index, orders equal distances by ID and retains NULL distances.
+- MongoDB expresses near-distance bounds through operator options, with radians for legacy spherical pairs. Cohesion exposes decimal metres and an inclusive metre predicate for any query geometry.
+
+#### Differences from Azure Cosmos DB for NoSQL
+
+- Cosmos DB configures spatial paths and types through an indexing policy. Cohesion declares a named index in OQL and accepts all seven geometry kinds on its path.
+- Cosmos DB uses polygon winding to distinguish the intended geography from its complement. Cohesion takes the smaller side in either winding.
+- Cosmos DB can skip invalid spatial data and yield undefined. Cohesion returns NULL for invalid stored values and raises CD02034 for invalid query operands.
+- Cosmos DB offers geography and planar geometry modes for `ST_DISTANCE`. Cohesion's GEO_DISTANCE always uses the specified sphere in metres and GEO_WITHIN_DISTANCE compares metres inclusively.
+- Cosmos DB's `ST_WITHIN` requires interior overlap. Cohesion includes a point lying solely on an edge or vertex.
+- Cosmos DB's `ST_INTERSECTS` tests spatial intersection. Cohesion also accepts gaps within the shared spherical tolerance.
+
 ### Planar indexes and queries
 
 ```sql
@@ -1337,6 +1438,8 @@ them. Query shapes can extend beyond the index extent.
 | `PLANAR_WITHIN_CIRCLE(path, [x,y], radius)` | At most the nonnegative finite radius from the center, including the circumference. Radius zero matches the center. |
 | `PLANAR_WITHIN_POLYGON(path, [[x,y], ...])` | Inside one simple polygon, including edges and vertices. Supply at least three vertices in either winding. Closing the ring explicitly is optional. |
 | `PLANAR_DISTANCE(path, [x,y])` | Euclidean distance in coordinate units, returned as an OQL decimal. |
+
+Both the planar family and GEO_WITHIN include points on polygon edges and vertices.
 
 Malformed shape arguments raise CD02033, including self-intersecting polygons.
 Literal and parameter shapes are checked even for an empty collection. The closed
@@ -1479,7 +1582,7 @@ adjacent phrase cannot bridge that gap. Each indexed path has its own term names
 The case-sensitive analyzer names are `simple` (default) and `english`. Both use the core's
 Unicode word analysis with accents preserved. English removes stop words and stems terms.
 The analyzer processes both indexed values and query terms, including prefixes.
-`COHESION_SCHEMA.INDEXES` reports `INDEX_KIND` (`FTS`, `BTREE`, `VECTOR` or `PLANAR`) and `ANALYZER` (the analyzer
+`COHESION_SCHEMA.INDEXES` reports `INDEX_KIND` (`FTS`, `BTREE`, `VECTOR`, `PLANAR` or `GEO`) and `ANALYZER` (the analyzer
 name or NULL for other kinds). `PATH` is still the first rendered path, `PATHS` the ordered array.
 Both flags are false for FTS. Normal ownership, conditional DDL, DROP and autocommit rules apply.
 

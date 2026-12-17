@@ -730,7 +730,8 @@ CD00007 for the same count rule at parse and plan time:
 | `CD02031` | Analyzed document exceeds the vector payload limit |
 | `CD02032` | Point outside a planar index extent during build or write |
 | `CD02033` | Malformed planar query shape |
-| `CD03029` | Unsupported full-text, vector or planar index key, option placement or clause |
+| `CD02034` | Invalid GeoJSON query geometry or metre threshold |
+| `CD03029` | Unsupported full-text, vector, planar or geospatial index key, option placement or clause |
 | `CD03030` | Unknown full-text analyzer |
 
 `DocumentQueryRequest.FromOql` and a directly constructed typed query with parse errors
@@ -749,7 +750,7 @@ and these virtual OQL sources.
 
 | Source | Document properties | Cardinality |
 | --- | --- | --- |
-| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING`, `INDEX_KIND`, `ANALYZER`, `DIMENSION`, `SIMILARITY`, `MIN`, `MAX`, `BITS` | INDEX_KIND is BTREE, FTS, VECTOR or PLANAR. ANALYZER is the FTS analyzer name. DIMENSION and SIMILARITY hold vector options. MIN, MAX and BITS hold planar options. Inapplicable options are NULL. One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
+| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING`, `INDEX_KIND`, `ANALYZER`, `DIMENSION`, `SIMILARITY`, `MIN`, `MAX`, `BITS` | INDEX_KIND is BTREE, FTS, VECTOR, PLANAR or GEO. ANALYZER is the FTS analyzer name. DIMENSION and SIMILARITY hold vector options. MIN, MAX and BITS hold planar options. Inapplicable options are NULL. One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One document per visible collection; `OBJECT_TYPE` is `COLLECTION` |
 | `COHESION_SCHEMA.COLLECTIONS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OWNER`, `OWNING_SCHEMA`, `INDEX_COUNT` | One document per visible collection. The count includes its visible index definitions |
 | `COHESION_SCHEMA.FIELDS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `FIELD_PATH`, `FIELD_DEPTH`, `DATA_TYPE`, `DOCUMENT_COUNT`, `SAMPLED_DOCUMENTS`, `IS_SAMPLE_COMPLETE`, `IS_PATH_LIST_COMPLETE` | One document per sampled collection, field path and JSON kind |
@@ -1971,6 +1972,77 @@ is recorded for owner review; P8 (#1264) later absorbs the description into its 
 
 ## Index planning and writes
 
+### Geospatial indexes
+
+A GEO definition belongs to its collection and owns one nonunique B-tree.
+The existing private spatial options reference distinguishes GEO (no planar
+extent) from PLANAR and ordinary definitions. Equality and hashing include
+the method. The path list carries only paths. Scalar seek and ordering proofs
+exclude both spatial methods. See the [OQL contract](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#geospatial-indexes-and-queries).
+
+#### Reproducible postings
+
+Catalog navigates the path and calls the engine for a set of keys. The engine
+borrows the JSON element's original UTF-8 span, then calls
+`DatabaseGeography.FromGeoJson` and `SphericalGeography.IsValid`. Invalid,
+missing, NULL and empty inputs contribute no posting. Each remaining value
+contributes its packed catalog reference under every distinct unsigned
+big-endian cell ID returned by `Cover(shape)`.
+
+The immutable geography grid uses SRID 4326 and `SphericalGeography.MongoDbRadius`
+(6,378,100 metres). Documents pins `DocumentSpatialIndexOptions.GeoCoveringLimit`
+at **16**. This allows refinement beyond the six face roots while bounding
+write amplification and undo at 16 postings per version. No definition reads
+a changing library default or stores a per-index limit. An update reconstructs
+the old keys by covering the old value again. **Changing the limit or the
+shared covering algorithm changes the stored postings and requires an index
+record version bump and a rebuild.** A Documents test pins the physical IDs
+for a point, a date-line crossing, a polar cap and a multipolygon.
+
+Build extracts a key set per visible version and uses the ordinary bounded
+64-entry chunks, original visibility stamps and publication protocol.
+Maintenance reserves both sets and undo receipts, tombstones every old
+posting and inserts the new version even for retained cells. Per-posting
+undo, snapshot visibility, crash cleanup, DROP and generation retirement
+therefore follow the same rules as the other B-trees.
+
+#### Exact queries and memory
+
+Bind fixed literal and parameter geometries before opening the input, including
+EXPLAIN and empty collections. Cache the validated shape by call identity
+only for the statement. Serialize literal tokens directly to UTF-8 to preserve
+repeated members and numeric precision for the shared reader. The engine uses
+spherical minimum distance and its
+inclusive threshold with the grid radius, shared intersection with its own
+ten-micrometre tolerance and `Covers(query, stored)` for boundary-inclusive
+containment. Empty operands retain the shared NULL distance and false relations.
+
+`GeoRangeScan` covers the query with the requested distance buffer or zero,
+then scans the merged inclusive ancestor and descendant ranges. One visible
+reference can occur in several cells. Deduplicate references before loading
+candidates and run the full WHERE in ordinal document order, including for
+UPDATE and DELETE. This removes coarse-cell and envelope false positives.
+
+`GeoNearest` shares the planar ordering, result inference and 4,096-row
+window rules below. Only a nonempty Point can seed the shared expanding
+search. Stored values may have any shape. If a closer shape were unseen, a
+cell covering its closest point would still lie outside the visited rings,
+whose lower bound already exceeds the cutoff. The callback checks the full
+predicate and uses exact shape distance. A bounded set keeps a multi-cell
+winner out of the OQL queue on subsequent encounters. An evicted identity
+cannot beat the improving cutoff. For NULLS FIRST, an underfilled NULLS LAST
+page or result inference, inspect visible catalog entries at the same snapshot
+to find rows without postings. This can read the whole collection. A filled
+NULLS LAST page with fixed types needs no such pass. `ExactGeo` reports the
+reason for exact evaluation, including non-point or empty query shapes.
+
+The statement grant admits JSON construction, the parsed tree and topology
+scratch before parsing, plus the covering, cursor buffers, deduplication set,
+ranking queues, NULL scan directory and retained results. Build and maintenance
+lease content, JSON metadata and extraction scratch per version and account
+for the retained postings separately. Exhaustion raises CD05018. A malformed
+query raises CD02034. Traversal and spatial operations poll cancellation.
+
 ### Planar indexes
 
 A planar definition owns one nonunique B-tree and inherits its collection's
@@ -2180,7 +2252,7 @@ before choosing the first visible covering FTS definition in ordinal name order,
 the optional name. Compile clauses with its analyzer to positional `TextQuery` nodes. A
 clause over all paths becomes a disjunction of path-local expressions. Conjoin positive
 clauses within each alternative and subtract the union of its exclusions. Ordinary index
-selection skips FTS, vector and planar definitions. EXPLAIN emits `FullTextSearch` with the selected name.
+selection skips FTS, vector, planar and geospatial definitions. EXPLAIN emits `FullTextSearch` with the selected name.
 
 An execution stores visible hit sets by call identity and resolves scores by source binding.
 A positive mandatory conjunct on the driving collection can seed candidate reads. Choose the
@@ -3376,7 +3448,7 @@ The fields below appear consecutively beginning at offset 18. No trailing fields
 | --- | --- | --- |
 | 1 collection | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
 | 2 document | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 IEEE CRC-32 |
-| 4 index definition (v7) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS, 16 for a vector followed by UInt16 dimension and byte similarity, 32 for a planar path followed by binary64 minimum, binary64 maximum and byte bits), UInt64 physical generation identity |
+| 4 index definition (v7) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS, 16 for a vector followed by UInt16 dimension and byte similarity, 32 for a planar path followed by binary64 minimum, binary64 maximum and byte bits, 64 for GEO with no option bytes), UInt64 physical generation identity |
 | 5 physical registration (v7) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index, 3 HNSW) |
 
 Kinds 1 and 2 remain v1. Every index uses v7, including scalar-only definitions and physical
@@ -3389,8 +3461,10 @@ FTS uses only scalar path descriptors. Its flag fixes analyzer version 1 with ac
 The posting registration names the shared posting root. Flag 16 requires a single scalar
 path and a dimension from 1 through 2,000. Similarity tags are 1 COSINE, 2 DOT, 3 L2 and
 4 L2_SQUARED. The companion registration has kind 0. Flag 32 requires one scalar path,
-finite increasing bounds and 1 through 30 bits. It uses a single kind 0 registration.
-Other flag combinations are invalid.
+finite increasing bounds and 1 through 30 bits. Flag 64 requires one scalar path and
+adds no field before the generation identity. Both spatial methods use a single kind 0
+registration. Other flag combinations and unknown bits are corruption (CD06105).
+A v7 reader predating GEO therefore refuses a definition with flag 64.
 
 Each key descriptor is a byte kind (0 scalar path, 1 DISTINCT array), then a string path.
 For an array key the path is element-relative (empty means the element itself), followed by

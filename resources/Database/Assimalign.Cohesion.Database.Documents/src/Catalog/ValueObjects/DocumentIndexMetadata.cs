@@ -9,11 +9,11 @@ using Assimalign.Cohesion.Database.Documents.Protocol;
 namespace Assimalign.Cohesion.Database.Documents.Catalog;
 
 /// <summary>
-/// Describes a tree, full-text, vector or planar index with ordered, case-sensitive document key paths.
+/// Describes a tree, full-text, vector, planar or geospatial index with ordered, case-sensitive document key paths.
 /// </summary>
 public readonly record struct DocumentIndexMetadata
 {
-    // One reference carries the index family's options so planar and future geo indexes can share this field.
+    // Both spatial methods share this one reference. A null reference denotes a nonspatial index.
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     private readonly DocumentSpatialIndexOptions? _spatialOptions;
 
@@ -91,6 +91,16 @@ public readonly record struct DocumentIndexMetadata
         init => _spatialOptions = value is null ? null : new(value);
     }
 
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    internal DocumentSpatialIndexOptions? Spatial
+    {
+        get => _spatialOptions;
+        init => _spatialOptions = value;
+    }
+
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    internal bool IsGeo => _spatialOptions is { Planar: null };
+
     // Physical generations are positive Int64 transaction sequences. The high
     // half is disjoint, with the high bit alone reserved for content pages.
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
@@ -116,7 +126,7 @@ public readonly record struct DocumentIndexMetadata
     public ulong ObjectId { get; }
 
     /// <summary>
-    /// Compares index definitions, including analyzer, vector and planar options and the values of their ordered keys.
+    /// Compares index definitions, including analyzer, vector and spatial options and the values of their ordered keys.
     /// </summary>
     /// <param name="other">The other definition.</param>
     /// <returns>Whether every definition field is equal.</returns>

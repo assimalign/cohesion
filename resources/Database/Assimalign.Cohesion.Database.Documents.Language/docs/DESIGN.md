@@ -171,7 +171,7 @@ Lexical recognition preserves the established vocabulary so rejected constructs 
 | `FETCH` | No | The SQL FETCH FIRST spelling is not adopted; one CK00001 at FETCH |
 | `CREATE COLLECTION` | Yes | One database-local collection, optionally `IF NOT EXISTS` |
 | `DROP COLLECTION` | Yes | One database-local collection, optionally `IF EXISTS` |
-| `CREATE INDEX` | Yes | 1..32 ordered scalar paths, one DISTINCT ARRAY key or USING FTS on paths. Scalar B-trees support UNIQUE. All support IF NOT EXISTS |
+| `CREATE INDEX` | Yes | 1..32 ordered scalar paths, one DISTINCT ARRAY key, USING FTS on paths, or USING PLANAR or USING GEO on one path. Scalar B-trees support UNIQUE. All support IF NOT EXISTS |
 | `CREATE VECTOR INDEX` | Yes | One path marked VECTOR, required dimension and optional similarity. Supports IF NOT EXISTS |
 | `DROP INDEX` or `DROP VECTOR INDEX` | Yes | One named index in one collection, optional IF EXISTS and required ON |
 | `SUBQUERY` | Yes | Parenthesized SELECT returns an array; lexical correlation and DML expression positions execute |
@@ -828,8 +828,8 @@ object       := '{' [(string | identifier) ':' expression (',' (string | identif
 metadata     := META '(' [identifier] ')' '.' (id | version)
 create-collection := CREATE COLLECTION [IF NOT EXISTS] collection
 drop-collection   := DROP COLLECTION [IF EXISTS] collection
-create-index := CREATE [UNIQUE] INDEX [IF NOT EXISTS] identifier ON collection '(' index-path [INCLUDE MISSING] (',' index-path)* ')' [USING index-method [WITH method-options]]
-index-method := FTS | PLANAR
+create-index := CREATE [UNIQUE] INDEX [IF NOT EXISTS] identifier ON collection '(' index-path [INCLUDE MISSING] (',' index-path)* ')' [USING index-method]
+index-method := (FTS | PLANAR) [WITH method-options] | GEO
 create-vector-index := CREATE VECTOR INDEX [IF NOT EXISTS] identifier ON collection '(' index-path VECTOR ')' WITH vector-options
 vector-options := '{' dimension [',' similarity] '}' | '{' similarity ',' dimension '}'
 dimension    := '"dimension"' ':' integer
@@ -1204,6 +1204,18 @@ bad options use CD02029. Neither PLANAR nor the function names become keywords.
 parameters. The profile fixes arity and Boolean or decimal result type.
 The engine checks the shapes, chooses spatial access and rechecks candidates.
 See [Planar indexes and queries](DIALECT.md#planar-indexes-and-queries).
+
+The same contextual method parser sets `OqlCreateIndexExpression.IsGeo` for
+`USING GEO`. It requires one document path, admits no WITH object and leaves
+the planar, vector and analyzer settings absent. Conflicting keys, options and
+clauses receive CD03029. GEO stays outside the keyword set. GEO_DISTANCE,
+GEO_WITHIN and GEO_INTERSECTS take two arguments, GEO_WITHIN_DISTANCE three.
+Only distance returns a decimal. The predicates return Boolean. All four use
+ordinary call nodes. The object grammar also accepts double-quoted strings
+in the query object. During binding the engine passes literal members in
+source order, including repeated names, to the shared reader. It checks
+fixed arguments before scanning, delegates validity to the shared types and
+reports CD02034 for an invalid query. See [Geospatial indexes and queries](DIALECT.md#geospatial-indexes-and-queries).
 
 The optional `USING FTS` suffix sets `OqlCreateIndexExpression.FullTextAnalyzer` to the
 analyzer name, including `simple` when WITH is absent. Other index kinds leave this property null.

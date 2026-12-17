@@ -20,7 +20,7 @@ internal sealed class DocumentAggregateMemory
 
     // Fixed literal and parameter shapes belong to this statement, never to
     // the reusable syntax tree. Validation and all evaluators share them.
-    internal System.Collections.Generic.Dictionary<OqlCallExpression, DocumentPlanarShape>? PlanarShapes { get; set; }
+    internal System.Collections.Generic.Dictionary<OqlCallExpression, object>? SpatialShapes { get; set; }
 
     internal int WindowRestartVisits => _windowRestartVisits;
 
@@ -78,7 +78,7 @@ internal sealed class DocumentAggregateMemory
         _windowRestartVisits++;
     }
 
-    internal void Clear() { PlanarShapes = null; _bytes = 0; _windowRestartVisits = 0; _generation++; }
+    internal void Clear() { SpatialShapes = null; _bytes = 0; _windowRestartVisits = 0; _generation++; }
 
     internal void ReleaseResult(long bytes, int generation)
     { if (generation == _generation) { Release(bytes); } }

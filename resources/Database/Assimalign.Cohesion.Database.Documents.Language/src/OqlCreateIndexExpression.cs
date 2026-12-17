@@ -7,7 +7,7 @@ using Assimalign.Cohesion.Database.Language;
 namespace Assimalign.Cohesion.Database.Documents.Language;
 
 /// <summary>
-/// An index creation statement for a tree, full-text, vector or planar index.
+/// An index creation statement for a tree, full-text, vector, planar or geospatial index.
 /// Tree indexes can include one <c>DISTINCT ARRAY</c> key.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("OqlCreateIndexExpression")]
@@ -93,6 +93,11 @@ public sealed class OqlCreateIndexExpression : OqlExpression
     public string? VectorSimilarity { get; internal init; }
 
     /// <summary>
+    /// Gets whether the index uses the spherical <c>USING GEO</c> method.
+    /// </summary>
+    public bool IsGeo { get; internal init; }
+
+    /// <summary>
     /// Gets the inclusive lower bound on both planar axes, or null for other methods.
     /// </summary>
     public double? PlanarMin { get; internal init; }
@@ -130,6 +135,7 @@ public sealed class OqlCreateIndexExpression : OqlExpression
         public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Documents.Language.OqlPathExpression> Paths => _target.Paths;
         public IReadOnlyList<OqlExpression> Keys => _target.Keys;
         public string? FullTextAnalyzer => _target.FullTextAnalyzer;
+        public bool IsGeo => _target.IsGeo;
         public double? PlanarMin => _target.PlanarMin;
         public double? PlanarMax => _target.PlanarMax;
         public int? PlanarBits => _target.PlanarBits;
