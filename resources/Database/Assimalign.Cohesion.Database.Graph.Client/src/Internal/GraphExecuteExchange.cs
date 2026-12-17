@@ -60,7 +60,7 @@ internal sealed class GraphExecuteExchange
                     for (int index = 0; index < decoded.Length; index++)
                     {
                         var column = header.Columns[index];
-                        if ((DatabaseType)(column.Type & 0x7f) is DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography or DatabaseType.Array) { throw new ProtocolException(ErrorMessages.CompositeRowMalformed); }
+                        if ((DatabaseType)(column.Type & 0x7f) is DatabaseType.Geography or DatabaseType.Array) { throw new ProtocolException(ErrorMessages.CompositeRowMalformed); }
                         _compositeColumns[index] = (column.Type & 0x80) != 0;
                         decoded[index] = new GraphColumn(column.Name, index, (DatabaseType)(column.Type & 0x7f));
                     }

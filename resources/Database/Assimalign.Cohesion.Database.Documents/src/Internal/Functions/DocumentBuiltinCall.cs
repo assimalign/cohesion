@@ -28,6 +28,8 @@ internal readonly ref struct DocumentBuiltinCall
     }
     internal object? Invoke(string name, scoped in DocumentArguments values)
     {
+        if (DocumentVectors.IsDistance(name))
+        { return DocumentVectors.Distance(values[0].Value, values[1].Value, values[2].Value, _cancellationToken); }
         if (name is "NOW_STR" or "NOW_MILLIS")
         {
             var instant = _transactionStart ?? throw new DocumentPlanningException("CD05001", ErrorMessages.FunctionClockMissing);

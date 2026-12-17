@@ -305,6 +305,15 @@ internal sealed partial class DocumentPlanner
                                     ? "intersection_erases_order" : "not_selected") : "")));
                     }
                     break;
+                case DocumentVectorPath vector:
+                    Add("HnswScan", parent, vector.Index.Name,
+                        $"metric={DocumentVectorValue.Name(vector.Index.Similarity)}; dimension={vector.Index.Dimension}; top_k={vector.Count}; " +
+                        $"ef_search={vector.Breadth}; max_visits={DocumentVectorPath.MaxVisits}; filter=inside_scan; short_scan=exact");
+                    break;
+                case DocumentExactDistancePath exact:
+                    Add("ExactVectorDistance", parent, detail: "reason=" + exact.Reason);
+                    AddAccess(exact.Input, parent);
+                    break;
                 case DocumentSearchPath search:
                     foreach (var input in search.Inputs)
                     {
@@ -416,6 +425,7 @@ internal sealed partial class DocumentPlanner
                 (access is DocumentOrderingPath { Consumed: not null }
                     ? "; consumed=True; sort=elided; early_paging=" + logical.CanStopEarly +
                         (logical.CanStopEarly ? "" : "; paging_reason=result_type_inference")
+                    : access is DocumentVectorPath ? "; sort=retained; order_reason=vector_candidates"
                     : "; sort=retained; order_reason=" + (access is DocumentOrderingPath analysis
                         ? analysis.Input is DocumentIntersectionPath ? "intersection_erases_order" :
                             analysis.Candidates.FirstOrDefault()?.Ordering.Reason ?? "no_index"

@@ -18,7 +18,7 @@ public class GqlLanguageProfileTests
         profile.Keywords.ToArray().ShouldContain("MATCH");
         profile.Keywords.ToArray().ShouldContain(GqlClauses.Create);
         profile.Supports(GqlClauses.Create).ShouldBeFalse();
-        profile.Functions.ToArray().ShouldBe(["element_id", "elementId", "labels", "type", "properties", "keys", "startNode", "endNode", "path_length", "length", "nodes", "edges", "relationships", "lower", "toLower", "upper", "toUpper", "trim", "substring", "replace", "char_length", "character_length", "size", "abs", "ceil", "ceiling", "floor", "round", "sqrt", "ln", "log", "mod", "toString", "toInteger", "toFloat", "toBoolean", "current_date", "current_timestamp", "cast", "reduce", "count", "sum", "avg", "min", "max", "collect_list", "collect"]);
+        profile.Functions.ToArray().ShouldBe(["element_id", "elementId", "labels", "type", "properties", "point", "vector", "keys", "startNode", "endNode", "path_length", "length", "nodes", "edges", "relationships", "lower", "toLower", "upper", "toUpper", "trim", "substring", "replace", "char_length", "character_length", "size", "abs", "ceil", "ceiling", "floor", "round", "sqrt", "ln", "log", "mod", "toString", "toInteger", "toFloat", "toBoolean", "current_date", "current_timestamp", "cast", "reduce", "count", "sum", "avg", "min", "max", "collect_list", "collect"]);
     }
 
     [Theory]

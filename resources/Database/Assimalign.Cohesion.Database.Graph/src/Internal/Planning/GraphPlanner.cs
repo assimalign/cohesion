@@ -64,7 +64,7 @@ internal sealed partial class GraphPlanner
         {
             token.ThrowIfCancellationRequested();
             _parameters = normalizedParameters ? parameters : ParameterBindings.Normalize(parameters, name => new GraphPlanningException(
-                "CG01014", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), query.Location), GraphCompositeValues.RefuseVectorParameter);
+                "CG01014", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), query.Location), GraphCompositeValues.ValidateParameterTypes);
             if (_nativeExpressions is ReductionPlanningState previous) { previous.Work = null; }
             if (_nativeExpressions is CorrelatedPlanningState correlated) { correlated.Subplans = null; correlated.Anti = null; }
             GraphPlan? plan = null;
@@ -1018,7 +1018,7 @@ internal sealed partial class GraphPlanner
                         { GqlPropertyExpression property => property.Property, GqlMemberExpression member => member.Member, _ => null };
                         if (propertyName is not null && alias.Kind == GraphProjectionKind.Path)
                         { throw new GraphPlanningException("CG03003", ErrorMessages.SortPathProperty, expression.Location); }
-                        if (propertyName is not null && alias.Kind == GraphProjectionKind.Scalar && Shape(alias.Expression).Scalars[0])
+                        if (propertyName is not null && alias.Kind == GraphProjectionKind.Scalar && ExcludesMembers(Shape(alias.Expression), propertyName))
                         { throw new GraphPlanningException("CG03003", ErrorMessages.MemberBindingRequired, expression.Location); }
                         if (propertyName is not null && Shape(alias.Expression).Group)
                         { throw new GraphPlanningException("CG03003", ErrorMessages.MemberBindingRequired, expression.Location); }
@@ -1547,6 +1547,7 @@ internal sealed partial class GraphPlanner
                         return shape.Type switch
                         {
                             DatabaseType.String => GraphFunctionKind.String, DatabaseType.Boolean => GraphFunctionKind.Boolean,
+                            DatabaseType.Vector => GraphFunctionKind.Vector, DatabaseType.Geometry => GraphFunctionKind.Point,
                             DatabaseType.Date => GraphFunctionKind.Date, DatabaseType.DateTimeOffset => GraphFunctionKind.Timestamp,
                             DatabaseType.Int64 or DatabaseType.Int32 => GraphFunctionKind.Integral,
                             DatabaseType.Float32 or DatabaseType.Float64 or DatabaseType.Decimal => GraphFunctionKind.NonIntegral,
@@ -1639,11 +1640,16 @@ internal sealed partial class GraphPlanner
             }
             return entity;
         }
+        static bool ExcludesMembers(GraphBindingShape shape, string property)
+            => shape.Scalars[0] && (shape.ValueKind & GraphFunctionKind.Point) == 0 && shape.Type != DatabaseType.Geometry &&
+                !(shape.ValueKind == GraphFunctionKind.Unknown &&
+                    property is "x" or "y" or "z" or "longitude" or "latitude" or "height" or "crs" or "srid");
+
         void ValidateMemberOwner(string variable, GqlExpression expression, string property)
         {
             var kind = RequireVariable(variable);
             if (kind == BindingKind.Path || kind == BindingKind.Value &&
-                shapes.TryGetValue(variable, out var shape) && (shape.Scalars[0] || shape.Group))
+                shapes.TryGetValue(variable, out var shape) && (ExcludesMembers(shape, property) || shape.Group))
             { throw new GraphPlanningException("CG03003", ErrorMessages.MemberBindingRequired, expression.Location); }
             if (!writes && (kind is BindingKind.Node or BindingKind.Relationship ||
                 shapes.TryGetValue(variable, out var entityShape) && IsEntityKind(entityShape.ValueKind)))

@@ -30,6 +30,7 @@ internal static class GraphScalarFunctions
 
     internal static GraphFunctionKind Argument(GqlScalarFunction function, int index) => function switch
     {
+        GqlScalarFunction.Point => GraphFunctionKind.Map, GqlScalarFunction.Vector => GraphFunctionKind.List,
         GqlScalarFunction.ElementId => GraphFunctionKind.Node | GraphFunctionKind.Relationship,
         GqlScalarFunction.Labels => GraphFunctionKind.Node,
         GqlScalarFunction.Type or GqlScalarFunction.StartNode or GqlScalarFunction.EndNode => GraphFunctionKind.Relationship,
@@ -41,7 +42,7 @@ internal static class GraphScalarFunctions
         GqlScalarFunction.ToInteger => GraphFunctionKind.Number | GraphFunctionKind.String | GraphFunctionKind.Boolean,
         GqlScalarFunction.ToFloat => GraphFunctionKind.Number | GraphFunctionKind.String,
         GqlScalarFunction.ToBoolean => GraphFunctionKind.Integral | GraphFunctionKind.String | GraphFunctionKind.Boolean,
-        GqlScalarFunction.ToString => GraphFunctionKind.Scalar,
+        GqlScalarFunction.ToString => GraphFunctionKind.Scalar & ~(GraphFunctionKind.Vector | GraphFunctionKind.Point),
         _ => GraphFunctionKind.Number,
     };
 
@@ -49,6 +50,7 @@ internal static class GraphScalarFunctions
     {
         GqlScalarFunction.StartNode or GqlScalarFunction.EndNode => GraphFunctionKind.Node,
         GqlScalarFunction.Labels or GqlScalarFunction.Keys or GqlScalarFunction.Nodes or GqlScalarFunction.Relationships => GraphFunctionKind.List,
+        GqlScalarFunction.Point => GraphFunctionKind.Point, GqlScalarFunction.Vector => GraphFunctionKind.Vector,
         GqlScalarFunction.Properties => GraphFunctionKind.Map,
         GqlScalarFunction.ElementId or GqlScalarFunction.Type or GqlScalarFunction.Lower or GqlScalarFunction.Upper or
             GqlScalarFunction.Trim or GqlScalarFunction.Substring or GqlScalarFunction.Replace or GqlScalarFunction.ToString => GraphFunctionKind.String,
@@ -66,6 +68,7 @@ internal static class GraphScalarFunctions
         GraphNode => GraphFunctionKind.Node, GraphRelationship => GraphFunctionKind.Relationship, GraphPath => GraphFunctionKind.Path,
         string => GraphFunctionKind.String, bool => GraphFunctionKind.Boolean, System.Collections.IList when value is not byte[] => GraphFunctionKind.List,
         System.Collections.Generic.IReadOnlyDictionary<string, object?> => GraphFunctionKind.Map,
+        GraphPoint => GraphFunctionKind.Point, DatabaseVector => GraphFunctionKind.Vector,
         DateOnly => GraphFunctionKind.Date, DateTimeOffset => GraphFunctionKind.Timestamp,
         byte or sbyte or short or ushort or int or uint or long or ulong => GraphFunctionKind.Integral,
         _ => GraphValueComparer.IsNumber(value) ? GraphFunctionKind.NonIntegral : GraphFunctionKind.Unknown,
@@ -82,6 +85,7 @@ internal static class GraphScalarFunctions
 
     internal static DatabaseType Type(GqlScalarFunction function) => function switch
     {
+        GqlScalarFunction.Point => DatabaseType.Geometry, GqlScalarFunction.Vector => DatabaseType.Vector,
         GqlScalarFunction.CurrentDate => DatabaseType.Date,
         GqlScalarFunction.CurrentTimestamp => DatabaseType.DateTimeOffset,
         GqlScalarFunction.ElementId or GqlScalarFunction.Type or GqlScalarFunction.Lower or GqlScalarFunction.Upper or

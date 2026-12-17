@@ -95,7 +95,7 @@ public sealed partial class GqlQueryParser
     {
         if (Failed) { return null; }
         var token = Current;
-        GqlSchemaPropertyType? type = token.Type is TokenType.Identifier or TokenType.Keyword ? token.Text.ToUpperInvariant() switch
+        GqlSchemaPropertyType? type = token.Type is TokenType.Identifier or TokenType.Keyword or TokenType.Function ? token.Text.ToUpperInvariant() switch
         {
             "BOOLEAN" or "BOOL" => GqlSchemaPropertyType.Boolean,
             "INT8" => GqlSchemaPropertyType.Int8,
@@ -105,6 +105,8 @@ public sealed partial class GqlQueryParser
             "FLOAT32" => GqlSchemaPropertyType.Float32,
             "FLOAT64" or "FLOAT" => GqlSchemaPropertyType.Float64,
             "DECIMAL" => GqlSchemaPropertyType.Decimal,
+            "VECTOR" => GqlSchemaPropertyType.Vector,
+            "POINT" => GqlSchemaPropertyType.Point,
             "STRING" => GqlSchemaPropertyType.String,
             _ => null,
         } : null;
