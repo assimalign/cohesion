@@ -59,9 +59,9 @@ public sealed partial class GraphStore
             detached = true;
         }
         if (detached) { OpenIndexes(scheduleReclamation: false); }
-        // Open only, before admitting operations. Allocation survives bracket rollback, while
-        // the registration may not. Recover only owners with no definition at all; fixed owners
-        // and trees with a retained definition must follow their ordinary recovery contracts.
+        // Open only, before admitting operations. Rollback returns new pages.
+        // Check for orphaned owners in the recovered directory, leaving fixed
+        // owners, registrations and retained definitions to their recovery paths.
         ulong afterOwner = 0;
         while (true)
         {

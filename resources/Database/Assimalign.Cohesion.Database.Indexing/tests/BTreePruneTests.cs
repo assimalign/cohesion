@@ -87,6 +87,59 @@ public sealed class BTreePruneTests
         (await harness.IndexManager.PruneAsync(bound)).ShouldBe(0);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Indexing] - Prune: resume by the separator after a provisional sibling disappears")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PruneAsync_RolledBackSplitAtBudget_ShouldResumeOnRestoredLeaf(bool reassign)
+    {
+        // Arrange. Sequential long keys leave six entries on each left page.
+        // The final committed tombstone moves to the provisional right sibling.
+        await using var harness = new IndexTestHarness();
+        var setup = await harness.BeginAsync();
+        var index = await harness.IndexManager.CreateIndexAsync(setup, 1, new IndexDefinition("prune"));
+        await harness.CommitAsync(setup);
+        var deletion = await harness.BeginAsync();
+        await harness.CommitAsync(deletion);
+        int last = BTreeIndexManager.PrunePageBudget * 6 + 1;
+        using (var build = harness.Storage.BeginTransaction())
+        {
+            for (int key = 1; key <= last; key++)
+            {
+                await index.InsertVersionAsync(build, BTreePayloadTests.Key(key), (ulong)key,
+                    setup.Sequence, key == last ? deletion.Sequence : default);
+            }
+            build.Commit();
+        }
+        var committed = harness.Storage.GetOwnerIndexPages(1);
+        BTreeShape.Read(harness.Storage, index.RootPageId).LeafCounts.Count.ShouldBe(BTreeIndexManager.PrunePageBudget);
+        using var split = harness.Storage.BeginTransaction();
+        await index.InsertVersionAsync(split, BTreePayloadTests.Key(last + 1), (ulong)(last + 1), setup.Sequence, default);
+        BTreeShape.Read(harness.Storage, index.RootPageId).LeafCounts.Count.ShouldBe(BTreeIndexManager.PrunePageBudget + 1);
+        var added = harness.Storage.GetOwnerIndexPages(1).Except(committed).ToArray();
+        var bound = new TransactionSequence(deletion.Sequence.Value + 1);
+        (await harness.IndexManager.PruneAsync(bound)).ShouldBe(0);
+
+        // Act
+        split.Rollback();
+        foreach (var page in added) { harness.Storage.FreeSpaceMap.IsAllocated(page).ShouldBeFalse(); }
+        if (reassign)
+        {
+            using var other = harness.Storage.BeginTransaction();
+            foreach (var page in added)
+            {
+                using var pin = harness.Storage.AllocatePageForWrite(other, Storage.PageType.Index, 2);
+                added.ShouldContain(pin.Id);
+            }
+            other.Commit();
+        }
+        long removed = await harness.IndexManager.PruneAsync(bound);
+
+        // Assert
+        removed.ShouldBe(1);
+        Count(harness).ShouldBe(last - 1);
+        (await harness.IndexManager.PruneAsync(bound)).ShouldBe(0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - Prune: the shared page budget resumes across catalog drop and create (#1195)")]
     public async Task PruneAsync_ManyIndexesAndCatalogChange_ShouldVisitEveryRemainingTree()
     {

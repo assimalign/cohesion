@@ -94,7 +94,7 @@ public sealed partial class BTreeIndex
     private readonly StoragePageLatch _latch;
     private readonly long _rootPageId;
     private readonly Func<TransactionSequence>? _pruneBound;
-    private long _nextPruneLeaf = -1;
+    private Separator? _nextPruneBoundary;
 
     internal BTreeIndex(
         Storage.Storage storage,
@@ -693,17 +693,22 @@ public sealed partial class BTreeIndex
     {
         StorageTransaction? transaction = null;
         long removed = 0;
-        long nextLeaf = -1;
+        Separator? nextBoundary;
         try
         {
             _latch.EnterWrite();
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                long leafId = _nextPruneLeaf < 0 ? DescendToLeftmostLeaf() : _nextPruneLeaf;
+                // A split can roll back between grants and return its sibling to
+                // another tree. Seek the saved separator in the current tree.
+                var boundary = _nextPruneBoundary;
+                var position = boundary is null ? default : boundary.AsSearchKey();
+                long leafId = DescendWithFence(position, boundary is not null, reverse: false,
+                    cursor: null, cancellationToken, out var upper);
+                nextBoundary = upper is { } fence ? CopyFence(fence) : null;
                 using var handle = _storage.PageManager.GetPage((PageId)leafId);
                 var node = OpenNode(handle.Page.AsBodySpan(), leafId);
-                nextLeaf = node.NextLeaf;
                 StoragePageHandle? writable = null;
                 try
                 {
@@ -727,11 +732,10 @@ public sealed partial class BTreeIndex
             }
             finally { _latch.ExitWrite(); }
 
-            // Publish continuation only after the page batch commits. A failed/cancelled batch
-            // restores under the enlisted tree latch and retries the same leaf next time.
+            // Advance only after commit. Failure retries the previous range.
             transaction?.Commit();
-            _nextPruneLeaf = nextLeaf;
-            return (removed, nextLeaf < 0);
+            _nextPruneBoundary = nextBoundary;
+            return (removed, nextBoundary is null);
         }
         finally { transaction?.Dispose(); }
     }
@@ -894,7 +898,7 @@ public sealed partial class BTreeIndex
                 ? BTreeSearchKey.AtEntry(last.Key, last.EntryReference, last.Writer)
                 : (reverse ? range.IsEndInclusive : !range.IsStartInclusive)
                     ? BTreeSearchKey.AfterKey(boundKey) : BTreeSearchKey.AtKey(boundKey);
-            long leafId = DescendCursor(position, bound.HasValue || continuation.HasValue || boundary is not null,
+            long leafId = DescendWithFence(position, bound.HasValue || continuation.HasValue || boundary is not null,
                 reverse, cursor, cancellationToken, out var leafBoundary);
             int examined = 0;
             bool firstLeaf = true;
@@ -924,9 +928,8 @@ public sealed partial class BTreeIndex
                         cursor.Continuation = null;
                         if (leafBoundary is { } fence)
                         {
-                            using var fencePage = _storage.PageManager.GetPage((PageId)fence.PageId);
+                            cursor.Boundary = CopyFence(fence);
                             cursor.PagesVisited++;
-                            cursor.Boundary = Separator.FromNode(OpenNode(fencePage.Page.AsBodySpan(), fence.PageId), fence.Slot);
                         }
                         else { cursor.Boundary = null; }
                         cursor.Completed = leafBoundary is null;
@@ -985,7 +988,13 @@ public sealed partial class BTreeIndex
         finally { _latch.ExitRead(); }
     }
 
-    private long DescendCursor(in BTreeSearchKey position, bool bounded, bool reverse, BTreeCursor cursor,
+    private Separator CopyFence((long PageId, int Slot) fence)
+    {
+        using var page = _storage.PageManager.GetPage((PageId)fence.PageId);
+        return Separator.FromNode(OpenNode(page.Page.AsBodySpan(), fence.PageId), fence.Slot);
+    }
+
+    private long DescendWithFence(in BTreeSearchKey position, bool bounded, bool reverse, BTreeCursor? cursor,
         CancellationToken cancellationToken, out (long PageId, int Slot)? leafBoundary)
     {
         long current = RootPageId;
@@ -994,7 +1003,7 @@ public sealed partial class BTreeIndex
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var handle = _storage.PageManager.GetPage((PageId)current);
-            cursor.PagesVisited++;
+            if (cursor is not null) { cursor.PagesVisited++; }
             var node = OpenNode(handle.Page.AsBodySpan(), current);
             if (node.IsLeaf) { return current; }
             int slot = bounded ? node.FindChildSlot(position) : reverse ? node.EntryCount - 1 : -1;
