@@ -111,7 +111,7 @@ internal sealed partial class SqlPlanner
         };
 
     internal static DatabasePlanDescription Describe(SqlPlan plan, IEnumerable<Diagnostic>? diagnostics = null,
-        SqlStatementMetrics? metrics = null, bool allowHashSpill = false)
+        SqlStatementMetrics? metrics = null, bool allowHashSpill = false, SqlCatalog? catalog = null)
     {
         var nodes = new List<DatabasePlanNode>();
         var spillPlan = plan;
@@ -457,10 +457,27 @@ internal sealed partial class SqlPlanner
             estimate ??= access switch { SqlIndexSeekPath seekPath => seekPath.Cost?.Estimate, SqlScanPath scanPath => scanPath.Cost?.Estimate, _ => null };
             string? probe = estimate is { } count ?
                 $"estimate_kind={(count.IsComplete ? "exact_probe" : "lower_bound")}; probe_entries={count.EntriesExamined}; probe_pages={count.PagesVisited}" : null;
+            if (access is SqlSpatialPath spatial)
+            {
+                string detail = $"SPATIAL ({spatial.Index.ColumnNames[0]}) {spatial.Predicate}; ranges={spatial.Ranges.Length}; recheck=WHERE";
+                if (metrics is not null)
+                {
+                    detail += $"; overflow_candidates={metrics.ActualCandidates(spatial) ?? 0}";
+                    if (metrics.Analysis(spatial) is { SpatialFallbacks: > 0 })
+                    { detail += "; SPATIAL unused: candidate memory limit, using table scan"; }
+                }
+                Add("SpatialIndexScan", parent, Target(table), spatial.Index.Name, detail, actual: actual);
+                return;
+            }
+            if (catalog?.GetPlanningIndexes(table.ObjectId).Any(index => index.Spatial is not null) == true)
+            {
+                var reason = (access as SqlScanPath)?.SpatialReason ?? "no eligible spatial filter on this scan (distance ordering uses an exact sort)";
+                probe = (probe is null ? "" : probe + "; ") + "SPATIAL unused: " + reason;
+            }
             if (access is SqlFullTextPath text)
             {
                 Add(text.TopK ? "FullTextTopK" : "FullTextIndexScan", parent, Target(table), text.Index.Name,
-                    $"FULLTEXT ({text.Index.ColumnNames[text.Column]}) config={text.Index.Analyzer!.Name}", actual: actual);
+                    $"FULLTEXT ({text.Index.ColumnNames[text.Column]}) config={text.Index.Analyzer!.Name}" + (probe is null ? "" : "; " + probe), actual: actual);
                 return;
             }
             if (access is SqlScanPath) { Add("TableScan", parent, Target(table), detail: probe, estimated: estimate?.Count, actual: actual); return; }

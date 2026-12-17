@@ -28,6 +28,8 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlSelectPlan { Access: SqlFullTextPath }) { return plan; }
         if (plan is SqlSelectPlan select)
         {
+            if (SpatialAccess(select, statement, cancellationToken) is { } spatial)
+            { return select with { Access = spatial }; }
             if (FindCoveredAccess(select, cancellationToken) is { } covered)
             {
                 return select with { Access = forceHeapForCoveredReads ? covered with { FetchHeap = true } : covered };
@@ -71,7 +73,7 @@ internal sealed partial class SqlPlanExecutor
         // join direction and hash selection must retain binding's path after invalidation.
         return definitionChanged ? plan : costed;
 
-        SqlPlan Rewrite(SqlPlan child) => child is SqlSelectPlan { Access: SqlScanPath } ||
+        SqlPlan Rewrite(SqlPlan child) => child is SqlSelectPlan { Access: SqlScanPath } scan && !MayUseSpatial(scan.Where) ||
             child is SqlSelectPlan { Access: SqlIndexSeekPath { Cost: null, Index.IsUnique: true } seek } &&
                 seek.EqualityValues.Count == seek.Index.ColumnNames.Count
                 ? child : CostCore(child, statement, cancellationToken, relations, retainedFrames);
@@ -91,6 +93,7 @@ internal sealed partial class SqlPlanExecutor
 
         SqlPlan CostSelect(SqlSelectPlan select)
         {
+            if (SpatialAccess(select, statement, cancellationToken) is { } spatial) { return select with { Access = spatial }; }
             var chosen = select.Access is SqlOrderedIndexPath ordered ? ChooseOrdered(select, ordered) : Choose(select.Table, select.Access);
             return ReferenceEquals(chosen, select.Access) ? select : select with { Access = chosen };
         }
@@ -412,7 +415,7 @@ internal sealed partial class SqlPlanExecutor
 
     internal static SqlCatalogIndex? FullRangeIndex(IReadOnlyList<SqlCatalogIndex> indexes)
         => indexes.OrderBy(index => index.IsPrimaryKey ? 0 : index.IsUnique ? 1 : 2)
-            .ThenBy(index => index.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(index => index.Analyzer is null && index.Predicate is null);
+            .ThenBy(index => index.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(index => index.Posting is null && index.Predicate is null);
 
     // Search saw one full-range observation per scan. The key fixes the table
     // and index descriptions, including the absence of any index. Re-open by

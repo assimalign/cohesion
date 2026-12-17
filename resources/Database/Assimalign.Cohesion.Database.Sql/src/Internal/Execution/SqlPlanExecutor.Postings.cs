@@ -40,14 +40,25 @@ internal sealed partial class SqlPlanExecutor
         catch (TextException error) { throw SqlTextSearch.Translate(error); }
     }
 
-    private static async ValueTask ChangePostingsAsync(SqlStatementContext statement, SqlLiveIndex live,
+    private static async ValueTask ChangePostingsAsync(SqlCatalogTable table, SqlStatementContext statement, SqlLiveIndex live,
         PostingIndex posting, object?[] values, ulong reference, bool insert, CancellationToken token)
     {
         // Row locks already established which physical version can be written.
         // A writer may have started before DDL or refreshed an upsert probe.
         var snapshot = statement.Transaction.CaptureCommittedSnapshot();
         if (!statement.Coordinator.TryGetStorageTransaction(statement.Transaction, out var bracket))
-        { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.TextIndexUnavailable); }
+        { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.PostingIndexUnavailable); }
+        if (live.Metadata.Spatial is { } spatial)
+        {
+            int ordinal = live.KeyOrdinals[0];
+            var keys = SqlSpatialIndex.Terms(SqlSpatialIndex.Grid(spatial, table.Columns[ordinal]), values[ordinal], token);
+            if (keys.Length == 0) { return; }
+            var change = insert
+                ? await posting.InsertAsync(bracket, snapshot, reference, 0, keys, token).ConfigureAwait(false)
+                : await posting.DeleteAsync(bracket, snapshot, reference, keys, token).ConfigureAwait(false);
+            change.Record(statement.Coordinator.VersionStore);
+            return;
+        }
         var analyzer = SqlTextSearch.Analyzer(live.Metadata.Analyzer!.Name);
         for (int column = 0; column < live.KeyOrdinals.Length; column++)
         {
@@ -74,16 +85,26 @@ internal sealed partial class SqlPlanExecutor
         var builder = await statement.Coordinator.BeginAsync(IsolationLevel.Snapshot, token).ConfigureAwait(false);
         try
         {
-            var analyzer = SqlTextSearch.Analyzer(metadata.Analyzer!.Name);
+            var grid = metadata.Spatial is { } spatial ? SqlSpatialIndex.Grid(spatial, table.Columns[ordinals[0]]) : null;
+            var analyzer = metadata.Analyzer is { } descriptor ? SqlTextSearch.Analyzer(descriptor.Name) : null;
             var snapshot = builder.Snapshot;
             foreach (var version in ScanVersions(table, token))
             {
                 if (!snapshot.IsVisible(version.Writer) ||
                     version.Deleter != TransactionSequence.None && snapshot.IsVisible(version.Deleter)) { continue; }
                 ulong reference = SqlRecordLocation.Pack(version.Location.PageId, version.Location.SlotIndex);
+                if (grid is not null)
+                {
+                    var keys = SqlSpatialIndex.Terms(grid, version.Values[ordinals[0]], token);
+                    if (keys.Length == 0) { continue; }
+                    memory.Reserve(48 + 200L * keys.Length);
+                    documents.Add((reference, 0));
+                    foreach (var key in keys) { terms.Add((key.Term, reference, key.Payload)); }
+                    continue;
+                }
                 for (int column = 0; column < ordinals.Length; column++)
                 {
-                    var vector = AnalyzeColumn(analyzer, version.Values[ordinals[column]]);
+                    var vector = AnalyzeColumn(analyzer!, version.Values[ordinals[column]]);
                     ulong document = reference | ((ulong)column << postingColumnShift);
                     memory.Reserve(48);
                     documents.Add((document, PostingTerm.GetDocumentLength(vector)));

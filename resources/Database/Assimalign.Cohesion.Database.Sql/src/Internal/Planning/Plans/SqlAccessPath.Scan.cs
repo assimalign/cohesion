@@ -7,6 +7,7 @@ internal sealed record SqlScanPath : SqlAccessPath
 {
     internal static SqlScanPath Instance { get; } = new();
     internal SqlAccessCost? Cost { get; init; }
+    internal string? SpatialReason { get; init; }
 
     private sealed class DebugView
     {

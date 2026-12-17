@@ -276,7 +276,7 @@ internal sealed partial class SqlPlanExecutor
             var binding = plan.Bindings[inner];
             foreach (var index in indexes[inner - start])
             {
-                if (index.Analyzer is not null) { continue; }
+                if (index.Posting is not null) { continue; }
                 var proven = provenPaths
                     .FirstOrDefault(path => path.InnerBinding == inner && ReferenceEquals(path.Index, index));
                 string? proof = proven?.Proof ?? (inputs[inner].Access is SqlPartialIndexSeekPath input && ReferenceEquals(input.Index, index) ? input.Proof : null);

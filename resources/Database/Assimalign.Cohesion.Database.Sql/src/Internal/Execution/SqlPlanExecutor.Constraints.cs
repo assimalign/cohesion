@@ -489,7 +489,7 @@ internal sealed partial class SqlPlanExecutor
         var bound = _definitions.Get(key.Table);
         foreach (var metadata in preparedIndexes ?? _catalog.GetIndexes(key.Table.ObjectId))
         {
-            if (metadata.Analyzer is not null) { continue; }
+            if (metadata.Posting is not null) { continue; }
             if (metadata.Predicate is not null)
             {
                 var restrictions = key.Ordinals.Select(ordinal => (SqlBoundExpression)new SqlBoundIsNull(new SqlBoundColumn(ordinal), true)).ToArray();

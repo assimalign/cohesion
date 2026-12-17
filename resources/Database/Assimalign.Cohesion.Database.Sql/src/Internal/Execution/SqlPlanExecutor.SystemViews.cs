@@ -222,6 +222,7 @@ internal sealed partial class SqlPlanExecutor
                             [
                                 database, table.Schema, table.Name, index.Name, index.ColumnNames[ordinal], (long)ordinal + 1,
                                 index.IsUnique ? "YES" : "NO", index.IsPrimaryKey ? "YES" : "NO", index.Predicate,
+                                index.Spatial is { } spatial ? spatial.Direction :
                                 index.Analyzer is { } analyzer ? "FULLTEXT (" + analyzer.Name + ")" :
                                 ((int)index.KeyOrders[ordinal] & 2) != 0 ? "DESC" : null,
                                 index.KeyOrders[ordinal] == SqlCatalogIndexKeyOrder.AscendingNullsLast ? "LAST" :
@@ -465,9 +466,9 @@ internal sealed partial class SqlPlanExecutor
     // aliases. Report a canonical SQL name; size and precision have ISO columns.
     private string SystemColumnDataType(SqlCatalogColumn column)
     {
-        if (column.Type.Type == DatabaseType.Geography && column.Spatial is { } modifier)
+        if (SqlSpatialModifier.IsSpatial(column.Type.Type) && column.Spatial is { } modifier)
         {
-            return modifier.Format(DatabaseType.Geography);
+            return modifier.Format(column.Type.Type);
         }
         return column.DomainName is { } typeName && _definitions.Functions.Types.Find(typeName)?.Enum is not null
             ? "USER-DEFINED" : SystemDataType(column.Type.Type);

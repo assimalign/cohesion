@@ -315,7 +315,36 @@ public sealed class SqlSpatialTests
         states.Count.ShouldBe(2);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Spatial SQL refuses ordering, equality, set operations and B-tree keys before rows")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Spatial UNION ALL preserves only matching declarations")]
+    [InlineData("geometry", "4326")]
+    [InlineData("geography", "4326")]
+    public async Task ExecuteAsync_UnionAll_ShouldRetainOnlyMatchingModifiers(string family, string srid)
+    {
+        await using var engine = SqlDatabaseEngine.Create("spatial-append", new());
+        await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+        string point = $"{family}(POINT,{srid})";
+        await ExecuteAsync(session, $"CREATE TABLE t(p {point},q {family}(LINESTRING,{srid}),r {family})");
+        await ExecuteAsync(session, "INSERT INTO t VALUES('POINT(1 2)','LINESTRING(0 0,2 3)',NULL)");
+        (await RowsAsync(session, "SELECT p FROM t UNION ALL SELECT p FROM t")).Count.ShouldBe(2);
+        await ExecuteAsync(session, $"""
+            CREATE TABLE copies AS SELECT p AS a, p AS b, p AS c FROM t
+                UNION ALL SELECT CAST(p AS {point}),q,r FROM t
+            """);
+        (await RowsAsync(session, """
+            SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME='copies' ORDER BY ORDINAL_POSITION
+            """)).ShouldBe([[point.ToUpperInvariant()], [family.ToUpperInvariant()], [family.ToUpperInvariant()]]);
+        await RefuseAsync(session, "UPDATE copies SET a='LINESTRING(0 0,1 1)'", "CS02055");
+        await RefuseAsync(session, "SELECT p FROM t UNION ALL SELECT p FROM t ORDER BY 1", "CS05057");
+        if (family == "geometry")
+        {
+            await ExecuteAsync(session, """
+                CREATE TABLE mixed AS SELECT p FROM t UNION ALL SELECT 'POINT(0 0)'::geometry(POINT,0)
+                """);
+            await ExecuteAsync(session, "INSERT INTO mixed VALUES ('SRID=3857;LINESTRING(1 1,2 2)')");
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - Spatial SQL refuses ordering, equality, comparing set operations and B-tree keys before rows")]
     [InlineData("geometry")]
     [InlineData("geography")]
     public async Task ExecuteAsync_NonComparableTypes_ShouldRefuseKeysAndComparisons(string family)
@@ -343,7 +372,8 @@ public sealed class SqlSpatialTests
             "SELECT id FROM t ORDER BY p", "SELECT MIN(p) FROM t", "SELECT MAX(p) FROM t",
             "SELECT DISTINCT p FROM t", "SELECT p FROM t GROUP BY p", "SELECT COUNT(DISTINCT p) FROM t",
             "SELECT * FROM t AS a JOIN t AS b ON a.p=b.p", "SELECT * FROM t AS a JOIN t AS b USING(p)",
-            "SELECT p FROM t UNION SELECT p FROM t", "SELECT p FROM t UNION ALL SELECT p FROM t",
+            "SELECT p FROM t UNION SELECT p FROM t", "SELECT p FROM t INTERSECT ALL SELECT p FROM t",
+            "SELECT p FROM t EXCEPT ALL SELECT p FROM t",
             "SELECT p FROM t EXCEPT SELECT p FROM t", "SELECT p FROM t INTERSECT SELECT p FROM t",
             "CREATE INDEX bad ON t(p)", "CREATE UNIQUE INDEX bad ON t(id,p)",
             $"CREATE TABLE a(p {family} PRIMARY KEY)", $"CREATE TABLE b(p {family} UNIQUE)",
@@ -593,7 +623,7 @@ public sealed class SqlSpatialTests
             await ExecuteAsync(session, "CREATE DOMAIN pt AS geography(POINT)");
             await ExecuteAsync(session, """
                 CREATE TABLE places(a GEOGRAPHY(POINT), b GEOGRAPHY(POINT,0),
-                    c GEOGRAPHY(POINT,4326), d GEOGRAPHY, e pt)
+                    c GEOGRAPHY(POINT,4326), d GEOGRAPHY, e pt, f geometry(POINT,0), g geometry(POLYGON), h geometry)
                 """);
             await CheckColumnsAsync(session);
         }
@@ -611,7 +641,7 @@ public sealed class SqlSpatialTests
             (await RowsAsync(session, """
                 SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
                 WHERE TABLE_NAME='places' ORDER BY ORDINAL_POSITION
-                """)).ShouldBe([[point], [point], [point], ["GEOGRAPHY"], [point]]);
+                """)).ShouldBe([[point], [point], [point], ["GEOGRAPHY"], [point], ["GEOMETRY(POINT,0)"], ["GEOMETRY(POLYGON)"], ["GEOMETRY"]]);
         }
     }
 
