@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -25,6 +26,7 @@ public sealed partial class DocumentCatalog
 {
     // The engine supplies the spatial operation, as it supplies the text analyzer.
     internal Func<DocumentPlanarOptions, Types.DatabaseCoordinate, ulong>? PlanarCellAt { get; set; }
+    internal Func<JsonElement, Action<long>, CancellationToken, HashSet<IndexKey>>? GeoKeys { get; set; }
 
     internal Action? BeforeIndexRegistrationInsert { get; set; }
     private readonly Dictionary<(Guid CollectionId, string Name), Versions> _indexDefinitions = new();
@@ -143,7 +145,7 @@ public sealed partial class DocumentCatalog
 
     internal async ValueTask<DocumentIndexMetadata> CreateIndexAsync(Guid collectionId, string name, IReadOnlyList<DocumentIndexKey> keys,
         bool isUnique, bool includeMissing, byte analyzerId, TransactionContext context, CancellationToken cancellationToken,
-        ushort dimension = 0, DocumentSimilarity similarity = default, DocumentPlanarOptions? planar = null)
+        ushort dimension = 0, DocumentSimilarity similarity = default, DocumentSpatialIndexOptions? spatial = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(keys);
@@ -157,7 +159,7 @@ public sealed partial class DocumentCatalog
         }
         // Snapshot every caller-owned list before asynchronous work begins.
         var metadata = new DocumentIndexMetadata(collectionId, name, keys, isUnique, includeMissing,
-            (ulong)_storage.ReserveTransactionSequence()) { AnalyzerId = analyzerId, Dimension = dimension, Similarity = similarity, Planar = planar };
+            (ulong)_storage.ReserveTransactionSequence()) { AnalyzerId = analyzerId, Dimension = dimension, Similarity = similarity, Spatial = spatial };
         if (!GetCollections(context.Snapshot).Any(collection => collection.Id == collectionId))
         {
             throw new DocumentCatalogException("CD01002", ErrorMessages.CreateIndexAsyncDocumentCatalog);
@@ -194,7 +196,7 @@ public sealed partial class DocumentCatalog
         IndexBuildStateCaptured?.Invoke("names", names, 24L + 8L * names.Length);
         // Validate all existing points at this snapshot before creating any pages.
         // Revisit them in the ordinary bounded build instead of retaining every key.
-        if (planar.HasValue)
+        if (metadata.Planar.HasValue)
         {
             foreach (string id in names)
             {
@@ -555,7 +557,7 @@ public sealed partial class DocumentCatalog
     }
 
     /// <summary>
-    /// Removes abandoned writers from B+Trees, including planar indexes, full-text indexes and vector indexes before recovery checkpointing.
+    /// Removes abandoned writers from B+Trees, including spatial, full-text and vector indexes before recovery checkpointing.
     /// </summary>
     /// <param name="writers">The uncommitted writers identified by shared recovery.</param>
     /// <param name="cancellationToken">Cancels the scrub.</param>
@@ -593,19 +595,19 @@ public sealed partial class DocumentCatalog
         long workspace = 0;
         foreach (var metadata in GetIndexes(collectionId, snapshot))
         {
-            if (metadata.Dimension != 0 || metadata.Planar.HasValue)
+            if (metadata.Dimension != 0 || metadata.Spatial is not null)
             {
                 maintenance ??= new IndexBuildBudget(Math.Min(remainingMemory, IndexBuildMemoryBudget),
                     cancellationToken, static limit => new DocumentCatalogException("CD05018",
                         string.Format(CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, limit)));
-                if (metadata.Planar.HasValue)
+                if (metadata.Spatial is not null)
                 {
                     // Hold both key sets and undo receipts until application. The
                     // content and DOM lease is released between extractions.
-                    maintenance.Charge(2048L);
+                    maintenance.Charge(metadata.IsGeo ? 2048L * DocumentSpatialIndexOptions.GeoCoveringLimit : 2048L);
                     result.Add(new IndexChange(metadata,
-                        PlanarKeys(priorDocument, metadata, maintenance, cancellationToken),
-                        PlanarKeys(document, metadata, maintenance, cancellationToken),
+                        SpatialKeys(priorDocument, metadata, maintenance, cancellationToken),
+                        SpatialKeys(document, metadata, maintenance, cancellationToken),
                         previous is { } item ? DocumentStorage.PackLocation(item.Reference.PageId, item.Reference.SlotIndex) : 0,
                         false));
                     continue;
@@ -638,7 +640,7 @@ public sealed partial class DocumentCatalog
         return result;
     }
 
-    private HashSet<IndexKey> PlanarKeys(DocumentCatalogEntry? document, DocumentIndexMetadata metadata,
+    private HashSet<IndexKey> SpatialKeys(DocumentCatalogEntry? document, DocumentIndexMetadata metadata,
         IndexBuildBudget memory, CancellationToken token)
     {
         if (document is not { } entry) { return []; }
@@ -656,7 +658,7 @@ public sealed partial class DocumentCatalog
         try
         {
             return DocumentIndexKeys.Read(reserve is null ? _storage.ReadContent(reference) : _storage.ReadContentForTraversal(reference),
-                metadata, out distinct, cancellationToken, reserve, cellAt: PlanarCellAt);
+                metadata, out distinct, cancellationToken, reserve, cellAt: PlanarCellAt, geoKeys: GeoKeys);
         }
         catch (Exception error) when (error is System.Text.Json.JsonException or FormatException)
         {

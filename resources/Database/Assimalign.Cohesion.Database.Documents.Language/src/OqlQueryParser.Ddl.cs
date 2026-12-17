@@ -80,6 +80,9 @@ public sealed partial class OqlQueryParser
     private OqlCreateIndexExpression ParseCreateIndex()
     {
         var start = Current;
+        int end = FindIndexKeyRange().End;
+        bool geoSuffix = end >= 0 && end + 2 < _tokens.Count &&
+            IsWord(_tokens[end + 1], "USING") && IsWord(_tokens[end + 2], "GEO");
         Advance(); // CREATE
         bool unique = Take("UNIQUE");
         bool vector = Take("VECTOR");
@@ -95,6 +98,10 @@ public sealed partial class OqlQueryParser
         do
         {
             var token = Current;
+            // A repeated key or ALL ARRAY would otherwise report a generic
+            // key error before parsing the conflicting USING method.
+            if (geoSuffix && !vector && (paths.Count == 1 || Is("ALL")))
+            { Error("CD03029", ErrorMessages.GeoDefinition, token); break; }
             if (paths.Count == 32) { Error("CD00009", ErrorMessages.OqlQueryParserParseCreateIndexVoid, token); break; }
             if (vector && (Is("ALL") || Is("DISTINCT")))
             { Error("CD03029", ErrorMessages.VectorDefinition, token); break; }
@@ -144,19 +151,23 @@ public sealed partial class OqlQueryParser
         {
             var (dimension, similarity) = ParseVectorOptions();
             return new OqlCreateIndexExpression(indexName, collection, paths, false, ifNotExists, Span(start, Previous))
-            { VectorDimension = dimension, VectorSimilarity = similarity };
+            { Method = OqlIndexMethod.Vector, VectorDimension = dimension, VectorSimilarity = similarity };
         }
 
         if (Failed || !Take("USING"))
-        { return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing); }
+        {
+            return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing)
+            { Method = OqlIndexMethod.BTree };
+        }
 
         var method = Current;
         if (!IsIndexMethod(method)) { Error("CD00002", ErrorMessages.IndexMethod, method); }
         else { Advance(); }
         bool planar = IsWord(method, "PLANAR");
-        string definition = planar ? ErrorMessages.PlanarDefinition : ErrorMessages.FullTextDefinition;
+        bool geo = IsWord(method, "GEO");
+        string definition = geo ? ErrorMessages.GeoDefinition : planar ? ErrorMessages.PlanarDefinition : ErrorMessages.FullTextDefinition;
         if (!Failed && (unique || includeMissing || paths.Any(path => path is OqlComprehensionExpression) ||
-            planar && paths.Count != 1))
+            (planar || geo) && paths.Count != 1 || geo && Is("WITH")))
         { Error("CD03029", definition, method); }
 
         string? analyzer = null;
@@ -170,7 +181,8 @@ public sealed partial class OqlQueryParser
         if (!Failed && Is("WHERE")) { Error("CD03029", definition, Current); }
         return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing)
         {
-            FullTextAnalyzer = planar ? null : analyzer ?? "simple",
+            Method = geo ? OqlIndexMethod.Geo : planar ? OqlIndexMethod.Planar : OqlIndexMethod.FullText,
+            FullTextAnalyzer = planar || geo ? null : analyzer ?? "simple",
             PlanarMin = planar ? min ?? -180 : null,
             PlanarMax = planar ? max ?? 180 : null,
             PlanarBits = planar ? bits ?? 26 : null
@@ -222,7 +234,7 @@ public sealed partial class OqlQueryParser
             string.Format(CultureInfo.CurrentCulture, ErrorMessages.SearchOption, "analyzer"), token);
     }
 
-    private static bool IsIndexMethod(Lexeme token) => IsWord(token, "FTS") || IsWord(token, "PLANAR");
+    private static bool IsIndexMethod(Lexeme token) => IsWord(token, "FTS") || IsWord(token, "PLANAR") || IsWord(token, "GEO");
 
     private (int Dimension, string Similarity) ParseVectorOptions()
     {

@@ -58,7 +58,7 @@ public sealed partial class DocumentCatalog
     /// <returns>The database's metadata catalog.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="DocumentCatalogException">Persisted catalog metadata is malformed or unsupported.</exception>
-    /// <exception cref="IndexFormatException">A tree, full-text, vector or planar index uses an unsupported page format.</exception>
+    /// <exception cref="IndexFormatException">A tree, full-text, vector, planar or geospatial index uses an unsupported page format.</exception>
     /// <exception cref="StorageCorruptionException">A registration or unknown index-owner page fails integrity verification.</exception>
     public static DocumentCatalog Open(DocumentStorage storage, TransactionCoordinator coordinator)
     {
@@ -112,13 +112,13 @@ public sealed partial class DocumentCatalog
 
     /// <summary>
     /// Checks catalog headers, index registrations and the formats of live B+Trees,
-    /// full-text, vector and planar indexes. The engine calls this before recovery writes any pages.
+    /// full-text, vector, planar and geospatial indexes. The engine calls this before recovery writes any pages.
     /// <see cref="Open"/> checks again as it attaches the indexes. Registration records
     /// carry no MVCC stamps, so they read the same before and after the recovery scrub.
     /// </summary>
     /// <param name="storage">The storage that holds the index registrations and trees.</param>
     /// <exception cref="ArgumentNullException"><paramref name="storage"/> is null.</exception>
-    /// <exception cref="IndexFormatException">A tree, full-text, vector or planar index uses an unsupported page format.</exception>
+    /// <exception cref="IndexFormatException">A tree, full-text, vector, planar or geospatial index uses an unsupported page format.</exception>
     /// <exception cref="DocumentCatalogException">A metadata header or index registration is malformed or unsupported.</exception>
     public static void EnsureIndexFormat(DocumentStorage storage)
     {
@@ -365,7 +365,7 @@ public sealed partial class DocumentCatalog
     /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
     /// <exception cref="DocumentCatalogException">An indexed scalar, full-text term or text vector exceeds
     /// its index limit, the required analyzer is unavailable, a point falls outside the planar extent (CD02032),
-    /// or vector or planar maintenance exceeds the statement grant (CD05018).</exception>
+    /// or vector or spatial maintenance exceeds the statement grant (CD05018).</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
     /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>
     public ValueTask SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context, CancellationToken cancellationToken = default)
@@ -398,7 +398,7 @@ public sealed partial class DocumentCatalog
     /// <remarks>The caller tombstones the content chain in the same logical transaction.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="context"/> is null.</exception>
     /// <exception cref="DocumentCatalogException">The catalog cannot extract the existing document's index keys or full-text terms,
-    /// or vector or planar maintenance exceeds the statement grant (CD05018).</exception>
+    /// or vector or spatial maintenance exceeds the statement grant (CD05018).</exception>
     /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
     /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>

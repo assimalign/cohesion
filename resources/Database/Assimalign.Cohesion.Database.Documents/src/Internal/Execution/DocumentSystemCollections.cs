@@ -82,7 +82,7 @@ internal static class DocumentSystemCollections
             writer.WriteEndArray();
             writer.WriteBoolean("IS_UNIQUE", index.IsUnique);
             writer.WriteBoolean("INCLUDE_MISSING", index.IncludeMissing);
-            writer.WriteString("INDEX_KIND", index.Planar.HasValue ? "PLANAR" : index.Dimension != 0 ? "VECTOR" : index.AnalyzerId == 0 ? "BTREE" : "FTS");
+            writer.WriteString("INDEX_KIND", index.IsGeo ? "GEO" : index.Planar.HasValue ? "PLANAR" : index.Dimension != 0 ? "VECTOR" : index.AnalyzerId == 0 ? "BTREE" : "FTS");
             writer.WriteString("ANALYZER", index.AnalyzerId == 0 ? null : DocumentTextAnalysis.Analyzer(index.AnalyzerId).Descriptor.Name);
             if (index.Dimension == 0) { writer.WriteNull("DIMENSION"); }
             else { writer.WriteNumber("DIMENSION", index.Dimension); }

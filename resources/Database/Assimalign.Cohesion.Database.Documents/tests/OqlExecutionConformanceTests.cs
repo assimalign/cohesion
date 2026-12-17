@@ -572,6 +572,10 @@ public sealed class OqlExecutionConformanceTests
     private static readonly IReadOnlyDictionary<string, FunctionCase> _functionCases =
         new Dictionary<string, FunctionCase>(StringComparer.OrdinalIgnoreCase)
         {
+            ["GEO_DISTANCE"] = ScalarCase("GEO_DISTANCE({type:'Point',coordinates:[0,0]},{type:'Point',coordinates:[0,0]})", 0m),
+            ["GEO_WITHIN"] = ScalarCase("GEO_WITHIN({type:'Point',coordinates:[0,0]},{type:'Point',coordinates:[0,0]})", true),
+            ["GEO_INTERSECTS"] = ScalarCase("GEO_INTERSECTS({type:'Point',coordinates:[0,0]},{type:'Point',coordinates:[1,0]})", false),
+            ["GEO_WITHIN_DISTANCE"] = ScalarCase("GEO_WITHIN_DISTANCE({type:'Point',coordinates:[0,0]},{type:'Point',coordinates:[0,0]},0)", true),
             ["PLANAR_WITHIN_BOX"] = ScalarCase("PLANAR_WITHIN_BOX([1,2],[0,0],[1,3])", true),
             ["PLANAR_WITHIN_CIRCLE"] = ScalarCase("PLANAR_WITHIN_CIRCLE([3,4],[0,0],5)", true),
             ["PLANAR_WITHIN_POLYGON"] = ScalarCase("PLANAR_WITHIN_POLYGON([1,2],[[0,0],[4,0],[0,4]])", true),

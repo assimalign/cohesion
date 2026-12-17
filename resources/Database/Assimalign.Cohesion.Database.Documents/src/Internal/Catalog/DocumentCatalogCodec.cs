@@ -55,7 +55,8 @@ internal static class DocumentCatalogCodec
                     DocumentIndexPredicateCodec.Write(binary, key.When);
                 }
             }
-            if (index.Planar is { } planar)
+            if (index.IsGeo) { binary.Write((byte)64); }
+            else if (index.Planar is { } planar)
             {
                 binary.Write((byte)32);
                 binary.Write(planar.Min);
@@ -164,14 +165,20 @@ internal static class DocumentCatalogCodec
                         };
                     }
                     byte flags = reader.ReadByte();
-                    if (flags > 3 && flags is not (4 or 8 or 16 or 32)) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexFlagsInvalid); }
+                    if (flags > 3 && flags is not (4 or 8 or 16 or 32 or 64)) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexFlagsInvalid); }
                     ushort dimension = 0;
                     DocumentSimilarity similarity = default;
-                    DocumentPlanarOptions? planar = null;
-                    if (flags == 32)
+                    DocumentSpatialIndexOptions? spatial = null;
+                    if (flags == 64)
                     {
-                        planar = new DocumentPlanarOptions(reader.ReadDouble(), reader.ReadDouble(), reader.ReadByte());
-                        if (count != 1 || !planar.Value.IsValid)
+                        if (count != 1) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid); }
+                        spatial = DocumentSpatialIndexOptions.Geo;
+                    }
+                    else if (flags == 32)
+                    {
+                        var planar = new DocumentPlanarOptions(reader.ReadDouble(), reader.ReadDouble(), reader.ReadByte());
+                        spatial = new(planar);
+                        if (count != 1 || !planar.IsValid)
                         { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid); }
                     }
                     else if (flags == 16)
@@ -191,7 +198,7 @@ internal static class DocumentCatalogCodec
                         (flags & 2) != 0 && keys[0].ArraySource is not null)
                     { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid); }
                     result = new CatalogRecord(null, null, new DocumentIndexMetadata(id, name, keys, (flags & 1) != 0, (flags & 2) != 0, objectId)
-                    { AnalyzerId = (byte)((flags & 12) >> 2), Dimension = dimension, Similarity = similarity, Planar = planar });
+                    { AnalyzerId = (byte)((flags & 12) >> 2), Dimension = dimension, Similarity = similarity, Spatial = spatial });
                     break;
                 default:
                     throw new DocumentCatalogException("CD06105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogCodecDecodeDocumentCatalog6, kind));
