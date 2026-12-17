@@ -7,8 +7,7 @@ service contracts, execution base classes, and the complete run.
 
 ## Package boundary
 
-- Direct Cohesion dependencies are `Assimalign.Cohesion.Core` and
-  `Assimalign.Cohesion.Hosting.Agent`. The agent owns the program runtime contract.
+- The one direct Cohesion dependency is `Assimalign.Cohesion.Core`.
 - The process's shutdown signals are handled only while `RunAsync` runs.
 - No health contributor, health status, or health-report ownership.
 - No dependency-injection, configuration, logging, or HTTP dependency.
@@ -18,7 +17,6 @@ service contracts, execution base classes, and the complete run.
 
 - `Host<TContext>` starts, stops, and tracks hosted services.
 - `HostContext` and `IHostEnvironment` carry host-local runtime state.
-- `HostContext.ProgramRuntime` exposes the agent's read-only program runtime information.
 - `BackgroundService` hosts asynchronous work on the thread pool.
 - `DedicatedThreadService` hosts synchronous blocking work on a dedicated background thread.
 - `IHost.Run()` / `IHost.RunAsync()` execute a complete lifetime: start, wait for a shutdown

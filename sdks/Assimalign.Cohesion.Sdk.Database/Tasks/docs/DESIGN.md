@@ -300,12 +300,13 @@ their DEFAULT guard limits and keyword quoting, and sharing index rendering are 
 
 ALTER DEFAULT admission shares the engine's scalar carrier, literal-only and persisted-sequence
 checks, with the normal declaration nesting limit and the higher ceiling for its grouping guard.
-The SDK binding raises DatabaseException with the engine's message text, without structured CS diagnostic
-codes; like the engine binding, it raises InsufficientExecutionStackException on stack exhaustion.
-It reparses rendered literals at the ceiling and requires a render fixed point;
-Sql.Language exposes no tree equivalence API, so the engine retains its stronger tree comparison.
+The SDK binding raises `DatabaseException` with the engine's text and SQL diagnostics.
+Invalid declarations and unsupported rendering carry CS03059, nonliteral defaults CS03105,
+sequence use CS03074 and a failed round trip CS05060. The binding raises
+`InsufficientExecutionStackException` on stack exhaustion. It reparses rendered literals at
+the ceiling and requires a render fixed point. The engine also compares expression trees.
 The task parses both forward and rollback statements at the engine's ceiling before accepting
-each lowered step, mapping the first parse error and parser stack refusal to the engine's reason.
+each lowered step. It retains the parser diagnostics and uses the first error in the message.
 The shared lowering adds the operation context, and the task reports COHDBSDK206 before either
 file is written. The task takes no engine reference or internal visibility grant.
 

@@ -15,6 +15,8 @@ flowchart LR
     Host["IDE host"] --> Contract["IDE contract"]
     Host --> Database["Database tool"]
     Database --> Contract
+    Host --> Web["Web APIs tool"]
+    Web --> Contract
 ```
 
 | Project | Responsibility |
@@ -22,8 +24,12 @@ flowchart LR
 | `Assimalign.Cohesion.Ide.Host` | Composes tools, owns one session and serializes outgoing frames. |
 | `Assimalign.Cohesion.Ide` | Defines tool APIs, views, generated JSON metadata and framing. |
 | `Assimalign.Cohesion.Ide.Database` | Implements the Database tool using wire clients and language packages. |
+| `Assimalign.Cohesion.Ide.Web` | Provides Web API discovery, HTTP editing and execution. |
 
-`Program` builds the list by hand in sidebar order. A new tool supplies an `ITool`,
+`Program` registers `DatabaseTool` (`cohesion.database`) first and `WebTool`
+(`cohesion.web`) second. The shells use that order for their tool picker.
+Web APIs advertises `http`, which routes execution, completion and classification
+to the same Web tool instance. A new tool supplies an `ITool`,
 a unique tool id and, for an `IQueryTool`, unique language ids. Reference its project
 and add an instance to the list. The registry routes queries by the advertised language.
 The host uses source-generated JSON metadata and reads its fixed assembly informational
@@ -107,7 +113,7 @@ and SIGTERM because a native host can terminate without a managed exit event.
 The host keeps document bindings across language client restarts. File keys use
 normalized local paths and ignore case on Windows. Other URI schemes compare exactly.
 A binding selects the tool, language and target. Without one the host checks the
-`.csql`, `.coql` and `.cgql` suffixes before trying the client language id.
+`.csql`, `.coql`, `.cgql` and `.chttp` suffixes before trying the client language id.
 
 An LSP session negotiates UTF-16 positions, full synchronization with open and close,
 completion triggered by `.` or `:`, hover and semantic tokens. Open and change replace an immutable

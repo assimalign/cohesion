@@ -14,12 +14,11 @@ internal static class SqlMigrationDefaultBindings
     internal static string ScalarExpressionRequired => ModelErrorMessages.MigrationScalarExpressionRequired;
     internal static Exception InsufficientStack() => new InsufficientExecutionStackException(ModelErrorMessages.ExpressionParseDeclarationFailure);
     internal static Exception InvalidDefinition(string text, string? problem)
-        => new DatabaseException(string.Format(CultureInfo.CurrentCulture, ModelErrorMessages.ExpressionDeclarationInvalid, text, problem));
-    internal static Exception LiteralRequired() => new DatabaseException(ModelErrorMessages.ProvisionerCanonicalDefaultDatabase);
+        => SqlMigrationLowering.InvalidDefinition("CS03059", string.Format(CultureInfo.CurrentCulture, ModelErrorMessages.ExpressionDeclarationInvalid, text, problem));
+    internal static Exception LiteralRequired() => SqlMigrationLowering.InvalidDefinition("CS03105", ModelErrorMessages.ProvisionerCanonicalDefaultDatabase);
     internal static Exception SequenceUnsupported(SqlExpression expression)
     {
-        _ = expression;
-        return new DatabaseException(ModelErrorMessages.SequencePersistedUnsupported);
+        return SqlMigrationLowering.InvalidDefinition("CS03074", ModelErrorMessages.SequencePersistedUnsupported, location: expression.Location);
     }
     internal static void ObserveNode(SqlExpression expression) => _ = expression;
     internal static string CanonicalizeLiteral(SqlExpression expression)
@@ -28,7 +27,7 @@ internal static class SqlMigrationDefaultBindings
         try { text = SqlExpressionRenderer.Render(expression); }
         catch (NotSupportedException exception)
         {
-            throw new DatabaseException(string.Format(CultureInfo.CurrentCulture, ModelErrorMessages.ExpressionStoreUnsupported,
+            throw SqlMigrationLowering.InvalidDefinition("CS03059", string.Format(CultureInfo.CurrentCulture, ModelErrorMessages.ExpressionStoreUnsupported,
                 ModelErrorMessages.CompiledDefaultSubject, exception.Message), exception);
         }
         bool parsed = SqlMigrationDefaultLiteral.TryParse(text, out var reloaded, out string? problem, out bool outOfStack, useCeiling: true);
@@ -41,7 +40,7 @@ internal static class SqlMigrationDefaultBindings
         // point after reparsing; the engine additionally compares its expression trees.
         if (!parsed || !string.Equals(SqlExpressionRenderer.Render(reloaded!), text, StringComparison.Ordinal))
         {
-            throw new DatabaseException(string.Format(CultureInfo.CurrentCulture, ModelErrorMessages.ExpressionRoundTripFailed,
+            throw SqlMigrationLowering.InvalidDefinition("CS05060", string.Format(CultureInfo.CurrentCulture, ModelErrorMessages.ExpressionRoundTripFailed,
                 ModelErrorMessages.CompiledDefaultSubject, text, problem is null ? string.Empty : $" ({problem})"));
         }
         return text;

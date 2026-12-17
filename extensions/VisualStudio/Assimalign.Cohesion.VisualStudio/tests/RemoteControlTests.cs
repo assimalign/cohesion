@@ -171,7 +171,10 @@ public sealed class RemoteControlTests
         AutomationName(browser, "MenuItem").ShouldBe("{Binding Title}");
         AutomationName(output, "TabItem").ShouldBe("{Binding Title}");
         AutomationName(output, "ListViewItem").ShouldBe("{Binding Name}");
-        output.Descendants(wpf + "TextBox").ShouldBeEmpty();
+        // Results accepts no input. Its one text box shows a response body for selection and copying only.
+        output.Descendants(wpf + "TextBox").ShouldHaveSingleItem().ShouldSatisfyAllConditions(
+            text => text.Attribute("IsReadOnly")!.Value.ShouldBe("True"),
+            text => text.Attribute("Text")!.Value.ShouldBe("{Binding Text, Mode=OneWay}"));
         form.Descendants(wpf + "Button").Single(button => (string?)button.Attribute("IsDefault") == "True")
             .Attribute("Content")!.Value.ShouldBe("{Binding SubmitLabel}");
         var controls = form.Descendants().Where(element =>

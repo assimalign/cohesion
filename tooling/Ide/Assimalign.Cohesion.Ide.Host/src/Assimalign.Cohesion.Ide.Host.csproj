@@ -8,5 +8,6 @@
     <ItemGroup>
         <CohesionProjectReference Include="Assimalign.Cohesion.Ide" />
         <CohesionProjectReference Include="Assimalign.Cohesion.Ide.Database" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide.Web" />
     </ItemGroup>
 </Project>

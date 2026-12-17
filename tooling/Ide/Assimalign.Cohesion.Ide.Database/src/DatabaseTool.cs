@@ -7,7 +7,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
-using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.Ide.Database.Internal;
 
 namespace Assimalign.Cohesion.Ide.Database;

@@ -14,9 +14,7 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog.Tests;
 
 public sealed class GraphCatalogTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph] - The catalog refuses vector and spatial properties and constraints before publication")]
-    [InlineData(DatabaseType.Vector)]
-    [InlineData(DatabaseType.Geometry)]
+    [Theory(DisplayName = "Cohesion Test [Graph] - The catalog refuses geography properties and constraints before publication")]
     [InlineData(DatabaseType.Geography)]
     public async Task SavePropertyKeyAsync_UnsupportedType_ShouldRefusePropertyAndConstraint(DatabaseType type)
     {

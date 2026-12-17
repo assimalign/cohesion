@@ -78,10 +78,10 @@ public static partial class AppEnvironment
         /// <summary>Gets the configuration bridge variable pattern.</summary>
         public const string ConfigurationPattern = "COHESION_CONFIG__<Section>__<Key>";
 
-        /// <summary>Gets the variable naming the file containing the kernel agent's bootstrap credential.</summary>
+        /// <summary>Gets the reserved variable naming the file containing a bootstrap credential for the control plane.</summary>
         public const string BootstrapTokenPath = "COHESION_BOOTSTRAP_TOKEN_PATH";
 
-        /// <summary>Gets the variable naming the kernel agent's transport trust-anchor bundle file.</summary>
+        /// <summary>Gets the reserved variable naming the control plane's transport trust-anchor bundle file.</summary>
         public const string TrustBundlePath = "COHESION_TRUST_BUNDLE_PATH";
 
         /// <summary>Gets the Windows graceful-stop event variable.</summary>
@@ -99,8 +99,7 @@ public static partial class AppEnvironment
         /// <summary>Gets the optional structured log format variable.</summary>
         public const string LogFormat = "COHESION_LOG_FORMAT";
 
-        /// <summary>Gets the variable naming the control-plane address the kernel agent connects to.</summary>
-        /// <remarks>The kernel agent treats a program as managed when this variable is set.</remarks>
+        /// <summary>Gets the reserved variable naming the control-plane address.</summary>
         public const string ControlPlaneEndpoint = "COHESION_CONTROL_PLANE_ENDPOINT";
 
         // The prefix every variable of the contract starts with. Internal: it names no variable.

@@ -93,7 +93,7 @@ internal static class SqlSchemaStatementRenderer
                     CompiledSchemaReferentialAction.NoAction => "NO ACTION",
                     CompiledSchemaReferentialAction.Restrict => "RESTRICT",
                     CompiledSchemaReferentialAction.Cascade => "CASCADE",
-                    _ => throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererAppendConstraintDatabase, constraint.Name)),
+                    _ => throw DatabaseException.CreateEngineFailure(SqlProvisioningCodes.PolicyRefused, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererAppendConstraintDatabase, constraint.Name)),
                 });
                 builder.Append(" ON UPDATE ").Append(constraint.OnUpdate switch
                 {
@@ -102,16 +102,16 @@ internal static class SqlSchemaStatementRenderer
                     CompiledSchemaReferentialAction.NoAction => "NO ACTION",
                     CompiledSchemaReferentialAction.SetNull => "SET NULL",
                     CompiledSchemaReferentialAction.SetDefault => "SET DEFAULT",
-                    _ => throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererAppendConstraintDatabase, constraint.Name)),
+                    _ => throw DatabaseException.CreateEngineFailure(SqlProvisioningCodes.PolicyRefused, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererAppendConstraintDatabase, constraint.Name)),
                 });
                 break;
             case CompiledSchemaConstraintKind.Check:
                 string expression = constraint.Expression?.CanonicalText
-                    ?? throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererAppendConstraintDatabase2, constraint.Name));
+                    ?? throw DatabaseException.CreateEngineFailure(SqlProvisioningCodes.PolicyRefused, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererAppendConstraintDatabase2, constraint.Name));
                 builder.Append("CHECK (").Append(expression).Append(')');
                 break;
             default:
-                throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererAppendConstraintDatabase3, constraint.Name));
+                throw DatabaseException.CreateEngineFailure(SqlProvisioningCodes.PolicyRefused, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererAppendConstraintDatabase3, constraint.Name));
         }
     }
 

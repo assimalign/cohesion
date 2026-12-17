@@ -21,6 +21,17 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed class GraphEngineTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Unsupported property values carry the property type diagnostic")]
+    public void TypeOf_UnsupportedValue_ShouldReportPropertyType()
+    {
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => GraphDatabase.TypeOf(new object()));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        failure.Diagnostics[0].Message.ShouldBe(failure.Message);
+    }
+
     [Fact]
     public async Task Cyclic_traversal_visits_each_node_once_excludes_start_and_honors_depth_and_direction()
     {
@@ -159,7 +170,11 @@ public sealed class GraphEngineTests
     [InlineData(2, 3)]
     [InlineData(1, 4)]
     [InlineData(2, 4)]
-    public async Task OpenDatabaseAsync_EarlierGraphFormat_ShouldPreserveCodedRefusalAsync(ulong owner, byte version)
+    [InlineData(1, 5)]
+    [InlineData(2, 5)]
+    [InlineData(1, 5, true)]
+    [InlineData(2, 5, true)]
+    public async Task OpenDatabaseAsync_EarlierGraphFormat_ShouldPreserveCodedRefusalAsync(ulong owner, byte version, bool crashed = false)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -173,9 +188,10 @@ public sealed class GraphEngineTests
                 await session.ExecuteAsync("INSERT (a:N)-[:T]->(b:N)", cancellationToken: timeout.Token);
             }
             string directory = Path.Combine(root, "legacy");
-            using (var storage = GraphStorage.Open(File.Open(Path.Combine(directory, "graph.dat"), FileMode.Open, FileAccess.ReadWrite),
-                File.Open(Path.Combine(directory, "graph.log"), FileMode.Open, FileAccess.ReadWrite),
-                File.Open(Path.Combine(directory, "graph.bak"), FileMode.OpenOrCreate, FileAccess.ReadWrite), checkpointOnOpen: false))
+            Dictionary<string, byte[]>? image = null;
+            using (var storage = GraphStorage.Open(File.Open(Path.Combine(directory, "graph.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.Read),
+                File.Open(Path.Combine(directory, "graph.log"), FileMode.Open, FileAccess.ReadWrite, FileShare.Read),
+                File.Open(Path.Combine(directory, "graph.bak"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read), checkpointOnOpen: false))
             {
                 using var records = storage.GetUnitIterator(owner);
                 records.MoveNext().ShouldBeTrue();
@@ -197,6 +213,18 @@ public sealed class GraphEngineTests
                 using var bracket = storage.BeginTransaction();
                 storage.UpdateEntry(bracket, record.PageId, record.SlotIndex, bytes);
                 bracket.Commit();
+                if (crashed)
+                {
+                    // Copy the uncheckpointed file set, including an open physical writer.
+                    using var pending = storage.BeginTransaction();
+                    storage.UpdateEntry(pending, record.PageId, record.SlotIndex, bytes);
+                    storage.WriteAheadJournal.Flush();
+                    image = Directory.GetFiles(directory).ToDictionary(path => path, File.ReadAllBytes);
+                }
+            }
+            if (image is not null)
+            {
+                foreach (var (path, contents) in image) { File.WriteAllBytes(path, contents); }
             }
             var before = Directory.GetFiles(directory).ToDictionary(path => path, File.ReadAllBytes);
 
@@ -289,6 +317,7 @@ public sealed class GraphEngineTests
             // Assert: the storage's coded refusal, named for the database; nothing written.
             failure.Message.ShouldStartWith("Database 'legacy' cannot be opened. " + StorageFormatException.ErrorCode + ": ", Case.Sensitive);
             failure.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06001");
             failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
             reopened.TryGetDatabase("legacy", out _).ShouldBeFalse();
             await reopened.DisposeAsync();

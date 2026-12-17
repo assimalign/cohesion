@@ -191,7 +191,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : DocumentStorageStra
         {
             if (!_databases.TryGetValue(databaseName.ToString(), out var closed))
             {
-                throw new DatabaseNotFoundException($"Database '{databaseName}' does not exist.");
+                throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{databaseName}' does not exist.");
             }
 
             if (readOnly)

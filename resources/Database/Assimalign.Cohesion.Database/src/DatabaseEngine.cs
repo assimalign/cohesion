@@ -1837,14 +1837,9 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     private static string? GetStructuredFailureCode(Exception error)
     {
         if (error is DatabaseCorruptionException corruption) { return corruption.Code; }
-        if (error is DatabaseOfflineException offline) { return offline.Code; }
         if (error is StorageFormatException) { return StorageFormatException.ErrorCode; }
         if (error is StorageOfflineException) { return StorageOfflineException.ErrorCode; }
-        if (error is DatabaseException databaseError)
-        {
-            for (int index = 0; index < databaseError.Diagnostics.Count; index++)
-            { if (databaseError.Diagnostics[index].Code is { } code) { return code; } }
-        }
+        if (error is DatabaseException databaseError) { return databaseError.Diagnostics[0].Code; }
         return error is StorageTempException storageError ? storageError.Code : null;
     }
 

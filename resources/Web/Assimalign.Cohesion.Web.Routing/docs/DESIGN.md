@@ -390,6 +390,15 @@ and last-wins layering works identically. **Family rule:** new built-in metadata
 one sealed carrier; an interface is introduced only when a second implementation demonstrably
 needs to exist. The named-route carrier `RouteNameMetadata` (#787) follows the same rule.
 
+### OpenAPI document routes
+
+`MapOpenApi` attaches `OpenApiDocumentMetadata.Json` or `OpenApiDocumentMetadata.Yaml`.
+These immutable markers expose `Format` as `json` or `yaml`. A reader uses
+`route.Metadata.GetMetadata<OpenApiDocumentMetadata>()` to identify the document route.
+The last marker wins. Excluding a route from a description alone says nothing about whether
+it serves a document. Keeping the marker in Routing lets [Web.Hosting](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file)
+recognize these routes without referencing Web.OpenApi.
+
 ### Metadata lives on the route
 
 `IRouterRoute.Metadata` exposes the bag. `Route` accepts it through metadata-aware constructors; the

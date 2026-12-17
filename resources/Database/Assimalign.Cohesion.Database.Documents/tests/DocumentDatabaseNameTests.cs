@@ -519,7 +519,7 @@ public sealed class DocumentDatabaseNameTests : IDisposable
         var identity = await WriteAsync(database, "acknowledged");
         await database.DisposeAsync();
         var full = new StorageIOException("Buffer pool is full and all pages are pinned.");
-        strategy.OpenFailure = wrapped ? new DatabaseException("Open failed.", full) : full;
+        strategy.OpenFailure = wrapped ? DatabaseException.CreateEngineFailure("CD06104", "Open failed.", full) : full;
 
         // Act
         var refusal = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("sales", CancellationToken.None).AsTask());

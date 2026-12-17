@@ -16,7 +16,7 @@ public sealed class DatabaseObjectLockedException : DatabaseException
     /// <param name="objectName">The object the operation targeted.</param>
     /// <param name="owningSchema">The compiled schema that provisioned the object.</param>
     /// <param name="operation">The refused operation in the model's own vocabulary.</param>
-    /// <param name="diagnostic">Optional diagnostic metadata; an absent message or severity uses the refusal's message or Error.</param>
+    /// <param name="diagnostic">Optional metadata defaults to CK03003, the refusal message and Error severity.</param>
     /// <exception cref="ArgumentException">An object name, schema name or operation is null, empty or whitespace.</exception>
     public DatabaseObjectLockedException(string objectName, string owningSchema, string operation, Diagnostic? diagnostic = null)
         : this(objectName, owningSchema, operation,
@@ -33,18 +33,18 @@ public sealed class DatabaseObjectLockedException : DatabaseException
     /// <param name="owningSchema">The declaration that owns the object.</param>
     /// <param name="operation">The refused operation in the model's own vocabulary.</param>
     /// <param name="message">The message, which names the owner and the remedy.</param>
-    /// <param name="diagnostic">Optional diagnostic metadata; an absent message or severity uses the refusal's message or Error.</param>
+    /// <param name="diagnostic">Optional metadata defaults to CK03003, the refusal message and Error severity.</param>
     /// <exception cref="ArgumentException">An object name, schema name, operation or message is null, empty or whitespace.</exception>
     public DatabaseObjectLockedException(string objectName, string owningSchema, string operation, string message, Diagnostic? diagnostic = null)
-        : base(message, diagnostic is null ? [] : [new Diagnostic
+        : base(message, [new Diagnostic
         {
-            Code = diagnostic.Code,
-            Message = diagnostic.Message ?? message,
-            Severity = diagnostic.Severity ?? DiagnosticSeverity.Error,
-            Location = diagnostic.Location,
-            Start = diagnostic.Start,
-            End = diagnostic.End,
-            Line = diagnostic.Line,
+            Code = diagnostic?.Code ?? "CK03003",
+            Message = diagnostic?.Message ?? message,
+            Severity = diagnostic?.Severity ?? DiagnosticSeverity.Error,
+            Location = diagnostic?.Location,
+            Start = diagnostic?.Start,
+            End = diagnostic?.End,
+            Line = diagnostic?.Line ?? 1,
         }])
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(objectName);

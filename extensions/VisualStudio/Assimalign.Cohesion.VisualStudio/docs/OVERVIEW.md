@@ -25,9 +25,21 @@ configure. See [Build and test](../README.md) for installation prerequisites.
 A scratch file is under `%TEMP%\Cohesion\Queries`. Its target follows a rename while the document
 stays open. Closing it or restarting the host clears that association. Reopen a query from the
 tree to target a resource again. Editing a file extension or selecting a different node cannot
-retarget a query. Run Query is available only on the three Cohesion extensions.
+retarget a query. Run Query is available only on the four Cohesion extensions.
 Empty scratch files are deleted at shutdown. Startup removes inactive session folders older
 than seven days, including their contents. Use **Save As** outside this folder to keep a query.
+
+## Send an HTTP request
+
+Choose **Web APIs**, expand **Running locally** and select a Local Web program.
+Double-click a route or OpenAPI operation to open a bound `.chttp` editor.
+**New request** on the program starts with `GET /`. Type a value after each empty
+`@name =` declaration. Completion offers HTTP methods, paths, headers and variables.
+
+Use **Run Query** at the caret or select across `###` separators to send several
+requests in order. **Cohesion Results** lists status, response headers and a
+scrollable, read-only body. Only advertised loopback listeners are eligible.
+An accepted untrusted or mismatched development certificate produces a warning.
 
 ## Query colors and IntelliSense
 

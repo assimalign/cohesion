@@ -74,11 +74,13 @@ internal sealed class LanguageBindings
             ".csql" => "sql",
             ".coql" => "oql",
             ".cgql" => "gql",
+            ".chttp" => "http",
             _ => id.ToLowerInvariant() switch
             {
                 "cohesion-sql" or "cohesion.sql" => "sql",
                 "cohesion-oql" or "cohesion.oql" => "oql",
                 "cohesion-gql" or "cohesion.gql" => "gql",
+                "cohesion-http" or "cohesion.http" => "http",
                 _ => id
             }
         };

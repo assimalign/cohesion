@@ -171,7 +171,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
         {
             if (!_storages.TryAdd(key, files))
             {
-                throw new DatabaseException($"Fault-injecting storage for '{key}' already exists.");
+                throw DatabaseException.CreateEngineFailure("CK03001", $"Fault-injecting storage for '{key}' already exists.");
             }
         }
 
@@ -198,7 +198,7 @@ internal sealed class FaultInjectingJournalStorageStrategy : KeyValueStorageStra
         {
             if (!_storages.TryGetValue(key, out var closed))
             {
-                throw new DatabaseNotFoundException($"Database '{databaseName}' does not exist.");
+                throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{databaseName}' does not exist.");
             }
 
             if (readOnly)

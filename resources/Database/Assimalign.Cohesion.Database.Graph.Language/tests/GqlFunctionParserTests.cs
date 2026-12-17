@@ -15,6 +15,8 @@ public sealed class GqlFunctionParserTests
         yield return ["labels(a)"];
         yield return ["type(a)"];
         yield return ["properties(a)"];
+        yield return ["point({x:1,y:2})"];
+        yield return ["vector([1,2])"];
         yield return ["keys(a)"];
         yield return ["startNode(a)"];
         yield return ["endNode(a)"];
@@ -109,6 +111,8 @@ public sealed class GqlFunctionParserTests
 
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - Functions: scalar and aggregate arity use the same parse diagnostic")]
     [InlineData("RETURN abs()")]
+    [InlineData("RETURN point()")]
+    [InlineData("RETURN vector([1], 1, FLOAT32)")]
     [InlineData("RETURN abs(1,2)")]
     [InlineData("RETURN substring('x')")]
     [InlineData("RETURN round(1,2,3)")]

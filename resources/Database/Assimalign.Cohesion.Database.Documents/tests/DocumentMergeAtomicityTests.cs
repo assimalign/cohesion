@@ -78,7 +78,7 @@ public sealed class DocumentMergeAtomicityTests
             if (explicitTransaction) { await items.PutAsync(session, "prior", "{\"n\":4}"u8.ToArray(), cancellationToken: CancellationToken.None); }
             int visits = 0;
             int failAt = phase == DocumentMergePhase.Apply ? 2 : 1;
-            var injected = new DatabaseException("Injected MERGE phase failure.");
+            var injected = DatabaseException.CreateEngineFailure("CD05001", "Injected MERGE phase failure.");
             database.ObserveMergePhase = current =>
             {
                 if (current == phase && ++visits == failAt)
