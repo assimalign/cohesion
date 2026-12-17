@@ -95,8 +95,7 @@ internal sealed partial class SqlPlanExecutor
                     {
                         var column = stored.Columns[i];
                         // PostgreSQL view attributes have no NOT NULL constraint (information_schema.sql:674-676).
-                        yield return [database, stored.Schema, stored.Name, column.Name, (long)i + 1, null, "YES", column.DomainName is { } typeName && _definitions.Functions.Types.Find(typeName)?.Enum is not null
-                                ? "USER-DEFINED" : SystemDataType(column.Type.Type),
+                        yield return [database, stored.Schema, stored.Name, column.Name, (long)i + 1, null, "YES", SystemColumnDataType(column),
                             column.Type.Type is DatabaseType.String or DatabaseType.Character ? (long?)column.Type.MaxLength : null,
                             null, SystemNumericPrecision(column.Type), SystemNumericRadix(column.Type.Type), SystemNumericScale(column.Type),
                             SystemDateTimePrecision(column.Type.Type), "NO", null, null, null, null, null, null, "NEVER", null, ColumnIdentifier(i)];
@@ -125,8 +124,7 @@ internal sealed partial class SqlPlanExecutor
                         yield return
                         [
                             database, table.Schema, table.Name, column.Name, (long)ordinal + 1,
-                            SystemColumnDefault(column), column.IsNullable ? "YES" : "NO", column.DomainName is { } typeName && _definitions.Functions.Types.Find(typeName)?.Enum is not null
-                                ? "USER-DEFINED" : SystemDataType(column.Type.Type),
+                            SystemColumnDefault(column), column.IsNullable ? "YES" : "NO", SystemColumnDataType(column),
                             column.Type.Type is DatabaseType.String or DatabaseType.Character ? (long?)column.Type.MaxLength : null,
                             null, // No character-set byte bound is stored in the catalog.
                             SystemNumericPrecision(column.Type), SystemNumericRadix(column.Type.Type), SystemNumericScale(column.Type),
@@ -465,6 +463,16 @@ internal sealed partial class SqlPlanExecutor
 
     // The catalog retains shared type identities rather than lexical SQL
     // aliases. Report a canonical SQL name; size and precision have ISO columns.
+    private string SystemColumnDataType(SqlCatalogColumn column)
+    {
+        if (column.Type.Type == DatabaseType.Geography && column.Spatial is { } modifier)
+        {
+            return modifier.Format(DatabaseType.Geography);
+        }
+        return column.DomainName is { } typeName && _definitions.Functions.Types.Find(typeName)?.Enum is not null
+            ? "USER-DEFINED" : SystemDataType(column.Type.Type);
+    }
+
     private static string SystemDataType(DatabaseType type) => type switch
     {
         DatabaseType.Boolean => "BOOLEAN",

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,6 +11,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Storage;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Types.Spatial;
@@ -551,24 +553,66 @@ public sealed class SqlSpatialTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Opening a domain-only column restores its declared spatial modifier")]
-    public async Task OpenAsync_DomainNameOnly_ShouldRecoverSpatialModifier()
+    [Theory(DisplayName = "Cohesion Test [Sql] - Opening a geography modifier requires a stored SRID of 4326")]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Open_InvalidGeographyModifier_ShouldRefuseDamagedCatalog(int srid)
     {
+        // Arrange a complete single-column table record. Verify the image opens
+        // before changing only the last field, the SRID (-1 means absent).
+        static byte[] TableRecord(int storedSrid)
+            => new DatabaseKeyWriter().AppendInt32(1).AppendInt64(1)
+                .AppendString("dbo", Collation.Binary).AppendString("places", Collation.Binary).AppendInt32(1)
+                .AppendString("g", Collation.Binary).AppendInt8((sbyte)DatabaseType.Geography)
+                .AppendInt32(-1).AppendInt32(-1).AppendInt32(-1).AppendBoolean(true).AppendNull()
+                .AppendInt32(0).AppendInt8((sbyte)DatabaseObjectOwner.Adhoc).AppendNull()
+                .AppendInt32(10).AppendInt32(0).AppendInt32(-1).AppendInt32(0).AppendNull().AppendInt32(0)
+                .AppendInt8(0).AppendNull().AppendBoolean(false)
+                .AppendBoolean(true).AppendInt32((int)DatabaseGeometryKind.Point).AppendInt32(storedSrid).ToArray();
+
+        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "spatial-catalog");
+        var location = storage.InsertRow(TableRecord(4326));
+        SqlCatalog.Open(storage).Tables.ShouldHaveSingleItem().Name.ShouldBe("places");
+        storage.UpdateRow(location.PageId, location.SlotIndex, TableRecord(srid));
+
+        // Act
+        var failure = Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06059");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Geography declarations show the same SRID before and after reopen")]
+    public async Task OpenAsync_GeographyDeclarations_ShouldKeepCanonicalColumnTypes()
+    {
+        // Arrange
         var storage = new CrashCaptureSqlStorageStrategy();
-        await using (var engine = SqlDatabaseEngine.Create("spatial-domain-name", new() { StorageStrategy = storage }))
+        await using (var engine = SqlDatabaseEngine.Create("spatial-columns", new() { StorageStrategy = storage }))
         {
-            var database = await engine.CreateDatabaseAsync("db");
-            await using var session = await database.CreateSessionAsync();
-            await ExecuteAsync(session, "CREATE DOMAIN pt AS geometry(POINT,4326)");
-            // Format 49 permits a domain name without a separate column modifier.
-            await database.Catalog.CreateTableAsync("dbo", "t",
-                [new SqlCatalogColumn("p", new DatabaseTypeInfo(DatabaseType.Geometry), domainName: "pt")]);
+            await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            await ExecuteAsync(session, "CREATE DOMAIN pt AS geography(POINT)");
+            await ExecuteAsync(session, """
+                CREATE TABLE places(a GEOGRAPHY(POINT), b GEOGRAPHY(POINT,0),
+                    c GEOGRAPHY(POINT,4326), d GEOGRAPHY, e pt)
+                """);
+            await CheckColumnsAsync(session);
         }
-        await using var opened = SqlDatabaseEngine.Create("spatial-domain-name", new() { StorageStrategy = storage.CaptureDurableImages() });
+
+        // Act
+        await using var opened = SqlDatabaseEngine.Create("spatial-columns", new() { StorageStrategy = storage.CaptureDurableImages() });
         await using var reader = await (await opened.OpenDatabaseAsync("db")).CreateSessionAsync();
-        await ExecuteAsync(reader, "INSERT INTO t VALUES('POINT(1 2)')");
-        (await RowsAsync(reader, "SELECT ST_SRID(p) FROM t")).ShouldBe([[4326]]);
-        await RefuseAsync(reader, "UPDATE t SET p='LINESTRING(0 0,1 1)'", "CS02055");
+
+        // Assert
+        await CheckColumnsAsync(reader);
+
+        static async Task CheckColumnsAsync(SqlDatabaseSession session)
+        {
+            const string point = "GEOGRAPHY(POINT,4326)";
+            (await RowsAsync(session, """
+                SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_NAME='places' ORDER BY ORDINAL_POSITION
+                """)).ShouldBe([[point], [point], [point], ["GEOGRAPHY"], [point]]);
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Domain modifiers and checks survive reopen and interrupted writes")]

@@ -171,14 +171,12 @@ public sealed class SqlCatalogColumn
     internal SqlSpatialModifier? Spatial
     {
         get => _domain is SpatialDomain domain ? domain.Modifier : _domain as SqlSpatialModifier;
-        init => BindSpatial(value);
-    }
-
-    internal void BindSpatial(SqlSpatialModifier? modifier)
-    {
-        if (modifier is not null)
+        init
         {
-            _domain = DomainName is { } name ? new SpatialDomain(name, modifier) : modifier;
+            if (value is not null)
+            {
+                _domain = DomainName is { } name ? new SpatialDomain(name, value) : value;
+            }
         }
     }
 

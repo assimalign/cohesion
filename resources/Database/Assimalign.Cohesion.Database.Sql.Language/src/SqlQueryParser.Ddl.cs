@@ -467,11 +467,10 @@ public sealed partial class SqlQueryParser
             {
                 Advance(ref lexer);
                 valid = TryReadCastArgument(ref lexer, out srid);
-                if (valid && typeName.Equals("GEOGRAPHY", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (srid == 0) { srid = 4326; }
-                    valid = srid == 4326;
-                }
+            }
+            if (valid && typeName.Equals("GEOGRAPHY", StringComparison.OrdinalIgnoreCase))
+            {
+                valid = SqlTypeModifiers.TryNormalizeGeographySrid(ref srid);
             }
             if (valid && lexer.Current.Type == TokenType.RightParen)
             {

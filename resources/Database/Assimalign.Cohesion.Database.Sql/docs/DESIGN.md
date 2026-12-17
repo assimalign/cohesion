@@ -15,8 +15,11 @@ oversized row fails with CS05042 before heap mutation.
 
 Format 49 adds these component types. After each spatial column's
 default-recast flag, a Boolean records whether it has modifiers. When true,
-two Int32 fields carry the kind (zero means any) and SRID (minus one means
-unconstrained). SQL modifiers never occupy a shared scalar length or precision field. Older markers including 48 fail
+two Int32 fields carry the kind (zero means any) and SRID. Only a planar
+modifier can omit the SRID, encoded as -1. Every geography modifier stores
+4326. Any other stored geography modifier SRID fails catalog open with
+CS06059. Bare GEOGRAPHY has no modifier record. SQL modifiers never occupy
+a shared scalar length or precision field. Older markers including 48 fail
 the read-only open probe. The same catalog and row transactions protect
 spatial writes and the persisted expressions in defaults, checks, views
 and SQL functions. The result header and Execute components reuse the
@@ -32,10 +35,10 @@ conversion handles function parameters, results and defaults. Derived output
 and `CREATE TABLE AS` carry modifiers from column references and declared
 casts. A computed expression with no declared modifier stays unconstrained.
 
-SQL normalizes geography SRID 0 to 4326 on input, including parameters,
-defaults and existing format-49 rows. Relabeling covers every part of a
-collection and leaves the caller's value unchanged. The normalized modifier
-uses the existing SRID field. Planar SRID 0 retains its original meaning.
+SQL normalizes geography SRID 0 to 4326 at input boundaries, including
+parameters, casts and defaults. Relabeling covers every part of a collection
+and leaves the caller's value unchanged. Row reads return the stored value
+directly. Planar SRID 0 retains its original meaning.
 
 Geometry operations call `PlanarGeometry`. For nonempty valid sets A and B,
 A covers B exactly when the collection of A and B is within A. The copy of

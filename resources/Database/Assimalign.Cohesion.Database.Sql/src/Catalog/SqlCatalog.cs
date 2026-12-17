@@ -1841,12 +1841,10 @@ public sealed partial class SqlCatalog
         int srid = reader.ReadInt32();
         // Kind zero accepts any shape. Only a planar subtype can omit the SRID.
         if (kind < 0 || kind > (int)DatabaseGeometryKind.GeometryCollection || srid < -1 ||
-            family == DatabaseType.Geography && srid is not (0 or 4326))
+            family == DatabaseType.Geography && srid != 4326)
         {
             throw new SqlCatalogException("CS06059", ErrorMessages.InvalidSpatialDeclaration);
         }
-        // Earlier format-49 declarations can spell the default geography SRID as zero.
-        if (family == DatabaseType.Geography) { srid = 4326; }
         return new SqlSpatialModifier((DatabaseGeometryKind)kind, srid == -1 ? null : srid);
     }
 

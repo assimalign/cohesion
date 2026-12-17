@@ -122,8 +122,7 @@ internal static class SqlSpatial
         => new(SqlEvaluationException.InvalidTextRepresentationCode,
             string.Format(CultureInfo.CurrentCulture, ErrorMessages.SpatialInvalid, error.Message), error);
 
-    // The shared model also accepts SRID zero. SQL has one geography SRID,
-    // including for values received from a client or an existing store.
+    // At SQL input boundaries, assign WGS84 to geography with an unspecified SRID.
     internal static DatabaseGeography NormalizeGeography(DatabaseGeography value)
         => value.Geometry.Srid == 0 ? DatabaseGeography.Create(SetSrid(value.Geometry, 4326)) : value;
 

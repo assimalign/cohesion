@@ -459,7 +459,7 @@ internal static class SqlRowCodec
         return type switch
         {
             DatabaseType.Geometry => reader.ReadGeometry(),
-            DatabaseType.Geography => SqlSpatial.NormalizeGeography(reader.ReadGeography()),
+            DatabaseType.Geography => reader.ReadGeography(),
             DatabaseType.Array when element is not null => ReadArray(ref reader, element),
             DatabaseType.Boolean => reader.ReadBoolean(),
             DatabaseType.Int8 => reader.ReadInt8(),

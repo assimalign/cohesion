@@ -8,9 +8,9 @@ including any subtype and SRID, so rendering and reparsing retain all
 constraints without treating them as scalar length or precision. Declaration
 validation rejects unknown kinds, dimensions and unsupported SRIDs before
 catalog publication. A spatial typed literal lowers to the same cast as
-explicit CAST and the postfix form. The type parser canonicalizes an explicit
-geography SRID of zero to 4326 in both declarations and casts. A planar
-SRID of zero remains zero.
+explicit CAST and the postfix form. For a geography subtype, both declarations
+and casts record SRID 4326 when the SRID is omitted or zero. Bare GEOGRAPHY
+has no modifier. A planar SRID of zero remains zero.
 
 The binder resolves a spatial domain to its declared subtype and SRID.
 `CREATE TABLE AS` uses the declared type of a column reference or cast

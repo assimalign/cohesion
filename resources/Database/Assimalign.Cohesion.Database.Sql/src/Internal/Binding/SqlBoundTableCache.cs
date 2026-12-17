@@ -503,14 +503,6 @@ internal sealed class SqlBoundTableCache
         for (int ordinal = 0; ordinal < defaults.Length; ordinal++)
         {
             var column = table.Columns[ordinal];
-            // A format-49 column can have just the domain name. Recover the
-            // base modifier before binding defaults and historical values.
-            if (SqlSpatialModifier.IsSpatial(column.Type.Type) && column.Spatial is null &&
-                column.DomainName is { } name && functions.Types.TryGetDomain(name, out var domain) &&
-                domain.Storage.Type == column.Type.Type)
-            {
-                column.BindSpatial(domain.Spatial);
-            }
             if (column.Generation is not null)
             {
                 (generated ??= []).Add(SqlPlanExecutor.BindGeneration(table, ordinal, _catalog.DefaultCollation,

@@ -16,9 +16,11 @@ column takes its declared SRID. An explicitly different SRID fails after
 geography normalization.
 
 SQL treats SRID 0 as 4326 for geography declarations, text, binary input,
-geometry casts, parameters, defaults and `ST_SetSRID`. For example,
-`GEOGRAPHY(POINT,0)` renders as `GEOGRAPHY(POINT,4326)`. This relabels
+geometry casts, parameters, defaults and `ST_SetSRID`. This relabels
 coordinates without transforming them. Planar SRID 0 remains distinct.
+For table columns, `INFORMATION_SCHEMA.COLUMNS.DATA_TYPE` reports
+`GEOGRAPHY(POINT,4326)` for `GEOGRAPHY(POINT)`, `GEOGRAPHY(POINT,0)`
+and `GEOGRAPHY(POINT,4326)`. Bare `GEOGRAPHY` stays unmodified.
 
 A domain such as `CREATE DOMAIN pt AS GEOMETRY(POINT,4326)` keeps both
 constraints. A SQL domain over that domain inherits them too. Assignments,
@@ -5027,7 +5029,8 @@ the original alias spelling. For example, `INT`/`INTEGER` report `INTEGER`,
 `CHARACTER VARYING`. The remaining canonical names are `BOOLEAN`, `TINYINT`,
 `SMALLINT`, `BIGINT`, `REAL`, `DOUBLE PRECISION`, `BINARY VARYING`, `DATE`,
 `TIME`, `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE`, `INTERVAL`, `UUID`, `JSON`, and
-`JSONB`. Type parameters appear separately where catalog metadata retains them.
+`JSONB`. Geography table columns with a subtype include the subtype and SRID
+in `DATA_TYPE`. Other type parameters appear separately where catalog metadata retains them.
 Unknown or inapplicable values are null; `CHARACTER_OCTET_LENGTH` is null because
 the catalog stores no character-set byte bound. `COLUMN_DEFAULT` is the persisted
 canonical expression as declared, including escaped quotes for string defaults (`DEFAULT
