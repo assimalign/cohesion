@@ -3406,12 +3406,18 @@ conflict (PostgreSQL's NULLS DISTINCT default, `doc/src/sgml/ref/create_index.sg
 including trailing NULL/MISSING. This differs from Cohesion SQL's equal-NULL index policy.
 Arrays and objects in an indexed UNIQUE key fail with CD02021 naming the index and path.
 Duplicate writes/builds raise CD03020 (SQLSTATE 23505, PostgreSQL
-`src/backend/utils/errcodes.txt:239`). The message names the index, collection, duplicate key,
-holder document ID and conflicting document ID. It includes no other document content.
-`IndexKey.ToString()` renders the normalized key in hexadecimal. Up to 128 characters are
-shown in full. Longer keys show the first 126 characters (63 bytes) followed by an ellipsis.
+`src/backend/utils/errcodes.txt:239`). For example, `Unique index 'uq' on collection 'items' rejects key (a, b) = (1.00, true) held by document 'one' and duplicated by document 'two'.`
+The paths appear in declaration order and are always complete. When the index collation
+treats two keys as equal, the message uses the duplicating document's stored JSON spelling
+even if the holder's text differs. It includes no other document content. The value list
+includes quotes, escapes and comma-space separators in its 128 UTF-16 code unit limit.
+Longer lists end with an ellipsis after the last complete character or JSON escape that
+fits, keeping escaped surrogate pairs together.
 On a build the earlier ID in ordinal scan order is the holder. On a write the holder is the
-document found by the uniqueness probe.
+document found by the uniqueness probe and the incoming document supplies the values.
+The build releases its cursor before using the two entry references to resolve the IDs.
+Only the duplicate's content is read for display. Its byte buffer, JSON metadata and path
+workspace use the same memory charges as index extraction.
 Both use the public `DocumentConstraintViolationException : DatabaseException` owned by this
 catalog package. The physical B+Trees deliberately stay nonunique: the catalog implements
 NULLS DISTINCT and arbitration. Kind 4 and kind 5 retain the UNIQUE flag across restart.

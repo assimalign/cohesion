@@ -423,6 +423,15 @@ discard a single minimum sample; production execution retains its normal GC poli
 The INSERT/SET/DELETE fresh-process minima agree on win-arm64 and win-x64; typed writes have their
 own allocation guard and injected control. Child measurement processes use the testhost's
 runtime root and assert the matching architecture, including under --arch x64.
+
+The Graph recovery fixture measures the same ordinary INSERT both synchronously and while a
+second session holds the writer lock with a SET. Each of 500 measured INSERTs must return
+incomplete before the holder commits and affect one entity after it resumes. The synchronous
+counter is thread-local. The suspended measurement uses the precise process-wide allocation
+counter across the wait and subtracts the holder's synchronous commit work on the calling
+thread. The observed minima are 38,368 and 40,896 bytes respectively, each with 128 bytes
+of headroom.
+
 Publication reserves 512 bytes for the singleton type route and
 1 KiB before discovering each new label, relationship type or property token, covering catalog
 directory and transaction-version entries. Each token lookup and selective DROP name consumes work; duplicate or

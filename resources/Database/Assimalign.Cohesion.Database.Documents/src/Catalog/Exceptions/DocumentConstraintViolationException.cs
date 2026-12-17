@@ -21,14 +21,10 @@ public sealed class DocumentConstraintViolationException : DatabaseException
     /// <summary>Gets PostgreSQL's unique-violation SQLSTATE, or null for an invalid component.</summary>
     public string? SqlState => Path is null ? "23505" : null;
 
-    internal static DocumentConstraintViolationException Duplicate(string index, string collection, string key, string holderId, string duplicateId)
-    {
-        // Leave whole byte pairs in the hexadecimal prefix and room for the ellipsis.
-        const int maxKeyCharacters = 128;
-        if (key.Length > maxKeyCharacters) { key = key[..(maxKeyCharacters - 2)] + "…"; }
-        return new(index, collection, null, "CD03020", string.Format(CultureInfo.CurrentCulture,
-            ErrorMessages.UniqueIndexViolation, index, collection, key, holderId, duplicateId));
-    }
+    internal static DocumentConstraintViolationException Duplicate(string index, string collection,
+        string paths, string values, string holderId, string duplicateId)
+        => new(index, collection, null, "CD03020", string.Format(CultureInfo.CurrentCulture,
+            ErrorMessages.UniqueIndexViolation, index, collection, paths, values, holderId, duplicateId));
 
     internal static DocumentConstraintViolationException NonScalar(string index, string path)
         => new(index, null, path, "CD02021", string.Format(CultureInfo.CurrentCulture, ErrorMessages.UniqueIndexNonScalar, index, path));
