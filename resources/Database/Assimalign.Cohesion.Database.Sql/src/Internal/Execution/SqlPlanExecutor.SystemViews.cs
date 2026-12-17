@@ -486,6 +486,8 @@ internal sealed partial class SqlPlanExecutor
         DatabaseType.Guid => "UUID",
         DatabaseType.Json => "JSON",
         DatabaseType.JsonBinary => "JSONB",
+        DatabaseType.Geometry => "GEOMETRY",
+        DatabaseType.Geography => "GEOGRAPHY",
         DatabaseType.Array => "ARRAY",
         _ => "UNKNOWN",
     };

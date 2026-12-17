@@ -1,5 +1,22 @@
 # Assimalign.Cohesion.Database.Sql.Language — Design
 
+## Spatial declarations and expressions
+
+Geometry and geography are contextual type names. The shared type descriptor
+carries the family. The column and cast nodes retain normalized type text
+including any subtype and SRID, so rendering and reparsing retain all
+constraints without treating them as scalar length or precision. Declaration
+validation rejects unknown kinds, dimensions and unsupported SRIDs before
+catalog publication. A spatial typed literal lowers to the same cast as
+explicit CAST and the postfix form.
+
+Spatial functions are ordinary immutable strict overloads. The existing
+generic operator nodes own `&&` and `<->`. Binding uses operand types to
+choose spatial overlap or distance, array overlap or text search. No lexer
+precedence or token boundary changes. The result of spatial overlap is
+Boolean and spatial distance is double precision, so both can feed ordinary
+predicates and the latter can order rows.
+
 ## Parser entry contract (#1264)
 
 SQL uses the shared non-virtual QueryParser.Parse template. The model supplies protected
@@ -103,7 +120,7 @@ directions and zero retained sort rows (see DIALECT). NULL placement is ignored 
 keys proven non-NULL by declarations, equality prefixes, mandatory local NULL rejection or a
 proven partial predicate. Strict comparison NULL rejection shares SQ-P2's rule, including
 parameter operands; OR/NOT and outer NULL extension provide no proof. The live corpus also
-covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 48 and compiled schema v13 fence the
+covers default ORDER BY against default indexes on primary keys and filtered nullable keys. SQL format 49 and compiled schema v13 fence the
 persisted contract; earlier artifacts are refused, with no upgrade reader.
 
 
@@ -127,7 +144,7 @@ The binder selects string or array concatenation, or disjunction for two
 full-text queries. The renderer needs only the spelling and precedence.
 No search word becomes reserved.
 
-The current record-space format is 48. Sql persists index predicates independently
+The current record-space format is 49. Sql persists index predicates independently
 of this parser assembly. Earlier catalog formats are refused without conversion.
 
 
@@ -263,7 +280,7 @@ CREATE/ALTER/DROP SEQUENCE use sealed statement leaves and a closed option list 
 
 ## Sequence catalog review (#1717)
 
-DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 48's
+DIALECT.md distinguishes format 27's TYPE default-assignment flag from current format 49's
 sequence records. Existing-sequence relation collisions use CS03070 (42P07) and identify the
 existing kind; table-on-table collisions retain their existing identity. The engine conformance
 regressions exercise CREATE TABLE, CTAS, RENAME and CREATE VIEW at this boundary. Sequence SQL
@@ -1577,7 +1594,7 @@ missing/wrong-container results, JSON null and SQL NULL remain distinct. The dia
 specifies extraction, Unicode conversion and numeric/Boolean cast rules and PostgreSQL
 source anchors. JSONB casts and assignments normalize to canonical UTF-8. Arrow and
 path access preserve the selected canonical spelling. JSON keeps the input text.
-SQL format 48 stores JSONB comparison keys in structural order. Scalar JSONB roots
+SQL format 49 stores JSONB comparison keys in structural order. Scalar JSONB roots
 return NULL for array indexes 0 and -1. PostgreSQL can index its scalar wrapper there.
 
 Canonical rendering writes arrows and an explicit predicate kind. The binder carries

@@ -1,5 +1,83 @@
 # The Declared SQL Dialect
 
+## Spatial types and operations
+
+| Declaration | Meaning |
+|---|---|
+| `GEOMETRY`, `GEOMETRY(subtype)`, `GEOMETRY(subtype,srid)` | Planar coordinates. SRID is metadata, from 0 through 2147483647. Plain input defaults to 0. A subtype alone leaves the SRID open. |
+| `GEOGRAPHY`, `GEOGRAPHY(subtype)`, `GEOGRAPHY(subtype,srid)` | Longitude then latitude in degrees. SRID 4326 by default. Explicit 0 is also supported. Bare geography accepts either identifier. A subtype alone implies 4326. |
+
+The subtype is `POINT`, `LINESTRING`, `POLYGON`, `MULTIPOINT`, `MULTILINESTRING`,
+`MULTIPOLYGON`, `GEOMETRYCOLLECTION` or `GEOMETRY` for any kind. Names ignore case.
+All coordinates must be finite. Longitude must be in [-180,180] and latitude in
+[-90,90]. The two axes are never exchanged. An explicit modifier applies to casts,
+inserts and updates, including empty values. Plain WKT input to a constrained
+column takes its declared SRID. An explicitly different SRID fails.
+
+Use a typed literal such as `GEOGRAPHY 'POINT(1 2)'`, an assignment, `CAST` or
+`::`. Text input is WKT or EWKT, for example `'SRID=4326;POINT(1 2)'::geometry`.
+Text output is EWKT. A `BYTEA` cast reads WKB or EWKB and writes EWKB.
+A cast from geometry to geography assigns 4326 to an unspecified planar SRID
+and validates the coordinates. The reverse cast preserves the SRID.
+No cast or SRID setter transforms coordinates. Use the GeoJSON functions
+for geometry objects. The spatial functions, operators and casts propagate NULL.
+
+| Call or operator | Result |
+|---|---|
+| `ST_GeomFromText(text [, srid])`, `ST_GeomFromEWKT(text)`, `ST_GeogFromText(text)` | Read text into the named family. An explicit argument sets the resulting SRID. |
+| `ST_GeomFromWKB(bytea [, srid])`, `ST_GeomFromEWKB(bytea)` | Read binary geometry. |
+| `ST_GeomFromGeoJSON(text)` | Geometry with SRID 4326. |
+| `ST_MakePoint(x,y [, z])`, `ST_Point(x,y [, srid])` | Geometry point. Supplying a non-NULL Z reports CS05057. |
+| `ST_MakeEnvelope(xmin,ymin,xmax,ymax [, srid])` | Rectangular geometry polygon. |
+| `ST_SetSRID(value,srid)` | Relabel the whole tree in the same family. |
+| `ST_AsText(value)`, `ST_AsEWKT(value)`, `ST_AsBinary(value)`, `ST_AsEWKB(value)`, `ST_AsGeoJSON(value)` | WKT, EWKT, WKB, EWKB or a GeoJSON object as text. |
+| `ST_X(point)`, `ST_Y(point)`, `ST_Z(point)` | A double or NULL for an empty point or absent ordinate. Other kinds fail. |
+| `ST_SRID(value)`, `ST_GeometryType(value)` | Integer identifier and kind name such as `ST_LineString`. |
+| `ST_IsEmpty(value)`, `ST_IsValid(value)` | No positions, or valid topology in the selected family. |
+| `ST_Distance(a,b [, use_spheroid])`, `a <-> b` | Minimum separation, NULL for an empty operand. The operator evaluates each row. |
+| `ST_Area(value [, use_spheroid])`, `ST_Length(value [, use_spheroid])` | Shell area less holes, or length of line components. Empty inputs give zero. |
+| `ST_Intersects(a,b)`, `ST_Disjoint(a,b)` | Share a position, or its complement. Geography intersection uses the PostGIS spherical tolerance of 0.00001 m. |
+| `ST_Contains(a,b)`, `ST_Within(b,a)`, `ST_Covers(a,b)` | All of b lies in a. Contains and within also require common interior. Covers includes the boundary. |
+| `ST_DWithin(a,b,distance [, use_spheroid])` | Inclusive nonnegative finite distance threshold. |
+| `a && b` | Closed bounding boxes overlap. Geography supports two points or an empty operand. |
+
+Use valid shapes for predicates and measures. An empty operand makes predicates
+false except for disjoint. Both operands must have the same family and SRID,
+including empty shapes and SRID 0. Geometry uses coordinate units and squared
+coordinate units, even at SRID 4326. Geography uses WGS84 metres and square
+metres. Only geography accepts `use_spheroid`. It defaults to true. False
+selects the PostGIS mean-radius sphere. Geography edges are minor great-circle
+arcs and rings enclose the smaller region.
+
+Spatial values have no SQL comparison or ordering. This includes `=`, `<>`,
+ordered comparisons, `DISTINCT`, `GROUP BY`, set operations including `UNION ALL`,
+`ORDER BY`, `MIN`, `MAX`, B-tree keys, primary keys and unique keys. Order by
+a numeric measure such as `position <-> ST_Point(0,0)` instead.
+
+| Diagnostic | Meaning |
+|---|---|
+| CS00005 | Bad subtype, SRID or type modifier |
+| CS02022 | Invalid spatial input, including a codec reason |
+| CS02055 | Wrong subtype, mixed SRIDs or incompatible operands |
+| CS05042 | Encoded row exceeds the page limit |
+| CS05057 | Unsupported dimensions, kind pair, comparison or key |
+
+### Differences from PostGIS
+
+- PostGIS supports additional shapes and Z/M coordinates. Cohesion stores only the seven two-dimensional kinds above.
+- PostGIS uses a spatial reference catalog. Cohesion accepts nonnegative signed 32-bit planar identifiers and only 4326 or 0 for geography.
+- PostGIS can normalize out-of-range longitude or latitude. Cohesion refuses it.
+- PostGIS can assign a constrained column's SRID to an already constructed geometry with unknown SRID. Cohesion checks a constructed value's identifier including 0.
+- PostGIS text casts print hex EWKB. Cohesion prints EWKT and includes the identifier even for SRID 0 in extended output.
+- PostGIS supports output precision and binary byte-order options. Cohesion uses the shared round-trip number format and little-endian binary output.
+- PostGIS supports additional JSON input types and CRS options. Cohesion accepts a geometry object in text and uses the shared GeoJSON codec with SRID 4326 on input.
+- PostGIS limits several accessors and predicates to geometry. Cohesion also supports geography point access, kind, validity, contains, within and disjoint.
+- PostGIS can implicitly convert between some argument types. Cohesion requires one family per pair and an explicit cast to change families.
+- PostGIS geography `<->` uses the sphere. Cohesion uses the same WGS84 spheroid as two-argument geography distance.
+- PostGIS computes geocentric boxes for geography. Cohesion refuses nonempty non-point geography pairs for `&&` because the shared library has no such envelope.
+- PostGIS supports spatial comparisons, grouping and indexes. Cohesion refuses spatial comparisons, grouping, set operations and B-tree keys. There is no spatial index.
+- PostGIS can store large shapes out of line. Cohesion limits each complete SQL row to 8092 bytes.
+
 ## Set-operation and nested-loop spooling (#1789)
 
 UNION ALL, UNION, INTERSECT and EXCEPT, including ALL, can spill on their existing
@@ -517,7 +595,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 48 stores each key’s effective order in B-tree index extension 4.
+catalog/record-space format 49 stores each key’s effective order in B-tree index extension 4.
 Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -707,7 +785,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 `COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
 Views over this relation retain that text. Partial unique indexes are excluded from
 TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 48 and compiled-schema format is v13; earlier files and
+Current SQL record-space format is 49 and compiled-schema format is v13; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -778,7 +856,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 48 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 49 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -2825,7 +2903,7 @@ conformance corpus covers owner retention, constraint failures, mixed publicatio
 SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
-job. Current format 48
+job. Current format 49
 stores history in kind 3 and one registration per index in kind 16. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
 descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
@@ -3544,7 +3622,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog record can hold **8,092 encoded bytes**. The following limits
-apply in SQL storage format 48. Name lengths, quoting, expressions and other
+apply in SQL storage format 49. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3682,7 +3760,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 48 with an error that names
+open a database on any format except 49 with an error that names
 the database, the format it found and the format it supports. The check reads
 only the database's catalog and runs before the engine opens the data files, so
 a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
@@ -3694,7 +3772,7 @@ its data with the engine that wrote it (which can still open it), drop the
 database (`DropDatabaseAsync`), create it again and reload the data. An existing
 database requires its format marker. Only a proven interrupted creation may finish
 initializing its catalog.
-Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 48, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 49, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 The catalog stores one kind-8 record for the SQL format marker.
@@ -5363,7 +5441,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 48 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 49 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5590,7 +5668,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 48
+in the search value. The structural key cannot reconstruct display scale. SQL format 49
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -6514,12 +6592,13 @@ declared text result raises CS02055 and names the expression.
 | `INTERVAL` | `TimeSpan` |
 | `UUID`, `GUID`, `UNIQUEIDENTIFIER` | `Guid` |
 | `JSON` / `JSONB` | `Json` / `JsonBinary` |
+| `GEOMETRY` / `GEOGRAPHY` with optional subtype and SRID | `Geometry` / `Geography` |
 
 DDL and CAST share one contextual type-name grammar, including case, whitespace and comments
 between words (`double /*x*/ precision`). No additional words are reserved. CREATE TABLE,
 both column ALTER forms, function signatures and domain bases resolve built-ins at parse time;
 columns expose `SqlColumnDefinition.ResolvedType`. Unknown names remain engine-resolved domains.
-All 19 current INFORMATION_SCHEMA DATA_TYPE spellings parse back to the same shared type,
+All 21 current INFORMATION_SCHEMA DATA_TYPE spellings parse back to the same shared type,
 including CHARACTER added by #1437. The catalog stores type identity and modifiers, not aliases.
 
 `VARCHAR(MAX)`, `NVARCHAR(MAX)` and `VARBINARY(MAX)` mean unbounded String or Binary;
@@ -6965,32 +7044,34 @@ when the plan knows it (a column of a domain, or a `CAST` to one, under any
 domain before one to its base type; a value that already has the target's storage
 type needs no entry, and a value of a domain cast to that same domain takes none.
 Then the target's length, precision and scale apply, then a domain target's check.
-The built-in non-null conversions form the following 19×19 matrix. Y permits the pair;
-– rejects it unless an application registers a cast. CHAR has its own identity;
+The 21×21 matrix below lists built-in conversions for non-NULL values. Y permits the pair.
+A dash rejects it unless an application registers a cast. CHAR has its own identity;
 TEXT covers VARCHAR and the varying national character spellings, and BYTEA covers
 BINARY/VARBINARY. The shared type-name grammar owns all aliases and modifiers.
 
-| Source \ target | BOOLEAN | TINYINT | SMALLINT | INTEGER | BIGINT | REAL | DOUBLE | NUMERIC | TEXT | BYTEA | DATE | TIME | TIMESTAMP | TIMESTAMPTZ | INTERVAL | UUID | JSON | JSONB | CHAR |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| BOOLEAN | Y | – | – | – | – | – | – | – | Y | – | – | – | – | – | – | – | – | – | Y |
-| TINYINT | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y |
-| SMALLINT | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y |
-| INTEGER | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y |
-| BIGINT | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y |
-| REAL | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y |
-| DOUBLE | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y |
-| NUMERIC | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y |
-| TEXT | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| BYTEA | – | – | – | – | – | – | – | – | Y | Y | – | – | – | – | – | – | – | – | Y |
-| DATE | – | – | – | – | – | – | – | – | Y | – | Y | – | Y | Y | – | – | – | – | Y |
-| TIME | – | – | – | – | – | – | – | – | Y | – | – | Y | – | – | Y | – | – | – | Y |
-| TIMESTAMP | – | – | – | – | – | – | – | – | Y | – | Y | Y | Y | Y | – | – | – | – | Y |
-| TIMESTAMPTZ | – | – | – | – | – | – | – | – | Y | – | Y | Y | Y | Y | – | – | – | – | Y |
-| INTERVAL | – | – | – | – | – | – | – | – | Y | – | – | Y | – | – | Y | – | – | – | Y |
-| UUID | – | – | – | – | – | – | – | – | Y | – | – | – | – | – | – | Y | – | – | Y |
-| JSON | Y | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | Y | Y | Y |
-| JSONB | Y | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | Y | Y | Y |
-| CHAR | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| Source \ target | BOOLEAN | TINYINT | SMALLINT | INTEGER | BIGINT | REAL | DOUBLE | NUMERIC | TEXT | BYTEA | DATE | TIME | TIMESTAMP | TIMESTAMPTZ | INTERVAL | UUID | JSON | JSONB | CHAR | GEOMETRY | GEOGRAPHY |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| BOOLEAN | Y | – | – | – | – | – | – | – | Y | – | – | – | – | – | – | – | – | – | Y | – | – |
+| TINYINT | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y | – | – |
+| SMALLINT | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y | – | – |
+| INTEGER | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y | – | – |
+| BIGINT | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y | – | – |
+| REAL | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y | – | – |
+| DOUBLE | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y | – | – |
+| NUMERIC | – | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | – | – | Y | – | – |
+| TEXT | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| BYTEA | – | – | – | – | – | – | – | – | Y | Y | – | – | – | – | – | – | – | – | Y | Y | Y |
+| DATE | – | – | – | – | – | – | – | – | Y | – | Y | – | Y | Y | – | – | – | – | Y | – | – |
+| TIME | – | – | – | – | – | – | – | – | Y | – | – | Y | – | – | Y | – | – | – | Y | – | – |
+| TIMESTAMP | – | – | – | – | – | – | – | – | Y | – | Y | Y | Y | Y | – | – | – | – | Y | – | – |
+| TIMESTAMPTZ | – | – | – | – | – | – | – | – | Y | – | Y | Y | Y | Y | – | – | – | – | Y | – | – |
+| INTERVAL | – | – | – | – | – | – | – | – | Y | – | – | Y | – | – | Y | – | – | – | Y | – | – |
+| UUID | – | – | – | – | – | – | – | – | Y | – | – | – | – | – | – | Y | – | – | Y | – | – |
+| JSON | Y | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | Y | Y | Y | – | – |
+| JSONB | Y | Y | Y | Y | Y | Y | Y | Y | Y | – | – | – | – | – | – | – | Y | Y | Y | – | – |
+| CHAR | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | – | – |
+| GEOMETRY | – | – | – | – | – | – | – | – | Y | Y | – | – | – | – | – | – | – | – | – | Y | Y |
+| GEOGRAPHY | – | – | – | – | – | – | – | – | Y | Y | – | – | – | – | – | – | – | – | – | Y | Y |
 
 Identity conversions still apply target bounds. A pair without a conversion fails
 with CS02011, naming CAST and both SQL types. When the source is static (a
@@ -7714,7 +7795,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 48, with no compatibility reader.
+The current record-space format is 49, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -7893,7 +7974,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 48 and compiled-schema v13 refuse earlier definitions rather than reinterpret
+Catalog format 49 and compiled-schema v13 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,

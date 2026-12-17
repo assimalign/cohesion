@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Types;
+
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>A statement-owned chained hash table with explicit allocation reservations.</summary>
@@ -183,6 +185,8 @@ internal sealed class SqlHashJoinTable : IDisposable
         string text => (24L + 2L * text.Length + 7) & ~7L,
         byte[] binary => ((24L + binary.Length + 7) & ~7L) + (SqlBinaryValue.IsApplicationValue(binary) ? 128 : 0),
         SqlEnumValue label => 112L + ValueBytes(label.TypeName) + ValueBytes(label.Label.Text) + label.Label.Key.Length,
+        DatabaseGeography geography => 24 + SqlSpatial.RetainedBytes(geography.Geometry),
+        DatabaseGeometry geometry => SqlSpatial.RetainedBytes(geometry),
         SqlArray array => array.Size,
         SqlJsonbValue jsonb => 32L + ((24L + jsonb.Text.Length + 7) & ~7L) + ((24L + jsonb.Key.Length + 7) & ~7L),
         // CHAR retains both its padded payload and its trimmed comparison text.

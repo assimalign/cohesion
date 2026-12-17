@@ -70,14 +70,14 @@ public sealed partial class SqlQueryParser
             if (!MoveTypeLookahead(ref lookahead)) { return false; }
         }
         int before = _parseDiagnostics.Count;
-        if (prefix == "JSONB") { RequireSchemaClause(ref lexer, SqlClauses.Cast); }
+        if (prefix is "JSONB" or "GEOMETRY" or "GEOGRAPHY") { RequireSchemaClause(ref lexer, SqlClauses.Cast); }
         string type = ParseDefinitionType(ref lexer, "Typed literal", out var resolved);
         if (lexer.Current.Type != TokenType.String) { return false; }
         int valueStart = lexer.Current.Position;
         string value = UnquoteStringLiteral(CurrentText(ref lexer));
         int literalEnd = lexer.Current.Position + lexer.Current.Value.Length;
         Advance(ref lexer);
-        if (resolved?.Type == DatabaseType.JsonBinary && _parseDiagnostics.Count == before)
+        if (resolved?.Type is DatabaseType.JsonBinary or DatabaseType.Geometry or DatabaseType.Geography && _parseDiagnostics.Count == before)
         {
             var operand = new SqlLiteralExpression(value, SqlLiteralType.String, Location.Create(1, 1, valueStart, literalEnd));
             literal = Nest(ref lexer, new SqlCastExpression(operand, type, resolved, Location.Create(1, 1, start, literalEnd)));

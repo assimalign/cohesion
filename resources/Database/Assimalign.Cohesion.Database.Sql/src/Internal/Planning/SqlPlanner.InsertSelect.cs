@@ -86,6 +86,7 @@ internal sealed partial class SqlPlanner
 
         return target switch
         {
+            DatabaseType.Geometry or DatabaseType.Geography => SqlSpatialModifier.IsSpatial(source) || source is DatabaseType.String or DatabaseType.Character,
             DatabaseType.Array => source is DatabaseType.String or DatabaseType.Character,
             DatabaseType.Boolean => IsNumber(source) || source is DatabaseType.String or DatabaseType.Character or DatabaseType.Json,
             DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64

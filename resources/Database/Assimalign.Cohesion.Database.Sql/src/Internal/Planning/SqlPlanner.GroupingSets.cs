@@ -128,6 +128,7 @@ internal sealed partial class SqlPlanner
         for (int i = 0; i < keys.Length; i++)
         {
             var value = sourceScope.Bind(groupKeys[i], out SqlBoundCollation collation);
+            sourceScope.RequireComparable(groupKeys[i], value);
             keys[i] = new SqlBoundKey(value, collation);
         }
         sourceScope.RememberSearchKeys(keys);

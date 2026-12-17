@@ -58,13 +58,20 @@ public sealed class SqlType : IEquatable<SqlType>
         Check = check;
     }
 
-    internal SqlEnumDefinition? Enum { get; private set; }
+    // Built-in modifiers and a domain's enum definition are mutually exclusive.
+    private object? _definition;
+    internal SqlSpatialModifier? Spatial => _definition as SqlSpatialModifier;
+
+    internal static SqlType WithSpatialModifier(DatabaseType type, SqlSpatialModifier modifier)
+        => new(modifier.Format(type), new DatabaseTypeInfo(type), isPseudo: false) { _definition = modifier };
+
+    internal SqlEnumDefinition? Enum => _definition as SqlEnumDefinition;
     internal bool IsEnum => Enum is not null && BaseType == Text;
 
     internal static SqlType CreateEnum(SqlEnumDefinition definition)
     {
         var type = CreateSqlDomain(definition.Name, Text, null, null, false);
-        type.Enum = definition;
+        type._definition = definition;
         return type;
     }
 
@@ -78,7 +85,7 @@ public sealed class SqlType : IEquatable<SqlType>
         domain.DefaultLiteral = defaultLiteral;
         domain.IsNotNull = notNull;
         domain.IsSqlDefined = true;
-        domain.Enum = baseType.Enum;
+        domain._definition = baseType.Enum;
         return domain;
     }
 
@@ -191,11 +198,14 @@ public sealed class SqlType : IEquatable<SqlType>
     /// </summary>
     public static SqlType AnyNumeric { get; } = new("ANYNUMERIC", new DatabaseTypeInfo(DatabaseType.Null), isPseudo: true);
 
+    internal static SqlType Geometry { get; } = Create("GEOMETRY", DatabaseType.Geometry);
+    internal static SqlType Geography { get; } = Create("GEOGRAPHY", DatabaseType.Geography);
+
     /// <summary>Gets the built-in storage types, in declaration order; the pseudo-types are not among them.</summary>
     internal static SqlType[] BuiltIn { get; } =
     [
         Boolean, TinyInt, SmallInt, Integer, BigInt, Real, Double, Numeric, Text, Character, Binary,
-        Date, Time, Timestamp, TimestampTz, Interval, Uuid, Json, Jsonb,
+        Date, Time, Timestamp, TimestampTz, Interval, Uuid, Json, Jsonb, Geometry, Geography,
     ];
 
     /// <summary>Creates <c>NUMERIC(precision, scale)</c>.</summary>

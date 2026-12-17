@@ -49,13 +49,13 @@ public sealed class SqlCatalogColumn
     /// <paramref name="name"/> is empty or white space, a collation is declared for a non-string
     /// column, <paramref name="domainName"/> is empty or white space, or a supplied function identity is blank.
     /// </exception>
-    /// <exception cref="SqlCatalogException">The column declares vector or spatial storage (CS05057).</exception>
+    /// <exception cref="SqlCatalogException">The column declares vector storage (CS05057).</exception>
     public SqlCatalogColumn(string name, DatabaseTypeInfo type, bool isNullable = true, string? defaultLiteral = null,
         Collation? collation = null, string? domainName = null, IReadOnlyList<string>? defaultFunctionCalls = null, SqlCatalogIdentity? identity = null, string? missingValueLiteral = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(type);
-        if (type.Type is DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography)
+        if (type.Type is DatabaseType.Vector)
         {
             throw new SqlCatalogException("CS05057",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, type.Type));
@@ -105,7 +105,7 @@ public sealed class SqlCatalogColumn
     }
 
     internal SqlCatalogColumn WithGeneration(SqlStoredGeneration? generation)
-        => new(Name, Type, IsNullable, null, Collation, DomainName) { Generation = generation, Enum = Enum };
+        => new(Name, Type, IsNullable, null, Collation, DomainName) { Generation = generation, Enum = Enum, Spatial = Spatial };
 
     /// <summary>Gets the identity facet, or null for an ordinary column.</summary>
     public SqlCatalogIdentity? Identity { get; }
@@ -161,7 +161,16 @@ public sealed class SqlCatalogColumn
     /// the opening engine resolves either through its merged type environment. <see cref="Type"/>
     /// holds the base type the rows are stored as.
     /// </summary>
-    public string? DomainName => _domain is EnumColumn column ? column.Name : (string?)_domain;
+    public string? DomainName => _domain is EnumColumn column ? column.Name : _domain as string;
+
+    internal SqlSpatialModifier? Spatial
+    {
+        get => _domain as SqlSpatialModifier;
+        init
+        {
+            if (value is not null) { _domain = value; }
+        }
+    }
 
     // Share the existing slot. Transient columns for joins need no extra storage.
     [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]

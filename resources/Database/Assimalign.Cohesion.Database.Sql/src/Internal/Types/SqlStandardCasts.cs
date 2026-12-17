@@ -83,7 +83,7 @@ internal static class SqlStandardCasts
     /// <summary>Built-in implicit casts at an alternative boundary; unknown literals use input casts too.</summary>
     internal static SqlCast?[] AlternativeCasts(DatabaseType target, bool unknown)
     {
-        var casts = new SqlCast?[(int)DatabaseType.Character + 1];
+        var casts = new SqlCast?[(int)DatabaseType.Geography + 1];
         foreach (var cast in _casts)
         {
             if (cast.Target.Storage.Type == target && (cast.Context == SqlCastContext.Implicit
@@ -95,6 +95,17 @@ internal static class SqlStandardCasts
 
     private static SqlCast[] Create() =>
     [
+        new SqlCast(SqlType.Text, SqlType.Geometry, explicitContext, static value => SqlSpatial.Input(value, DatabaseType.Geometry)),
+        new SqlCast(SqlType.Text, SqlType.Geography, explicitContext, static value => SqlSpatial.Input(value, DatabaseType.Geography)),
+        new SqlCast(SqlType.Binary, SqlType.Geometry, explicitContext, static value => SqlSpatial.Input(value, DatabaseType.Geometry)),
+        new SqlCast(SqlType.Binary, SqlType.Geography, explicitContext, static value => SqlSpatial.Input(value, DatabaseType.Geography)),
+        new SqlCast(SqlType.Geometry, SqlType.Geography, implicitContext, static value => SqlSpatial.Input(value, DatabaseType.Geography)),
+        new SqlCast(SqlType.Geography, SqlType.Geometry, explicitContext, static value => ((DatabaseGeography)value).Geometry),
+        new SqlCast(SqlType.Geometry, SqlType.Binary, explicitContext, static value => ((DatabaseGeometry)value).ToWkb(true)),
+        new SqlCast(SqlType.Geography, SqlType.Binary, explicitContext, static value => ((DatabaseGeography)value).ToWkb(true)),
+        new SqlCast(SqlType.Geometry, SqlType.Text, assignmentContext, static value => ((DatabaseGeometry)value).ToWkt(true)),
+        new SqlCast(SqlType.Geography, SqlType.Text, assignmentContext, static value => ((DatabaseGeography)value).ToWkt(true)),
+
         // PostgreSQL pg_cast.dat:318-325: bpchar -> text strips, text -> bpchar pads
         // only when the target modifier is applied (varchar shares the text identity here).
         SqlCast.Create<string, string>(SqlType.Character, SqlType.Text, static value => value.TrimEnd(' '), implicitContext),

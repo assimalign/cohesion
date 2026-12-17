@@ -81,7 +81,9 @@ internal static class SqlCastConverter
                 {
                     // The built-in text conversion needs the destination scale before reducing
                     // its digits to Decimal. Application casts still own their conversions.
-                    converted = source is DatabaseType.Json or DatabaseType.JsonBinary
+                    converted = cast.Target.Spatial is { } spatial && source is DatabaseType.String or DatabaseType.Binary
+                        ? SqlSpatial.Input(value, cast.Target.Storage.Type, spatial)
+                        : source is DatabaseType.Json or DatabaseType.JsonBinary
                         && cast.Target.Storage.Type is DatabaseType.Boolean or DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32
                             or DatabaseType.Int64 or DatabaseType.Decimal or DatabaseType.Float32 or DatabaseType.Float64
                         && SqlStandardCasts.Contains(registered)
@@ -103,6 +105,10 @@ internal static class SqlCastConverter
 
                 if (converted is not null)
                 {
+                    if (cast.Target.Spatial is { } modifier)
+                    {
+                        SqlSpatial.Check(SqlSpatial.Shape(converted), cast.Target.Storage.Type, modifier, null);
+                    }
                     converted = ApplyModifiers(converted, cast.Target.Storage, isExplicit: !cast.Assignment);
                 }
             }
@@ -254,6 +260,8 @@ internal static class SqlCastConverter
     private static DatabaseType StorageTypeOf(object value) => value switch
     {
         SqlCharacter => DatabaseType.Character,
+        DatabaseGeometry => DatabaseType.Geometry,
+        DatabaseGeography => DatabaseType.Geography,
         SqlJsonbValue => DatabaseType.JsonBinary,
         string or SqlEnumValue => DatabaseType.String,
         long => DatabaseType.Int64,

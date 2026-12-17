@@ -243,6 +243,8 @@ internal sealed partial class SqlPlanner
                         var leftColumn = previous?.Column ?? allColumns[leftOrdinal];
                         var previousRight = scope.MergedColumn(rightOrdinal);
                         var rightColumn = previousRight?.Column ?? allColumns[rightOrdinal];
+                        SqlSpatial.RequireComparable(leftColumn.Type.Type);
+                        SqlSpatial.RequireComparable(rightColumn.Type.Type);
                         var common = UsingType(leftColumn.Type, rightColumn.Type, name, statement);
                         bool sameDomain = string.Equals(leftColumn.DomainName, rightColumn.DomainName, StringComparison.OrdinalIgnoreCase);
                         string? domain = leftColumn.DomainName;

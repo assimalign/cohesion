@@ -262,6 +262,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
 
         return _type switch
         {
+            DatabaseType.Geometry or DatabaseType.Geography => _reference!.Equals(other._reference),
             DatabaseType.Array => SqlValueComparer.Compare(_reference!, other._reference!) == 0,
             DatabaseType.Null => true,
             DatabaseType.Character => ((SqlCharacter)_reference!).Text == ((SqlCharacter)other._reference!).Text,
@@ -291,6 +292,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
         DatabaseType.Character => HashCode.Combine(_type, StringComparer.Ordinal.GetHashCode(((SqlCharacter)_reference!).Text)),
         DatabaseType.String when _reference is SqlEnumValue => SqlValueComparer.GetHashCode(_reference, Collation.Binary),
         DatabaseType.String => HashCode.Combine(_type, StringComparer.Ordinal.GetHashCode((string)_reference!)),
+        DatabaseType.Geometry or DatabaseType.Geography => _reference!.GetHashCode(),
         DatabaseType.Array or DatabaseType.JsonBinary => SqlValueComparer.GetHashCode(_reference, Collation.Binary),
         DatabaseType.Binary => HashCode.Combine(_type, ((byte[])_reference!).Length),
         DatabaseType.Float32 => HashCode.Combine(_type, Read<float>()),
@@ -449,6 +451,8 @@ public readonly struct SqlValue : IEquatable<SqlValue>
     private static SqlValue FromOtherObject(object value) => value switch
     {
         SqlEnumValue label => new(DatabaseType.String, label, default),
+        DatabaseGeometry geometry => new(DatabaseType.Geometry, geometry, default),
+        DatabaseGeography geography => new(DatabaseType.Geography, geography, default),
         SqlArray array => new(DatabaseType.Array, array, default),
         SqlCharacter character => new(DatabaseType.Character, character, default),
         SqlJsonbValue jsonb => new(DatabaseType.JsonBinary, jsonb, default),

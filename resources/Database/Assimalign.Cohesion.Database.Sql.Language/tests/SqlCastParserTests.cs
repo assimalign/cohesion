@@ -214,6 +214,48 @@ public class SqlCastParserTests
         statement.Diagnostics.ShouldContain(item => item.Code == "CS00003" && item.Message == message);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Spatial casts keep the subtype and SRID across rendering")]
+    [InlineData("geometry", "GEOMETRY", DatabaseType.Geometry)]
+    [InlineData("geometry ( Point )", "GEOMETRY(POINT)", DatabaseType.Geometry)]
+    [InlineData("geometry(GeometryCollection, 2147483647)", "GEOMETRY(GEOMETRYCOLLECTION, 2147483647)", DatabaseType.Geometry)]
+    [InlineData("geography", "GEOGRAPHY", DatabaseType.Geography)]
+    [InlineData("geography(multiPoint)", "GEOGRAPHY(MULTIPOINT)", DatabaseType.Geography)]
+    [InlineData("Geography(geometry, /* id */ 0)", "GEOGRAPHY(GEOMETRY, 0)", DatabaseType.Geography)]
+    public void Parse_SpatialTargets_ShouldKeepModifiers(string type, string expected, DatabaseType family)
+    {
+        foreach (string sql in new[] { $"SELECT CAST('POINT EMPTY' AS {type})",
+            $"SELECT 'POINT EMPTY'::{type}", $"SELECT {type} 'POINT EMPTY'" })
+        {
+            var statement = Parse(sql);
+            statement.Diagnostics.ShouldNotContain(d => d.Severity == DiagnosticSeverity.Error, sql);
+            var cast = GetCast(statement);
+            cast.TargetTypeInfo.ShouldNotBeNull().Type.ShouldBe(family);
+            cast.TargetTypeInfo.MaxLength.ShouldBeNull();
+            cast.TargetTypeInfo.Precision.ShouldBeNull();
+            // Hand-normalized SQL, including an explicit zero rather than an omitted SRID.
+            string text = SqlExpressionRenderer.Render(cast);
+            text.ShouldBe($"CAST('POINT EMPTY' AS {expected})");
+            GetCast(Parse("SELECT " + text)).TargetTypeInfo.ShouldNotBeNull().Type.ShouldBe(family);
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Language] - Spatial declaration errors are coded at each type site")]
+    [InlineData("geometry()")]
+    [InlineData("geometry(4326)")]
+    [InlineData("geometry(POINTZ)")]
+    [InlineData("geometry(POINT,2147483648)")]
+    [InlineData("geometry(POLYGON,-1)")]
+    [InlineData("geography(POINT,3857)")]
+    [InlineData("geography(POINT,0,4326)")]
+    public void Parse_InvalidSpatialModifiers_ShouldReject(string type)
+    {
+        foreach (string sql in new[] { $"CREATE TABLE t(g {type})", $"SELECT CAST(NULL AS {type})",
+            $"SELECT NULL::{type}", $"ALTER TABLE t ADD COLUMN g {type}" })
+        {
+            Parse(sql).Diagnostics.ShouldContain(d => d.Code == "CS00005", sql);
+        }
+    }
+
     private static SqlQueryStatement Parse(string sql) => (SqlQueryStatement)new SqlQueryParser().Parse(sql);
 
     private static SqlCastExpression GetCast(SqlQueryStatement statement) =>

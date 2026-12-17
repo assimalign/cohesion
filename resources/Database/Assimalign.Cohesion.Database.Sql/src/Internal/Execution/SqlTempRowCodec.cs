@@ -16,7 +16,7 @@ internal static class SqlTempRowCodec
     // Parameters can also deliver these CLR primitives without SqlValue coercion.
     private const byte byteTag = 20, ushortTag = 21, uintTag = 22, ulongTag = 23, charTag = 24;
 
-    private const byte utf8StringTag = 25, utf8CharacterTag = 26, arrayTag = 27, enumTag = 28;
+    private const byte utf8StringTag = 25, utf8CharacterTag = 26, arrayTag = 27, enumTag = 28, spatialTag = 29;
 
     internal static bool TryGetLength(ReadOnlySpan<object?> row, out int length)
     {
@@ -36,6 +36,7 @@ internal static class SqlTempRowCodec
                 SqlCharacter character => TextLength(character.Value),
                 SqlEnumValue label => 10 + Encoding.UTF8.GetByteCount(label.TypeName) +
                     Encoding.UTF8.GetByteCount(label.Label.Text) + label.Label.Key.Length,
+                DatabaseGeometry or DatabaseGeography => 4 + DatabaseValueCodec.EncodeComponent(value).Length,
                 SqlArray array => 4 + DatabaseValueCodec.EncodeComponent(array.ToClr()).Length,
                 SqlJsonbValue jsonb => 4 + jsonb.Text.Length,
                 byte[] bytes when !SqlBinaryValue.IsApplicationValue(bytes) && bytes.Length <= int.MaxValue - 4 => 4 + bytes.Length,
@@ -61,7 +62,7 @@ internal static class SqlTempRowCodec
                 string text => Align(22L + 2L * text.Length),
                 SqlCharacter text => 32L + Align(22L + 2L * text.Value.Length) + Align(22L + 2L * text.Text.Length),
                 byte[] binary => Align(24L + binary.Length),
-                SqlEnumValue label => SqlHashJoinTable.ValueBytes(label),
+                SqlEnumValue or DatabaseGeometry or DatabaseGeography => SqlHashJoinTable.ValueBytes(value),
                 SqlArray array => array.Size,
                 SqlJsonbValue jsonb => SqlHashJoinTable.ValueBytes(jsonb),
                 decimal or Guid or DateTimeOffset => 32,
@@ -99,6 +100,7 @@ internal static class SqlTempRowCodec
                 float => (byte)DatabaseType.Float32, double => (byte)DatabaseType.Float64, decimal => (byte)DatabaseType.Decimal,
                 string => (byte)DatabaseType.String, byte[] => (byte)DatabaseType.Binary,
                 SqlEnumValue => enumTag,
+                DatabaseGeometry or DatabaseGeography => spatialTag,
                 SqlArray => arrayTag,
                 SqlJsonbValue => (byte)DatabaseType.JsonBinary,
                 DateOnly => (byte)DatabaseType.Date, TimeOnly => (byte)DatabaseType.Time,
@@ -152,6 +154,10 @@ internal static class SqlTempRowCodec
                     label.Label.Key.Span.CopyTo(target[(total - keyLength)..]);
                     offset += total;
                     break;
+                case DatabaseGeometry or DatabaseGeography:
+                    var shape = DatabaseValueCodec.EncodeComponent(value);
+                    BinaryPrimitives.WriteInt32LittleEndian(target, shape.Length);
+                    shape.CopyTo(target[4..]); offset += 4 + shape.Length; break;
                 case SqlArray array:
                     var cell = DatabaseValueCodec.EncodeComponent(array.ToClr());
                     if (!Types.Internal.ArrayElements.TrySetElementType(cell, array.Element.Type)) { return false; }
@@ -235,7 +241,7 @@ internal static class SqlTempRowCodec
                 (byte)DatabaseType.DateTimeOffset => 10,
                 (byte)DatabaseType.Decimal or (byte)DatabaseType.Guid => 16,
                 (byte)DatabaseType.String or (byte)DatabaseType.Binary or (byte)DatabaseType.JsonBinary or (byte)DatabaseType.Character
-                    or utf8StringTag or utf8CharacterTag or arrayTag or enumTag => -1,
+                    or utf8StringTag or utf8CharacterTag or arrayTag or enumTag or spatialTag => -1,
                 _ => -2,
             };
             if (size == -2) { return false; }
@@ -257,6 +263,13 @@ internal static class SqlTempRowCodec
                     if (!Utf8.IsValid(text) || !Utf8.IsValid(name)) { return false; }
                     result[i] = new SqlEnumValue(Encoding.UTF8.GetString(name),
                         new SqlEnumLabel(id, Encoding.UTF8.GetString(text), cell[^keyLength..].ToArray()));
+                }
+                else if (tag == spatialTag)
+                {
+                    var cell = bytes.Slice(offset, size);
+                    if (cell.IsEmpty || !SqlSpatialModifier.IsSpatial((DatabaseType)cell[0])) { return false; }
+                    try { result[i] = DatabaseValueCodec.DecodeComponent(cell); }
+                    catch (DatabaseTypeException) { return false; }
                 }
                 else if (tag == arrayTag)
                 {
