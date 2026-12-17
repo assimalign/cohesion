@@ -50,7 +50,7 @@ public sealed class DatabaseEventSourceTests
         await using var engine = new TestEngine("events");
         await using var session = new TestSession(new TestDatabase("db", engine));
         await using var transaction = new TestTransaction();
-        var failure = new DatabaseException("failure");
+        var failure = new DatabaseException("failure", [new Types.Diagnostic { Code = "CS05060", Severity = Types.DiagnosticSeverity.Error }]);
         var result = new DiagnosedResult();
         int calls = 0;
 
@@ -76,7 +76,7 @@ public sealed class DatabaseEventSourceTests
         source.StatementStart(session, null).ShouldBeTrue();
         source.StatementCompleted(session, null, new DiagnosedResult(), null, true, 1, 2);
         source.StatementStart(session, null).ShouldBeTrue();
-        source.StatementCompleted(session, null, null, new DatabaseException("failure"), true, 1, 2);
+        source.StatementCompleted(session, null, null, new DatabaseException("failure", [new Types.Diagnostic { Code = "CS05060", Severity = Types.DiagnosticSeverity.Error }]), true, 1, 2);
 
         recorder.Events.Where(e => Equals(Payload(e, "sessionNumber"), session.SessionNumber))
             .Select(e => e.EventId).ShouldBe([25, 28, 26, 25, 26]);
@@ -96,7 +96,7 @@ public sealed class DatabaseEventSourceTests
         await using var session = new TestSession(new TestDatabase("db", engine));
         var pending = new TaskCompletionSource<DatabaseResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         session.ExecutionTask = pending.Task;
-        var failure = new DatabaseException("failure");
+        var failure = new DatabaseException("failure", [new Types.Diagnostic { Code = "CS05060", Severity = Types.DiagnosticSeverity.Error }]);
         long before = source.TotalFailedStatements;
 
         var execution = text ? session.ExecuteAsync("statement") : session.ExecuteAsync(new TestRequest());
@@ -670,7 +670,7 @@ public sealed class DatabaseEventSourceTests
         await using var engine = new TestEngine(engineName);
         var database = new TestDatabase("thrown", engine);
         await using var session = new TestSession(database);
-        var failure = new DatabaseException("the statement failed");
+        var failure = DatabaseException.CreateRootFailure("CS05060", "the statement failed");
         using var recorder = new DatabaseEventRecorder(EventLevel.Verbose);
 
         // Act: a failed statement, then a cancelled one.
@@ -690,6 +690,7 @@ public sealed class DatabaseEventSourceTests
         events.Select(e => e.EventName).ShouldBe(["StatementStart", "StatementFailed", "StatementStop", "StatementStart", "StatementStop"]);
         events[0].Payload.ShouldBe(["thrown", session.SessionNumber, nameof(TestRequest)]);
         events[1].PayloadNames.ShouldBe(["database", "sessionNumber", "requestKind", "code", "exceptionType", "durationMilliseconds", "suppressedCount"]);
+        Payload(events[1], "code").ShouldBe("CS05060");
         Payload(events[1], "requestKind").ShouldBe(nameof(TestRequest));
         Payload(events[1], "exceptionType").ShouldBe(typeof(DatabaseException).FullName);
         events[1].Payload!.ShouldNotContain("the statement failed");
@@ -797,7 +798,7 @@ public sealed class DatabaseEventSourceTests
         await using var engine = new TestEngine("event-source-" + Guid.NewGuid().ToString("N"));
         await engine.CreateDatabaseAsync("existing");
         await using var session = new TestSession(new TestDatabase("synchronous", engine));
-        var failure = new DatabaseException("the statement failed");
+        var failure = DatabaseException.CreateRootFailure("CS05060", "the statement failed");
         session.ExecuteFailure = failure;
 
         // Act and assert: the same delivery untraced and traced (event-source.md, rule 12).
@@ -824,7 +825,7 @@ public sealed class DatabaseEventSourceTests
         // Arrange
         await using var engine = new TestEngine("event-source-" + Guid.NewGuid().ToString("N"));
         await using var session = new TestSession(new TestDatabase("pending", engine));
-        var failure = new DatabaseException("the statement failed");
+        var failure = DatabaseException.CreateRootFailure("CS05060", "the statement failed");
         using var recorder = new DatabaseEventRecorder(EventLevel.Verbose);
 
         // Act: a core still running when the call returns, which then succeeds; another that then
@@ -883,7 +884,7 @@ public sealed class DatabaseEventSourceTests
         string engineName = "event-source-" + Guid.NewGuid().ToString("N");
         await using var engine = new TestEngine(engineName);
         await engine.CreateDatabaseAsync("existing");
-        await using var session = new TestSession(new TestDatabase("locked", engine)) { ExecuteFailure = new DatabaseException("the statement failed") };
+        await using var session = new TestSession(new TestDatabase("locked", engine)) { ExecuteFailure = DatabaseException.CreateRootFailure("CS05060", "the statement failed") };
         long sessionNumber = session.SessionNumber;
         var heldDuringWrite = new ConcurrentQueue<(int EventId, bool Held)>();
         using var recorder = new DatabaseEventRecorder(EventLevel.Error)
@@ -1045,8 +1046,8 @@ public sealed class DatabaseEventSourceTests
 
         // Act: an operation's failure aborts the transaction (twice: the second changes nothing),
         // its caller rolls it back and tries a commit; then a session closes with its transaction.
-        await aborted.Abort(new DatabaseException("the operation failed near 'hunter2-secret'"));
-        await aborted.Abort(new DatabaseException("a later failure"));
+        await aborted.Abort(DatabaseException.CreateRootFailure("CS05060", "the operation failed near 'hunter2-secret'"));
+        await aborted.Abort(DatabaseException.CreateRootFailure("CS05060", "a later failure"));
         await aborted.RollbackAsync();
         var refusal = await Should.ThrowAsync<DatabaseException>(async () => await aborted.CommitAsync());
         var open = await session.BeginTransactionAsync();

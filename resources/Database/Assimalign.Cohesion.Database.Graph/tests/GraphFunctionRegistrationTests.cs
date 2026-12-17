@@ -130,7 +130,7 @@ public sealed class GraphFunctionRegistrationTests
     public async Task Execute_CallbackFailures_ShouldPreserveCausesAndDatabaseIdentityAsync()
     {
         var failure = new InvalidOperationException("sentinel");
-        var databaseFailure = new DatabaseException("database sentinel", []);
+        var databaseFailure = DatabaseException.CreateEngineFailure("CG05021", "database sentinel");
         var builder = GraphDatabaseEngine.CreateBuilder("errors");
         builder.Functions.Add(GraphScalarFunction.Create<long, long>("developer_fail", _ => throw failure));
         builder.Functions.Add(GraphScalarFunction.Create<long, long>("developer_database_fail", _ => throw databaseFailure));
@@ -145,6 +145,7 @@ public sealed class GraphFunctionRegistrationTests
         error.Diagnostics[0].End!.Value.ShouldBeLessThanOrEqualTo("RETURN developer_fail(1)".Length);
         var same = await Should.ThrowAsync<DatabaseException>(() => Rows(session, "RETURN developer_database_fail(1)"));
         same.ShouldBeSameAs(databaseFailure);
+        same.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05021");
         (await Rows(session, "RETURN upper('ok'), count(*)")).ShouldHaveSingleItem().ShouldBe(new object?[] { "OK", 1L });
     }
 

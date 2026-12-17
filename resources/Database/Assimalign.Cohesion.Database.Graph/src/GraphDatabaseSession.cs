@@ -493,7 +493,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
 
         if (operation is not null)
         {
-            await operation.AbortAsync(new DatabaseException(_errorSessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
+            await operation.AbortAsync(DatabaseException.CreateEngineFailure("CK07004", _errorSessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
         }
     }
 

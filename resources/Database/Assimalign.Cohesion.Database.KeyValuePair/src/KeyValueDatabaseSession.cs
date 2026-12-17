@@ -271,11 +271,11 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
             {
                 // The requester-closes-cycle victim: the command failed and is
                 // retryable by construction. The session stays usable.
-                throw new DatabaseTransactionDeadlockException(exception.Message, exception);
+                throw DatabaseTransactionDeadlockException.CreateEngineDeadlock(exception);
             }
             catch (TransactionAbortedException exception)
             {
-                throw new DatabaseTransactionAbortedException(exception.Message, exception);
+                throw DatabaseTransactionAbortedException.CreateEngineAbort("CV04101", exception);
             }
             finally
             {
@@ -316,7 +316,7 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
                 await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false);
             }
 
-            throw new DatabaseTransactionDeadlockException(exception.Message, exception);
+            throw DatabaseTransactionDeadlockException.CreateEngineDeadlock(exception);
         }
         catch (TransactionAbortedException exception)
         {
@@ -325,7 +325,7 @@ public sealed class KeyValueDatabaseSession : DatabaseExecutionSession<KeyValueR
                 await _coordinator.RollbackAsync(context, CancellationToken.None).ConfigureAwait(false);
             }
 
-            throw new DatabaseTransactionAbortedException(exception.Message, exception);
+            throw DatabaseTransactionAbortedException.CreateEngineAbort("CV04101", exception);
         }
         catch
         {

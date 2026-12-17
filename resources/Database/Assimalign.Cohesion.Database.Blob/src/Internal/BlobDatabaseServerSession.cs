@@ -422,7 +422,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
         {
             _closeReason = BlobDatabaseEventSource.CloseReason.ExchangeRefused;
             BlobDatabaseEventSource.Log.EngineRefused(_engine, BlobDatabaseEventSource.RefusalPhase.Exchange, state);
-            await RefuseExchangeAsync(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseServerSessionExecuteAsyncTask, state), cancellationToken).ConfigureAwait(false);
+            await RefuseExchangeAsync(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseServerSessionExecuteAsyncTask, state), cancellationToken, "CB09003").ConfigureAwait(false);
             return false;
         }
 
@@ -540,15 +540,11 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
     // transaction too: aborted with the refusal before the error is written, so the host's commit
     // names the refusal whichever of the commit and the teardown runs first (#1225; owner decision
     // 42 review).
-    private async Task RefuseExchangeAsync(string message, CancellationToken cancellationToken, string? diagnosticCode = null)
+    private async Task RefuseExchangeAsync(string message, CancellationToken cancellationToken, string diagnosticCode)
     {
-        var failure = diagnosticCode is null ? new DatabaseException(message) : new DatabaseException(message,
-            [new Types.Diagnostic { Code = diagnosticCode, Message = message, Severity = Types.DiagnosticSeverity.Error }]);
+        var failure = DatabaseException.CreateEngineFailure(diagnosticCode, message);
         await AbortHostTransactionAsync(failure).ConfigureAwait(false);
-        if (diagnosticCode is not null)
-        {
-            await WriteFrameAsync(ProtocolMessageType.Diagnostics, DatabaseWire.ErrorDiagnostic(diagnosticCode, message), cancellationToken).ConfigureAwait(false);
-        }
+        await WriteFrameAsync(ProtocolMessageType.Diagnostics, DatabaseWire.ErrorDiagnostic(diagnosticCode, message), cancellationToken).ConfigureAwait(false);
         await WriteErrorAsync(ProtocolErrorCode.Unavailable, message, cancellationToken).ConfigureAwait(false);
     }
 

@@ -137,6 +137,7 @@ public sealed class DocumentLifecycleTests
 
             // Assert
             deleteParked.ShouldBeTrue();
+            deleteError.ShouldBeOfType<DatabaseTransactionAbortedException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD04101");
             deleteError.InnerException.ShouldBeOfType<TransactionAbortedException>();
             stored.ShouldNotBeNull().Content.Span.SequenceEqual(content).ShouldBeTrue();
         }

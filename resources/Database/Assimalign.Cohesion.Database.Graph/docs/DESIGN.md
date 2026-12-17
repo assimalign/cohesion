@@ -493,8 +493,8 @@ definition revisions, signed index registrations and roots, and catalog v6 recor
 index-kind bytes. Receipt checks use read-only lifecycle classification to determine recovered liveness. The engine validates these through Storage's recovered read-only
 view before acquiring writable file handles.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
-catalog v3 and B-tree page format 2 therefore reports only CK06101, in its existing message-only
-carrier, before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
+catalog v3 and B-tree page format 2 therefore reports only CK06101 in `Diagnostics`
+before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
 repeated opens preserve that order (FormatOrderIntegrationTests, #1809, #1644).
 A refusal preserves data, journals, backups, catalog files and sidecars byte for byte, including
 committed and uncommitted crash records. Acceptance discards the probe, opens the original files
@@ -4557,12 +4557,12 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-## Model failure producer completion
+## Engine failure diagnostics
 
-Previously uncoded engine refusals now attach an Error diagnostic at their producer. Exception
-types and message detail are preserved; the code stays in Diagnostics. These refusals have no
-statement span, so Start and End remain absent. Existing argument, disposal and cancellation
-exceptions retain their identity, and transaction disposal retains its original abort cause.
+The engine attaches an Error diagnostic to each of the following failures. The code lives
+in `Diagnostics`. These failures have no statement span, so `Start` and `End` are absent.
+Argument, disposal and cancellation exceptions retain their identity. Transaction disposal
+retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |

@@ -74,7 +74,7 @@ Projects can remove that setting to opt out.
 
 ## Cohesion event sources
 
-The Web catalog contains 23 sources, including `Web.Authentication.Certificate` and `Web.Routing`, with one row per
+The Web catalog contains 24 sources, including `Web.Authentication.Certificate` and `Web.Routing`, with one row per
 instrumented assembly. The [Web signal ownership table](resources/Web/DESIGN.md#diagnostic-signal-ownership)
 explains when to use an event, a request span, a metric, or the HTTP access log.
 
@@ -121,6 +121,7 @@ explains when to use an event, a request span, a metric, or the HTTP access log.
 | `Assimalign.Cohesion.Web.ForwardedHeaders` | Forwarding stop reason, family and applied depth (Verbose); transport peer IP only for an untrusted peer at depth zero | `untrusted-forwarding`, `malformed-forwarding` | [ForwardedHeaders DESIGN.md](../resources/Web/Assimalign.Cohesion.Web.ForwardedHeaders/docs/DESIGN.md#diagnostics) |
 | `Assimalign.Cohesion.Web.Health` | Health worsened (Warning), improved (Informational), thrown or timed-out check (Verbose) | `failed-checks` | [Health DESIGN.md](../resources/Web/Assimalign.Cohesion.Web.Health/docs/DESIGN.md#diagnostics) |
 | `Assimalign.Cohesion.Web.HostFiltering` | Rejected effective host with bounded host component, reason and request id (Verbose) | `rejected-requests` | [HostFiltering DESIGN.md](../resources/Web/Assimalign.Cohesion.Web.HostFiltering/docs/DESIGN.md#diagnostics) |
+| `Assimalign.Cohesion.Web.Hosting` | Local run file published and removed (Informational, filename only), operation failed (Warning, exception type and message with paths removed) | None | [Hosting DESIGN.md](../resources/Web/Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#diagnostics) |
 | `Assimalign.Cohesion.Web.Server` | Server lifecycle and failures, peer-ended connections (Verbose), refused response heads and telemetry listener failures (throttled), completion callback and isolation failures; process-unique serverId | `connection-faults`, `connection-cap-waits`, `refused-response-heads` | [Server DESIGN.md](../resources/Web/Assimalign.Cohesion.Web.Server/docs/DESIGN.md#diagnostics) |
 | `Assimalign.Cohesion.Web.Proxy` | Forward-proxy refusals: RequestRefused (Verbose) when no rule allows the host and port, or a refused IP literal is reached only through a wildcard, with reason, bounded host, port and request correlation; ConnectionRefused (Verbose) when every address a wildcard-allowed name resolves to is refused. No path, query or resolved address; forwarding and tunnel failures are Http.Proxy's | `refused-requests`, `refused-connections` | [Proxy DESIGN.md](../resources/Web/Assimalign.Cohesion.Web.Proxy/docs/DESIGN.md#diagnostics) |
 | `Assimalign.Cohesion.Web.RateLimiting` | Rejected global or endpoint policy (Verbose); rejection after response commit (Warning, throttled); partition keys are never written | `rejected-requests` | [RateLimiting DESIGN.md](../resources/Web/Assimalign.Cohesion.Web.RateLimiting/docs/DESIGN.md#diagnostics) |
@@ -148,7 +149,7 @@ that wrote to temp. An ordered comparison reduced entirely in memory has no spil
 
 ### Web assemblies deliberately left uninstrumented
 
-These 14 entries cover Web assemblies and framework producer shells without an event source.
+These 13 entries cover Web assemblies and framework producer shells without an event source.
 The original scope decisions are in
 [Web event-source scope §6](programs/WEB_EVENT_SOURCES_SCOPE.md#6-no-source-and-why).
 
@@ -156,7 +157,6 @@ The original scope decisions are in
 | --- | --- |
 | `Assimalign.Cohesion.Web` | Contracts and pure pipeline helpers have no runtime state, loop or swallowed failure; the root must not claim every Web package's signals. |
 | `Assimalign.Cohesion.Web.Testing` | A shipped test harness, like Connections.InMemory, rather than a runtime component; it receives no access to internal sources. |
-| `Assimalign.Cohesion.Web.Hosting` | The composition root configures delivery of the signals owned by Web.Server, Http.Connections and Web.Routing. |
 | `Assimalign.Cohesion.Web.Api` | Binding failures are visible client-driven 400s in access logs and request metrics; the signal does not justify a new public rejection API. |
 | `Assimalign.Cohesion.Web.OpenApi` | Build failures reach the boundary and are not cached; first-route-wins is documented and the package is development-facing. |
 | `Assimalign.Cohesion.Web.Validation` | A 400 is the intended client outcome, and validation errors echo user input. |

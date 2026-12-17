@@ -49,7 +49,7 @@ public sealed class GraphDatabaseEventSourceTests
         await using var engine = GraphDatabaseEngine.Create(UniqueEngineName(), new GraphDatabaseEngineOptions());
         var session = new StubServerSession();
         var database = new DatabaseName("db");
-        var failure = new DatabaseParseException("syntax");
+        var failure = new DatabaseParseException("syntax", [new Types.Diagnostic { Code = "CG00003", Severity = Types.DiagnosticSeverity.Error }]);
 
         EventThrottleAssertions.Verify(source, 2, EventLevel.Warning, () => source.TotalRejectedSessions,
             timestamp => source.SessionRejected(engine, "SessionLimit", 1, 1, timestamp));

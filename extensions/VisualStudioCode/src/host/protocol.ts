@@ -110,7 +110,7 @@ export interface ToolPanel {
     views: ToolView[];
 }
 
-export type ToolView = ToolNode | TableView | PropertiesView | MessagesView
+export type ToolView = ToolNode | TableView | TextView | PropertiesView | MessagesView
     | FormView | OpenDocumentView | FileTransferView | ChoiceView;
 
 export interface ToolNode {
@@ -147,6 +147,12 @@ export interface TableColumn {
     name: string;
     typeName: string;
     alignment: TableColumnAlignment;
+}
+
+export interface TextView {
+    kind: "text";
+    text: string;
+    language?: string;
 }
 
 export interface PropertiesView {

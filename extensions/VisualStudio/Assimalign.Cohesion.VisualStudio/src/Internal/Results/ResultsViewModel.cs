@@ -80,6 +80,9 @@ internal sealed class ResultsViewModel : NotifyPropertyChangedObject
                     // Mixed panels expose their forms as actions alongside the result table.
                     tab.Actions.Add(new ResultAction(form.Title, Bind(token => showForm(form, token))));
                     break;
+                case TextView text:
+                    tab.Views.Add(new ResultText(text.Text));
+                    break;
                 case PropertiesView properties:
                     tab.Views.AddRange(properties.Items.Select(item => new ResultLine(item.Name, item.Value)));
                     break;

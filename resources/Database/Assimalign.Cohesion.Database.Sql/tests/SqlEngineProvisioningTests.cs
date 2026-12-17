@@ -124,6 +124,28 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         (await CountAsync(session, "orders")).ShouldBe(1);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Verify requires a receipt for each declared script")]
+    public async Task BuildAsync_UnappliedScript_ShouldReportMissingReceipt()
+    {
+        // Arrange
+        await using (var applied = await CreateBuilder("verify").AddDatabase("sales").BuildAsync())
+        {
+        }
+
+        // Act
+        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await CreateBuilder("verify")
+            .AddDatabase("sales", database =>
+            {
+                database.Provisioning = SqlProvisioningMode.Verify;
+                database.Script("functions", "CREATE FUNCTION answer() RETURNS INT RETURN 42");
+            })
+            .BuildAsync());
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03202");
+        failure.Message.ShouldContain("functions");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Provisioning: Verify mode accepts the applied schema and refuses drift and a missing database without changing anything")]
     public async Task BuildAsync_VerifyMode_ShouldRefuseDriftWithoutDdl()
     {
@@ -156,6 +178,9 @@ public sealed class SqlEngineProvisioningTests : IDisposable
             .BuildAsync());
 
         // Assert: coded, naming the engine and the database, and nothing created or migrated.
+        drift.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03103");
+        missing.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK03002");
+        missing.Diagnostics.ShouldBe(missing.InnerException.ShouldBeOfType<DatabaseNotFoundException>().Diagnostics);
         drift.Message.ShouldStartWith("CS03103: SQL engine 'verify', database 'sales': the declared schema (hash ", Case.Sensitive);
         drift.Message.ShouldContain($"the database records schema hash {_sales.Compile().Hash}");
         missing.Message.ShouldStartWith("CS03103: SQL engine 'verify', database 'archive': the database does not exist.", Case.Sensitive);
@@ -195,6 +220,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
 
         // Assert: the refusal is coded, and the engine, its server and its worker were released
         // before the build threw, the worker's pump thread joined.
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03102");
         failure.Message.ShouldStartWith(
             "CS03102: SQL engine 'fails', database 'sales': the database was created with default collation 'case_insensitive', but it is declared with 'binary'.",
             Case.Sensitive);
@@ -277,6 +303,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync());
 
         // Assert: refused in phase 3, before the engine (whose creation makes the root directory).
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03101");
         failure.Message.ShouldBe(
             "CS03101: SQL engine 'principals' cannot provision database 'sales': its schema declares principal 'reader', " +
             "and principals and grants are refused until their DDL exists. Nothing was opened or written.");
@@ -300,7 +327,8 @@ public sealed class SqlEngineProvisioningTests : IDisposable
 
         // Assert
         failure.Message.ShouldStartWith("CS03101: SQL engine 'invalid' cannot provision database 'sales': ", Case.Sensitive);
-        failure.InnerException.ShouldBeOfType<SqlSchemaValidationException>();
+        failure.Diagnostics.ShouldBe(failure.InnerException.ShouldBeOfType<SqlSchemaValidationException>().Diagnostics);
+        failure.Diagnostics.ShouldAllBe(diagnostic => diagnostic.Code == "CS03101");
         Directory.Exists(_rootPath).ShouldBeFalse();
     }
 
@@ -320,6 +348,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         refusal.ObjectName.ShouldBe("sales");
         refusal.OwningSchema.ShouldBe("sales");
         refusal.Operation.ShouldBe("DROP DATABASE");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK03003");
         refusal.Message.ShouldBe(
             "SQL engine 'owner' declares database 'sales' (SqlDatabaseEngineBuilder.AddDatabase), so DROP DATABASE is " +
             "refused. Remove the declaration from the engine builder and rebuild the engine before dropping it.");
@@ -393,6 +422,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
             await CreateBuilder("policy").AddDatabase(_unreferenced).BuildAsync());
 
         // Assert
+        adopt.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
         adopt.Message.ShouldBe(
             "CS03105: SQL engine 'policy', database 'shop': SQL schema 'shop' cannot adopt table 'parents' because it " +
             "was not created by this schema. Nothing was changed.");

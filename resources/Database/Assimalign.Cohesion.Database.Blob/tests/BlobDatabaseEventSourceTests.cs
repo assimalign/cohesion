@@ -47,7 +47,7 @@ public sealed class BlobDatabaseEventSourceTests
         await using var engine = BlobDatabaseEngine.Create(UniqueEngineName(), new BlobDatabaseEngineOptions());
         var session = new StubServerSession();
         var database = new DatabaseName("db");
-        var failure = new DatabaseException("failure");
+        var failure = new DatabaseException("failure", [new Types.Diagnostic { Code = "CB04001", Severity = Types.DiagnosticSeverity.Error }]);
 
         EventThrottleAssertions.Verify(source, 2, EventLevel.Warning, () => source.TotalRejectedSessions,
             timestamp => source.SessionRejected(engine, "SessionLimit", 1, 1, timestamp));
@@ -556,6 +556,26 @@ public sealed class BlobDatabaseEventSourceTests
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - An exchange refused by the engine carries a lifecycle diagnostic")]
+    public async Task Exchange_DisposedEngine_ShouldReportEngineRefusal()
+    {
+        // Arrange
+        await using var harness = await BlobServerHarness.StartAsync(engineName: UniqueEngineName());
+        await using var peer = await harness.DialAsync();
+        await peer.HandshakeAsync();
+        await harness.Engine.DisposeAsync();
+
+        // Act
+        await peer.SendAsync(BlobProtocolMessageType.List, new BlobListMessage(BlobServerHarness.ContainerName, "").Encode());
+        var refusal = ProtocolErrorMessage.Decode((await peer.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
+
+        // Assert
+        refusal.Code.ShouldBe(ProtocolErrorCode.Unavailable);
+        peer.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB09003");
+        peer.Diagnostics[0].Message.ShouldBe(refusal.Message);
+        (await peer.ReadAsync()).ShouldBeNull();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - BlobDatabaseEventSource: Should report a disposed engine's refusals once each, at the handshake and at the accept")]
     public async Task EngineRefused_DisposedEngine_ShouldBeReportedAtTheHandshakeAndAtTheAccept()
     {
@@ -687,7 +707,7 @@ public sealed class BlobDatabaseEventSourceTests
     {
         // Arrange
         var session = new StubServerSession();
-        var failure = new DatabaseException("Blob 'q3/ledger.csv' already exists; 'q3/ledger.csv' was not replaced.");
+        var failure = DatabaseException.CreateEngineFailure("CB03002", "Blob 'q3/ledger.csv' already exists; 'q3/ledger.csv' was not replaced.");
         string container = new('c', 1_000);
         using var recorder = new EventSourceRecorder(BlobDatabaseEventSource.Log, EventLevel.Verbose);
 

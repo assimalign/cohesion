@@ -112,7 +112,7 @@ public static class WebHostingExtensions
         {
             ArgumentNullException.ThrowIfNull(configure);
 
-            return options.UseHttp1(() => TcpConnectionListener.Create(configure));
+            return options.UseHttp1(() => CreateTcpListener(options, configure));
         }
 
         /// <summary>
@@ -125,7 +125,7 @@ public static class WebHostingExtensions
         {
             ArgumentNullException.ThrowIfNull(configure);
 
-            return options.UseHttp2(() => TcpConnectionListener.Create(configure));
+            return options.UseHttp2(() => CreateTcpListener(options, configure));
         }
 
         /// <summary>
@@ -167,7 +167,7 @@ public static class WebHostingExtensions
 
             EnsureApplicationProtocols(tlsOptions, SslApplicationProtocol.Http11);
 
-            return options.UseHttp1(() => TcpConnectionListener.Create(configure).UseTls(tlsOptions), configureHttp ?? (static _ => { }));
+            return options.UseHttp1(() => CreateTcpListener(options, configure, tlsOptions), configureHttp ?? (static _ => { }));
         }
 
         /// <summary>
@@ -210,7 +210,7 @@ public static class WebHostingExtensions
 
             EnsureApplicationProtocols(tlsOptions, SslApplicationProtocol.Http2);
 
-            return options.UseHttp2(() => TcpConnectionListener.Create(configure).UseTls(tlsOptions), configureHttp ?? (static _ => { }));
+            return options.UseHttp2(() => CreateTcpListener(options, configure, tlsOptions), configureHttp ?? (static _ => { }));
         }
 
         /// <summary>
@@ -277,7 +277,7 @@ public static class WebHostingExtensions
             EnsureApplicationProtocols(tlsOptions, SslApplicationProtocol.Http2, SslApplicationProtocol.Http11);
 
             return options.UseHttp1AndHttp2(
-                () => TcpConnectionListener.Create(configure).UseTls(tlsOptions),
+                () => CreateTcpListener(options, configure, tlsOptions),
                 configureHttp1 ?? (static _ => { }),
                 configureHttp2 ?? (static _ => { }));
         }
@@ -331,7 +331,7 @@ public static class WebHostingExtensions
                 EnsureApplicationProtocols(quicOptions.ServerAuthenticationOptions, SslApplicationProtocol.Http3);
                 EnsureTls13(quicOptions.ServerAuthenticationOptions);
 
-                return new QuicConnectionListener(quicOptions);
+                return RunFileListeners.Record(options, new QuicConnectionListener(quicOptions));
             });
         }
 
@@ -417,10 +417,19 @@ public static class WebHostingExtensions
                         ? tlsOptions.HandshakeTimeout
                         : Timeout.InfiniteTimeSpan;
 
-                    return new QuicConnectionListener(quicOptions);
+                    return RunFileListeners.Record(options, new QuicConnectionListener(quicOptions));
                 },
                 configureHttp ?? (static _ => { }));
         }
+    }
+
+    internal static IDuplexConnectionListener CreateTcpListener(
+        HttpConnectionListenerOptions options,
+        Action<TcpConnectionListenerOptions> configure,
+        TlsServerOptions? tlsOptions = null)
+    {
+        var tcp = TcpConnectionListener.Create(configure);
+        return RunFileListeners.Record(options, tlsOptions is null ? tcp : tcp.UseTls(tlsOptions));
     }
 
     /// <summary>

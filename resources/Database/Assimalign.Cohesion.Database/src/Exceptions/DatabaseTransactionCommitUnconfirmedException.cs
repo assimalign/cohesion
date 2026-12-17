@@ -46,21 +46,6 @@ public sealed class DatabaseTransactionCommitUnconfirmedException : DatabaseExce
         : base(message, [new Diagnostic { Code = code, Message = message, Severity = DiagnosticSeverity.Error }], cause) { }
 
     /// <summary>
-    /// Initializes a new <see cref="DatabaseTransactionCommitUnconfirmedException"/>.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    public DatabaseTransactionCommitUnconfirmedException(string message)
-        : base(message) { }
-
-    /// <summary>
-    /// Initializes a new <see cref="DatabaseTransactionCommitUnconfirmedException"/> with an inner exception.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    /// <param name="innerException">The underlying cause.</param>
-    public DatabaseTransactionCommitUnconfirmedException(string message, Exception? innerException)
-        : base(message, innerException) { }
-
-    /// <summary>
     /// Creates the exception an engine raises for an operation that committed by itself, outside
     /// a transaction's commit, and whose storage commit record was written before the durable
     /// flush that took the database offline failed (<see cref="StorageOfflineException.CommitRecordWritten"/>),

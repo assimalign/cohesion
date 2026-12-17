@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Text;
 
+using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
@@ -23,8 +24,11 @@ internal static partial class SqlMigrationLowering
         catch (SqlSchemaMigrationException) { throw; }
         catch (Exception exception) when (exception is DatabaseException or ArgumentException)
         {
-            throw new SqlSchemaMigrationException(string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.MigrationScriptGeneratorRenderFailure, operation.Kind, QualifiedName(operation), exception.Message), exception);
+            string message = string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.MigrationScriptGeneratorRenderFailure, operation.Kind, QualifiedName(operation), exception.Message);
+            throw new SqlSchemaMigrationException(message, exception is DatabaseException failure
+                ? failure.Diagnostics
+                : [new Diagnostic { Code = "CS03105", Message = message, Severity = DiagnosticSeverity.Error }], exception);
         }
     }
 
@@ -130,7 +134,7 @@ internal static partial class SqlMigrationLowering
         {
             if (storage.Type != column.Type && !(storage.Type == DatabaseType.Character && column.Type == DatabaseType.String))
             {
-                throw new DatabaseException(string.Format(CultureInfo.CurrentCulture,
+                throw InvalidDefinition("CS02055", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.ProvisionerResolveColumnTypeDatabase2, column.Name, declared,
                     DiagnosticTypeName(storage.Type), DiagnosticTypeName(column.Type)));
             }
@@ -141,7 +145,7 @@ internal static partial class SqlMigrationLowering
         // identity; its immutable bounds are validated when provisioning binds the schema.
         if (!SqlTypeModifiers.TrySplit(declared, out string name, out int? first, out _) || first is not null)
         {
-            throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ResolveAlterColumnTypeDatabase, column.Name, declared));
+            throw InvalidDefinition("CS03105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ResolveAlterColumnTypeDatabase, column.Name, declared));
         }
         ValidateDomainName(name);
         domain = name;
@@ -181,7 +185,7 @@ internal static partial class SqlMigrationLowering
             if (!SqlTypeModifiers.TrySplit(declared, out string name, out int? first, out int? second) ||
                 !SqlTypeModifiers.IsTypeName(name) || (second is not null && first is null))
             {
-                throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementRendererTypeNameDatabase, column.Name, declared));
+                throw InvalidDefinition("CS03105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementRendererTypeNameDatabase, column.Name, declared));
             }
 
             return first is null
@@ -212,7 +216,7 @@ internal static partial class SqlMigrationLowering
             DatabaseType.Guid => "UUID",
             DatabaseType.Json => "JSON",
             DatabaseType.JsonBinary => "JSONB",
-            _ => throw new DatabaseException(
+            _ => throw InvalidDefinition("CS05057",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementRendererTypeNameDatabase2, column.Name, column.Type)),
         };
     }
@@ -221,7 +225,7 @@ internal static partial class SqlMigrationLowering
     {
         if (column.Scale is not null && column.Precision is null)
         {
-            throw new DatabaseException(
+            throw InvalidDefinition("CS03105",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RendererDecimalTypeNameDatabase, column.Name));
         }
 
@@ -250,7 +254,7 @@ internal static partial class SqlMigrationLowering
 
         if (value.IndexOfAny(['\0', '"']) >= 0)
         {
-            throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementRendererIdentifierDatabase, value));
+            throw InvalidDefinition("CS03105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementRendererIdentifierDatabase, value));
         }
 
         bool requiresQuotes = !(char.IsLetter(value[0]) || value[0] == '_');
@@ -350,7 +354,7 @@ internal static partial class SqlMigrationLowering
     {
         if (!string.Equals(operation.ObjectName, payloadName, StringComparison.Ordinal))
         {
-            throw new SqlSchemaMigrationException(
+            throw InvalidPlan(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GeneratorRequireMatchingNameFailure, operation.Kind, operation.ObjectName, payloadKind, payloadName));
         }
     }
@@ -360,10 +364,25 @@ internal static partial class SqlMigrationLowering
             ? operation.ParentName
             : throw InvalidPayload(operation, "an owning table name");
 
+    internal static DatabaseException InvalidDefinition(string code, string message, Exception? cause = null, Location? location = null)
+        => new(message, [new Diagnostic
+        {
+            Code = code,
+            Message = message,
+            Severity = DiagnosticSeverity.Error,
+            Start = location?.Start,
+            End = location?.End,
+            Line = location?.StartLine ?? 1,
+            Location = location is null ? null : DiagnosticLocation.Absolute,
+        }], cause);
+
+    private static SqlSchemaMigrationException InvalidPlan(string message)
+        => new(message, [new Diagnostic { Code = "CS03106", Message = message, Severity = DiagnosticSeverity.Error }]);
+
     private static SqlSchemaMigrationException InvalidPayload(
         SqlSchemaMigrationOperation operation,
         string expected)
-        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ScriptGeneratorInvalidPayloadFailure, operation.Kind, QualifiedName(operation), expected));
+        => InvalidPlan(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ScriptGeneratorInvalidPayloadFailure, operation.Kind, QualifiedName(operation), expected));
 
     private static string QualifiedName(SqlSchemaMigrationOperation operation)
         => operation.ParentName is null

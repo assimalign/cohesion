@@ -164,7 +164,7 @@ public sealed partial class SqlVirtualGenerationTests
             await RefuseAsync(reader, "ALTER TABLE renamed DROP COLUMN computed", "CS03302");
             await ExecuteAsync(reader, "DROP FUNCTION lookup_g(INT)");
             await ExecuteAsync(reader, "DROP FUNCTION read_g(INT)");
-            await RefuseAsync(reader, "ALTER TABLE renamed DROP COLUMN computed", "CS05060");
+            await RefuseAsync(reader, "ALTER TABLE renamed DROP COLUMN computed", "CS03056");
             await ExecuteAsync(reader, "ALTER TABLE renamed DROP CONSTRAINT ck");
             await ExecuteAsync(reader, "ALTER TABLE renamed DROP COLUMN computed");
         }
