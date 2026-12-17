@@ -999,6 +999,12 @@ latch before it publishes the new occupant. Each scan marks that address invalid
 in its bounded traversal state. A resumed expansion checks the mark and the
 current slot's reference and writer under the read latch. Reclamation without
 reuse and rollback to a vacant slot also invalidate the remembered position.
+A rollback can also return the whole element page to Storage (#2143). A resumed
+expansion checks the free-space map before it pins the page. A page that is
+unallocated, that now belongs to another owner, or that this graph took back as
+a free page, a side page or a reference-dictionary page is a vacancy, and the
+queued candidate is skipped. A page still registered to this graph whose owner
+tag or body is wrong remains `IndexCorruptionException`.
 The mark covers reuse with the same reference and writer, including retries of
 a rolled-back statement. Comparing reference and writer alone would accept such
 a retry with its predecessor's distance. This method costs one notification per
@@ -2002,6 +2008,32 @@ grown tree's under the hold, the committed one after), and cursors racing rolled
 splits read exactly the committed entries (both fail against a rollback that takes no
 latch: a cursor read 62 or 304 of 400 entries, or met `CK06102`).
 
+**A rollback also returns the pages its bracket allocated (#2143).** Under the same
+latch hold, after the existing pages and the parents' links are restored, Storage restores
+each page the bracket allocated to its reserved image and returns its id. The id can be
+handed out again at once, to another owner or to this structure in another role. The rule
+for every reader in this library follows: **no page id is kept across a latch release
+unless the page was committed.** Committed pages of a live structure never return to
+Storage; they move only to the structure's own free list. The readers that keep state
+between latch holds, and what each keeps:
+
+| Reader | Keeps between latch holds | After a returned page |
+| --- | --- | --- |
+| B+Tree range cursor | A copy of the separator fence and the last examined identity | Descends from the root each batch |
+| B+Tree prune pass | A copy of the separator fence | Descends from the root each grant. It kept the next leaf's id until #2143 |
+| HNSW scan | Element addresses of queued candidates | Checks the map, the owner and the page role before it expands a retained candidate. It reported corruption until #2143 |
+| HNSW undo receipt | The element address of a committed statement | A failed statement discards its ledger suffix, so no receipt names a returned page |
+| HNSW prune pass | Element addresses in the metadata page | Written in the bracket they describe and read again under the write latch |
+| Posting cursor and query term | A logical (reference, ordinal) position | Reads the dictionary value under the latch each batch |
+| Posting leaf continuation | The leaf id and its decoded byte prefix | The decoder state is a function of the prefix alone, so equal bytes resume correctly on any page |
+| Posting bulk build | The rightmost branch and the previous leaf, across chunk brackets | A failed chunk ends the build. It is never resumed |
+
+A handle is a reader too. `BTreeIndex`, `PostingIndex` and `HnswIndex` keep the root
+their creating bracket allocated. When that bracket rolls back, the caller must discard
+the handle and its directory entry: Graph and Documents reopen their handles from the
+restored registrations, SQL drops the unpublished directory entry, and Key-Value fails
+the open.
+
 - **No new wait cycle.** A rollback waits only for the latch's readers (a cursor holds
   one latch, briefly, and waits for nothing else while it holds it) and its writers
   (each waits for no other latch, and a page another bracket holds fails the write
@@ -2306,8 +2338,12 @@ nonzero and strictly below a proven safe snapshot bound. Callers serialize catal
 and physical statement rollback with the coordinator's apply gate. The coordinator supplies
 the horizon; Indexing does not inspect transaction commit state or model pages.
 
-One call visits at most 64 leaf pages across the directory, resuming at its saved tree/leaf.
-An empty leaf consumes one page of the budget. The directory tracks create/drop in constant
+One call visits at most 64 leaf pages across the directory, resuming at its saved tree and
+at the separator fence above the last leaf it visited. No page id survives a grant: a split in
+a bracket that later rolls back returns its sibling leaf to Storage, which can hand that id to
+another owner or back to this tree in another role (#2143). Each grant therefore descends from
+the root by the saved separator, at the cost of one descent per leaf, and reaches the restored
+leaf whatever became of the provisional sibling. An empty leaf consumes one page of the budget. The directory tracks create/drop in constant
 time and a drop swaps the last registration into the vacated position; the saved directory
 position remains valid and later passes reach the remaining trees. Each page takes the tree write latch for its entry walk, checks
 cancellation per entry, lazily opens a storage bracket on its first removal, releases the

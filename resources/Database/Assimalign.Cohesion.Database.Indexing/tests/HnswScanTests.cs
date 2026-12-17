@@ -456,6 +456,33 @@ public sealed class HnswScanTests
         await harness.Manager.CommitAsync(reader);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: resume skips a queued page this index reused as a reference dictionary node")]
+    public async Task ReadBatchAsync_ElementPageReusedAsDictionaryNode_ShouldSkipCandidate()
+    {
+        // Arrange. The same owner takes the returned address for a B+Tree node,
+        // as the graph's reference dictionary does when it grows.
+        await using var harness = new IndexTestHarness();
+        var (_, reader, queued, element) = await QueueRolledBackPageAsync(harness);
+        await using var scan = queued;
+        using (var growth = harness.Storage.BeginTransaction())
+        {
+            using (var pin = harness.Storage.AllocatePageForWrite(growth, PageType.Index, HnswTestModel.Owner))
+            {
+                pin.Id.Value.ShouldBe(element);
+                BTreeNode.Initialize(pin.Page.AsBodySpan(), BTreeNode.LeafKind);
+                pin.MarkDirty();
+            }
+            growth.Commit();
+        }
+
+        // Act
+        var rest = await DrainAsync(scan);
+
+        // Assert
+        rest.ShouldBe(new VectorMatch[] { new(1, 20) });
+        await harness.Manager.CommitAsync(reader);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: resume never expands the new occupant of a returned page as the old candidate")]
     public async Task ReadBatchAsync_ReissuedElementPage_ShouldDiscardOldCandidate()
     {
