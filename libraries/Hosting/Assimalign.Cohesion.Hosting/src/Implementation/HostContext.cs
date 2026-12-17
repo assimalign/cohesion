@@ -4,8 +4,6 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Hosting.Agent;
-
 namespace Assimalign.Cohesion.Hosting;
 
 public abstract class HostContext : IHostContext
@@ -22,7 +20,6 @@ public abstract class HostContext : IHostContext
         _lock = new Lock();
         _hostId = HostId.New();
         _state = HostState.Idle;
-        Agent = KernelAgent.ReadEnvironment();
     }
 
     public HostId HostId => _hostId;
@@ -38,13 +35,6 @@ public abstract class HostContext : IHostContext
     }
     public abstract IHostEnvironment Environment { get; }
     public abstract IEnumerable<IHostService> HostedServices { get; }
-
-    /// <summary>
-    /// Gets the runtime contract captured from the program environment during host composition.
-    /// </summary>
-    public IProgramRuntime ProgramRuntime => Agent;
-
-    internal KernelAgent Agent { get; }
 
     /// <summary>
     /// Returns a task that completes when shutdown is requested or the host begins stopping,
