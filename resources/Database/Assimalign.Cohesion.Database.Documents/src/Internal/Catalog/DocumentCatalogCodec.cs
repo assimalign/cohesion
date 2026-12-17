@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal static class DocumentCatalogCodec
 {
-    internal const byte IndexRecordVersion = 5;
+    internal const byte IndexRecordVersion = 6;
     private static readonly UTF8Encoding _utf8 = new(false, true);
 
     internal static byte[] Encode(CatalogRecord record, TransactionSequence writer)
@@ -55,7 +55,13 @@ internal static class DocumentCatalogCodec
                     DocumentIndexPredicateCodec.Write(binary, key.When);
                 }
             }
-            binary.Write((byte)((index.IsUnique ? 1 : 0) | (index.IncludeMissing ? 2 : 0) | index.AnalyzerId << 2));
+            if (index.Dimension != 0)
+            {
+                binary.Write((byte)16);
+                binary.Write(index.Dimension);
+                binary.Write((byte)index.Similarity);
+            }
+            else { binary.Write((byte)((index.IsUnique ? 1 : 0) | (index.IncludeMissing ? 2 : 0) | index.AnalyzerId << 2)); }
             binary.Write(index.ObjectId);
         }
         return stream.ToArray();
@@ -151,9 +157,18 @@ internal static class DocumentCatalogCodec
                         };
                     }
                     byte flags = reader.ReadByte();
-                    if (flags > 3 && flags is not (4 or 8)) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexFlagsInvalid); }
+                    if (flags > 3 && flags is not (4 or 8 or 16)) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexFlagsInvalid); }
+                    ushort dimension = 0;
+                    DocumentSimilarity similarity = default;
+                    if (flags == 16)
+                    {
+                        dimension = reader.ReadUInt16();
+                        similarity = (DocumentSimilarity)reader.ReadByte();
+                        if (count != 1 || dimension is < 1 or > 2000 || DocumentVectorValue.Name(similarity) is null)
+                        { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid); }
+                    }
                     ulong objectId = reader.ReadUInt64();
-                    if (objectId == 0)
+                    if (objectId == 0 || objectId > long.MaxValue)
                     {
                         throw new DocumentCatalogException("CD06105", ErrorMessages.CatalogCodecDecodeDocumentCatalog5);
                     }
@@ -162,7 +177,7 @@ internal static class DocumentCatalogCodec
                         (flags & 2) != 0 && keys[0].ArraySource is not null)
                     { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid); }
                     result = new CatalogRecord(null, null, new DocumentIndexMetadata(id, name, keys, (flags & 1) != 0, (flags & 2) != 0, objectId)
-                    { AnalyzerId = (byte)(flags >> 2) });
+                    { AnalyzerId = (byte)((flags & 12) >> 2), Dimension = dimension, Similarity = similarity });
                     break;
                 default:
                     throw new DocumentCatalogException("CD06105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogCodecDecodeDocumentCatalog6, kind));

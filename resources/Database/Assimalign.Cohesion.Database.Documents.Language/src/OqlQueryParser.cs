@@ -270,6 +270,8 @@ public sealed partial class OqlQueryParser : QueryParser
         int openQuantifiers = 0;
         var expressionScopes = new Stack<bool>();
         HashSet<int>? existsBindings = null;
+        // The vector grammar owns the entire option object and all unsupported suffixes.
+        if (IsVectorIndex("CREATE") || IsVectorIndex("DROP")) { return result; }
         var (indexKeyStart, indexKeyEnd) = FindIndexKeyRange();
         for (int index = 0; index < _tokens.Count; index++)
         {
@@ -331,6 +333,12 @@ public sealed partial class OqlQueryParser : QueryParser
             // FETCH FIRST is one unsupported spelling. LIMIT ALL is an invalid count.
             // Only a recognized clause head owns the next word; a path or alias does not.
             if (value == "FIRST" && index == fetchHead + 1 || value == "ALL" && index == pagingHead + 1) { continue; }
+
+            // Let the DDL parser locate a composite VECTOR marker before
+            // rejecting any trailing IVF options as a generic WITH clause.
+            if (value == "VECTOR" && indexKeyStart >= 0 && index > indexKeyStart + 1 && index < indexKeyEnd && index + 1 < _tokens.Count &&
+                _tokens[index - 1].Type != TokenType.Comma && _tokens[index + 1].Type is TokenType.RightParen or TokenType.Comma)
+            { return result; }
 
             // The DDL parser owns array-key quantifiers and the comprehension binding words.
             if (value == "WITH" && indexKeyStart >= 0 && index == indexKeyEnd + 3 &&
@@ -734,7 +742,7 @@ public sealed partial class OqlQueryParser : QueryParser
             TokenType.String or TokenType.Keyword or TokenType.Function;
 
     private OqlSelectExpression EmptyExpression() => new(string.Empty, null, [], null, [], null, [], false, false, null, null, Span(Current, Current));
-    private bool IsIndexStatement(string verb) => IsDdlStatement(verb, "INDEX") || verb == "CREATE" &&
+    private bool IsIndexStatement(string verb) => IsDdlStatement(verb, "INDEX") || IsVectorIndex(verb) || verb == "CREATE" &&
         IsDdlStatement("CREATE", "UNIQUE") && _position + 2 < _tokens.Count && IsWord(_tokens[_position + 2], "INDEX");
     private bool IsDdlStatement(string verb, string kind) => Is(verb) && _position + 1 < _tokens.Count &&
         IsWord(_tokens[_position + 1], kind);
