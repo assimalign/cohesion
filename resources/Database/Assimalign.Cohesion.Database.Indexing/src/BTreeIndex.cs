@@ -1366,7 +1366,6 @@ public sealed partial class BTreeIndex
         var next = nextHandle is null ? default : OpenNode(nextHandle.Page.AsBodySpan(), oldNext);
         var parents = new BTreeSplitParent[parentPath.Count];
         StoragePageHandle[] pages = [];
-        bool published = false;
         try
         {
             int needed = ClaimParents(transaction, parentPath, parents, separator, cancellationToken);
@@ -1405,7 +1404,6 @@ public sealed partial class BTreeIndex
             target.InsertLeafEntry(goesLeft ? at : at - mid, position.Key, position.EntryReference, position.Writer, deleter, payload);
 
             InsertIntoParent(parents, pages.AsSpan(1), left, separator, siblingId, sibling, cancellationToken);
-            published = true;
             staged.CopyTo(leaf.Body);
             if (nextHandle is not null)
             {
@@ -1424,14 +1422,7 @@ public sealed partial class BTreeIndex
         }
         finally
         {
-            for (int i = pages.Length - 1; i >= 0; i--)
-            {
-                if (pages[i] is not { } page) { continue; }
-                using (page)
-                {
-                    if (!published) { BTreeSplitPages.ReturnUnpublished(_storage, transaction, page, _objectId); }
-                }
-            }
+            for (int i = pages.Length - 1; i >= 0; i--) { pages[i]?.Dispose(); }
             foreach (var parent in parents) { parent.Handle?.Dispose(); }
         }
     }

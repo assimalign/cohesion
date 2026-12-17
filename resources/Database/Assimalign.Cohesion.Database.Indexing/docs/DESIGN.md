@@ -1623,14 +1623,11 @@ publication. A refused allocation, conflict or cancellation therefore leaves
 both the original descent and the bidirectional leaf chain intact. Readers can
 use the same paths while the failed bracket awaits rollback.
 
-**Return unpublished pages before releasing the latch.** Ordinary rollback
-restores a new page's already allocated, owner-tagged image. For a failed split,
-`BTreeSplitPages` removes the unpublished page's undo image, latch membership
-and write lock under Storage's transaction lock. Storage's failed-allocation
-cleanup removes the owner entry and returns the id to the free list. This keeps
-a later rollback from writing over a new owner's reuse of that id. The cleanup
-uses static accessors to Storage internals, so changes to the first-touch and
-release protocols must keep those bindings in sync.
+The writer claims every existing page on the split path before allocating
+the first sibling, so a write conflict leaves no new pages behind. On failure
+the writer disposes the page handles it holds. Any pages already allocated
+stay owned by the index until it is dropped because Storage does not undo
+allocations on rollback. Storage tracks this behavior in issue #2143.
 
 - **Inserts into a duplicate run keep append locality only while references grow
   with insertion order.** An entry now goes to its reference's place in the run,

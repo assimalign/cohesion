@@ -354,7 +354,8 @@ public sealed class BTreePayloadRegressionTests
     {
         // Keep the original xUnit entry point. Reproduce the conflict and require
         // the seek window to stay closed, including when the parent also splits.
-        await BTreeSplitScenario.VerifyFailuresAsync(_output, replacement);
+        await BTreeSplitScenario.VerifyWriteConflictsAsync(_output, replacement);
+        await BTreeSplitScenario.VerifyReservationFailuresAsync(_output, replacement);
         if (replacement) { await BTreeSplitScenario.StressAsync(_output, iterations: 240, seed: 1835); }
         else { await BTreeSplitScenario.ConcurrentAsync(_output, iterations: 18, seed: 1835); }
     }
