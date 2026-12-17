@@ -37,7 +37,7 @@ public sealed class GraphCatalogIntrospectionTests
         properties.Count.ShouldBe(2);
         properties[0].ShouldBe(new object?[] { "catalog", "LABEL", label, "Person", "name", "String", true });
         properties[1].ShouldBe(new object?[] { "catalog", "RELATIONSHIP TYPE", type, "Person", "since", null, false });
-        (await Rows(session, "SHOW INDEXES")).Single().ShouldBe(new object?[] { "catalog", label, "Person", "by_name", "name", false, "EXACT", "NODE", null });
+        (await Rows(session, "SHOW INDEXES")).Single().ShouldBe(new object?[] { "catalog", label, "Person", "by_name", "name", false, "EXACT", "NODE", null, null, null });
         (await Rows(session, "MATCH (n) RETURN n")).ShouldBeEmpty();
 
         await using var result = (DatabaseResultSet)await session.ExecuteAsync("SHOW PROPERTY KEYS");

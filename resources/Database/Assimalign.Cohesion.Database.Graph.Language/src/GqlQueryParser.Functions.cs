@@ -24,24 +24,26 @@ public sealed partial class GqlQueryParser
         return new GqlNamedFunctionCallExpression(name, arguments, distinct, Span(start, Previous));
     }
 
-    private GqlExpression ParseFunction()
+    private GqlExpression ParseFunction(string? qualified = null)
     {
         var start = Current;
         if (!HasStackToNest(start)) { return new GqlLiteralExpression(null, Span(start, start)); }
-        var signature = GqlScalarFunctions.Signatures[start.Text];
+        string name = qualified ?? start.Text;
+        var signature = GqlScalarFunctions.Signatures[name];
+        if (qualified is not null) { _position += 4; }
         Advance();
         Expect(TokenType.LeftParen, "'('");
         List<GqlExpression> arguments = [];
         if (Current.Type != TokenType.RightParen)
         {
             if (Is("DISTINCT") || Is("ALL") && !StartsListPredicate())
-            { Error("CG00002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParseFunctionVoid, start.Text), Current); }
+            { Error("CG00002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParseFunctionVoid, name), Current); }
             if (!Failed)
             { do { arguments.Add(ParseExpression(0)); } while (!Failed && Take(TokenType.Comma)); }
         }
         Expect(TokenType.RightParen, "')'");
         if (!Failed && (arguments.Count < signature.Min || arguments.Count > signature.Max))
-        { Error("CG00002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParseFunctionVoid2, start.Text, signature.Min, signature.Max), start); }
+        { Error("CG00002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GqlQueryParserParseFunctionVoid2, name, signature.Min, signature.Max), start); }
         return new GqlFunctionCallExpression(signature.Function, arguments, Span(start, Previous));
     }
 

@@ -109,6 +109,7 @@ public static class GqlLanguageProfile
         GqlClauses.CreateIndex,
         GqlClauses.Search,
         GqlClauses.CreateFullTextIndex,
+        GqlClauses.CreateVectorIndex,
         GqlClauses.CreateTextIndex,
         GqlClauses.DropIndex,
         GqlClauses.CreateConstraint,

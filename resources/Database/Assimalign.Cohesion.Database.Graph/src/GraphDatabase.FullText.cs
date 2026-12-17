@@ -25,10 +25,10 @@ public sealed partial class GraphDatabase
     internal static string FieldTerm(int count, int field, string term) => count == 1 ? term : (char)(field + 1) + term;
 
     private (PostingTerm[] Terms, int Length)? AnalyzeText(string name, TransactionSnapshot snapshot, GraphRecord record,
-        Action? visit, Action<long>? reserve, CancellationToken token)
+        Action<int>? visit, Action<long>? reserve, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        visit?.Invoke();
+        visit?.Invoke(1);
         var index = Catalog.FindIndex(name, snapshot);
         if (index is not { Kind: GraphIndexKind.FullText } metadata)
         { throw DatabaseException.CreateGraphFailure("CG06006", ErrorMessages.FullTextUnavailable); }
@@ -43,8 +43,8 @@ public sealed partial class GraphDatabase
             var vector = TextVector.Create(Extract());
             if (!member) { return null; }
             reserve?.Invoke(256L + vector.Lexemes.Count * 256L);
-            visit?.Invoke();
-            foreach (var term in vector.Lexemes) { visit?.Invoke(); }
+            visit?.Invoke(1);
+            foreach (var term in vector.Lexemes) { visit?.Invoke(1); }
             return (vector.Lexemes.Select(PostingTerm.Encode).ToArray(), PostingTerm.GetDocumentLength(vector));
         }
         catch (TextException error)
@@ -59,7 +59,7 @@ public sealed partial class GraphDatabase
                 member = true;
                 token.ThrowIfCancellationRequested();
                 reserve?.Invoke(128L + item.Length * 8L);
-                if (visit is not null) { foreach (var rune in item.EnumerateRunes()) { visit(); } }
+                if (visit is not null) { foreach (var rune in item.EnumerateRunes()) { visit(1); } }
                 int end = offset;
                 foreach (var lexeme in analyzer.Analyze(item).Lexemes)
                 {

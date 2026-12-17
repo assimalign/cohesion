@@ -558,13 +558,14 @@ hand-built ASTs use CG05001; text repetition bounds above 64 use CG00005; a visi
 Selector execution (#1734) reuses these conditions for endpoint search, retained history states,
 identity comparisons and selected output. Shortest quotas stop before longer paths; unresolved
 ANY identity prefixes or exhaustive ALL WALK beyond 64 hops refuse with CG05004.
+Unsupported vector index owners, property lists, nested indexConfig, quantization, search expansion and WITH options use CK00001.
 Nested explicit modes/selectors and unselected unbounded WALK use CK00001. Selected unbounded WALK and inline predicates execute within these search budgets (#1734). BEGIN [TRANSACTION] (#1725) shares START TRANSACTION's
 transaction-state diagnostics; it allocates no new identity. These changes add no disk or wire format.
 
 | Code | Category |
 |---|---|
 | CG00001 | Language/syntax |
-| CG00002 | Language/syntax, including a CALL body ending in WITH or having neither a write nor a final RETURN |
+| CG00002 | Language/syntax, including a CALL body ending in WITH or having neither a write nor a final RETURN, a missing vector LIMIT or an invalid vector dimension or similarity option |
 | CG00003 | Language/syntax |
 | CG00004 | Language/syntax |
 | CG00005 | Language/syntax |
@@ -584,7 +585,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG01011 | Binding/names |
 | CG01014 | Binding/names |
 | CG01015 | Binding/names |
-| CG01016 | Binding/names — path search prefilter references a binding introduced by a peer path in the same MATCH, with or without an explicit selector |
+| CG01016 | Binding/names — path search prefilter references a binding introduced by a peer path in the same MATCH, with or without an explicit selector, or an inner SEARCH filter references another binding |
 | CG01017 | Binding/names — missing/empty comprehension iterator declaration in a hand-built AST |
 | CG01018 | Binding/names — missing reduce/list-predicate declaration or identical accumulator and iterator names |
 | CG01019 | Binding/names — outer binding has a proven incompatible correlated pattern kind |
@@ -594,9 +595,9 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG01023 | Warning — statically named entity property is unknown database-wide in a read-only statement |
 | CG01024 | Binding/names — a CALL result shadows an outer binding, including imported names and star expansion |
 | CG01025 | Warning — OPTIONAL modifies a unit CALL, which already preserves each incoming row |
-| CG01026 | SEARCH requires a visible full-text index for the selected element kind |
+| CG01026 | SEARCH requires a visible index of the requested family and element kind |
 | CG02009 | Graph size limit including 8,092-byte ordinary fields, 16 MiB logical records, 127 full-text fields and 1,024-byte encoded terms |
-| CG02013 | Value error including invalid point coordinates, CRS, point member, vector dimension or component, and vector inequality |
+| CG02013 | Value error including invalid point coordinates, CRS, point member, vector dimension or component, vector inequality, an unrankable vector, mismatched similarity dimensions or an invalid vector SEARCH query or limit |
 | CG02014 | Values/types — invalid list-operation source or numeric slice-bound kind/range |
 | CG02015 | Values/types — reduce or list predicate source is neither list nor NULL |
 | CG02016 | Values/types — runtime correlated argument has an incompatible entity kind |
@@ -637,11 +638,11 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05031 | Internal statement lookup unexpectedly lacks its key; original cause is retained |
 | CG05032 | EXCEPT or INTERSECT retained frames/rows/hash state exceeds the statement memory budget |
 | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
-| CG06006 | Storage/durability, including malformed catalog index records |
+| CG06006 | Storage/durability, including malformed catalog index records and invalid vector dimension or similarity fields |
 | CG06012 | Storage/durability |
 | CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
 | CG06018 | Storage/durability |
-| CG06019 | Format — the graph catalog record version differs from 7. Recreate the database. The engine has no legacy reader |
+| CG06019 | Format — the graph catalog record version differs from 8. Recreate the database. The engine has no legacy reader |
 | CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
 | CG08021 | Configuration |
 | CG09019 | Lifecycle |

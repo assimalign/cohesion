@@ -199,6 +199,8 @@ public sealed partial class GraphStore
             entry.Registration.Definition.Kind == IndexKind.BTree).Select(entry => entry.Registration));
         PostingIndexManager.EnsureFormat(storage, registrations.Where(entry => entry.Registration.RootPageId > 0 &&
             entry.Registration.Definition.Kind == IndexKind.Posting).Select(entry => PostingRegistration(entry.Registration)));
+        HnswIndexManager.EnsureFormat(storage, registrations.Where(entry => entry.Registration.RootPageId > 0 &&
+            entry.Registration.Definition.Kind == IndexKind.Hnsw).Select(entry => VectorRegistration(entry.Registration)));
     }
 
     /// <summary>Creates a node and maintains its label and property indexes.</summary>
@@ -217,7 +219,7 @@ public sealed partial class GraphStore
 
     internal async ValueTask<StoredGraphNode> CreateNodeAsync(StoredGraphNode node,
         IReadOnlyDictionary<string, Guid> labelIds, TransactionContext context, CancellationToken cancellationToken,
-        Action? visit, Action<long>? reserve)
+        Action<int>? visit, Action<long>? reserve)
     {
         ArgumentNullException.ThrowIfNull(labelIds);
         ArgumentNullException.ThrowIfNull(node.Labels);
@@ -361,7 +363,7 @@ public sealed partial class GraphStore
 
     internal async ValueTask<StoredGraphRelationship> CreateRelationshipAsync(StoredGraphRelationship relationship, Guid typeId,
         TransactionContext context, CancellationToken cancellationToken, Action<StoredGraphNode, StoredGraphNode>? validateEndpoints,
-        Action? visit = null, Action<long>? reserve = null)
+        Action<int>? visit = null, Action<long>? reserve = null)
     {
         if (typeId == Guid.Empty) { throw new ArgumentException(ErrorMessages.RelationshipTypeIdInvalid, nameof(typeId)); }
         ArgumentException.ThrowIfNullOrWhiteSpace(relationship.Type);
@@ -393,7 +395,7 @@ public sealed partial class GraphStore
             var location = Insert(bracket, bytes, context);
             await InsertAdjacencyAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await InsertRelationshipTypeAsync(record, location, context, cancellationToken).ConfigureAwait(false);
-            await ChangeFullTextAsync(record, location, true, context, cancellationToken, visit, reserve).ConfigureAwait(false);
+            await ChangeSearchIndexesAsync(record, location, true, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             SaveRegistrations(bracket);
             published = PublishMarked(record, location, context.Sequence);
             return location;
@@ -519,7 +521,7 @@ public sealed partial class GraphStore
         => DeleteNodeAsync(id, detach, context, cancellationToken, null, null);
 
     internal async ValueTask DeleteNodeAsync(ulong id, bool detach, TransactionContext context, CancellationToken cancellationToken,
-        Action? visit, Action<long>? reserve)
+        Action<int>? visit, Action<long>? reserve)
     {
         using var mutation = await EnterMutationAsync(context, cancellationToken).ConfigureAwait(false);
         context = mutation.RefreshSnapshot(context);
@@ -545,7 +547,7 @@ public sealed partial class GraphStore
                     { await DeleteIndexEntryAsync(definition.Id, key, node.Value.Reference.Location, context, cancellationToken).ConfigureAwait(false); }
                 }
             }
-            await ChangeFullTextAsync(node.Value.Record, node.Value.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
+            await ChangeSearchIndexesAsync(node.Value.Record, node.Value.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             await DeleteLabelsAsync(node.Value.Record, node.Value.Reference.Location, context, cancellationToken).ConfigureAwait(false);
             Tombstone(bracket, node.Value.Reference, context);
             SaveRegistrations(bracket);
@@ -563,7 +565,7 @@ public sealed partial class GraphStore
         => DeleteRelationshipAsync(id, context, cancellationToken, null, null);
 
     internal async ValueTask DeleteRelationshipAsync(ulong id, TransactionContext context, CancellationToken cancellationToken,
-        Action? visit, Action<long>? reserve)
+        Action<int>? visit, Action<long>? reserve)
     {
         using var mutation = await EnterMutationAsync(context, cancellationToken).ConfigureAwait(false);
         context = mutation.RefreshSnapshot(context);
@@ -578,9 +580,9 @@ public sealed partial class GraphStore
     }
 
     private async ValueTask RemoveRelationshipAsync(Found found, StorageTransaction bracket,
-        TransactionContext context, CancellationToken cancellationToken, Action? visit, Action<long>? reserve)
+        TransactionContext context, CancellationToken cancellationToken, Action<int>? visit, Action<long>? reserve)
     {
-        await ChangeFullTextAsync(found.Record, found.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
+        await ChangeSearchIndexesAsync(found.Record, found.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
         var relationship = found.Record.Relationship!.Value;
         await DeleteIndexEntryAsync(adjacencyId, AdjacencyKey(relationship.SourceId, GraphIncidentDirection.Outgoing, found.Record.TypeId, relationship.Id), found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
         await DeleteIndexEntryAsync(adjacencyId, AdjacencyKey(relationship.TargetId, GraphIncidentDirection.Incoming, found.Record.TypeId, relationship.Id), found.Reference.Location, context, cancellationToken).ConfigureAwait(false);

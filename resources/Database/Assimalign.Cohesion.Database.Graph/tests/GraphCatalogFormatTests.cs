@@ -29,7 +29,7 @@ public sealed class GraphCatalogFormatTests
 
         // Assert: the recovered read-only gate refuses before physical redo (#1744).
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
-        failure.Message.ShouldContain("supports only format 7", Case.Sensitive);
+        failure.Message.ShouldContain("supports only format 8", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Catalog format: uncheckpointed v3 refusal names the database")]
@@ -58,7 +58,7 @@ public sealed class GraphCatalogFormatTests
         var failure = await RefuseUncheckpointedCatalogAsync(kind, 4);
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
-        failure.Message.ShouldContain("supports only format 7", Case.Sensitive);
+        failure.Message.ShouldContain("supports only format 8", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Catalog format: every v5 record kind refuses from WAL without writes (#1806)")]
@@ -70,7 +70,7 @@ public sealed class GraphCatalogFormatTests
         var failure = await RefuseUncheckpointedCatalogAsync(kind, 5);
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
-        failure.Message.ShouldContain("supports only format 7", Case.Sensitive);
+        failure.Message.ShouldContain("supports only format 8", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Refuse catalog format six in recovered records without writing")]
@@ -79,6 +79,15 @@ public sealed class GraphCatalogFormatTests
     public async Task OpenDatabaseAsync_UncheckpointedVersionSix_ShouldPreserveFiles(int kind)
     {
         var failure = await RefuseUncheckpointedCatalogAsync(kind, 6);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - Refuse format seven for each catalog kind before replay")]
+    [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)]
+    [InlineData(4)] [InlineData(5)] [InlineData(6)] [InlineData(7)]
+    public async Task OpenDatabaseAsync_UncheckpointedVersionSeven_ShouldPreserveFiles(int kind)
+    {
+        var failure = await RefuseUncheckpointedCatalogAsync(kind, 7);
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
     }
 
@@ -151,9 +160,19 @@ public sealed class GraphCatalogFormatTests
     [InlineData(4)]
     [InlineData(5)]
     [InlineData(6)]
-    public async Task OpenDatabaseAsync_UnsupportedCatalogVersion_ShouldRefuseWithoutWritingAsync(byte version)
+    [InlineData(7)]
+    public Task OpenDatabaseAsync_UnsupportedCatalogVersion_ShouldRefuseWithoutWritingAsync(byte version)
+        => RefuseCleanImageAsync(version);
+
+    [Theory(DisplayName = "Cohesion Test [Graph] - Opening a damaged vector index definition preserves every file")]
+    [InlineData(5)] [InlineData(1)]
+    public Task OpenDatabaseAsync_InvalidVectorDefinition_ShouldRefuseWithoutWritingAsync(int fromEnd)
+        => RefuseCleanImageAsync(8, fromEnd);
+
+    private static async Task RefuseCleanImageAsync(byte version, int vectorField = 0)
     {
-        // Arrange: alter a cleanly closed catalog record through a real storage bracket.
+        string[] codes = vectorField == 0 ? ["CG06019"] : ["CK06003", "CG06018", "CG06006"];
+        // Alter a cleanly closed catalog record through a real storage bracket.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         string root = Path.Combine(Path.GetTempPath(), "cohesion-catalog-format-" + Guid.NewGuid().ToString("N"));
         try
@@ -162,7 +181,8 @@ public sealed class GraphCatalogFormatTests
             {
                 var database = await engine.CreateDatabaseAsync("graph", timeout.Token);
                 await using var session = await database.CreateSessionAsync(timeout.Token);
-                await session.ExecuteAsync("INSERT (:N {p:1})", cancellationToken: timeout.Token);
+                await session.ExecuteAsync(vectorField == 0 ? "INSERT (:N {p:1})" :
+                    "CREATE VECTOR INDEX ix FOR (n:N) ON n.p OPTIONS {dimension:64}", cancellationToken: timeout.Token);
             }
             string directory = Path.Combine(root, "graph");
             using (var storage = GraphStorage.Open(File.Open(Path.Combine(directory, "graph.dat"), FileMode.Open, FileAccess.ReadWrite),
@@ -170,11 +190,13 @@ public sealed class GraphCatalogFormatTests
                 File.Open(Path.Combine(directory, "graph.bak"), FileMode.Open, FileAccess.ReadWrite), checkpointOnOpen: false))
             {
                 using var records = storage.GetUnitIterator(0);
-                records.MoveNext().ShouldBeTrue();
+                do { records.MoveNext().ShouldBeTrue(); }
+                while (vectorField != 0 && records.Current.Data.Span[16] != 4);
                 var record = records.Current;
                 byte[] bytes = record.Data.ToArray();
-                bytes[17].ShouldBe((byte)7);
+                bytes[17].ShouldBe((byte)8);
                 bytes[17] = version;
+                if (vectorField != 0) { bytes[^vectorField] = 0; }
                 using var bracket = storage.BeginTransaction();
                 storage.UpdateEntry(bracket, record.PageId, record.SlotIndex, bytes);
                 bracket.Commit();
@@ -186,10 +208,10 @@ public sealed class GraphCatalogFormatTests
             var failure = await Should.ThrowAsync<DatabaseException>(async () => await reopened.OpenDatabaseAsync("graph", timeout.Token));
 
             // Assert
-            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06019");
-            reopened.FailedOpens.ShouldHaveSingleItem().FailureCode.ShouldBe("CG06019");
+            failure.Diagnostics.Select(d => d.Code).ShouldBe(codes);
+            reopened.FailedOpens.ShouldHaveSingleItem().FailureCode.ShouldBe(codes[0]);
             reopened.FailedOpens[0].ExceptionType.ShouldBe(failure.GetType().Name);
-            failure.Message.ShouldContain("supports only format 7", Case.Sensitive);
+            if (vectorField == 0) { failure.Message.ShouldContain("supports only format 8", Case.Sensitive); }
             reopened.TryGetDatabase("graph", out _).ShouldBeFalse();
             await reopened.DisposeAsync();
             Directory.GetFiles(directory).Order().ShouldBe(before.Keys.Order());

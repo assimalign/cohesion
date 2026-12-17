@@ -11,6 +11,8 @@ internal static class GraphScalarFunctions
 {
     internal static string Name(GqlScalarFunction function) => function switch
     {
+        GqlScalarFunction.VectorSimilarityCosine => "vector.similarity.cosine",
+        GqlScalarFunction.VectorSimilarityEuclidean => "vector.similarity.euclidean",
         GqlScalarFunction.ElementId => "element_id", GqlScalarFunction.PathLength => "path_length",
         GqlScalarFunction.CharLength => "char_length", GqlScalarFunction.CurrentDate => "CURRENT_DATE",
         GqlScalarFunction.CurrentTimestamp => "CURRENT_TIMESTAMP",
@@ -24,12 +26,13 @@ internal static class GraphScalarFunctions
         GqlScalarFunction.Substring => call.Arguments.Count is 2 or 3,
         GqlScalarFunction.Round or GqlScalarFunction.Log => call.Arguments.Count is 1 or 2,
         GqlScalarFunction.Replace => call.Arguments.Count == 3,
-        GqlScalarFunction.Mod => call.Arguments.Count == 2,
+        GqlScalarFunction.Mod or GqlScalarFunction.VectorSimilarityCosine or GqlScalarFunction.VectorSimilarityEuclidean => call.Arguments.Count == 2,
         _ => call.Arguments.Count == 1,
     };
 
     internal static GraphFunctionKind Argument(GqlScalarFunction function, int index) => function switch
     {
+        GqlScalarFunction.VectorSimilarityCosine or GqlScalarFunction.VectorSimilarityEuclidean => GraphFunctionKind.Vector,
         GqlScalarFunction.Point => GraphFunctionKind.Map, GqlScalarFunction.Vector => GraphFunctionKind.List,
         GqlScalarFunction.ElementId => GraphFunctionKind.Node | GraphFunctionKind.Relationship,
         GqlScalarFunction.Labels => GraphFunctionKind.Node,
@@ -58,7 +61,8 @@ internal static class GraphScalarFunctions
         GqlScalarFunction.CurrentDate => GraphFunctionKind.Date,
         GqlScalarFunction.CurrentTimestamp => GraphFunctionKind.Timestamp,
         GqlScalarFunction.PathLength or GqlScalarFunction.CharLength or GqlScalarFunction.Size or GqlScalarFunction.ToInteger => GraphFunctionKind.Integral,
-        GqlScalarFunction.ToFloat or GqlScalarFunction.Sqrt or GqlScalarFunction.Log => GraphFunctionKind.NonIntegral,
+        GqlScalarFunction.VectorSimilarityCosine or GqlScalarFunction.VectorSimilarityEuclidean or
+            GqlScalarFunction.ToFloat or GqlScalarFunction.Sqrt or GqlScalarFunction.Log => GraphFunctionKind.NonIntegral,
         _ => GraphFunctionKind.Number,
     };
 
@@ -92,7 +96,8 @@ internal static class GraphScalarFunctions
             GqlScalarFunction.Trim or GqlScalarFunction.Substring or GqlScalarFunction.Replace or GqlScalarFunction.ToString => DatabaseType.String,
         GqlScalarFunction.PathLength or GqlScalarFunction.CharLength or GqlScalarFunction.Size or GqlScalarFunction.ToInteger => DatabaseType.Int64,
         GqlScalarFunction.ToBoolean => DatabaseType.Boolean,
-        GqlScalarFunction.ToFloat or GqlScalarFunction.Sqrt or GqlScalarFunction.Log => DatabaseType.Float64,
+        GqlScalarFunction.VectorSimilarityCosine or GqlScalarFunction.VectorSimilarityEuclidean or
+            GqlScalarFunction.ToFloat or GqlScalarFunction.Sqrt or GqlScalarFunction.Log => DatabaseType.Float64,
         _ => DatabaseType.Null,
     };
 

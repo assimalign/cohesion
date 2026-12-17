@@ -89,7 +89,7 @@ public sealed partial class GraphStore
         => CreateIndexAsync(label, propertyKey, context, null, null, cancellationToken, false);
 
     internal async ValueTask CreateIndexAsync(string label, string propertyKey, TransactionContext context,
-        Action? visit, Action<long>? reserve, CancellationToken cancellationToken, bool text = false)
+        Action<int>? visit, Action<long>? reserve, CancellationToken cancellationToken, bool text = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(label);
         ArgumentException.ThrowIfNullOrWhiteSpace(propertyKey);
@@ -110,7 +110,7 @@ public sealed partial class GraphStore
             reserve?.Invoke(required - keyWorkspace);
             keyWorkspace = required;
         }
-        foreach (var node in StreamLabels([label], latest, cancellationToken, visit, reserve))
+        foreach (var node in StreamLabels([label], latest, cancellationToken, visit is null ? null : () => visit(1), reserve))
         {
             if (!node.Properties.TryGetValue(propertyKey, out var value)) { continue; }
             var reference = Find(1, node.Id, latest)!.Value.Reference;
@@ -125,13 +125,13 @@ public sealed partial class GraphStore
                     entries.Capacity = capacity;
                 }
                 reserve?.Invoke(32L + key.Length);
-                if (text) { visit?.Invoke(); } // Text extraction and insertion share admission.
+                if (text) { visit?.Invoke(1); } // Text extraction and insertion share admission.
                 entries.Add((reference, key));
             }
         }
         // Preserve exact-key validation in label-scan order, then admit buffered insertions
         // before the first page allocation. Oversized keys retain their original error order.
-        if (!text) { foreach (var entry in entries) { cancellationToken.ThrowIfCancellationRequested(); visit?.Invoke(); } }
+        if (!text) { foreach (var entry in entries) { cancellationToken.ThrowIfCancellationRequested(); visit?.Invoke(1); } }
         reserve?.Invoke(80L + IndexBuildLoop.ChunkSize * 96L);
         bool buildSucceeded = false;
         try
@@ -287,7 +287,7 @@ public sealed partial class GraphStore
         foreach (ulong id in Ids(3))
         {
             OnIndexDefinitionRead?.Invoke();
-            if (Find(3, id, snapshot) is { } found && found.Record.Revision != 2) { definitions.Add(found.Record); }
+            if (Find(3, id, snapshot) is { } found && found.Record.Revision < 2) { definitions.Add(found.Record); }
         }
         return definitions.ToArray();
     }
@@ -387,6 +387,7 @@ public sealed partial class GraphStore
             AfterIndexRegistrationsCleared?.Invoke();
             var registrations = new List<BTreeIndexRegistration>();
             var postings = new List<PostingIndexRegistration>();
+            List<HnswIndexRegistration>? vectors = null;
             foreach (var (registration, page, slot) in ReadRegistrations(_storage))
             {
                 // Open runs after logical scrub. Recheck recovered liveness before attaching
@@ -397,6 +398,8 @@ public sealed partial class GraphStore
                 {
                     if (registration.Definition.Kind == IndexKind.Posting)
                     { postings.Add(PostingRegistration(registration)); }
+                    else if (registration.Definition.Kind == IndexKind.Hnsw)
+                    { (vectors ??= []).Add(VectorRegistration(registration)); }
                     else { registrations.Add(registration); }
                 }
                 _registrations.Add(registration.ObjectId, (page, slot, registration.RootPageId));
@@ -410,7 +413,8 @@ public sealed partial class GraphStore
                 ExistingIndexes = registrations
             });
             _postings = PostingIndexManager.Create(_indexes, postings);
-            _hasFullTextIndexes = postings.Count != 0;
+            _vectors = vectors is null ? null : HnswIndexManager.Create(_indexes, vectors);
+            _hasSearchIndexes = postings.Count != 0 || vectors is not null;
             // Labeled nodes and relationships require their persisted token trees; never reopen a graph
             // whose tree registration was lost, or treat a pre-index development file as empty.
             if (_labelTokens.Count != 0) { _ = ResolveIndex(labelsId); }
@@ -431,7 +435,7 @@ public sealed partial class GraphStore
             using var reader = new BinaryReader(stream);
             ulong writer = reader.ReadUInt64(), deleter = reader.ReadUInt64();
             byte kind = reader.ReadByte();
-            if (writer != 0 || deleter != 0 || kind is not (4 or 5))
+            if (writer != 0 || deleter != 0 || kind is not (4 or 5 or 6))
             {
                 throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.RegistrationHeaderInvalid);
             }
@@ -445,7 +449,8 @@ public sealed partial class GraphStore
                 using var page = storage.PageManager.GetPage((PageId)root);
                 if (page.Page.OwnerId != id) { throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.RegistrationIdentityInvalid); }
             }
-            registrations.Add((new BTreeIndexRegistration(id, new IndexDefinition(treeName, kind == 5 ? IndexKind.Posting : IndexKind.BTree), root), unit.PageId, unit.SlotIndex));
+            registrations.Add((new BTreeIndexRegistration(id, new IndexDefinition(treeName, kind switch
+            { 6 => IndexKind.Hnsw, 5 => IndexKind.Posting, _ => IndexKind.BTree }), root), unit.PageId, unit.SlotIndex));
         }
         return registrations;
     }

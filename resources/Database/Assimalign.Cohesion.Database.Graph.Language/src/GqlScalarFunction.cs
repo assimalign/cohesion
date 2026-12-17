@@ -71,4 +71,12 @@ public enum GqlScalarFunction
     /// The Float32 vector constructor.
     /// </summary>
     Vector,
+    /// <summary>
+    /// The vector.similarity.cosine function.
+    /// </summary>
+    VectorSimilarityCosine,
+    /// <summary>
+    /// The vector.similarity.euclidean function.
+    /// </summary>
+    VectorSimilarityEuclidean,
 }

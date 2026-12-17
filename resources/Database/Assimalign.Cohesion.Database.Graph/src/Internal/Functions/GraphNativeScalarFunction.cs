@@ -24,7 +24,8 @@ internal sealed class GraphNativeScalarFunction : GraphScalarFunction
     {
         GqlScalarFunction.CurrentDate or GqlScalarFunction.CurrentTimestamp => 0,
         GqlScalarFunction.Substring or GqlScalarFunction.Replace => 3,
-        GqlScalarFunction.Mod or GqlScalarFunction.Round or GqlScalarFunction.Log => 2, _ => 1,
+        GqlScalarFunction.VectorSimilarityCosine or GqlScalarFunction.VectorSimilarityEuclidean or
+            GqlScalarFunction.Mod or GqlScalarFunction.Round or GqlScalarFunction.Log => 2, _ => 1,
     };
     internal override bool IsNative => true;
     internal override bool AcceptsArity(int count) => Identity switch

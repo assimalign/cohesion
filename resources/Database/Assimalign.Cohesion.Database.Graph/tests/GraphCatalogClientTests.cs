@@ -49,7 +49,7 @@ public sealed class GraphCatalogClientTests
         (await connection.ExecuteAsync("SHOW PROPERTY KEYS", cancellationToken: timeout.Token))
             .Rows.ShouldHaveSingleItem().ShouldBe(["own", "LABEL", label.Id, "Person", "name", "String", true]);
         (await connection.ExecuteAsync("SHOW INDEXES", cancellationToken: timeout.Token))
-            .Rows.ShouldHaveSingleItem().ShouldBe(["own", label.Id, "Person", "by_name", "name", false, "EXACT", "NODE", null]);
+            .Rows.ShouldHaveSingleItem().ShouldBe(["own", label.Id, "Person", "by_name", "name", false, "EXACT", "NODE", null, null, null]);
         var ownership = await connection.ExecuteAsync("SHOW OBJECT OWNERSHIP", cancellationToken: timeout.Token);
         ownership.Rows.Count.ShouldBe(4);
         ownership.Rows.ShouldAllBe(row => (string)row[6]! == "Adhoc" && row[7] == null);

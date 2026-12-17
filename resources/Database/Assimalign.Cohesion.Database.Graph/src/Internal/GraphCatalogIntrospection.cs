@@ -104,7 +104,8 @@ internal static class GraphCatalogIntrospection
                     string method = index.Kind.ToString().ToUpperInvariant();
                     string element = index.ElementKind.ToString().ToUpperInvariant();
                     foreach (var key in index.Properties)
-                    { rows.Add([name, id, definition, index.Name, key, false, method, element, index.Analyzer]); }
+                    { rows.Add([name, id, definition, index.Name, key, false, method, element, index.Analyzer,
+                        index.Dimension, index.Similarity?.ToString().ToLowerInvariant()]); }
                 }
             }
             if (surface == GqlCatalogSurface.Constraints)
@@ -157,7 +158,8 @@ internal static class GraphCatalogIntrospection
             GqlCatalogSurface.Indexes =>
                 [("DATABASE_NAME", DatabaseType.String), ("LABEL_ID", DatabaseType.Guid), ("LABEL_NAME", DatabaseType.String),
                  ("INDEX_NAME", DatabaseType.String), ("PROPERTY_KEY", DatabaseType.String), ("IS_UNIQUE", DatabaseType.Boolean),
-                 ("INDEX_KIND", DatabaseType.String), ("ELEMENT_KIND", DatabaseType.String), ("ANALYZER", DatabaseType.String)],
+                 ("INDEX_KIND", DatabaseType.String), ("ELEMENT_KIND", DatabaseType.String), ("ANALYZER", DatabaseType.String),
+                 ("DIMENSION", DatabaseType.Int32), ("SIMILARITY", DatabaseType.String)],
             GqlCatalogSurface.Constraints =>
                 [("DATABASE_NAME", DatabaseType.String), ("DEFINITION_TYPE", DatabaseType.String), ("DEFINITION_ID", DatabaseType.Guid),
                  ("DEFINITION_NAME", DatabaseType.String), ("CONSTRAINT_NAME", DatabaseType.String), ("PROPERTY_KEY", DatabaseType.String),
@@ -178,7 +180,7 @@ internal static class GraphCatalogIntrospection
                 Name = definitions[ordinal].Name,
                 Type = definitions[ordinal].Type,
                 Ordinal = ordinal,
-                IsNullable = definitions[ordinal].Name is "DATA_TYPE" or "OWNING_SCHEMA" or "ANALYZER",
+                IsNullable = definitions[ordinal].Name is "DATA_TYPE" or "OWNING_SCHEMA" or "ANALYZER" or "DIMENSION" or "SIMILARITY",
             };
         }
         return columns;

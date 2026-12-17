@@ -20,7 +20,26 @@ public enum GraphIndexKind : byte
     /// <summary>
     /// An analyzed, ranked posting index.
     /// </summary>
-    FullText
+    FullText,
+    /// <summary>
+    /// A nearest-neighbor vector index.
+    /// </summary>
+    Vector
+}
+
+/// <summary>
+/// Identifies the similarity used to rank vector index results.
+/// </summary>
+public enum GraphVectorSimilarity : byte
+{
+    /// <summary>
+    /// Cosine similarity rescaled to the unit interval.
+    /// </summary>
+    Cosine = 1,
+    /// <summary>
+    /// The reciprocal of one plus squared Euclidean distance.
+    /// </summary>
+    Euclidean = 2
 }
 
 /// <summary>
@@ -58,7 +77,8 @@ public readonly record struct GraphIndexMetadata
     }
 
     internal GraphIndexMetadata(string name, GraphIndexKind kind, GraphIndexElementKind elementKind,
-        Guid[] definitionIds, string[] properties, string? analyzer)
+        Guid[] definitionIds, string[] properties, string? analyzer,
+        int? dimension = null, GraphVectorSimilarity? similarity = null)
     {
         Name = name;
         Kind = kind;
@@ -66,6 +86,8 @@ public readonly record struct GraphIndexMetadata
         DefinitionIds = Array.AsReadOnly(definitionIds);
         Properties = Array.AsReadOnly(properties);
         Analyzer = analyzer;
+        Dimension = dimension;
+        Similarity = similarity;
     }
 
     /// <summary>
@@ -89,9 +111,17 @@ public readonly record struct GraphIndexMetadata
     /// </summary>
     public IReadOnlyList<string> Properties { get; }
     /// <summary>
-    /// Gets the full-text analyzer name, or null for scalar and trigram indexes.
+    /// Gets the full-text analyzer name, or null for other kinds.
     /// </summary>
     public string? Analyzer { get; }
+    /// <summary>
+    /// Gets the vector dimension, or null for other kinds.
+    /// </summary>
+    public int? Dimension { get; }
+    /// <summary>
+    /// Gets the vector similarity, or null for other kinds.
+    /// </summary>
+    public GraphVectorSimilarity? Similarity { get; }
 
     /// <summary>
     /// Compares the complete ordered definitions.
@@ -100,9 +130,10 @@ public readonly record struct GraphIndexMetadata
     /// <returns>Whether all fields and members agree.</returns>
     public bool Equals(GraphIndexMetadata other)
         => Name == other.Name && Kind == other.Kind && ElementKind == other.ElementKind && Analyzer == other.Analyzer &&
+            Dimension == other.Dimension && Similarity == other.Similarity &&
             (DefinitionIds == other.DefinitionIds || DefinitionIds is not null && other.DefinitionIds is not null && DefinitionIds.SequenceEqual(other.DefinitionIds)) &&
             (Properties == other.Properties || Properties is not null && other.Properties is not null && Properties.SequenceEqual(other.Properties));
 
     /// <inheritdoc/>
-    public override int GetHashCode() => HashCode.Combine(Name, Kind, ElementKind, Analyzer);
+    public override int GetHashCode() => HashCode.Combine(Name, Kind, ElementKind, Analyzer, Dimension, Similarity);
 }

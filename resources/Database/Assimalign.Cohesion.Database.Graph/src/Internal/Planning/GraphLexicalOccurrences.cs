@@ -269,7 +269,8 @@ internal static class GraphLexicalOccurrences
         if (item.Search is { } search)
         {
             return item with { Paths = paths, Predicate = predicate,
-                Search = search with { Query = Expression(search.Query, token), Limit = Optional(search.Limit, token) } };
+                Search = search with { Query = Expression(search.Query, token), Predicate = Optional(search.Predicate, token),
+                    Limit = Optional(search.Limit, token) } };
         }
         return ReferenceEquals(paths, item.Paths) && ReferenceEquals(predicate, item.Predicate) ? item : item with { Paths = paths, Predicate = predicate };
     }

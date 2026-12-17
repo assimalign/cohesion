@@ -198,7 +198,7 @@ internal static partial class GraphPlanExecutor
             else if (operation.QueryBudget?.CallEffects is not null) { continue; }
             if (!operation.Updates.IsCreated(false, id.Value))
             {
-                if (database.Store.HasFullTextIndexes)
+                if (database.Store.HasSearchIndexes)
                 { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token, operation.EnsureQueryBudget().Consume, operation.Updates.Charge).ConfigureAwait(false); }
                 else { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token).ConfigureAwait(false); }
             }
@@ -214,7 +214,7 @@ internal static partial class GraphPlanExecutor
             foreach (var edge in incident) { operation.Updates.DeletedRelationship(edge.Id); }
             if (!operation.Updates.IsCreated(true, id.Value))
             {
-                if (database.Store.HasTextIndexes)
+                if (database.Store.HasBudgetedIndexes)
                 { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token, operation.EnsureQueryBudget().Consume, operation.Updates.Charge).ConfigureAwait(false); }
                 else { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token).ConfigureAwait(false); }
             }
@@ -391,13 +391,19 @@ internal static partial class GraphPlanExecutor
             if (_physical >= WorkLimit)
             { throw new GraphPlanningException("CG05004", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExpansionLimitExceeded, Physical, Viable, WorkLimit)); }
         }
-        internal void Consume()
+
+        internal void Consume() => Consume(1);
+
+        internal void Consume(int count)
         {
-            bool overflow = _physical == long.MaxValue;
-            long next = overflow ? long.MaxValue : _physical + 1;
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            if (count == 0) { return; }
+            // Match successive unit charges, including the first refused unit and saturation.
+            bool refused = count > WorkLimit - _physical;
+            long next = refused ? (WorkLimit == long.MaxValue ? long.MaxValue : WorkLimit + 1) : _physical + count;
             OnConsume?.Invoke((int)Math.Min(next, int.MaxValue));
             _physical = next;
-            if (overflow || _physical > WorkLimit)
+            if (refused)
             { throw new GraphPlanningException("CG05004", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExpansionLimitExceeded, Physical, Viable, WorkLimit)); }
         }
 
