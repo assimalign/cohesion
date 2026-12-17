@@ -86,15 +86,19 @@ public sealed class GraphOrdinaryWriteAllocationTests
     [Fact(DisplayName = "Cohesion Test [Graph] - ordinary INSERT SET DELETE retain strict-codec allocation minima (#1735, #1806)")]
     public async Task Execute_OrdinaryWrites_ShouldRetainBaseAllocations()
     {
-        // Arrange / Act: a fresh process warms its own engine/session and measures on one thread.
+        // Arrange / Act: a fresh process measures the synchronous statements on one thread
+        // before making the same INSERT wait for a second session's writer lock.
         // Running only a warm-up on the runner's flow did not consistently remove the 4096 B
         // standalone/suite offset. Fixed catalog identities also keep the posting layout reproducible.
         // Do not treat the old offset as allocation headroom or attribute it to workers.
         var minima = await MeasureAsync(-1);
 
         // Assert: shared strict-codec fresh-process minima plus exactly 128 B of headroom.
-        _output.WriteLine($"ordinary writes bytes/statement: INSERT={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
+        minima.Length.ShouldBe(4);
+        _output.WriteLine($"ordinary writes bytes/statement: INSERT={minima[0]}; suspended INSERT={minima[3]}; SET={minima[1]}; DELETE={minima[2]}");
         CheckCeilings(minima);
+        // Five fresh processes measured 40,896 bytes. Use the ordinary 128-byte margin.
+        minima[3].ShouldBeLessThanOrEqualTo(40_896 + 128);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - ordinary write allocation guards reject a 1 KiB regression in isolation (#1735)")]
@@ -203,6 +207,10 @@ public sealed class GraphOrdinaryWriteAllocationTests
         process.ExitCode.ShouldBe(0, await output + await error);
         _output.WriteLine((await output).Trim());
         (await output).ShouldContain("architecture=" + RuntimeInformation.ProcessArchitecture, Case.Sensitive);
+        if (injectedKind < 0 && !typed && !indexed && !removeLabels && !closed)
+        {
+            (await output).ShouldContain("suspended-inserts=500", Case.Sensitive);
+        }
         string line = (await output).Split('\n').Single(value => value.StartsWith("allocations=", StringComparison.Ordinal));
         return line["allocations=".Length..].Trim().Split(',').Select(value => long.Parse(value, CultureInfo.InvariantCulture)).ToArray();
     }

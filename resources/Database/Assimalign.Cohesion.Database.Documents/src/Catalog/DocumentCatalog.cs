@@ -424,7 +424,7 @@ public sealed partial class DocumentCatalog
         EnsureActive(context);
         byte[] bytes = DocumentCatalogCodec.Encode(record, context.Sequence);
         var changes = PrepareIndexChanges(record.Document, previous, context.Snapshot, cancellationToken, remainingMemory);
-        if (record.Document is not null) { await CheckUniqueAsync(changes, context, cancellationToken).ConfigureAwait(false); }
+        if (record.Document is { } document) { await CheckUniqueAsync(changes, document, context, cancellationToken).ConfigureAwait(false); }
         var location = await ApplyAsync(context, async bracket =>
         {
             if (previous is { } old)
