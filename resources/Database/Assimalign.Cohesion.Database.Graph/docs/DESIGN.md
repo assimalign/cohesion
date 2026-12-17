@@ -1141,9 +1141,10 @@ and relabel: the committed label ranges and properties survive, while partial po
 The process fixture exits after page write-back with both operations still uncommitted and
 checks the same committed label membership after recovery and a second reopen.
 
-The Database solution includes `Graph.RecoveryFixture` so solution builds keep the fixture in
-the selected configuration. The Graph test build copies that configuration's outputs beside the
-test assembly, allowing `dotnet test --no-build` after a Debug or Release solution build.
+Each fixture must belong to every solution that includes its test project, and the build fails
+if the fixture output is missing for the selected configuration. The Graph test build copies
+`Graph.RecoveryFixture` outputs beside the test assembly, allowing `dotnet test --no-build`
+after a Debug or Release solution build.
 
 ### Whole-pattern MERGE execution (#1735, GQ-M2)
 

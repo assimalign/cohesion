@@ -1725,6 +1725,9 @@
 		<File Path="resources/Database/Assimalign.Cohesion.Database.Graph/docs/DESIGN.md" />
 		<File Path="resources/Database/Assimalign.Cohesion.Database.Graph/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/Assimalign.Cohesion.Database.Graph.RecoveryFixture.csproj" />
+	</Folder>
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph/src/">
 		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph/src/Assimalign.Cohesion.Database.Graph.csproj" />
 	</Folder>

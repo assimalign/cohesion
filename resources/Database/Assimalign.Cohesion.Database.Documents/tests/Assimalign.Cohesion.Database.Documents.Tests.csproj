@@ -55,9 +55,15 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents.RecoveryFixture" ReferenceOutputAssembly="false" />
 	</ItemGroup>
 	<Target Name="CopyDocumentRecoveryFixture" AfterTargets="Build">
+		<PropertyGroup>
+			<_DocumentRecoveryFixtureName>Assimalign.Cohesion.Database.Documents.RecoveryFixture</_DocumentRecoveryFixtureName>
+			<_DocumentRecoveryFixtureDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..\fixtures\$(_DocumentRecoveryFixtureName)\bin\$(Configuration)\$(TargetFramework)'))</_DocumentRecoveryFixtureDir>
+		</PropertyGroup>
 		<ItemGroup>
-			<DocumentRecoveryFixtureOutput Include="$(MSBuildThisFileDirectory)..\fixtures\Assimalign.Cohesion.Database.Documents.RecoveryFixture\bin\$(Configuration)\$(TargetFramework)\**\*" />
+			<DocumentRecoveryFixtureOutput Include="$(_DocumentRecoveryFixtureDir)**\*" />
 		</ItemGroup>
+		<Error Condition="'@(DocumentRecoveryFixtureOutput)' == '' Or !Exists('$(_DocumentRecoveryFixtureDir)$(_DocumentRecoveryFixtureName).dll')"
+		       Text="Missing recovery fixture output '$(_DocumentRecoveryFixtureDir)$(_DocumentRecoveryFixtureName).dll'." />
 		<Copy SourceFiles="@(DocumentRecoveryFixtureOutput)"
 		      DestinationFiles="@(DocumentRecoveryFixtureOutput->'$(OutDir)DocumentRecoveryFixture\%(RecursiveDir)%(Filename)%(Extension)')"
 		      SkipUnchangedFiles="true" />
