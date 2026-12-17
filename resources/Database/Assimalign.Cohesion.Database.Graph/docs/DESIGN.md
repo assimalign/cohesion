@@ -4097,9 +4097,9 @@ abandoned version and clears prior deleters for savepoint or transaction rollbac
 Purge releases obsolete chunks only past the snapshot low watermark. The final
 deleted slot returns its page to the free pool.
 
-A statement that fails after allocating overflow pages leaves those pages empty
-and owned by the overflow owner. A later overflow write reuses them, and returning
-them to the free pool on rollback is Storage’s responsibility under #2143.
+A statement that fails after allocating overflow pages rolls its storage bracket
+back, and Storage returns those pages to the free pool (#2143). The overflow owner
+holds no page the failed statement allocated.
 
 Recovery applies committed physical brackets and scrubs aborted logical writers
 through the same stamps on all owners. Reopen skips dead roots because an interrupted
