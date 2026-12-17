@@ -18,7 +18,7 @@ namespace Assimalign.Cohesion.Database.Graph.Storage.Tests;
 
 public sealed partial class GraphStoreTests
 {
-    [Fact(DisplayName = "Cohesion Test [Graph] - Direct store refuses vector properties and index keys and preserves the transaction")]
+    [Fact(DisplayName = "Cohesion Test [Graph] - Direct store refuses vector writes to indexed properties and vector lookup keys and preserves the transaction")]
     public async Task SearchIndexAsync_VectorValue_ShouldRefuseWritesAndLookupsWithGraphCode()
     {
         await using var fixture = new Fixture();

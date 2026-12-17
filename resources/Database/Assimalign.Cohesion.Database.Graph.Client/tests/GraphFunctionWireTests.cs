@@ -27,27 +27,27 @@ public sealed class GraphFunctionWireTests
         row.ToArray().ShouldBe(new object?[] { 3L, 3L });
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Client] - The server refuses vector and spatial parameters and reuses the connection")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - The server refuses general spatial parameters and reuses the connection")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task QueryAsync_UnsupportedParameter_ShouldRefuseScalarAndNestedValues(bool tcp)
     {
         await using var harness = await GraphClientTestHarness.StartAsync(tcp, functions =>
         {
-            functions.Add(GraphScalarFunction.Create<long, object>("vector_result", value => value == 0
+            functions.Add(GraphScalarFunction.Create<long, object>("geometry_result", value => value == 0
                 ? new object[] { 1L }
-                : new object[] { DatabaseVector.Create([1f]) }));
+                : new object[] { DatabaseGeometry.Parse("POINT EMPTY") }));
             functions.Add(GraphScalarFunction.Create<long, GraphNode>("entity_result", value =>
                 new GraphNode(new GraphNodeId(7), ["Item"], new Dictionary<string, object?>
                 {
-                    ["p"] = new object[] { value == 0 ? (object)1L : DatabaseVector.Create([1f]) }
+                    ["p"] = new object[] { value == 0 ? (object)1L : DatabaseGeometry.Parse("POINT EMPTY") }
                 })));
         });
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         Guid session = harness.Server.Sessions.ShouldHaveSingleItem().Id;
-        var vector = DatabaseVector.Create([1f, 2f]);
-        foreach (object value in new object[] { vector, DatabaseGeometry.Parse("POINT(1 2)"), DatabaseGeography.Parse("POINT(1 2)"),
-            new object[] { new Dictionary<string, object?> { ["x"] = vector } },
+        var geometry = DatabaseGeometry.Parse("POINT(1 2)");
+        foreach (object value in new object[] { geometry, DatabaseGeography.Parse("POINT(1 2)"),
+            new object[] { new Dictionary<string, object?> { ["x"] = geometry } },
             new object[] { new Dictionary<string, object?> { ["x"] = DatabaseGeometry.Parse("POINT EMPTY") } } })
         {
             var parameters = new Dictionary<string, object?> { ["v"] = value };
@@ -59,8 +59,8 @@ public sealed class GraphFunctionWireTests
             }
         }
         // The wire accepts a scalar size projection; the dynamic callback result is checked during evaluation.
-        (await connection.QueryAsync("RETURN size(vector_result(0))", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(1L);
-        var resultFailure = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("RETURN size(vector_result(1))", cancellationToken: harness.Token));
+        (await connection.QueryAsync("RETURN size(geometry_result(0))", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(1L);
+        var resultFailure = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("RETURN size(geometry_result(1))", cancellationToken: harness.Token));
         resultFailure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         resultFailure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05021");
         (await connection.QueryAsync("RETURN element_id(entity_result(0))", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe("7");

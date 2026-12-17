@@ -742,7 +742,8 @@ public sealed partial class GraphDatabase : DatabaseInstance
         byte or short => DatabaseType.Int16, ushort or int => DatabaseType.Int32, uint or long => DatabaseType.Int64,
         float => DatabaseType.Float32, double => DatabaseType.Float64, decimal or ulong => DatabaseType.Decimal,
         string => DatabaseType.String,
-        DatabaseVector or DatabaseGeometry or DatabaseGeography or Array => throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.VectorUnsupported),
+        DatabaseVector => DatabaseType.Vector, GraphPoint => DatabaseType.Geometry,
+        DatabaseGeometry or DatabaseGeography or Array => throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.PropertyKindUnsupported),
         _ => throw new DatabaseException(ErrorMessages.GraphDatabaseTypeOfDatabase),
     };
 

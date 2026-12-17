@@ -210,6 +210,7 @@ internal static partial class GraphExpressionEvaluator
         => operand switch
         {
             null => null,
+            GraphPoint point => PointMember(point, key),
             GraphNode or GraphRelationship => Property(context.Read(operand, expression.Location), key),
             IReadOnlyDictionary<string, object?> map => map.TryGetValue(key, out var value) ? value : null,
             _ => throw new GraphPlanningException("CG02013", ErrorMessages.CompositeRequired, expression.Location),

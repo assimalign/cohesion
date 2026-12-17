@@ -26,7 +26,7 @@ public sealed partial class GraphSchema
             await WriteAsync(async op =>
             {
                 ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name)), GraphCompositeValues.RefuseVectorParameter);
+                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name)), GraphCompositeValues.ValidateParameterTypes);
                 if (graphType.Operation is GqlGraphTypeOperation.Close or GqlGraphTypeOperation.Open)
                 {
                     await ChangeGraphTypeModeCoreAsync(op, graphType.Operation == GqlGraphTypeOperation.Close, token).ConfigureAwait(false);
@@ -99,7 +99,7 @@ public sealed partial class GraphSchema
         await WriteAsync(async op =>
         {
             ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name)), GraphCompositeValues.RefuseVectorParameter);
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name)), GraphCompositeValues.ValidateParameterTypes);
             string name = command.Name ?? GeneratedName(command);
             if (command.Kind is GqlSchemaObjectKind.Label or GqlSchemaObjectKind.RelationshipType)
             {
@@ -207,6 +207,7 @@ public sealed partial class GraphSchema
         GqlSchemaPropertyType.Decimal => DatabaseType.Decimal, GqlSchemaPropertyType.String => DatabaseType.String,
         GqlSchemaPropertyType.Boolean => DatabaseType.Boolean, GqlSchemaPropertyType.Int8 => DatabaseType.Int8,
         GqlSchemaPropertyType.Int16 => DatabaseType.Int16,
+        GqlSchemaPropertyType.Point => DatabaseType.Geometry, GqlSchemaPropertyType.Vector => DatabaseType.Vector,
         _ => throw DatabaseException.CreateGraphFailure("CG03003", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConstraintTypeUnsupported, type)),
     };
 
