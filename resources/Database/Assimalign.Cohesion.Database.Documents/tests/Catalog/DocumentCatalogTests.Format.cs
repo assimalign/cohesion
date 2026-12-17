@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
@@ -100,6 +101,48 @@ public sealed partial class DocumentCatalogTests
         first.GetHashCode().ShouldBe(second.GetHashCode());
         new[] { first }.SequenceEqual([second]).ShouldBeTrue();
         first.Paths.ShouldBe(["a", "b.c"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Copies preserve planar options independently of the path list")]
+    public void With_PlanarMetadata_ShouldPreserveOptionsAndPaths()
+    {
+        var plain = new DocumentIndexMetadata(Guid.NewGuid(), "ix", "p", 10);
+        var options = new DocumentPlanarOptions(-128, 256, 12);
+        var original = plain with { Planar = options };
+
+        var copy = original with { };
+        var equivalent = plain with { Planar = new DocumentPlanarOptions(-128, 256, 12) };
+
+        plain.Planar.ShouldBeNull();
+        original.Paths.ShouldBeSameAs(plain.Paths);
+        copy.Paths.ShouldBeSameAs(plain.Paths);
+        copy.Planar.ShouldBe(options);
+        copy.ShouldBe(equivalent);
+        copy.GetHashCode().ShouldBe(equivalent.GetHashCode());
+        (copy with { Planar = null }).ShouldBe(plain);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Default metadata has no planar options and equals itself")]
+    public void Equals_DefaultMetadata_ShouldHaveNoOptionsAndEqualItself()
+    {
+        var metadata = default(DocumentIndexMetadata);
+
+        metadata.Planar.ShouldBeNull();
+        metadata.Equals(metadata).ShouldBeTrue();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Each planar option participates in index equality")]
+    [InlineData(-179, 180, 26)]
+    [InlineData(-180, 179, 26)]
+    [InlineData(-180, 180, 25)]
+    public void Equals_OnePlanarOptionChanged_ShouldDiffer(double min, double max, int bits)
+    {
+        var original = new DocumentIndexMetadata(Guid.NewGuid(), "ix", "p", 10)
+        { Planar = new DocumentPlanarOptions(-180, 180, 26) };
+
+        var changed = original with { Planar = new DocumentPlanarOptions(min, max, bits) };
+
+        changed.ShouldNotBe(original);
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Default index metadata has an empty leading path and can be formatted (#1135)")]

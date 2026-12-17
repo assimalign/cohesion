@@ -13,8 +13,9 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog;
 /// </summary>
 public readonly record struct DocumentIndexMetadata
 {
+    // One reference carries the index family's options so planar and future geo indexes can share this field.
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-    private readonly IReadOnlyList<string> _paths;
+    private readonly DocumentSpatialIndexOptions? _spatialOptions;
 
     /// <summary>Initializes a single-path nonunique index definition.</summary>
     /// <param name="collectionId">The collection identity.</param>
@@ -64,7 +65,7 @@ public readonly record struct DocumentIndexMetadata
         Keys = keys;
         // The scalar-only planner must not infer complete document coverage from a
         // scalar prefix of an array index (empty/filtered arrays have no postings).
-        _paths = arrays == 0 ? Array.AsReadOnly(keys.Select(key => key.Path).ToArray()) : Array.Empty<string>();
+        Paths = arrays == 0 ? Array.AsReadOnly(keys.Select(key => key.Path).ToArray()) : Array.Empty<string>();
         IsUnique = isUnique;
         IncludeMissing = includeMissing;
         ObjectId = objectId;
@@ -86,8 +87,8 @@ public readonly record struct DocumentIndexMetadata
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     internal DocumentPlanarOptions? Planar
     {
-        get => (Paths as DocumentPlanarPaths)?.Options;
-        init { if (value is { } options) { _paths = new DocumentPlanarPaths(Path, options); } }
+        get => _spatialOptions?.Planar;
+        init => _spatialOptions = value is null ? null : new(value);
     }
 
     // Physical generations are positive Int64 transaction sequences. The high
@@ -103,7 +104,7 @@ public readonly record struct DocumentIndexMetadata
     public string Path => Paths is not { Count: > 0 } ? string.Empty : Paths[0];
     /// <summary>Gets ordered scalar paths, or an empty list for an array index.
     /// Array-aware consumers use <see cref="Keys"/>.</summary>
-    public IReadOnlyList<string> Paths => _paths;
+    public IReadOnlyList<string> Paths { get; }
     /// <summary>Gets the immutable ordered key descriptors.</summary>
     public IReadOnlyList<DocumentIndexKey> Keys { get; }
     /// <summary>Gets whether valued scalar keys must be unique.</summary>
@@ -120,7 +121,7 @@ public readonly record struct DocumentIndexMetadata
     /// <param name="other">The other definition.</param>
     /// <returns>Whether every definition field is equal.</returns>
     public bool Equals(DocumentIndexMetadata other) => CollectionId == other.CollectionId && Name == other.Name &&
-        ObjectId == other.ObjectId && Planar == other.Planar && Dimension == other.Dimension && Similarity == other.Similarity &&
+        ObjectId == other.ObjectId && _spatialOptions == other._spatialOptions && Dimension == other.Dimension && Similarity == other.Similarity &&
         AnalyzerId == other.AnalyzerId && IsUnique == other.IsUnique && IncludeMissing == other.IncludeMissing &&
         (ReferenceEquals(Keys, other.Keys) || Keys is not null && other.Keys is not null && Keys.SequenceEqual(other.Keys));
 
@@ -130,7 +131,7 @@ public readonly record struct DocumentIndexMetadata
     {
         var hash = new HashCode();
         hash.Add(CollectionId); hash.Add(Name); hash.Add(ObjectId); hash.Add(IsUnique); hash.Add(IncludeMissing); hash.Add(AnalyzerId);
-        if (Planar is { } planar) { hash.Add(planar); }
+        if (_spatialOptions is not null) { hash.Add(_spatialOptions); }
         if (Dimension != 0) { hash.Add(Dimension); hash.Add(Similarity); }
         if (Keys is not null) { foreach (var key in Keys) { hash.Add(key); } }
         return hash.ToHashCode();

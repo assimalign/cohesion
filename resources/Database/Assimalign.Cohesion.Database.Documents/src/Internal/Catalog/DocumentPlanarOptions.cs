@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text.Json;
 
@@ -7,6 +6,8 @@ using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
+
+internal sealed record DocumentSpatialIndexOptions(DocumentPlanarOptions? Planar);
 
 internal readonly record struct DocumentPlanarOptions(double Min, double Max, int Bits)
 {
@@ -37,16 +38,4 @@ internal readonly record struct DocumentPlanarOptions(double Min, double Max, in
             !double.IsFinite(x) || !double.IsFinite(y)) { return null; }
         return new DatabaseCoordinate(x, y);
     }
-}
-
-// Keep the options with the single immutable path. Ordinary definitions
-// retain their original struct size, including in arrays of plan candidates.
-internal sealed class DocumentPlanarPaths : ReadOnlyCollection<string>
-{
-    internal DocumentPlanarPaths(string path, DocumentPlanarOptions options) : base(new[] { path })
-    {
-        Options = options;
-    }
-
-    internal DocumentPlanarOptions Options { get; }
 }

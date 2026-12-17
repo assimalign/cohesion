@@ -1975,8 +1975,9 @@ is recorded for owner review; P8 (#1264) later absorbs the description into its 
 
 A planar definition owns one nonunique B-tree and inherits its collection's
 ad hoc or schema ownership. The [language contract](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#planar-indexes-and-queries)
-specifies the four calls, boundaries and options. The immutable path list holds
-the settings so scalar, array, full-text and vector metadata keep their size.
+specifies the four calls, boundaries and options. Index metadata holds a private
+reference to the spatial options and compares them by value. The read-only
+path list contains only paths.
 Ordinary seek and ordering proofs ignore planar definitions. The engine supplies
 the cell lookup to Catalog through a callback, keeping the spatial library
 dependency in the engine alongside the text analysis binding.

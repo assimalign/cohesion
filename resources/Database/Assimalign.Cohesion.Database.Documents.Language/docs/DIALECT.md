@@ -1302,6 +1302,11 @@ WHERE PLANAR_WITHIN_BOX(s.address.xy, [-20,-10], [20,10]) AND s.open = TRUE
 ORDER BY PLANAR_DISTANCE(s.address.xy, @origin) ASC NULLS LAST LIMIT 10 OFFSET 5
 ```
 
+Documents without a valid point have a NULL distance. Like other NULLs, these
+sort first in ascending order. `NULLS LAST` keeps them off the page when enough
+valid points fill it. To exclude them from every page, use
+`WHERE PLANAR_DISTANCE(s.address.xy, @origin) IS NOT NULL`.
+
 The key is a single document path. `PLANAR` is contextual. The four function names
 remain identifiers outside calls. UNIQUE, INCLUDE MISSING, array projections, a
 second key and a trailing WHERE conflict with this method (CD03029).
@@ -1345,7 +1350,9 @@ with LIMIT and **LIMIT + OFFSET ≤ 4,096** can drive `PlanarNearest`. The searc
 checks the entire WHERE before ranking, including another shape on the same path.
 Equal distances use ascending ordinal document ID. NULL distances come first by
 default and last with NULLS LAST, including when a page cuts through a tie.
-Paths with data-dependent result types require all matches for type inference.
+When a projection's type depends on the data, a nearest query still reads every
+matching document because OQL infers column types from the full result before
+paging. `EXPLAIN` shows `paging_reason=result_type_inference` on `PlanarNearest`.
 The same exact functions apply with or without an index. EXPLAIN reports
 `ExactPlanar` with the reason when a spatial access cannot be used, including
 a larger window, descending order or an origin outside the closed grid.
