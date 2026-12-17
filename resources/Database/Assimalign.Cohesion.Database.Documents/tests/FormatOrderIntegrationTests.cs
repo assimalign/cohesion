@@ -37,7 +37,7 @@ public sealed class FormatOrderIntegrationTests
                         await engine.OpenDatabaseAsync("probe", CancellationToken.None));
                     failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
                     failure.Message.ShouldNotContain("CK06101", Case.Sensitive);
-                    failure.Message.ShouldContain($"Document catalog kind 4 format: found {format}, supported 6", Case.Sensitive);
+                    failure.Message.ShouldContain($"Document catalog kind 4 format: found {format}, supported 7", Case.Sensitive);
                 }
                 FormatProbeCrash.AssertUnchanged(root, before);
             }

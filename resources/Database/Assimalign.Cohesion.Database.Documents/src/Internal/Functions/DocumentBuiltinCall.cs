@@ -28,6 +28,11 @@ internal readonly ref struct DocumentBuiltinCall
     }
     internal object? Invoke(string name, scoped in DocumentArguments values)
     {
+        if (DocumentPlanarShape.IsFunction(name))
+        {
+            return DocumentPlanarShape.Create(name, values[1].Value, values.Count == 3 ? values[2].Value : null, _cancellationToken)
+                .Evaluate(values[0].Value, _cancellationToken);
+        }
         if (DocumentVectors.IsDistance(name))
         { return DocumentVectors.Distance(values[0].Value, values[1].Value, values[2].Value, _cancellationToken); }
         if (name is "NOW_STR" or "NOW_MILLIS")

@@ -55,6 +55,11 @@ internal static partial class DocumentPlanExecutor
         var query = plan.Logical.Query;
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(query), parameters, cancellationToken, writeVerb, operation.TransactionStart,
             query.Unnest.Count > 0 ? DocumentSourceName.Of(query) : null, database.Engine.Functions, database.Name, operation: operation);
+        if (plan.Access is DocumentPlanarNearestPath nearest)
+        {
+            var page = await TryPlanarPageAsync(database, operation, plan, nearest, evaluator, cancellationToken).ConfigureAwait(false);
+            if (page is not null) { return page; }
+        }
         if (plan.Access is DocumentVectorPath vector)
         {
             var page = await TryVectorPageAsync(database, operation, plan, vector, evaluator, cancellationToken).ConfigureAwait(false);
@@ -64,7 +69,7 @@ internal static partial class DocumentPlanExecutor
         }
         if (plan.Access is DocumentOrderingPath { Consumed: { } consumed })
         { return await ExecuteOrderedSelectAsync(database, operation, plan, consumed, evaluator, cancellationToken).ConfigureAwait(false); }
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access is DocumentOrderingPath ordering ? ordering.Input : plan.Access, cancellationToken).ConfigureAwait(false);
+        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access is DocumentOrderingPath ordering ? ordering.Input : plan.Access, cancellationToken, evaluator: evaluator).ConfigureAwait(false);
 
         using var sourceMemory = evaluator.Memory.Reserve();
         // Catalog identities and the ordinal sort's staging arrays remain live with
@@ -111,9 +116,10 @@ internal static partial class DocumentPlanExecutor
 
     private static ValueTask<IReadOnlyList<DocumentCatalogEntry>> ReadCandidatesAsync(DocumentDatabase database,
         DocumentOperation operation, DocumentCollectionMetadata collection, DocumentAccessPath access, CancellationToken cancellationToken,
-        DocumentNestedExecutionContext? nested = null)
+        DocumentNestedExecutionContext? nested = null, DocumentExpressionEvaluator? evaluator = null)
         => access switch
         {
+            DocumentPlanarRangePath planar => PlanarCandidatesAsync(database, operation, planar, evaluator!, cancellationToken),
             DocumentSearchPath search => nested!.SearchAsync(search, collection.Id, cancellationToken),
             DocumentIndexPath seek => database.Catalog.SearchIndexAsync(collection.Id, seek.Index.Name, seek.EqualityPrefix ?? [],
                 seek.Lower?.Value, seek.Lower?.Inclusive ?? false, seek.Upper?.Value, seek.Upper?.Inclusive ?? false,
@@ -253,11 +259,12 @@ internal static partial class DocumentPlanExecutor
             logical.Limit is long limit && Math.Max(0L, matched - logical.Offset) >= limit;
 
     private static DatabaseResult ExecuteRows(DocumentLogicalPlan logical, List<DocumentEvaluationContext> matches,
-        DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken, bool ordered = false)
+        DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken, bool ordered = false,
+        HashSet<DatabaseType>?[]? observedTypes = null)
     {
         var memory = evaluator.Memory;
         long before = memory.Bytes;
-        try { return ExecuteRowsCore(logical, matches, evaluator, cancellationToken, ordered); }
+        try { return ExecuteRowsCore(logical, matches, evaluator, cancellationToken, ordered, observedTypes); }
         catch
         {
             memory.Release(memory.Bytes - before);
@@ -266,7 +273,8 @@ internal static partial class DocumentPlanExecutor
     }
 
     private static DatabaseResult ExecuteRowsCore(DocumentLogicalPlan logical, List<DocumentEvaluationContext> matches,
-        DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken, bool ordered)
+        DocumentExpressionEvaluator evaluator, CancellationToken cancellationToken, bool ordered,
+        HashSet<DatabaseType>?[]? observedTypes)
     {
         var query = logical.Query;
         var memory = evaluator.Memory;
@@ -384,7 +392,7 @@ internal static partial class DocumentPlanExecutor
                 memory.Release(orderBytes);
             }
         }
-        return CreateResult(logical, output, cancellationToken, memory: memory);
+        return CreateResult(logical, output, cancellationToken, memory: memory, observedTypes: observedTypes);
 
         void Project(DocumentEvaluationContext document, IReadOnlyList<DocumentEvaluationContext>? group)
         {
@@ -405,13 +413,15 @@ internal static partial class DocumentPlanExecutor
     }
 
     private static DocumentQueryResult CreateResult(DocumentLogicalPlan logical, List<EvaluatedRow> output,
-        CancellationToken cancellationToken, long affectedCount = -1, DocumentAggregateMemory? memory = null)
+        CancellationToken cancellationToken, long affectedCount = -1, DocumentAggregateMemory? memory = null,
+        HashSet<DatabaseType>?[]? observedTypes = null)
     {
         var query = logical.Query;
         var columns = new DatabaseColumn[logical.Projections.Count];
         for (int i = 0; i < columns.Length; i++)
         {
-            var types = output.Select(row => GetType(row.Values[i])).Where(type => type != DatabaseType.Null).Distinct().ToArray();
+            var types = observedTypes?[i]?.ToArray() ??
+                output.Select(row => GetType(row.Values[i])).Where(type => type != DatabaseType.Null).Distinct().ToArray();
             var columnType = types.Length == 0 ? logical.Projections[i].Type : types.Length == 1 ? types[0] :
                 types.All(kind => kind is DatabaseType.Int64 or DatabaseType.Decimal) ? DatabaseType.Decimal : DatabaseType.Null;
             // JSON has one number kind. An Int64 header is the evidence the client uses
@@ -467,7 +477,7 @@ internal static partial class DocumentPlanExecutor
         if (plan.IfNotExists && database.Catalog.GetIndexes(plan.Collection.Id, operation.Context.Snapshot).Any(index => index.Name == plan.IndexName))
         { return DocumentCommandResult.Success; }
         await database.Catalog.CreateIndexAsync(plan.Collection.Id, plan.IndexName, plan.Keys, plan.IsUnique,
-            plan.IncludeMissing, plan.AnalyzerId, operation.Context, cancellationToken, plan.Dimension, plan.Similarity).ConfigureAwait(false);
+            plan.IncludeMissing, plan.AnalyzerId, operation.Context, cancellationToken, plan.Dimension, plan.Similarity, plan.Planar).ConfigureAwait(false);
         return DocumentCommandResult.Success;
     }
 

@@ -193,6 +193,11 @@ internal sealed partial class DocumentExpressionEvaluator
         {
             return (await AggregateAsync(call, aggregate, group ?? throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing), nested).ConfigureAwait(false));
         }
+        if (TryFixedPlanarShape(call, out var shape))
+        {
+            var value = await EvaluateAsync(call.Arguments[0], document, group, nested).ConfigureAwait(false);
+            return shape.Evaluate(value, _cancellationToken, Memory);
+        }
         if (DocumentVectors.IsDistance(call.Name))
         {
             var operands = new object?[3];
@@ -204,7 +209,8 @@ internal sealed partial class DocumentExpressionEvaluator
             return InvokeScalar((DocumentScalarFunction)function, operands);
         }
         var values = (await EvaluateArgumentsAsync(call.Arguments, document, group, nested).ConfigureAwait(false));
-        return InvokeScalar((DocumentScalarFunction)function, values);
+        return DocumentPlanarShape.IsFunction(call.Name) ? DynamicPlanar(call, values)
+            : InvokeScalar((DocumentScalarFunction)function, values);
     }
 
     private async ValueTask<object?> AggregateAsync(OqlCallExpression call, DocumentAggregateFunction function, IReadOnlyList<DocumentEvaluationContext> group, DocumentNestedExecutionContext nested)

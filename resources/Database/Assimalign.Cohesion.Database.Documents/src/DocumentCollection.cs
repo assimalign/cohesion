@@ -110,7 +110,7 @@ public sealed class DocumentCollection
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CD06102</c>, #1243).</exception>
     /// <exception cref="DatabaseTransactionAbortedException">The document, the collection or its indexes changed since the transaction's snapshot (retryable).</exception>
     /// <exception cref="DatabaseTransactionCommitUnconfirmedException">An autocommit statement's commit record could not be confirmed durable.</exception>
-    /// <exception cref="DocumentCatalogException">The composite index key exceeds 1024 bytes.</exception>
+    /// <exception cref="DocumentCatalogException">The composite index key exceeds 1024 bytes, a point lies outside a planar index extent (<c>CD02032</c>), or index maintenance exceeds the statement memory budget (<c>CD05018</c>).</exception>
     /// <exception cref="DocumentConstraintViolationException">A UNIQUE index rejects a duplicate valued scalar key or a non-scalar component.</exception>
     public ValueTask<Document> PutAsync(DocumentDatabaseSession session, DocumentId id, ReadOnlyMemory<byte> content, DocumentVersion? expectedVersion = null, CancellationToken cancellationToken = default)
     {

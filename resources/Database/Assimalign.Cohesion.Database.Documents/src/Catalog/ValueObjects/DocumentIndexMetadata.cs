@@ -9,10 +9,14 @@ using Assimalign.Cohesion.Database.Documents.Protocol;
 namespace Assimalign.Cohesion.Database.Documents.Catalog;
 
 /// <summary>
-/// Describes a tree, full-text or vector index with ordered, case-sensitive document key paths.
+/// Describes a tree, full-text, vector or planar index with ordered, case-sensitive document key paths.
 /// </summary>
 public readonly record struct DocumentIndexMetadata
 {
+    // One reference carries the index family's options so planar and future geo indexes can share this field.
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly DocumentSpatialIndexOptions? _spatialOptions;
+
     /// <summary>Initializes a single-path nonunique index definition.</summary>
     /// <param name="collectionId">The collection identity.</param>
     /// <param name="name">The ordinal index name.</param>
@@ -80,6 +84,13 @@ public readonly record struct DocumentIndexMetadata
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
     internal DocumentSimilarity Similarity { get; init; }
 
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    internal DocumentPlanarOptions? Planar
+    {
+        get => _spatialOptions?.Planar;
+        init => _spatialOptions = value is null ? null : new(value);
+    }
+
     // Physical generations are positive Int64 transaction sequences. The high
     // half is disjoint, with the high bit alone reserved for content pages.
     [DebuggerBrowsable(DebuggerBrowsableState.Never)]
@@ -105,12 +116,12 @@ public readonly record struct DocumentIndexMetadata
     public ulong ObjectId { get; }
 
     /// <summary>
-    /// Compares index definitions, including analyzer, vector options and the values of their ordered keys.
+    /// Compares index definitions, including analyzer, vector and planar options and the values of their ordered keys.
     /// </summary>
     /// <param name="other">The other definition.</param>
     /// <returns>Whether every definition field is equal.</returns>
     public bool Equals(DocumentIndexMetadata other) => CollectionId == other.CollectionId && Name == other.Name &&
-        ObjectId == other.ObjectId && Dimension == other.Dimension && Similarity == other.Similarity &&
+        ObjectId == other.ObjectId && _spatialOptions == other._spatialOptions && Dimension == other.Dimension && Similarity == other.Similarity &&
         AnalyzerId == other.AnalyzerId && IsUnique == other.IsUnique && IncludeMissing == other.IncludeMissing &&
         (ReferenceEquals(Keys, other.Keys) || Keys is not null && other.Keys is not null && Keys.SequenceEqual(other.Keys));
 
@@ -120,6 +131,7 @@ public readonly record struct DocumentIndexMetadata
     {
         var hash = new HashCode();
         hash.Add(CollectionId); hash.Add(Name); hash.Add(ObjectId); hash.Add(IsUnique); hash.Add(IncludeMissing); hash.Add(AnalyzerId);
+        if (_spatialOptions is not null) { hash.Add(_spatialOptions); }
         if (Dimension != 0) { hash.Add(Dimension); hash.Add(Similarity); }
         if (Keys is not null) { foreach (var key in Keys) { hash.Add(key); } }
         return hash.ToHashCode();
