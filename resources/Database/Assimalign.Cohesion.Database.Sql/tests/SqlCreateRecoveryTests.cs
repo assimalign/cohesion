@@ -357,7 +357,7 @@ public sealed class SqlCreateRecoveryTests
         var corruption = new Assimalign.Cohesion.Database.Storage.StorageCorruptionException((Assimalign.Cohesion.Database.Storage.PageId)1L, "Damaged data probe.");
         image.DataProbeFailure = wrapper switch
         {
-            1 => new DatabaseException("Coded probe failure.", corruption),
+            1 => DatabaseException.CreateEngineFailure("CK06003", "Coded probe failure.", corruption),
             2 => new AggregateException(new InvalidOperationException("Cleanup failed."), corruption),
             3 => new IOException("Read failed.", corruption),
             _ => corruption,

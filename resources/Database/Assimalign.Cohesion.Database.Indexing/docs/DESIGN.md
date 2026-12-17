@@ -1819,7 +1819,7 @@ When both the model marker and B-tree page stamp are old, refusal order is stabl
 and abruptly stopped images: SQL reports CS06041, KeyValuePair CV06107, Documents CD06105,
 and Graph CK06101. SQL/KeyValuePair check their catalog marker first; Documents checks catalog
 headers before roots; Graph checks entity/registration and root formats before catalog v6.
-Graph's CK06101 retains its existing message-only carrier. FormatOrderIntegrationTests in
+Graph carries CK06101 in `DatabaseException.Diagnostics`. FormatOrderIntegrationTests in
 each model repeats the open and compares every file byte (#1809, #1644).
 
 Every engine runs its format checks against Storage's shared recovered read-only view (#1744).

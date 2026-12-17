@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.KeyValuePair.Storage;
@@ -14,8 +15,20 @@ public sealed class KeyValueCatalogDecodeLocationTests
     [InlineData(true)]
     public void Open_MalformedRecord_ShouldRetainCatalogErrorAndReportLocation(bool truncated)
     {
+        if (!truncated)
+        {
+            var registration = new DatabaseKeyWriter().AppendInt32(1).AppendInt32(1)
+                .AppendInt64(1).AppendString("key", Collation.Binary).AppendInt8((sbyte)Indexing.IndexKind.BTree)
+                .AppendBoolean(true).AppendInt64(7).ToArray();
+            registration[registration.AsSpan().IndexOf("key"u8)] = 0x80;
+            CheckMalformedRecord(registration, invalidUtf8: true);
+        }
+        CheckMalformedRecord(truncated ? [255] : new DatabaseKeyWriter().AppendInt32(255).ToArray());
+    }
+
+    private static void CheckMalformedRecord(byte[] bytes, bool invalidUtf8 = false)
+    {
         using var storage = KeyValueStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "decode");
-        var bytes = truncated ? new byte[] { 255 } : new DatabaseKeyWriter().AppendInt32(255).ToArray();
         using var bracket = storage.BeginTransaction();
         var location = storage.InsertEntry(bracket, bytes);
         bracket.Commit();
@@ -25,6 +38,11 @@ public sealed class KeyValueCatalogDecodeLocationTests
         corruption.PageId.ShouldBe(location.PageId);
         corruption.SlotIndex.ShouldBe(location.SlotIndex);
         corruption.InnerException.ShouldNotBeNull();
+        if (invalidUtf8)
+        {
+            corruption.Code.ShouldBe("CK06003");
+            corruption.InnerException.ShouldBeOfType<DatabaseTypeException>().Message.ShouldStartWith("CK02016:", Case.Sensitive);
+        }
         failure.Diagnostics.Count.ShouldBe(1);
         var diagnostic = failure.Diagnostics[0];
         diagnostic.Code.ShouldBe("CV06105");

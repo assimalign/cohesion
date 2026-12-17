@@ -115,7 +115,7 @@ internal static class SqlPartialIndexPredicate
             throw new DatabaseException(string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.PartialPredicateBindingFailed, index.Name, index.Predicate, failure.Message,
                 SqlPersistedExpression.DamagedCatalogHint),
-                SqlExecutionException.DiagnosticsOf(failure, SqlExecutionException.DamagedDefinitionCode, discardLocations: true), failure);
+                SqlExecutionException.WithoutLocations(failure), failure);
         }
 
         void Collect(SqlExpression node)

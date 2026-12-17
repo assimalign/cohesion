@@ -33,6 +33,8 @@ public sealed class CatalogDecodeLocationTests
     [InlineData("format", false)]
     [InlineData("identity", false)]
     [InlineData("name", false)]
+    [InlineData("utf8", false)]
+    [InlineData("utf8", true)]
     [InlineData("truncated", true)]
     [InlineData("header", true)]
     [InlineData("format", true)]
@@ -57,6 +59,7 @@ public sealed class CatalogDecodeLocationTests
         if (damage == "format") { malformed[17] = byte.MaxValue; }
         if (damage == "identity") { BinaryPrimitives.WriteInt64LittleEndian(malformed.AsSpan(26, 8), 0); }
         if (damage == "name") { BinaryPrimitives.WriteInt32LittleEndian(malformed.AsSpan(34, 4), -2); }
+        if (damage == "utf8") { malformed[38] = 0x80; } // First name byte after the intact length.
         using (var bracket = database.DataStorage.BeginTransaction())
         {
             database.DataStorage.UpdateEntry(bracket, unit.PageId, unit.SlotIndex, malformed);
@@ -89,6 +92,12 @@ public sealed class CatalogDecodeLocationTests
             else
             {
                 var corruption = StorageCorruptionException.Find(failure).ShouldNotBeNull();
+                corruption.Code.ShouldBe("CK06003");
+                if (damage == "utf8")
+                {
+                    corruption.InnerException.ShouldBeOfType<DocumentCatalogException>()
+                        .InnerException.ShouldBeOfType<System.Text.DecoderFallbackException>();
+                }
                 corruption.PageId.ShouldBe(unit.PageId);
                 corruption.SlotIndex.ShouldBe(unit.SlotIndex);
             }
@@ -156,6 +165,13 @@ public sealed class CatalogDecodeLocationTests
     [InlineData(false, true)]
     public async Task Read_MalformedMetadata_ShouldRetainCatalogErrorAndReportLocation(bool cached, bool fence)
     {
+        await CheckMalformedMetadataAsync(cached, fence, invalidUtf8: false);
+        // The format fence only reads collection headers. Open and FindCollection read names.
+        if (!fence) { await CheckMalformedMetadataAsync(cached, fence, invalidUtf8: true); }
+    }
+
+    private static async Task CheckMalformedMetadataAsync(bool cached, bool fence, bool invalidUtf8)
+    {
         using var storage = DocumentStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "decode");
         await using var coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
         var id = Guid.NewGuid();
@@ -170,7 +186,8 @@ public sealed class CatalogDecodeLocationTests
         var catalog = cached ? DocumentCatalog.Open(storage, coordinator) : null;
         var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         byte[] malformed = original.AsSpan().ToArray();
-        malformed[16] = byte.MaxValue;
+        if (invalidUtf8) { malformed[38] = 0x80; } // First byte of the collection name.
+        else { malformed[16] = byte.MaxValue; }
         using (var bracket = storage.BeginTransaction())
         {
             storage.UpdateEntry(bracket, location.PageId, location.SlotIndex, malformed);
@@ -190,6 +207,13 @@ public sealed class CatalogDecodeLocationTests
             corruption.PageId.ShouldBe(location.PageId);
             corruption.SlotIndex.ShouldBe(location.SlotIndex);
             corruption.InnerException.ShouldNotBeNull();
+            if (invalidUtf8)
+            {
+                failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
+                corruption.Code.ShouldBe("CK06003");
+                corruption.InnerException.ShouldBeOfType<DocumentCatalogException>()
+                    .InnerException.ShouldBeOfType<System.Text.DecoderFallbackException>();
+            }
         }
         finally
         {

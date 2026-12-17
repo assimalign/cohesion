@@ -26,21 +26,6 @@ namespace Assimalign.Cohesion.Database;
 /// </remarks>
 public class DatabaseTransactionAbortedException : DatabaseException
 {
-    /// <summary>
-    /// Initializes a new <see cref="DatabaseTransactionAbortedException"/>.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    public DatabaseTransactionAbortedException(string message)
-        : base(message) { }
-
-    /// <summary>
-    /// Initializes a new <see cref="DatabaseTransactionAbortedException"/> with an inner exception.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    /// <param name="innerException">The underlying cause.</param>
-    public DatabaseTransactionAbortedException(string message, Exception? innerException)
-        : base(message, innerException) { }
-
     /// <summary>Initializes an aborted transaction with its complete structured diagnostics.</summary>
     /// <param name="message">The error message, without a diagnostic code prefix.</param>
     /// <param name="diagnostics">The diagnostics, copied and ordered by start offset; unlocated diagnostics follow located ones.</param>

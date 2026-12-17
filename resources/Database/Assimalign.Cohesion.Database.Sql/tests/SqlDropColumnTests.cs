@@ -758,8 +758,10 @@ public sealed class SqlDropColumnTests : IDisposable
             "DELETE FROM p WHERE id = 1"))).Message.ShouldContain("fk_ch_p");
         // A table-level CHECK lists no columns; the drop finds it through the columns its
         // bound predicate reads and names it, as it names a foreign key on either side.
-        (await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
-            "ALTER TABLE p DROP COLUMN c"))).Message.ShouldBe("Column 'c' is referenced by constraint 'ck_p_ca'. Drop the constraint first.");
+        var dependency = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
+            "ALTER TABLE p DROP COLUMN c"));
+        dependency.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03056");
+        dependency.Message.ShouldBe("Column 'c' is referenced by constraint 'ck_p_ca'. Drop the constraint first.");
         (await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(
             "ALTER TABLE ch DROP COLUMN parent_d"))).Message.ShouldBe("Column 'parent_d' is referenced by constraint 'fk_ch_p'. Drop the constraint first.");
         (await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(

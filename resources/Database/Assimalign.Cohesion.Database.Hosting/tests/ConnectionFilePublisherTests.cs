@@ -17,8 +17,8 @@ using Xunit;
 using Assimalign.Cohesion.Configuration.CommandLine;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Connections.Tcp;
-using Assimalign.Cohesion.Database.Hosting.Internal;
 using Assimalign.Cohesion.Database.Sql;
+using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.JsonSchema;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
@@ -53,7 +53,7 @@ public sealed class ConnectionFilePublisherTests
         file.Environment.ShouldBe("Local");
         file.CohesionVersion.ShouldBe(typeof(DatabaseApplication).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', 2)[0]);
-        var resource = file.Resources.ShouldHaveSingleItem();
+        var resource = file.Resources.ShouldHaveSingleItem().ShouldBeOfType<DatabaseResource>();
         resource.Kind.ShouldBe("database");
         resource.Model.ShouldBe("Sql");
         resource.Engine.ShouldBe("orders");
@@ -75,8 +75,8 @@ public sealed class ConnectionFilePublisherTests
         foreach (JsonElement example in examples.EnumerateArray())
         {
             schema.IsValid(example, options).ShouldBeTrue();
+            ConnectionFile.TryParse(Encoding.UTF8.GetBytes(example.GetRawText()), out _).ShouldBeTrue();
         }
-        ConnectionFile.TryParse(Encoding.UTF8.GetBytes(examples[0].GetRawText()), out _).ShouldBeTrue();
 
         await application.StopAsync(TestTimeout.Token());
         Directory.GetFiles(program.RunDirectory).ShouldBeEmpty();
@@ -102,7 +102,7 @@ public sealed class ConnectionFilePublisherTests
         // Assert
         string path = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
         ConnectionFile.TryRead(path, out var parsed).ShouldBeTrue();
-        parsed.ShouldNotBeNull().Resources.Single(resource => resource.Engine == "keys").Model.ShouldBe("KeyValueStore");
+        parsed.ShouldNotBeNull().Resources.OfType<DatabaseResource>().Single(resource => resource.Engine == "keys").Model.ShouldBe("KeyValueStore");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Stop: applications in one process remove only their own connection files")]
@@ -223,7 +223,7 @@ public sealed class ConnectionFilePublisherTests
 
         // Assert
         ConnectionFile.TryRead(Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem(), out var file).ShouldBeTrue();
-        var resources = file.ShouldNotBeNull().Resources;
+        var resources = file.ShouldNotBeNull().Resources.Cast<DatabaseResource>().ToArray();
         resources.Select(resource => resource.Engine).ShouldBe(["orders", "archive"]);
         var archive = application.Context.GetEngine("archive");
         resources[1].Endpoints.ShouldBe([$"cohesion-db://{archive.Servers[0].EndPoint}", $"cohesion-db://{archive.Servers[2].EndPoint}"]);
@@ -273,7 +273,7 @@ public sealed class ConnectionFilePublisherTests
         File.WriteAllBytes(Path.Combine(program.RunDirectory, dead.FileName), dead.Serialize());
         File.WriteAllBytes(Path.Combine(program.RunDirectory, previous.FileName), previous.Serialize());
         string[] keep = [$"{process.Id}-invalid.json", $"{process.Id}-live.tmp", $"{deadId}.json", "unrelated.tmp", $"{deadId}-other.txt"];
-        string[] remove = [$"{deadId}-invalid.json", $"{deadId}.tmp", $"{deadId}-dead.json.abcd.tmp"];
+        string[] remove = [$"{deadId}-invalid.json", $"{deadId}-dead.web.1.json", $"{deadId}.tmp", $"{deadId}-dead.json.abcd.tmp"];
         foreach (string name in keep) { File.WriteAllText(Path.Combine(program.RunDirectory, name), "{"); }
         foreach (string name in remove) { File.WriteAllText(Path.Combine(program.RunDirectory, name), "{"); }
         await using IDatabaseApplication application = program.CreateBuilder().Build();

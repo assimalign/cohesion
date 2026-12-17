@@ -44,7 +44,8 @@ internal sealed class ResultDeliveryFailureSet : DatabaseResultSet
             throw new DatabaseException("Injected enumeration failure.",
                 [new Diagnostic { Code = "CS06041", Message = "Injected enumeration failure.", Severity = DiagnosticSeverity.Error }]);
         }
-        if (_failure == "uncoded") { throw new DatabaseException("Injected uncoded failure."); }
+        if (_failure == "delivery") { throw DatabaseException.CreateEngineFailure("CS05045", "Injected uncoded failure."); }
+        if (_failure == "uncoded") { throw new DatabaseTypeException("Injected uncoded failure."); }
         if (_failure == "dispose") { yield break; }
         RowsVisited++;
         yield return new SqlMaterializedRow([_failure switch

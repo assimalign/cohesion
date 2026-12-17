@@ -63,6 +63,8 @@ public sealed class SqlResultDeliveryConformanceTests
     [InlineData("binary", true)]
     [InlineData("enumeration", false)]
     [InlineData("enumeration", true)]
+    [InlineData("delivery", false)]
+    [InlineData("delivery", true)]
     [InlineData("uncoded", false)]
     [InlineData("uncoded", true)]
     [InlineData("dispose", false)]
@@ -94,6 +96,7 @@ public sealed class SqlResultDeliveryConformanceTests
         // Assert: no completion remained from the failed statement; this is the next header.
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         peer.Diagnostics.ShouldContain(item => item.Code == (failure == "enumeration" ? "CS06041" : "CS05045"));
+        if (failure == "delivery") { error.Message.ShouldBe("Injected uncoded failure."); }
         if (failure is "oversized" or "binary")
         {
             error.Message.ShouldContain(failure == "binary" ? "16777219" : "16777220", Case.Sensitive);
@@ -101,7 +104,7 @@ public sealed class SqlResultDeliveryConformanceTests
         }
         result.Disposed.ShouldBeTrue();
         if (transaction is not null) { transaction.State.ShouldBe(TransactionState.Active); }
-        result.RowsVisited.ShouldBe(failure == "header" ? 0 : failure is "enumeration" or "uncoded" or "dispose" ? 1 : 2);
+        result.RowsVisited.ShouldBe(failure == "header" ? 0 : failure is "enumeration" or "delivery" or "uncoded" or "dispose" ? 1 : 2);
         await peer.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultHeader);
         await peer.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultRow);
         await peer.ExpectAsync((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
