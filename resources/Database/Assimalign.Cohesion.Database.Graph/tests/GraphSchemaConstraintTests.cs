@@ -215,7 +215,7 @@ public sealed class GraphSchemaConstraintTests
         (await schema.FindConstraintAsync("shared")).ShouldNotBeNull().DefinitionId.ShouldBe(t);
         await schema.DropConstraintAsync("shared");
         await schema.CreateIndexAsync("B", "shared", "q");
-        (await schema.FindIndexAsync("shared")).ShouldNotBeNull().LabelId.ShouldBe(b);
+        (await schema.FindIndexAsync("shared")).ShouldNotBeNull().DefinitionIds.ShouldHaveSingleItem().ShouldBe(b);
         (await schema.GetIndexesAsync()).ShouldHaveSingleItem();
         await schema.DropIndexAsync("shared");
         var missing = await Should.ThrowAsync<DatabaseException>(async () => await schema.DropIndexAsync("shared"));

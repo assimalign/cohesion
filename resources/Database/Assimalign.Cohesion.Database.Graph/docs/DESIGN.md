@@ -68,18 +68,141 @@ The existing Graph event source reports each successful tightening exactly once:
 |---|---|---|---|
 | 19 | EngineRootPermissionsTightened | Warning | path, oldMode (octal), newMode (0700) |
 
+## Full-text indexes
+
+A full-text index has one versioned kind-4 catalog definition under its first label or
+relationship type. Secondary owner IDs route to the same name. A lookup rechecks the
+visible definition and all its IDs, including after a name is reused. Before dropping
+a label or relationship type, both GQL and GraphSchema check all its visible indexes.
+A shared full-text index blocks the drop (CG03003) until the caller drops the index.
+An index with a single owner retires with that owner.
+
+Discovery of labels, types and keys has the same schema-write
+authority as exact indexes, including in a CLOSED graph. Data writes still enforce the
+graph type. The [dialect](../../Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md#full-text-indexes-and-search)
+describes the syntax and the expanded SHOW INDEXES rows.
+
+### Membership, postings and undo
+
+A full-text index covers string properties. A property holding any other value
+contributes nothing. Graph does not store list property values. An element qualifies
+when it matches any of the definition's stable owner IDs and has at least one indexed
+string property. Even if analysis yields no terms, the element has a document-length
+entry. A nonmember has no entry.
+
+Graph uses the shared version-1 simple or English analyzer without accent folding.
+For two or more properties the normalized lexeme begins with the one-byte field number
+1 through 127 in declaration order. Query operands, including prefixes, get the same
+byte. The executor expands a phrase as a whole per field and combines alternatives
+with OR. Boolean children keep their own alternatives, so a conjunction can span
+properties. A single property uses the untagged encoding. See
+[the posting contract](../../Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md)
+for payloads, positions, length and ranking.
+
+Each unsigned posting reference packs the record page and slot of one element
+version. A replacement deletes that reference and its length and indexes the new
+version, even when the indexed properties are unchanged. The old and new records are
+tested independently for membership. SET, REMOVE, label changes, delete and detach
+delete use the same maintenance path. Relationship maintenance shares the bracket
+that changes adjacency and the relationship-type posting. Each posting operation
+records its PostingUndo receipt in the coordinator's version store before the next
+operation. Statement failure, savepoint rollback and transaction rollback restore
+postings alongside the other physical mutations. The analyzer callback keeps catalog
+lookups out of the storage layer.
+
+### Build, recovery and retirement
+
+A database writer reservation spans discovery, backfill and logical commit. Other
+writers queue, refresh their writer view when admitted and maintain the new index.
+Readers can still run. A fresh physical owner identifies a generation independently
+of its name. The build stages length markers in reference order and encoded postings
+in term and reference order. A private PostingIndexManager creates a root under a
+negative kind-5 registration. Each advance of PostingIndex.BulkBuild takes checkpoint
+admission and processes at most 64 input records per storage transaction. The writer
+keeps the reservation while admission waits between transactions.
+
+Publication flips the registration root positive and inserts the kind-3 physical
+definition in one durable bracket. Revision 2 identifies a posting index, the label
+slot holds its catalog name and the key is empty. The creator stamp of the definition
+and catalog controls first use. A root alone cannot make an index searchable.
+At open Graph checks the entity, registration, B-tree and posting formats and then
+catalog format 7 through the recovered read-only view when replay is needed.
+Positive posting registrations attach to the same maintenance directory as the
+B-trees. Recovery scrubs uncommitted creators and restores uncommitted deletions.
+A failed publication, cancellation or interrupted build leaves committed owners
+eligible for retirement. Storage can retain pages allocated by an aborted bracket
+under their original owner. Graph only reclaims owners for which it can establish
+retirement. It never tries to repair Storage allocation accounting.
+
+DROP tombstones the catalog and physical definitions. The posting tree stays attached
+while an older statement or transaction can use it. Writers maintain the union of
+the latest and pinned physical generations, resolving each analyzer and property list
+against its own definition. Index pruning uses the coordinator's common safe bound.
+The existing retirement queue detaches a safe generation by negating its registration,
+frees at most 64 owner pages at a time and removes the receipt last. Reopen can resume
+from each of these steps. GraphFullTextRecoveryTests takes journal and page images
+during creation, publication, maintenance, drop and retirement and compares two
+successive reopens with a fresh build.
+
+### Planning, ordering and limits
+
+GraphSearchPlan retains the index family, expression, target binding, score alias
+and inner limit. The planner resolves the expression against earlier bindings before
+introducing pattern variables. Its one statement snapshot controls name lookup,
+physical generation, OpenScan, FindTopK, record reads and relationship endpoints.
+CG01026 covers absent, wrong-kind and too-new definitions. SEARCH uses the shared
+rank with default weights and no normalization. It counts exact visible hits before
+reserving the ranking heap. A physical-reference tie can differ from an element-ID
+tie, so the executor ranks every hit and orders by decreasing score and increasing
+element ID before applying an inner limit. WHERE and subsequent clauses operate on
+that page. With H hits this takes O(H) retained hit space and O(H log H) ordering
+work even for small pages.
+
+Builds charge owner and key discovery, candidate visits, an analysis high-water
+mark, 192 KiB for build workspace, 64 bytes per length marker and 192 bytes plus
+encoded key and payload per posting. Maintenance charges each analyzed value,
+including old versions, and its lexemes and positions. Work includes Unicode scalar
+visits and term and marker processing. Search charges query scalars, field expansion,
+each visible match on both passes and relationship endpoint reads. Each posting pass
+owns the remaining statement grant temporarily. A stopped scan or ranking pass
+fails without returning a partial page. The query and result records have separate
+retained charges. Ordinary graphs without a full-text index retain their existing
+allocation pins.
+
+GraphFullTextBudgetTests grows a graph one `(:N {k:i,p:'red'})` at a time. The
+single-field index is dropped after each successful build. Each successful replacement
+is rolled back before adding the next node. Search consumes all rows with key and
+score. These are the first refused sizes under explicit request limits. The other
+limit stays at the default of 1,000,000 units or 256 MiB.
+
+| Operation | Work grant | First CG05004 | Memory grant in bytes | First CG05020 |
+| --- | ---: | ---: | ---: | ---: |
+| Build on N.p | 80 | 12 | 217,088 | 39 |
+| Replace red with blue | 120 | 9 | 65,536 | 15 |
+| Search for red | 32 | 15 | 17,408 | 2 |
+
+With the default 1,000,000 work units and 256 MiB, the first refusals below use CG05004.
+The single-property fixture pads each value and the query with trailing spaces to the
+specified character count. Each test executes both adjacent sizes and checks rollback.
+
+| Operation | Value length | Query length | Last success | First refusal |
+| --- | ---: | ---: | ---: | ---: |
+| CREATE FULLTEXT INDEX on N.p containing red | 3,996 | — | 249 | 250 |
+| SET n.p from red to blue | 3,996 each | — | 125 | 126 |
+| SEARCH red returning key and score | 3,996 | 999,750 | 125 | 126 |
+
 ## Trigram text indexes (#1644, IX-R1)
 
 CREATE TEXT INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property) shares schema
-autocommit, ordinal names and token discovery with exact indexes. GraphIndexMetadata.IsText
-and its v4 kind-4 payload byte (0 exact, 1 text) identify the kind; malformed bytes use existing
-CG06006. Catalog v5 and earlier are refused with CG06019 through the recovered read-only gate, including
+autocommit, ordinal names and token discovery with exact indexes. GraphIndexMetadata.Kind
+and the kind-4 payload byte (0 exact, 1 text, 2 full-text) identify the method. Malformed bytes use
+CG06006. Catalog v6 and earlier are refused with CG06019 through the recovered read-only gate, including
 WAL-only records, preserving every file. No legacy reader is present. The mutually exclusive catalog definition slot holds a shared
-text-kind tag in memory, preserving ordinary CatalogRecord size. Physical kind-3 index
+boxed index description in memory, preserving ordinary CatalogRecord size. Physical kind-3 index
 definitions reuse their existing revision word as the immutable discriminator (0 exact,
-1 text). Their layout remains unchanged in entity format 6. The catalog fence admits the new
+1 text, 2 full-text). Their layout remains unchanged in entity format 6. The catalog fence admits the new
 semantics before writable open. The read-only gate validates the physical definition revision
-(0 exact, 1 text), the catalog kind byte and signed registration-root discriminators before
+(0 exact, 1 text, 2 full-text), the catalog kind byte and signed registration-root discriminators before
 AnalyzeAndScrub can append to the journal. Exact and text indexes on one pair have separate tree ids.
 
 CREATE TEXT INDEX and DROP INDEX wait for journal admission outside catalog/directory monitors;
@@ -218,8 +341,7 @@ now yields before each candidate/page batch to size/interval checkpoints, pendin
 signals and admission pauses. Maintenance owns the coordinator apply gate already; the shared
 physical freeing helper does not recursively acquire it. The registry/rebuild lock order,
 read-only discriminator/liveness preflight and receipt validation remain unchanged.
-Graph catalog format 6, record format 6 and B-tree format 3 are current. The index lifecycle
-changes introduce no new persisted discriminator; graph-type modes require catalog v6. Start/stop events 16/17 carry database, physical
+Graph catalog format 7, record format 6 and B-tree format 3 are current. Start/stop events 16/17 carry database, physical
 objectId and succeeded on stop; PagesReclaimed (18, #1842) reports each committed owner-page
 batch. No indexed value is emitted and no diagnostic identity is added.
 With 8 nodes each contributing 1,022 distinct trigrams (8,176 postings) and a 64 KiB checkpoint trigger, the controlled whole-bracket
@@ -436,7 +558,7 @@ those discoveries. Failed operations roll all new tokens back. The defaults rema
 work units and 256 MiB retained memory. Every grant unwinds on success, cancellation or failure.
 
 Catalog v3 introduced kind 6 (current-type marker), 7 (node declaration) and 8 (edge declaration).
-Catalog v5 enforced kind-8 records. Catalog v6 stores the mode on kind 6 and refuses earlier versions.
+Catalog v5 enforced kind-8 records. Catalog v6 added the mode on kind 6. Catalog v7 adds full-text definitions and refuses earlier versions.
 The storage adapter captures an owner-zero record before deletion and notifies the catalog only
 after deletion succeeds, including when the last slot frees its page and clears the owner tag.
 Equal entity/catalog version numbers therefore cannot misclassify an entity rollback as a catalog mutation.
@@ -457,14 +579,14 @@ logical commit. Recovery scrubs every abandoned creator and restores its deleter
 replacement publishes the complete type. The marker and all changed declarations share this commit. Crash-image tests interrupt after tombstones, marker and each element publication,
 and check exact state on two successive reopens; the fault-injecting storage also supplies
 images at the logical commit record before flush confirmation and after confirmed replacement
-and drop. Version 5 and earlier, including journal-only images, refuse with CG06019 through the
+and drop. Version 6 and earlier, including journal-only images, refuse with CG06019 through the
 existing recovered read-only gate before any write. No upgrade or legacy reader is added.
 
 GraphTypeTests and GraphTypeDdlTests cover typed and text schema changes, node and edge writes,
 rollback state and lease release. GraphTypeTextRecoveryTests interrupts same-name text edge ALTER
 at tombstones, edge publication and logical commit, checks exact state twice after reopen, and
 cancels edge validation. GraphTypeWireTests verifies node and edge refusals and continued session
-use over InMemory and TCP. Catalog-format tests pin v6 for every record kind and byte-preserving
+use over InMemory and TCP. Catalog-format tests pin v7 for every record kind and byte-preserving
 earlier-version refusal. The NativeAOT sample exercises all five schema verbs, text DDL, canonical
 SHOW, and node and edge enforcement. No new interface, assembly reference, wire message
 or EventSource is introduced. This follows the concrete-first Database rule (database-area.md).
@@ -482,14 +604,15 @@ fragment replacement/default rules above define Cohesion's typed API contract.
 | CG03012 | A node write omits a required implied label |
 | CG03013 | A relationship or endpoint-label write violates declared source/target membership |
 | CG03014 | A closed data write needs a new token, lacks a declared node or edge type, or leaves a label or property outside its matching declarations |
+| CG03015 | Unknown full-text analyzer |
 | CG04025 | A schema mutation is attempted inside an explicit transaction |
 | CG05004 / CG05020 | Schema work / retained-memory budget is exhausted |
-| CG06019 | A catalog record version differs from v6 |
+| CG06019 | A catalog record version differs from v7 |
 
 ## Refused opens preserve every file (#1744)
 
 GraphStore.EnsureIndexFormat and GraphCatalog.EnsureFormat read graph headers, physical index
-definition revisions, signed index registrations and roots, and catalog v6 records including
+definition revisions, signed index registrations and roots, and catalog v7 records including
 index-kind bytes. Receipt checks use read-only lifecycle classification to determine recovered liveness. The engine validates these through Storage's recovered read-only
 view before acquiring writable file handles.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
@@ -656,7 +779,7 @@ a named rule into an unnamed declaration. CreateConstraintAsync validates names,
 owner identities and supported types before statement admission, leaving an explicit transaction
 usable after a bad argument. D2 applies this order to the remaining schema mutations. Oversized encoded constraint metadata reports DatabaseException with CG02009.
 
-The catalog record codec is v6 for every kind (1 label, 2 relationship type, 3 property, 4 index,
+The catalog record codec is v7 for every kind (1 label, 2 relationship type, 3 property, 4 index,
 5 constraint, 6 current-type marker, 7 node type, 8 edge type). Its prefix remains writer/deleter u64 stamps, kind byte, version byte, GUID and
 length-prefixed UTF-8 name. Constraint payload is a length-prefixed UTF-8 property key followed
 by one type byte (255 for existence). Kind 6 stores the current mode after its name. Earlier or future
@@ -665,7 +788,7 @@ When replay is needed, the refusal happens through Storage's recovered read-only
 applicable journal pages the writable open gates before any write (#1744). CG06019 names the database,
 including for uncheckpointed v1 images.
 
-The graph entity/tree format remains 5. Internal record variants reuse the existing payload
+The graph entity/tree format remains 6. Internal record variants reuse the existing payload
 slots, and constraint-free property reads skip constraint-list allocation. This keeps ordinary
 INSERT/SET/DELETE within the unchanged allocation guards. The NativeAOT guard checks named creation, discovery,
 enforcement and independent drops. Catalog SaveIndexAsync retains same-record upsert semantics;
@@ -681,7 +804,7 @@ records to refuse. No wire bytes, public interface or assembly boundary changes 
 | CG03009 | Duplicate constraint kind or incompatible property type rules |
 | CG03010 | Existing data violates a new named constraint |
 | CG04025 | Schema DDL inside an explicit transaction (Cohesion policy) |
-| CG06019 | Unsupported catalog record format; only v6 is admitted |
+| CG06019 | Unsupported catalog record format; only v7 is admitted |
 
 ## Schema text coordination (#1738, GQ-D2; #1249)
 
@@ -877,7 +1000,7 @@ The dependency direction remains engine → Catalog → Storage → shared kerne
 
 ## String comparison and collation (#1025)
 
-Graph remains ordinal-only. String property predicates use case-sensitive .NET
+Full-text analysis affects only the indexed tokens and query operands. Ordinary string property predicates use case-sensitive .NET
 ordinal (UTF-16 code-unit) comparison; property index keys encode the same order.
 Labels, edge types, property keys, and query variable bindings retain ordinal,
 case-sensitive identity. Administrative database lookup remains
@@ -945,8 +1068,8 @@ an identity. Database-local IDs must always be paired with the correct session.
 | Owner 2, kind 2 | Common graph header, source ID, target ID, catalog type GUID, type string, scalar property map |
 | Owner 2, kinds 1 and 2, overflow | Common header, endpoints for relationships, overflow marker, byte count and head location |
 | Owner 2⁶³, kinds 1 and 2 | Version header, remaining byte count, next location and immutable payload |
-| Owner 2, kind 3 | Common graph header, indexed label and property key |
-| Owner 1, kind 4 | Zero stamps, kind/version, tree object ID, signed root page (negative while retiring); 34 bytes total |
+| Owner 2, kind 3 | Common graph header, indexed label and property key or full-text index name and empty key |
+| Owner 1, kinds 4 and 5 | Zero stamps, kind/version, tree object ID and signed root page. A negative root marks construction or retirement. Each registration uses 34 bytes |
 
 Counts and fixed integers are little-endian. Strings use BinaryWriter's UTF-8 encoding with a
 7-bit encoded byte-length prefix. Property maps are ordered by ordinal key and preserve scalar
@@ -2799,14 +2922,16 @@ are GUIDs, and `IS_REQUIRED` and `IS_UNIQUE` are Booleans.
 | `SHOW LABELS` | `DATABASE_NAME`, `LABEL_ID`, `LABEL_NAME` |
 | `SHOW RELATIONSHIP TYPES` | `DATABASE_NAME`, `RELATIONSHIP_TYPE_ID`, `RELATIONSHIP_TYPE_NAME` |
 | `SHOW PROPERTY KEYS` | `DATABASE_NAME`, `DEFINITION_TYPE`, `DEFINITION_ID`, `DEFINITION_NAME`, `PROPERTY_KEY`, `DATA_TYPE`, `IS_REQUIRED` |
-| `SHOW INDEXES` | `DATABASE_NAME`, `LABEL_ID`, `LABEL_NAME`, `INDEX_NAME`, `PROPERTY_KEY`, `IS_UNIQUE` |
+| `SHOW INDEXES` | `DATABASE_NAME`, `LABEL_ID`, `LABEL_NAME`, `INDEX_NAME`, `PROPERTY_KEY`, `IS_UNIQUE`, `INDEX_KIND`, `ELEMENT_KIND`, `ANALYZER` |
 | `SHOW CURRENT GRAPH TYPE` | `DATABASE_NAME`, `MODE`, `DEFINITION` (all STRING, non-nullable; OPEN or CLOSED and canonical SET DDL with CLOSED appended for a closed type; no row for an absent type) |
 | `SHOW OBJECT OWNERSHIP` | `DATABASE_NAME`, `DEFINITION_TYPE`, `DEFINITION_ID`, `DEFINITION_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` |
 
 `DEFINITION_TYPE` distinguishes `LABEL` from `RELATIONSHIP TYPE`, including when both have the same
 name. `DATA_TYPE` is the declared shared `DatabaseType` name, or null for an unconstrained key;
-observed property values do not invent a declared type. Current node-property indexes are nonunique,
-so `IS_UNIQUE` is false. Storage pages and physical index registrations stay internal. Definition
+observed property values do not invent a declared type. All three index methods are nonunique,
+so `IS_UNIQUE` is false. Each label or relationship type and property combination has a row.
+The label columns identify the type for a relationship index. The last three columns describe
+the method (EXACT, TEXT or FULLTEXT), element (NODE or RELATIONSHIP) and nullable analyzer. Storage pages and physical index registrations stay internal. Definition
 names and their child names retain the catalog's ordinal ordering; label definitions precede
 relationship-type definitions. Definitions remain discoverable when the last graph element is gone.
 
@@ -2881,6 +3006,7 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG01020` | Composite operand column names, order or count differ |
 | `CG01024` | A CALL result name is already declared in the outer scope, including imported names and RETURN * |
 | `CG01025` | OPTIONAL on a unit CALL is redundant (warning) |
+| `CG01026` | SEARCH requires a visible full-text index for the selected element kind |
 | `CG05033` | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
 | `CG00012` | List slice omits both bounds; refused during planning, including EXPLAIN |
 | `CG00013` | Language/syntax — EXISTS omits its nonempty braced pattern |
@@ -2891,6 +3017,8 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG02015` | Reduce/list-predicate source is neither a list nor NULL; known incompatible kinds fail planning |
 | `CG02016` | Values/types — runtime correlated argument has an incompatible entity kind |
 | `CG02017` | Composite operand result shapes are incompatible |
+| `CG02018` | Unsupported or malformed Lucene query string with a UTF-16 offset |
+| `CG02019` | Full-text prefix expansion exceeded its dictionary bound |
 | `CG06017` | Unsupported graph record or tree-registration format, including formats 1–5: opening is refused before logical recovery scrub with the remedy to recreate the database. Graph.Storage retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
 | `CG06018` | Missing or unrecoverable files; preserve the complete file set for recovery and restore missing sidecars from backup |
 | `CG09019` | The database or a resource used by a statement was disposed. ExecutionFailure on the wire; the session remains ready. Pre-statement direct-API lifetime guards retain ObjectDisposedException |
@@ -3858,9 +3986,10 @@ schema provisioning. Data writes that use a label do not alter its definition.
 
 Property metadata supports an optional shared `DatabaseType` and a required flag. The engine
 uses these declarations for schema checks; the catalog does not inspect node content.
-Indexes carry a name and property key, and are nonunique. The physical tree identity and
-registration stay entirely in Graph.Storage. A catalog index save cannot silently retarget an
-existing name to another property or index kind.
+Indexes are nonunique. Exact and trigram indexes name one label and one property.
+Full-text indexes name one or more labels or relationship types and one or more properties.
+The physical tree identity and registration stay entirely in Graph.Storage. A catalog
+index save cannot silently retarget an existing name to another property or index kind.
 
 #### Catalog: On-disk format
 
@@ -3875,20 +4004,26 @@ The payload begins at byte 16:
 | Offset / order | Encoding | Meaning |
 | --- | --- | --- |
 | 16 | byte | Kind: 1 label, 2 relationship type, 3 property key, 4 named index, 5 named constraint, 6 current graph type, 7 node type, 8 edge type |
-| 17 | byte | Format version 6 for every kind; earlier versions refuse with CG06019 before any write |
+| 17 | byte | Format version 7 for every kind; earlier versions refuse with CG06019 before any write |
 | 18 | 16 bytes | CLR `Guid.ToByteArray()` representation: definition ID for kinds 1/2, parent ID for kinds 3/4/5, private current-type GUID for kinds 6/7/8 |
 | 34 | string | Definition name, property key, or index name |
 | Following name, kinds 1/2 | byte, string | `DatabaseObjectOwner` value and owning schema |
 | Following name, kind 3 | byte, byte | Shared `DatabaseType` value (255 means unconstrained), required flag (0 or 1) |
-| Following name, kind 4 | string + byte | Indexed property key, then kind (0 exact, 1 text) |
+| Following name, kind 4 | string + byte | First property key, then kind (0 exact, 1 text, 2 full-text) |
+| Following kind 4 method 2 | byte, string, int32, GUIDs, int32, strings | Element kind (0 node, 1 relationship), analyzer, additional owner count and IDs, additional property count and keys |
 | Following name, kind 5 | string, byte | Constrained property key and type (255 means existence) |
 | Following name, kind 6 | empty or byte 1 | CURRENT with no payload means OPEN. Exactly one byte 1 means CLOSED. An absent marker means no type |
 | Following name, kind 7 | int32, strings, properties | Implied-label count and labels, then property declarations |
 | Following name, kind 8 | string, string, properties | Source and target node identifying labels, then property declarations |
 | Properties in kinds 7/8 | int32, repeated (string, byte, byte) | Property count, then name, DatabaseType and NOT NULL flag (0 or 1) |
 
-The v6 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
-refuses earlier format versions with CG06019 before any write. There is no upgrade path. Graph entity format remains 5.
+For kind 4, the parent ID and first key count toward the index totals. Both additional
+counts must fit the remaining payload. The decoder rejects unknown methods, element
+kinds or analyzers, empty or repeated owner IDs, blank or repeated keys, and more than
+127 properties as catalog corruption (CG06006).
+
+The v7 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
+refuses earlier format versions with CG06019 before any write. There is no upgrade path. Graph entity format remains 6.
 
 All fixed-width numeric values are little-endian. Strings use a signed 32-bit little-endian
 UTF-8 byte length followed by exactly that many strict UTF-8 bytes. Length -1 represents
@@ -4036,7 +4171,7 @@ Graph records have kind at offset 16, format version `6` at offset 17 and a nonz
 | --- | --- | --- |
 | 1 | Node | Int32 label count, (label string, 16-byte catalog GUID in Guid.ToByteArray order) pairs, property map |
 | 2 | Relationship | UInt64 source, UInt64 target, 16-byte catalog type GUID (Guid.ToByteArray order), type string, property map |
-| 3 | Property index definition | Label string, property-key string |
+| 3 | Index definition | Label and property key for revisions 0 and 1, index name and empty key for revision 2 |
 
 A property map is an Int32 count followed by ordinally sorted `(key string, scalar)`
 pairs. Counts must be nonnegative and bounded by the maximum record size. Strings use
@@ -4116,7 +4251,7 @@ duplicate identities are refused. Reserving identities before insertion lets the
 changes before first publication. Formats 1 through 5 are refused before logical recovery scrub with CG06017
 and the remedy to recreate the database; no legacy reader or upgrade path exists. The existing
 StorageCorruptionException retains the code in its internal format-refusal cause's Diagnostics; the engine retains it in DatabaseCorruptionException.Diagnostics beside CK06003 and CG06018.
-The graph record and tree-registration version is 6, and catalog and B-tree page formats are unchanged.
+Graph uses record and tree-registration version 6, catalog version 7 and B-tree page format 3.
 GraphRecordCodec.FormatVersion is the single fence used by pre-recovery validation and open.
 Format 3 shipped with #1532's typed adjacency and entity revisions. Format 4 (#1534) adds a
 catalog GUID after each node label and a label-postings tree. Format 5 (#1633) requires
@@ -4127,10 +4262,10 @@ Open reconstructs label-name/token and relationship-type-name/token mappings
 and advisory label posting counts from retained records and attaches persisted trees.
 
 Owner-one physical registration records are exactly 34 bytes: a zero stamp prefix,
-kind `4`, version `6`, UInt64 object ID, and Int64 root page ID. Every tree is named
+kind `4` (B-tree) or `5` (posting), version `6`, UInt64 object ID and Int64 root page ID. Every tree is named
 `graph`; its object ID distinguishes it. A tree's root page stays fixed through splits
-(#1159), so a registration changes only when a tree is created; every mutation bracket
-still saves changed registrations as a backstop, and registrations are reloaded after
+(#1159). A registration changes during initial build, publication and retirement. Every mutation bracket
+saves changed registrations as a backstop. Registrations are reloaded after
 physical statement rollback. They are physical
 infrastructure, so logical rollback leaves an unused tree available for recovery;
 logical property-index definitions remain stamped and determine visibility.

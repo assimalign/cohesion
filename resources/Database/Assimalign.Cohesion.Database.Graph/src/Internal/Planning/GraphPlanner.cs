@@ -317,6 +317,31 @@ internal sealed partial class GraphPlanner
                 token.ThrowIfCancellationRequested();
                 if (clause?.Paths is null || clause.Paths.Count == 0)
                 { throw new GraphPlanningException("CG05001", ErrorMessages.MatchClausePathsRequired, query.Location); }
+                if (clause.Search is { } search)
+                {
+                    if (stage is not GqlMatchStage match || variables.ContainsKey(search.Variable) ||
+                        stages.Take(stageIndex).Any(prior => prior.ContainsWrites()))
+                    { throw new GraphPlanningException("CK00001", ErrorMessages.SearchPattern, stage.Location); }
+                    var index = SearchIndex(search, clause);
+                    // Resolve FOR against the incoming row before introducing any pattern variables.
+                    ValidateExpression(search.Query);
+                    long? count = PageValue(search.Limit);
+                    if (count > int.MaxValue) { throw new GraphPlanningException("CG02013", ErrorMessages.SearchType, search.Limit!.Location); }
+                    int start = declarations.Count;
+                    var pattern = clause.Paths[0];
+                    Declare(pattern, creating: false);
+                    bool empty = !Validate(pattern, creating: false, declared: true);
+                    foreach (var binding in pathShapes[pattern].Bindings()) { boundVariables.Add(binding.Name); }
+                    if (search.Score is { } score)
+                    {
+                        AddValue(score, new GqlLiteralExpression(0d, stage.Location));
+                        shapes[score] = shapes[score] with { Type = DatabaseType.Float64, ResultNullable = false };
+                    }
+                    ValidateExpression(clause.Predicate);
+                    clauses.Add(new GraphSearchPlan(search, index, (int?)count, match, declarations.Skip(start).ToArray(), empty));
+                    matchesNothing |= empty;
+                    continue;
+                }
                 optional = clause.Optional;
                 int firstDeclaration = declarations.Count;
                 bool clauseMatchesNothing = false;

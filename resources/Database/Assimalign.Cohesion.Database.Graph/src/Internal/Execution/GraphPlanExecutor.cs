@@ -197,7 +197,11 @@ internal static partial class GraphPlanExecutor
             if (operation.Updates.FindRelationship(id.Value) is not null) { affected++; }
             else if (operation.QueryBudget?.CallEffects is not null) { continue; }
             if (!operation.Updates.IsCreated(false, id.Value))
-            { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token).ConfigureAwait(false); }
+            {
+                if (database.Store.HasFullTextIndexes)
+                { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token, operation.EnsureQueryBudget().Consume, operation.Updates.Charge).ConfigureAwait(false); }
+                else { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token).ConfigureAwait(false); }
+            }
             operation.Updates.DeletedRelationship(id.Value);
         }
         foreach (var id in nodes)

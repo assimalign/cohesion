@@ -107,6 +107,8 @@ public static class GqlLanguageProfile
         GqlClauses.ReleaseSavepoint,
         GqlClauses.RollbackToSavepoint,
         GqlClauses.CreateIndex,
+        GqlClauses.Search,
+        GqlClauses.CreateFullTextIndex,
         GqlClauses.CreateTextIndex,
         GqlClauses.DropIndex,
         GqlClauses.CreateConstraint,
