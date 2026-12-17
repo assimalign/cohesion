@@ -159,7 +159,11 @@ public sealed class GraphEngineTests
     [InlineData(2, 3)]
     [InlineData(1, 4)]
     [InlineData(2, 4)]
-    public async Task OpenDatabaseAsync_EarlierGraphFormat_ShouldPreserveCodedRefusalAsync(ulong owner, byte version)
+    [InlineData(1, 5)]
+    [InlineData(2, 5)]
+    [InlineData(1, 5, true)]
+    [InlineData(2, 5, true)]
+    public async Task OpenDatabaseAsync_EarlierGraphFormat_ShouldPreserveCodedRefusalAsync(ulong owner, byte version, bool crashed = false)
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -173,9 +177,10 @@ public sealed class GraphEngineTests
                 await session.ExecuteAsync("INSERT (a:N)-[:T]->(b:N)", cancellationToken: timeout.Token);
             }
             string directory = Path.Combine(root, "legacy");
-            using (var storage = GraphStorage.Open(File.Open(Path.Combine(directory, "graph.dat"), FileMode.Open, FileAccess.ReadWrite),
-                File.Open(Path.Combine(directory, "graph.log"), FileMode.Open, FileAccess.ReadWrite),
-                File.Open(Path.Combine(directory, "graph.bak"), FileMode.OpenOrCreate, FileAccess.ReadWrite), checkpointOnOpen: false))
+            Dictionary<string, byte[]>? image = null;
+            using (var storage = GraphStorage.Open(File.Open(Path.Combine(directory, "graph.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.Read),
+                File.Open(Path.Combine(directory, "graph.log"), FileMode.Open, FileAccess.ReadWrite, FileShare.Read),
+                File.Open(Path.Combine(directory, "graph.bak"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read), checkpointOnOpen: false))
             {
                 using var records = storage.GetUnitIterator(owner);
                 records.MoveNext().ShouldBeTrue();
@@ -197,6 +202,18 @@ public sealed class GraphEngineTests
                 using var bracket = storage.BeginTransaction();
                 storage.UpdateEntry(bracket, record.PageId, record.SlotIndex, bytes);
                 bracket.Commit();
+                if (crashed)
+                {
+                    // Copy the uncheckpointed file set, including an open physical writer.
+                    using var pending = storage.BeginTransaction();
+                    storage.UpdateEntry(pending, record.PageId, record.SlotIndex, bytes);
+                    storage.WriteAheadJournal.Flush();
+                    image = Directory.GetFiles(directory).ToDictionary(path => path, File.ReadAllBytes);
+                }
+            }
+            if (image is not null)
+            {
+                foreach (var (path, contents) in image) { File.WriteAllBytes(path, contents); }
             }
             var before = Directory.GetFiles(directory).ToDictionary(path => path, File.ReadAllBytes);
 

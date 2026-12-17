@@ -22,16 +22,21 @@ public sealed class GraphPropertyType
     /// <summary>Gets whether an absent or null value is refused (NOT NULL).</summary>
     public bool Required { get; }
 
-    /// <summary>Creates a scalar declaration; nullable is the default.</summary>
+    /// <summary>Creates a scalar declaration that allows null by default.</summary>
+    /// <remarks>
+    /// <see cref="DatabaseType.Geometry"/> declares a <see cref="Protocol.GraphPoint"/> and
+    /// <see cref="DatabaseType.Vector"/> declares a <see cref="DatabaseVector"/>.
+    /// Graph does not support general geometry.
+    /// </remarks>
     /// <param name="name">The property name.</param>
     /// <param name="type">A supported graph scalar type.</param>
     /// <param name="required">Whether a non-null value is required.</param>
     /// <returns>The immutable declaration.</returns>
     /// <exception cref="ArgumentException">The name is blank or the scalar type is unsupported.</exception>
-    /// <exception cref="DatabaseException">The property type is a vector (CG03003).</exception>
+    /// <exception cref="DatabaseException">Unsupported SQL array or geography declaration (CG03003).</exception>
     public static GraphPropertyType Create(string name, DatabaseType type, bool required = false)
     {
-        if (type is DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography or DatabaseType.Array) { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.VectorUnsupported); }
+        if (type is DatabaseType.Geography or DatabaseType.Array) { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.PropertyKindUnsupported); }
         return new(GraphPropertyTypeDeclaration.Create(name, type, required));
     }
 

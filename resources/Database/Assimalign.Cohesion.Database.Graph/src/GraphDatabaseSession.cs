@@ -312,7 +312,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         {
             if (request.Parameters is not null)
             {
-                foreach (var pair in request.Parameters) { GraphCompositeValues.RefuseVectorParameter(pair.Value); }
+                foreach (var pair in request.Parameters) { GraphCompositeValues.ValidateParameterTypes(pair.Value); }
             }
             return ExecuteTransactionControlAsync(request, cancellationToken);
         }

@@ -282,10 +282,13 @@ internal static partial class GraphExpressionEvaluator
     private static double Finite(double value) => double.IsFinite(value) ? value :
         throw new OverflowException(ErrorMessages.ArithmeticFailure);
 
-    internal static bool Equal(object? left, object? right) => left is null ? right is null : right is not null && Compare(left, right) == 0;
+    internal static bool Equal(object? left, object? right) => GraphValueComparer.Instance.Equals(left, right);
     private static int? Compare(object left, object right)
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (left is Types.DatabaseVector || right is Types.DatabaseVector)
+        { throw new GraphPlanningException("CG02013", ErrorMessages.VectorComparison); }
+        if (left is GraphPoint || right is GraphPoint) { return null; }
         if (left is object?[] list && right is object?[] other)
         {
             for (int i = 0; i < Math.Min(list.Length, other.Length); i++)
