@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Assimalign.Cohesion.Database.Graph.Internal;
+
 namespace Assimalign.Cohesion.Database.Graph.Catalog;
 
 /// <summary>
@@ -24,7 +26,11 @@ public enum GraphIndexKind : byte
     /// <summary>
     /// A nearest-neighbor vector index.
     /// </summary>
-    Vector
+    Vector,
+    /// <summary>
+    /// A spatial cell index over point values.
+    /// </summary>
+    Point
 }
 
 /// <summary>
@@ -78,7 +84,7 @@ public readonly record struct GraphIndexMetadata
 
     internal GraphIndexMetadata(string name, GraphIndexKind kind, GraphIndexElementKind elementKind,
         Guid[] definitionIds, string[] properties, string? analyzer,
-        int? dimension = null, GraphVectorSimilarity? similarity = null)
+        int? dimension = null, GraphVectorSimilarity? similarity = null, GraphPointExtent? extent = null)
     {
         Name = name;
         Kind = kind;
@@ -86,6 +92,7 @@ public readonly record struct GraphIndexMetadata
         DefinitionIds = Array.AsReadOnly(definitionIds);
         Properties = Array.AsReadOnly(properties);
         Analyzer = analyzer;
+        Extent = extent;
         Dimension = dimension;
         Similarity = similarity;
     }
@@ -114,6 +121,8 @@ public readonly record struct GraphIndexMetadata
     /// Gets the full-text analyzer name, or null for other kinds.
     /// </summary>
     public string? Analyzer { get; }
+    internal GraphPointExtent? Extent { get; }
+
     /// <summary>
     /// Gets the vector dimension, or null for other kinds.
     /// </summary>
@@ -130,10 +139,10 @@ public readonly record struct GraphIndexMetadata
     /// <returns>Whether all fields and members agree.</returns>
     public bool Equals(GraphIndexMetadata other)
         => Name == other.Name && Kind == other.Kind && ElementKind == other.ElementKind && Analyzer == other.Analyzer &&
-            Dimension == other.Dimension && Similarity == other.Similarity &&
+            Dimension == other.Dimension && Similarity == other.Similarity && Extent == other.Extent &&
             (DefinitionIds == other.DefinitionIds || DefinitionIds is not null && other.DefinitionIds is not null && DefinitionIds.SequenceEqual(other.DefinitionIds)) &&
             (Properties == other.Properties || Properties is not null && other.Properties is not null && Properties.SequenceEqual(other.Properties));
 
     /// <inheritdoc/>
-    public override int GetHashCode() => HashCode.Combine(Name, Kind, ElementKind, Analyzer, Dimension, Similarity);
+    public override int GetHashCode() => HashCode.Combine(Name, Kind, ElementKind, Analyzer, Dimension, Similarity, Extent);
 }

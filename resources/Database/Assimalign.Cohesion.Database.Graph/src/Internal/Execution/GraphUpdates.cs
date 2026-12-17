@@ -352,6 +352,34 @@ internal sealed class GraphUpdates : IDisposable
         }
     }
 
+    // A spatial probe must consider both creations and replacements. In
+    // particular a replacement may have moved into the query from another cell.
+    internal IEnumerable<ulong> PendingPoints(GraphAnchor anchor, string property, Action visit, CancellationToken token)
+    {
+        if (anchor.Label is { } label)
+        {
+            if (!_nodeLabels.TryGetValue(label, out var ids)) { yield break; }
+            foreach (ulong id in ids)
+            {
+                token.ThrowIfCancellationRequested();
+                visit();
+                if (_nodes[id].Properties.TryGetValue(property, out var value) && value is GraphPoint) { yield return id; }
+            }
+        }
+        else
+        {
+            foreach (var (id, edge) in _relationships)
+            {
+                token.ThrowIfCancellationRequested();
+                visit();
+                if (edge.Type == anchor.RelationshipTypes![0] &&
+                    edge.Properties.TryGetValue(property, out var value) && value is GraphPoint) { yield return id; }
+            }
+        }
+    }
+
+    internal bool HasPendingPoint(bool node, ulong id) => node ? _nodes.ContainsKey(id) : _relationships.ContainsKey(id);
+
     private IEnumerable<GraphNode> PendingNodes(IReadOnlyList<string> labels, GraphMemoryOwner? memory = null)
     {
         var selected = new HashSet<ulong>();

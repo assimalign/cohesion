@@ -384,6 +384,8 @@ internal sealed partial class GraphPlanner
                 // an index anchor or a catalog-based matches-nothing shortcut.
                 if (!selective) { clauseMatchesNothing |= RequiresUnknownName(clause.Predicate); }
                 var anchors = new AnchorSources(_database, _snapshot, selective ? null : clause.Predicate, _parameters);
+                var pointInputs = !selective && clause.Predicate is not null && _database.Store.HasPointIndexes
+                    ? new HashSet<string>(declarations.Take(firstDeclaration), StringComparer.Ordinal) : null;
                 var paths = new List<GraphPathPlan>();
                 foreach (var path in clause.Paths)
                 {
@@ -396,9 +398,12 @@ internal sealed partial class GraphPlanner
                         selection = new GraphPathSelectionPlan(selector, shape, path.Mode ?? GqlPathMode.Trail, startVariables, endVariables,
                             startVariables.Concat(endVariables).Where(boundVariables.Contains).Distinct(StringComparer.Ordinal).ToArray());
                     }
-                    paths.Add(new GraphPathPlan(path, ChooseAnchor(shape, anchors, boundVariables, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage)) { Shape = shape, Selection = selection });
+                    var anchor = ChooseAnchor(shape, anchors, boundVariables, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage);
+                    if (pointInputs is not null && anchor.Property is null && anchor.UnionLabels is null)
+                    { anchor = PointAnchor(anchor, shape, clause.Predicate!, pointInputs, boundVariables, token); }
+                    paths.Add(new GraphPathPlan(path, anchor) { Shape = shape, Selection = selection });
                     foreach (var binding in shape.Bindings())
-                    { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); } }
+                    { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); pointInputs?.Add(binding.Name); } }
                 }
                 clauses.Add(new GraphMatchClausePlan(paths, stage, optional,
                     declarations.Skip(firstDeclaration).ToArray(), stage is GqlMergeStage ? false : clauseMatchesNothing));
@@ -1107,7 +1112,9 @@ internal sealed partial class GraphPlanner
                             registered is GraphScalarFunction && call.Distinct ||
                             registered is GraphNativeAggregateFunction && call.Arguments.Count == 0 && call.Distinct)
                         { throw new GraphPlanningException("CG05001", ErrorMessages.AggregatePlacement, call.Location); }
-                        if (!(registered.NullBehavior == GraphNullBehavior.ReturnsNullOnNullInput && call.Arguments.Any(argument => argument is GqlLiteralExpression { Value: null })))
+                        if (registered is GraphNativeScalarFunction { Identity: GqlScalarFunction.PointDistance or GqlScalarFunction.PointWithinBBox })
+                        { ValidateFunction((GqlFunctionCallExpression)NativeExpression(call)!, ordering, iterators); }
+                        else if (!(registered.NullBehavior == GraphNullBehavior.ReturnsNullOnNullInput && call.Arguments.Any(argument => argument is GqlLiteralExpression { Value: null })))
                         {
                             for (int i = 0; i < call.Arguments.Count; i++)
                             {
@@ -1529,9 +1536,16 @@ internal sealed partial class GraphPlanner
             if (call.Arguments.Any(argument => argument is GqlLiteralExpression { Value: null } || argument is GqlParameterExpression p && GraphExpressionEvaluator.Parameter(p, _parameters) is null)) { return; }
             for (int i = 0; i < call.Arguments.Count; i++)
             {
-                var kind = KnownFunctionKind(call.Arguments[i], ordering, iterators);
-                if (kind != GraphFunctionKind.Unknown && (kind & GraphScalarFunctions.Argument(call.Function, i)) == 0)
-                { throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, GraphScalarFunctions.Name(call.Function), i + 1), call.Arguments[i].Location); }
+                if (call.Function is GqlScalarFunction.PointDistance or GqlScalarFunction.PointWithinBBox)
+                {
+                    if (AcceptsPointArgument(call.Arguments[i])) { continue; }
+                }
+                else
+                {
+                    var kind = KnownFunctionKind(call.Arguments[i], ordering, iterators);
+                    if (kind == GraphFunctionKind.Unknown || (kind & GraphScalarFunctions.Argument(call.Function, i)) != 0) { continue; }
+                }
+                throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, GraphScalarFunctions.Name(call.Function), i + 1), call.Arguments[i].Location);
             }
         }
         GraphFunctionKind KnownFunctionKind(GqlExpression expression, bool ordering, IReadOnlySet<string>? iterators = null)

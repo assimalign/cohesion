@@ -60,7 +60,59 @@ public sealed class GqlSearchParserTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Point property spelling and direction normalize to one command")]
+    [InlineData("(n:A)", "n", "(\"n\":\"A\")")]
+    [InlineData("()-[r:R]-()", "r", "()-[\"r\":\"R\"]-()")]
+    [InlineData("()-[r:R]->()", "r", "()-[\"r\":\"R\"]-()")]
+    [InlineData("()<-[r:R]-()", "r", "()-[\"r\":\"R\"]-()")]
+    [InlineData("()<-[r:R]->()", "r", "()-[\"r\":\"R\"]-()")]
+    public void Parse_PointIndex_ShouldNormalizePropertyAndDirection(string pattern, string variable, string target)
+    {
+        var parser = new GqlQueryParser();
+        string prefix = $"CREATE POINT INDEX FOR {pattern} ON ";
+        var bare = Parse(prefix + $"{variable}.v");
+        var grouped = Parse(prefix + $"({variable}.v)");
+        string canonical = $"CREATE POINT INDEX FOR {target} ON (\"{variable}\".\"v\")";
+
+        grouped.ShouldBe(bare);
+        bare.ToString().ShouldBe(canonical);
+        Parse(canonical).ShouldBe(bare);
+
+        GqlSchemaCommand Parse(string text)
+        {
+            var statement = (GqlQueryStatement)parser.Parse(text);
+            statement.Diagnostics.ShouldBeEmpty(text);
+            return statement.GqlExpression.SchemaCommand.ShouldNotBeNull();
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Language] - Point coordinates and dotted calls round trip")]
+    public void Parse_PointCallsAndExtent_ShouldPreserveMemberAccess()
+    {
+        var parser = new GqlQueryParser();
+        string Render(string text)
+        {
+            var statement = (GqlQueryStatement)parser.Parse(text);
+            statement.Diagnostics.ShouldBeEmpty(text);
+            return statement.GqlExpression.ToString();
+        }
+
+        string ddl = Render("create point index ix if not exists for (n:A) on n.p options {cartesianMax:[1,2],cartesianMin:[-2.5,+0]}");
+        ddl.ShouldEndWith("OPTIONS {cartesianMin: [-2.5, 0], cartesianMax: [1, 2]}", Case.Sensitive);
+        Render(ddl).ShouldBe(ddl);
+        Render("CREATE POINT INDEX IF NOT EXISTS FOR (n:A) ON n.p OPTIONS {}")
+            .ShouldBe(Render("CREATE POINT INDEX IF NOT EXISTS FOR (n:A) ON (n.p)"));
+        string extent = Render("CREATE POINT INDEX FOR ()-[r:T]->() ON r.p OPTIONS {cartesianMin:[-1e-90,-2E+99],cartesianMax:[3.5,4]}");
+        Render(extent).ShouldBe(extent);
+        string query = Render("LET p=point({x:1,y:2}) MATCH (point:A) RETURN p.x, point.distance, point.withinBBox, point.position.latitude, POINT.DISTANCE(p,p) AS d, point.withinBBox(p,p,p) AS b");
+        query.ShouldContain("point.distance(", Case.Sensitive);
+        query.ShouldContain("point.withinBBox(", Case.Sensitive);
+        Render(query).ShouldBe(query);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - Search words remain ordinary identifiers")]
+    [InlineData("point")] [InlineData("distance")] [InlineData("withinBBox")]
+    [InlineData("cartesianMin")] [InlineData("cartesianMax")]
     [InlineData("search")] [InlineData("score")] [InlineData("fulltext")] [InlineData("each")]
     [InlineData("options")] [InlineData("analyzer")] [InlineData("vector")]
     [InlineData("dimension")] [InlineData("similarity")] [InlineData("cosine")] [InlineData("euclidean")]
@@ -70,6 +122,36 @@ public sealed class GqlSearchParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - Refuse malformed and unavailable search syntax")]
+    [InlineData("CREATE POINT INDEX FOR (n:A|B) ON n.p", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A&B) ON n.p", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR ()-[r:R|T]-() ON r.p", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n) ON n.p", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON (p)", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON (m.x)", "CG01022")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON (n.x,n.y)", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x,n.y", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON (n.x),(n.y)", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS $options", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {`spatial.cartesian.min`:[0,0]}", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {geographicMin:[0,0]}", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:[0,0],cartesianMax:[1,2],}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:[$x,0],cartesianMax:[1,1]}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {indexConfig:{`spatial.cartesian.min`:[0,0]}}", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {spatial.cartesian.max:[1,2]}", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {indexProvider:'point-1.0'}", "CK00001")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:[1,2]}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMax:[1,2]}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:[0,1],cartesianMax:[1,1]}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:[2,0],cartesianMax:[1,1]}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:[-1e999,0],cartesianMax:[1,1]}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:[0,0],cartesianMax:[1,1,1]}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:[0],cartesianMax:[1,1]}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:[0,0],cartesianMin:[1,1]}", "CG00002")]
+    [InlineData("CREATE POINT INDEX FOR (n:A) ON n.x OPTIONS {cartesianMin:['x',0],cartesianMax:[1,1]}", "CG00002")]
+    [InlineData("RETURN point.distance(1)", "CG00002")]
+    [InlineData("RETURN point.distance(1,2,3)", "CG00002")]
+    [InlineData("RETURN point.withinBBox(1,2)", "CG00002")]
+    [InlineData("RETURN point.withinBBox(1,2,3,4)", "CG00002")]
     [InlineData("CREATE FULLTEXT TEXT INDEX ix FOR (n:A) ON EACH [n.p]", "CG00002")]
     [InlineData("CREATE FULLTEXT INDEX ix FOR (n:A) ON EACH [x.p]", "CG01022")]
     [InlineData("CREATE FULLTEXT INDEX ix FOR (n:A|A) ON EACH [n.p]", "CG00002")]

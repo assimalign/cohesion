@@ -644,7 +644,11 @@ public sealed partial class GraphStore
             }
             versions.RelationshipType = record.Relationship?.Type;
             _records[(record.Kind, record.Id)] = versions;
-            if (record.Kind == 3) { _definitionIds.Add(record.Id); }
+            if (record.Kind == 3)
+            {
+                _definitionIds.Add(record.Id);
+                if (record.Revision == 4) { _hasPointIndexes = true; }
+            }
             if (undo is not null) { ledger!.RecordIndexEntryCreated(writer, undo, ReadOnlyMemory<byte>.Empty, 0); }
         }
     }

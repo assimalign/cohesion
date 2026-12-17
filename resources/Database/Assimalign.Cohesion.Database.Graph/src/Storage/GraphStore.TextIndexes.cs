@@ -214,7 +214,7 @@ public sealed partial class GraphStore
         }
     }
 
-    internal bool HasBudgetedIndexes => _vectors is not null || HasTextIndexes;
+    internal bool HasBudgetedIndexes => _vectors is not null || HasPointIndexes || HasTextIndexes;
 
     internal bool HasTextIndexes
     {

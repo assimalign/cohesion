@@ -558,7 +558,7 @@ element versions and its two metrics are cosine and L2.
 
 Before publishing a graph, an adopting model must bump the catalog or data-storage
 format marker that its older engines check on open. Those engines then refuse the store
-before attaching an index. Graph publishes kind-6 registrations behind its catalog format 8 gate.
+before attaching an index. Graph publishes kind-6 registrations behind its catalog format 9 gate.
 On open, Graph calls `HnswIndexManager.EnsureFormat` on the recovered read-only view
 alongside the other root checks. The catalog gate follows those checks. Both precede
 writable recovery and graph attachment. An unknown root kind or version
@@ -1785,7 +1785,7 @@ upgrades are #1152). How each model surfaces the refusal:
 When both the model marker and B-tree page stamp are old, refusal order is stable for clean
 and abruptly stopped images: SQL reports CS06041, KeyValuePair CV06107, Documents CD06105,
 and Graph CK06101. SQL/KeyValuePair check their catalog marker first; Documents checks catalog
-headers before roots; Graph checks entity/registration and root formats before catalog v8.
+headers before roots; Graph checks entity/registration and root formats before catalog v9.
 Graph's CK06101 retains its existing message-only carrier. FormatOrderIntegrationTests in
 each model repeats the open and compares every file byte (#1809, #1644).
 

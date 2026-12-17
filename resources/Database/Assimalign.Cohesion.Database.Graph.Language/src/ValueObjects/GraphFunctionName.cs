@@ -4,12 +4,14 @@ namespace Assimalign.Cohesion.Database.Graph.Language;
 /// <remarks>Default is refused at every function registration boundary.</remarks>
 public partial struct GraphFunctionName
 {
-    /// <summary>Checks an identifier or a built-in vector similarity name.</summary>
+    /// <summary>Checks an identifier or a qualified built-in function name.</summary>
     /// <param name="value">The candidate name.</param><param name="message">The refusal reason, or null.</param>
     /// <returns>Whether the name is valid.</returns>
     public static partial bool IsValid(string value, out string? message)
     {
-        if (string.Equals(value, "vector.similarity.cosine", System.StringComparison.OrdinalIgnoreCase) ||
+        if (string.Equals(value, "point.distance", System.StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "point.withinBBox", System.StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "vector.similarity.cosine", System.StringComparison.OrdinalIgnoreCase) ||
             string.Equals(value, "vector.similarity.euclidean", System.StringComparison.OrdinalIgnoreCase))
         { message = null; return true; }
         if (string.IsNullOrEmpty(value) || !(char.IsLetter(value[0]) || value[0] == '_'))

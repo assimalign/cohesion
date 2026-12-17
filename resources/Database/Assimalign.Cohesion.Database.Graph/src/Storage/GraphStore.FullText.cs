@@ -27,7 +27,7 @@ public sealed partial class GraphStore
         => new(registration.ObjectId, treeName, registration.RootPageId);
 
     private volatile bool _hasSearchIndexes;
-    internal bool HasSearchIndexes => _hasSearchIndexes;
+    internal bool HasSearchIndexes => _hasSearchIndexes || HasPointIndexes;
 
     // Keep the accounting callbacks out of the ordinary insert closure.
     private ValueTask<ulong> ApplyInsertAsync(TransactionContext context, Func<StorageTransaction, ValueTask<ulong>> insert,
@@ -81,6 +81,16 @@ public sealed partial class GraphStore
                 snapshot = context.Snapshot;
                 definition = Find(3, id, snapshot);
             }
+            if (definition is { Record.Revision: 4 } point)
+            {
+                if (PointKey(point.Record.Label!, snapshot, record) is not { } key) { continue; }
+                visit?.Invoke(1);
+                reserve?.Invoke(256);
+                if (insert) { await InsertIndexAsync(id, key, location, context, token).ConfigureAwait(false); }
+                else { await DeleteIndexEntryAsync(id, key, location, context, token).ConfigureAwait(false); }
+                AfterTextIndexMutation?.Invoke(insert ? "point-insert" : "point-delete");
+                continue;
+            }
             if (definition is { Record.Revision: 3 } vector)
             {
                 await ChangeVectorAsync(id, vector.Record.Label!, snapshot, record, location, insert, context, latest,
@@ -99,10 +109,10 @@ public sealed partial class GraphStore
         }
     }
 
-    internal async ValueTask DropSearchIndexAsync(string name, bool vector, TransactionContext context, CancellationToken token)
+    internal async ValueTask DropSearchIndexAsync(string name, ulong revision, TransactionContext context, CancellationToken token)
     {
         using var mutation = await EnterMutationAsync(context, token).ConfigureAwait(false);
-        var found = SearchDefinition(name, context.Snapshot, vector ? 3UL : 2UL) ?? throw new StorageCorruptionException(ErrorMessages.RegistrationIdentityInvalid);
+        var found = SearchDefinition(name, context.Snapshot, revision) ?? throw new StorageCorruptionException(ErrorMessages.RegistrationIdentityInvalid);
         EnsureUnchanged(3, found.Record.Id, context);
         await ApplyAsync(context, bracket =>
         {

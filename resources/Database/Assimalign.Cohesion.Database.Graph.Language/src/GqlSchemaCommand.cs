@@ -25,6 +25,18 @@ public sealed record GqlSchemaCommand
     public GqlSchemaObjectKind Kind { get; init; }
     /// <summary>Gets whether an index uses case-sensitive Unicode trigrams.</summary>
     public bool IsText { get; init; }
+    /// <summary>
+    /// Gets whether this command creates a point index.
+    /// </summary>
+    public bool IsPoint { get; init; }
+    /// <summary>
+    /// Gets the explicit lower corner of the Cartesian extent, or null when omitted.
+    /// </summary>
+    public (double X, double Y)? CartesianMin { get; init; }
+    /// <summary>
+    /// Gets the explicit upper corner of the Cartesian extent, or null when omitted.
+    /// </summary>
+    public (double X, double Y)? CartesianMax { get; init; }
     /// <summary>Gets the explicit name, or null to generate a rule name deterministically.</summary>
     public string? Name { get; init; }
     /// <summary>Gets whether IF EXISTS or IF NOT EXISTS suppresses an absent drop or existing create.</summary>
@@ -46,7 +58,7 @@ public sealed record GqlSchemaCommand
     {
         if (GraphType is { } graphType) { return graphType.ToString(); }
         string kind = Kind switch { GqlSchemaObjectKind.RelationshipType => "RELATIONSHIP TYPE", _ => Kind.ToString().ToUpperInvariant() };
-        string prefix = (Drop ? "DROP " : "CREATE ") + (Dimension is not null ? "VECTOR " : FullText is not null ? "FULLTEXT " : IsText && !Drop ? "TEXT " : "") + kind + (Name is null ? "" : " " + Quote(Name)) +
+        string prefix = (Drop ? "DROP " : "CREATE ") + (IsPoint ? "POINT " : Dimension is not null ? "VECTOR " : FullText is not null ? "FULLTEXT " : IsText && !Drop ? "TEXT " : "") + kind + (Name is null ? "" : " " + Quote(Name)) +
             (IfExists ? Drop ? " IF EXISTS" : " IF NOT EXISTS" : "");
         if (Drop || Kind is GqlSchemaObjectKind.Label or GqlSchemaObjectKind.RelationshipType) { return prefix; }
         string variable = Quote(Variable ?? "n");
@@ -60,6 +72,14 @@ public sealed record GqlSchemaCommand
         }
         string pattern = variable + ":" + Quote(Definition ?? "");
         string property = variable + "." + Quote(Property ?? "");
+        if (IsPoint)
+        {
+            string options = CartesianMin is { } min && CartesianMax is { } max
+                ? System.FormattableString.Invariant($" OPTIONS {{cartesianMin: [{min.X:R}, {min.Y:R}], cartesianMax: [{max.X:R}, {max.Y:R}]}}")
+                : "";
+            return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +
+                " ON (" + property + ")" + options;
+        }
         if (Dimension is { } dimension)
         {
             return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +

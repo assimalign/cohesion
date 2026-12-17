@@ -45,7 +45,7 @@ and existence constraints are independently droppable; creation checks existing 
 entity writes enforce the effective rules. SHOW PROPERTY KEYS reports their combined type and
 required state; SHOW OBJECT OWNERSHIP includes named CONSTRAINT rows with parent ownership.
 The existing column contracts remain fixed. D2 adds the schema commands and transaction policy below. Duplicate names use CG03008, conflicting rules CG03009,
-invalid existing data CG03010 and an absent named drop CG01021. Graph catalogs before v8 refuse with CG06019.
+invalid existing data CG03010 and an absent named drop CG01021. Graph catalogs before v9 refuse with CG06019.
 
 A named constraint may repeat an identical unnamed property rule. The declarations are
 independent: dropping that constraint preserves the unnamed rule. Typed GetPropertyKeysAsync
@@ -151,7 +151,7 @@ InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with C
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Only the typed `DropGraphTypeAsync()` can restore absence; no text command does so. Explicit-transaction DDL
 remains CG04025. GraphTypeDdlTests, GraphTypeWireTests and GqlGraphTypeParserTests extend the
-conformance corpus. Catalog format 8 records the graph-type mode. Other catalog versions refuse
+conformance corpus. Catalog format 9 records the graph-type mode. Other catalog versions refuse
 with CG06019 before any write, without an upgrade path. Graph entities use format 6.
 
 Standalone commands run on the session's database:
@@ -160,6 +160,8 @@ Standalone commands run on the session's database:
 - `CREATE TEXT INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property)`;
 - `CREATE FULLTEXT INDEX [name] [IF NOT EXISTS] FOR (n:A|B) ON EACH [n.title,n.body] [OPTIONS {analyzer:'simple'}]`
 - `CREATE FULLTEXT INDEX [name] [IF NOT EXISTS] FOR ()-[r:R|S]-() ON EACH [r.title,r.body] [OPTIONS {analyzer:'english'}]`
+- `CREATE POINT INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property) [OPTIONS {cartesianMin:[x,y], cartesianMax:[x,y]}]`
+- `CREATE POINT INDEX [name] [IF NOT EXISTS] FOR ()-[r:TYPE]-() ON (r.property)` with the same optional extent
 - `CREATE VECTOR INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property) OPTIONS {dimension: 64}`
 - `CREATE VECTOR INDEX [name] [IF NOT EXISTS] FOR ()-[r:TYPE]-() ON (r.property) OPTIONS {dimension: 64, similarity: 'euclidean'}`
 - `CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (n:Label) REQUIRE n.property IS NOT NULL`;
@@ -196,7 +198,7 @@ schema writes use the engine's statement limits.
 Indexes discover missing label/property tokens. Text constraints discover missing label/type/property
 tokens. A refused or failed creation leaves none of its new tokens. Discovered properties are
 untyped metadata and remain known after dropping the last rule. No graph entity is inserted.
-IF NOT EXISTS suppresses an existing rule of the same kind with that name, or an equivalent
+For exact and text indexes and constraints, IF NOT EXISTS suppresses an existing rule of the same kind with that name, or an equivalent
 rule over the same owner/property/type, even with another name; a cross-kind name collision
 still reports CG03008 and incompatible rules CG03009. IF EXISTS suppresses an absent drop.
 A real create/drop reports affected count 1, a conditional no-op 0. Nonempty definitions
@@ -216,7 +218,7 @@ remain ordinal and case-sensitive across the shared database-wide namespace.
 
 SHOW CONSTRAINTS returns DATABASE_NAME, DEFINITION_TYPE, DEFINITION_ID, DEFINITION_NAME,
 CONSTRAINT_NAME, PROPERTY_KEY, DATA_TYPE and IS_REQUIRED, ordered by label name then constraint
-name, followed by relationship type name then constraint name. SHOW INDEXES includes method, element kind, analyzer, dimension and similarity as described below. Graph catalog uses v8 and graph entities use format 6.
+name, followed by relationship type name then constraint name. SHOW INDEXES includes method, element kind, analyzer, dimension and similarity as described below. Graph catalog uses v9 and graph entities use format 6.
 
 Read-only statements warn with structured CG01023 for each distinct, ordinal, statically named
 entity property unknown database-wide (#1249, GQ-D3). This includes MATCH node/relationship
@@ -810,7 +812,7 @@ If all field names are recognized, a NULL field returns NULL.
 Latitude must lie in [−90, 90]. The unspecified reference is an extension to
 [Neo4j point values](https://neo4j.com/docs/cypher-manual/current/values-and-types/spatial/).
 The functions here accept maps. General geometry and geography values cannot be
-used as points. There are no distance or spatial predicate functions.
+used as points. Distance and box calls accept point values directly.
 
 `p.x`, `p.y`, `p.z`, `p.crs` and `p.srid` work for all references.
 `p.longitude`, `p.latitude` and `p.height` work for WGS-84. A missing third
@@ -818,6 +820,43 @@ coordinate returns NULL. These eight names can follow a stored property.
 Equality checks SRID and every coordinate including the presence of Z.
 Point inequalities return NULL, even for identical points. ORDER BY compares
 the numeric SRID and then X, Y and Z, with absent Z first for SRID 0.
+
+**Spatial functions**
+
+`point.distance(a,b)` returns Float64. In Graph, if either argument evaluates
+to a non-point at run time, the result is NULL. For SRIDs 0 and 7203 use Euclidean
+distance in X and Y. For 9157 include Z. Distances use the input units.
+For 4326 use great-circle metres on a sphere of radius 6,378,140 m.
+For 4979 the [Neo4j spatial functions manual](https://neo4j.com/docs/cypher-manual/current/functions/spatial/)
+specifies “First, a haversine formula over a spherical Earth is used, at the average height of the two points.”
+Graph computes the same central angle θ by atan2 of the cross product magnitude
+and dot product. The result in metres is
+`hypot(θ × (6378140 + (heightA + heightB)/2), heightA − heightB)`.
+The approximation is intended for points near the surface.
+
+`point.withinBBox(p, lowerLeft, upperRight)` returns Boolean. In Graph, if the
+tested value or either corner evaluates to a non-point at run time, the
+result is NULL. Every face, edge and corner is inclusive. A Cartesian box is
+empty if a lower ordinate exceeds the corresponding upper ordinate. In geographic coordinates longitude
+runs east from the first corner to the second. A greater first longitude
+crosses the 180th meridian, including both −180 and +180. Reversed latitude
+gives an empty box. For 4979 and 9157 the third coordinate must also lie in
+the closed interval and a reversed interval is empty. These choices follow
+the manual's longitude and latitude rules. Its example includes a boundary.
+It does not explicitly specify every Cartesian reversal or the third-axis test.
+
+Both functions return NULL for any NULL argument or unequal SRIDs, including
+2D versus 3D in the same family. Graph treats non-point values from properties,
+variables and expressions as NULL so that a scan and a point index seek agree
+on mixed properties. A wrong-kind literal or direct parameter gives CG03003
+during planning. The existing NULL-first rule applies to known NULLs.
+Invalid arity gives CG00002. The radius in a distance comparison is a separate
+operand and follows the ordinary comparison rules.
+
+Graph additionally accepts SRID 0 and treats it as planar XY for these two
+functions even when it carries optional Z. Point equality still compares Z. The names are case-insensitive
+and recognized only as complete calls. `point.distance` without parentheses
+can name a property. No identifier becomes reserved.
 
 **Vectors**
 
@@ -838,8 +877,9 @@ The relational operators `<`, `<=`, `>` and `>=` refuse vectors with CG02013.
 
 **Refusals and storage**
 
-* Invalid call arity in GQL is CG00002. A statically incompatible argument is
-  CG03003. A runtime kind or conversion error is CG02013.
+* Invalid call arity in GQL is CG00002. For the point and vector constructors,
+  a statically incompatible argument is CG03003. A runtime kind or conversion
+  error is CG02013.
 * CG02013 covers missing, mixed, unknown or nonnumeric coordinate fields, two
   vertical coordinates, nonfinite numbers, invalid latitude, unknown CRS or SRID,
   both reference selectors, mismatched dimension or reference, unknown point
@@ -902,7 +942,8 @@ and INSERT maps; dynamic values fail with CG02013 and the statement rolls back.
 
 Unknown calls use CG00010 naming the function. Scalar/aggregate parsed arity uses CG00002;
 hand-built invalid arity and unbound arguments use plan-time CG05001. Provable wrong kinds
-use plan-time CG03003; dynamic wrong kinds and value failures use CG02013. EXPLAIN checks
+generally use plan-time CG03003. Dynamic wrong kinds and value failures use CG02013.
+The [spatial functions](#point-and-vector-values) return NULL for non-points at run time. EXPLAIN checks
 signatures without evaluating calls. toBoolean requires integral numeric kinds; Boolean
 numeric CAST is CG03003. Ordinary function names remain valid variables and keys.
 CURRENT_DATE, CURRENT_TIMESTAMP, CURRENT_TIME, LOCAL_TIME and LOCAL_TIMESTAMP are ISO reserved
@@ -1031,6 +1072,65 @@ Scalar reductions over entity groups, such as `reduce(s=0,r IN rs | s+r.w)`, cro
 Shape analysis includes both the seed and possible repeated body results, so an empty source
 cannot bypass entity-result admission. Entity-valued wire results retain the existing gate
 until #1662. Lists and maps use GraphValueCodec. See [design and local reference evidence](DESIGN.md#reduce-and-list-predicates-1736-gq-c2).
+
+## Point indexes
+
+```gql
+CREATE POINT INDEX places IF NOT EXISTS FOR (n:Place) ON (n.position)
+CREATE POINT INDEX stops FOR ()-[r:STOPS]-() ON r.location
+  OPTIONS {cartesianMin: [0, 0], cartesianMax: [1, 1]}
+
+MATCH (n:Place) WHERE point.distance(n.position,$center) <= $radius RETURN n
+MATCH ()-[r:STOPS]->() WHERE point.withinBBox(r.location,$lo,$hi) RETURN r
+MATCH (n:Place) WHERE n.position = $center RETURN n
+```
+
+The [Neo4j point index statement](https://neo4j.com/docs/cypher-manual/current/indexes/performance-indexes/create-indexes/)
+and Graph both take one node label or relationship type and one property.
+Graph accepts `ON n.p` and renders `ON (n.p)`. All four relationship directions
+listed for vector indexes are accepted and render undirected. Composite targets
+and multiple owners give CK00001. Missing owners, receivers or properties
+give CG00002 and a different receiver gives CG01022.
+
+The optional flat map accepts only `cartesianMin` and `cartesianMax`, together
+or both omitted. Each is a pair of finite numeric literals. Defaults are
+`[-1000000,-1000000]` and `[1000000,1000000]`. Each minimum must be strictly
+smaller than its maximum. Missing partners, repeated keys, malformed pairs,
+nonfinite bounds and invalid order give CG00002. Unsupported options give
+CK00001, including a parameter map, `indexProvider`, Neo4j's nested `indexConfig`
+and dotted or backtick-quoted keys. These two settings replace
+`spatial.cartesian.min` and `spatial.cartesian.max`. Graph shares them across
+0, 7203 and 9157. The separate `spatial.cartesian-3d`, `spatial.wgs-84` and
+`spatial.wgs-84-3d` bounds are unsupported. [Neo4j's configuration guide](https://neo4j.com/docs/cypher-manual/current/indexes/performance-indexes/using-indexes/)
+describes restricting the indexed area. Graph keeps every point outside the
+extent in a boundary cell. It clamps
+queries too, including wholly external regions. Only selectivity changes.
+
+Any of the five SRIDs qualifies. Different SRIDs use separate ranges.
+Missing, NULL and other values add no entry. Graph indexes only the horizontal
+coordinates and checks all required axes against the stored value.
+The generated `index_<sha256>` uses the schema length-prefix rule with fields
+Point, node or relationship, owner, property and the four effective coordinates
+in min X, min Y, max X, max Y order. Signed zeros normalize to zero. Several
+indexes may cover the same target. Neo4j checks for an existing name or an
+equivalent index on the same schema. Graph's IF NOT EXISTS checks the index
+name only and returns zero affected rows on a match. Duplicate names
+give CG03008 without that guard. Creation discovers schema tokens and requires autocommit (CG04025).
+`DROP INDEX` and dropping an unused owner remove the index. An absent named
+drop without IF EXISTS gives CG01021. SHOW INDEXES reports POINT with NULL
+ANALYZER, DIMENSION and SIMILARITY and omits the extent.
+
+With the owner specified in MATCH, a positive top-level WHERE conjunct can use
+`PointIndexSeek` for equality, `point.withinBBox` with the property first, or
+`point.distance` below a radius (`<` or `<=`). Either distance argument can be
+the property and the comparison can be mirrored (`r > distance` or `r >= distance`).
+Bounds may come from literals, parameters or earlier bindings. The whole WHERE
+is rechecked. NULL bounds produce no candidates. Unknown SRID ranges can be
+empty. Wide covers, including distances past a hemisphere, use a scan. OR,
+NOT, lower bounds on distance and dependencies on the element cannot supply
+a seek. `ORDER BY point.distance(...) LIMIT k` uses ordinary ordering with
+no nearest-neighbour access path. Build and query grants apply (CG05004
+and CG05020). No multi-property, multi-label or general geometry index is available.
 
 ## Vector indexes and SEARCH
 
@@ -1225,7 +1325,7 @@ keys and oversized records use CG02009.
 
 `SHOW INDEXES` returns DATABASE_NAME, LABEL_ID, LABEL_NAME, INDEX_NAME, PROPERTY_KEY,
 IS_UNIQUE, INDEX_KIND, ELEMENT_KIND, ANALYZER, DIMENSION and SIMILARITY.
-Each owner and property pair has one row. INDEX_KIND is EXACT, TEXT, FULLTEXT or VECTOR.
+Each owner and property pair has one row. INDEX_KIND is EXACT, TEXT, FULLTEXT, VECTOR or POINT.
 Only VECTOR has a non-NULL DIMENSION and SIMILARITY. ELEMENT_KIND is NODE or RELATIONSHIP. The label columns give the type
 identity and name for relationships. Only full-text indexes have an analyzer.
 
@@ -1361,7 +1461,7 @@ Retirement yields to size/interval checkpoints and pending checkpoint requests. 
 build grants remain statement-owned; direct GraphStore callers retain caller-owned accounting.
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
 adds exact-key workspace charges to ordinary INSERT, SET or DELETE, including one on the same label and property.
-Catalog v8 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
+Catalog v9 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
 entities use format 6.
 
 A real text seek shares exact seeks' candidate-dependent error evaluation. For example,

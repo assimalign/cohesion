@@ -30,7 +30,7 @@ public sealed partial class GqlQueryParser
         if (!HasStackToNest(start)) { return new GqlLiteralExpression(null, Span(start, start)); }
         string name = qualified ?? start.Text;
         var signature = GqlScalarFunctions.Signatures[name];
-        if (qualified is not null) { _position += 4; }
+        if (qualified is not null) { _position += Is("POINT") ? 2 : 4; }
         Advance();
         Expect(TokenType.LeftParen, "'('");
         List<GqlExpression> arguments = [];

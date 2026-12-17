@@ -44,9 +44,9 @@ Path payloads still repeat entities; no entity deduplication, capability or vers
 introduced (#1539 owner default).
 GraphValueCodec is the sole public facade. The stateless internal GraphValueEncoding algorithm is compiled through explicit CohesionSharedSource items in Graph and Graph.Protocol. Each local wrapper supplies an internal struct implementing static abstract message getters. The generic algorithm reads a getter only on a throw path, preserving the culture active at failure and local resource ownership with zero resource lookups on successful encoding, decoding or size measurement. No strings are cached. Only CompositeLimit, CompositeMalformed and CompositeRequired are shared resource text; engine-only keys stay in Graph. No family singleton, EventSource, lock or mutable static state is linked.
 
-## Ranked search results
+## Index definitions and ranked search results
 
-The client sends CREATE FULLTEXT INDEX, CREATE VECTOR INDEX, SEARCH and DROP INDEX as ordinary GQL.
+The client sends CREATE POINT INDEX, CREATE FULLTEXT INDEX, CREATE VECTOR INDEX, SEARCH and DROP INDEX as ordinary GQL.
 Full-text queries take strings. Vector queries accept a DatabaseVector or numeric
 array parameter, including a CLR float array. SCORE AS returns a Float64 column
 through the existing result encoding on InMemory and TCP. SHOW INDEXES appends
@@ -55,7 +55,9 @@ INDEX_NAME, PROPERTY_KEY and IS_UNIQUE. Each label or type and property pair
 occupies one row. The label columns identify the type for RELATIONSHIP rows.
 ANALYZER applies only to FULLTEXT. VECTOR supplies DIMENSION (Int32) and
 SIMILARITY (String, cosine or euclidean). Other kinds return NULL in both columns.
-These columns use the existing framing and tags.
+POINT has NULL for ANALYZER, DIMENSION and SIMILARITY. Its extent stays in the
+engine catalog. The existing GraphPoint parameter tag, Float64 distance and
+Boolean box result use ordinary row framing over InMemory and TCP.
 
 ## Execution budgets (#1533)
 

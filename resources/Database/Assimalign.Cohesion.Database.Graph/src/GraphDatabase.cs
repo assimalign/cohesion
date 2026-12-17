@@ -91,6 +91,10 @@ public sealed partial class GraphDatabase : DatabaseInstance
         Catalog = GraphCatalog.Open(storage, Coordinator);
         Store = GraphStore.Open(storage, Coordinator);
         Store.AnalyzeText = AnalyzeText;
+        Store.ReadPointKey = (name, snapshot, record) =>
+            Catalog.FindIndex(name, snapshot) is { Kind: GraphIndexKind.Point } index
+                ? GraphPointCells.Member(index, record)
+                : throw DatabaseException.CreateGraphFailure("CG06006", ErrorMessages.TextIndexKindInvalid);
         Store.ReadVector = (name, snapshot, record) =>
             Catalog.FindIndex(name, snapshot) is { Kind: GraphIndexKind.Vector } index
                 ? GraphVectors.Member(index, record)
