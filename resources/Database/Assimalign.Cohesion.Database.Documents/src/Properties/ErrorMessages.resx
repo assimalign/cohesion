@@ -296,4 +296,6 @@
   <data name="SearchPhrase" xml:space="preserve"><value>Expected a closing double quote.</value></data>
   <data name="SearchOperator" xml:space="preserve"><value>Unsupported query operator or malformed field restriction.</value></data>
   <data name="SearchLimit" xml:space="preserve"><value>The search exceeds a text query or prefix expansion limit.</value></data>
+  <data name="VectorMetricInvalid" xml:space="preserve"><value>Expected a vector similarity of COSINE, DOT, L2, EUCLIDEAN, L2_SQUARED or EUCLIDEAN_SQUARED.</value></data>
+  <data name="VectorString" xml:space="preserve"><value>Supply a numeric array. Base64 string vectors are unsupported.</value></data>
 </root>

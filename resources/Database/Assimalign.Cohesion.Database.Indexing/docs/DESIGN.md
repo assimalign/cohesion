@@ -550,14 +550,15 @@ and fixed root page. It supplies a pinned statement snapshot for each operation.
 (1–2,000), metric (the four numbered values above), upper-layer degree m (4–16, default 16)
 and construction breadth (m–1,024, default 64) are immutable. Argument range guards reject
 an invalid definition before allocating pages. Unsupported graph roots raise CK06101. A damaged page or missing edge target raises CK06102 during traversal. The graph can
-start empty and requires no training data. The shared core has no model or query-language dependency. Model integration
-is separate work under #1638 and #1639.
+start empty and requires no training data. The shared core has no model or query-language dependency. Documents adopted
+it under #1638. Graph adoption is separate work under #1639.
 
 ### Model format gate and graph format 2
 
 Before publishing a graph, an adopting model must bump the catalog or data-storage
 format marker that its older engines check on open. Those engines then refuse the store
-before attaching an index. No model currently publishes graph registrations.
+before attaching an index. Documents publishes graph registrations from index record
+version 6 (#1638). No other model publishes any.
 On open, the adopting model checks its marker, then calls `HnswIndexManager.EnsureFormat`
 on the recovered read-only view before attaching any graphs. An unknown root kind or version
 raises CK06101. The check also validates each graph's reference dictionary root. Graph format 1 is refused before attachment. The slot stride, vacancy encoding and side-page header changed in format 2.

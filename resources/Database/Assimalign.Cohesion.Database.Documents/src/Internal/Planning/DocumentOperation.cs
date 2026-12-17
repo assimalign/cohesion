@@ -47,6 +47,10 @@ internal sealed class DocumentOperation
 
     internal DocumentDatabaseSession Session => _session;
 
+    // Forward the unused statement grant to index maintenance without
+    // allocating an evaluator or exposing engine types to the catalog.
+    internal long RemainingStatementMemory => _statementMemory?.Remaining ?? _database.Engine.EngineOptions.StatementMemoryBudget;
+
     internal DocumentAggregateMemory GetStatementMemory(CancellationToken cancellationToken)
         => _statementMemory ??= new DocumentAggregateMemory(_database.Engine.EngineOptions.StatementMemoryBudget, cancellationToken);
 
