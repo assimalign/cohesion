@@ -124,7 +124,8 @@ public class KeyValueMvccTests
 
         await transactionA.CommitAsync(TestTimeout.Token());
 
-        await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await blocked);
+        (await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await blocked))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV04101");
         await transactionB.RollbackAsync(TestTimeout.Token());
 
         // Assert: a retry on a fresh transaction succeeds over A's committed state.
@@ -156,7 +157,8 @@ public class KeyValueMvccTests
         await transactionA.CommitAsync(TestTimeout.Token());
 
         // Assert
-        await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await blocked);
+        (await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await blocked))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV04101");
         await transactionB.RollbackAsync(TestTimeout.Token());
 
         await using var check = await database.CreateSessionAsync();
@@ -184,8 +186,9 @@ public class KeyValueMvccTests
         await Task.Delay(100); // A is parked on k2 before B closes the cycle.
         parked.IsCompleted.ShouldBeFalse();
 
-        await Should.ThrowAsync<DatabaseTransactionDeadlockException>(async () =>
+        var deadlock = await Should.ThrowAsync<DatabaseTransactionDeadlockException>(async () =>
             await database.PutAsync(second, Bytes("k1"), Bytes("B2"), cancellationToken: TestTimeout.Token()));
+        deadlock.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK04015");
 
         await transactionB.RollbackAsync(TestTimeout.Token());
 

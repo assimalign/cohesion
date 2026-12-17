@@ -1103,16 +1103,13 @@ ordinary storage transaction contention is retried as busy.
 
 ## Diagnostics carrier and executable functions (#1103)
 
-`DatabaseException.Diagnostics` is a non-null, read-only snapshot of the complete diagnostic
-list, ordered stably by start offset (unlocated entries follow located entries). Legacy
-constructors supply an empty list. `Diagnostic`, its severity and location enum remain plain
-data in `Database.Types`; no reflection or runtime discovery is involved.
+Every `DatabaseException` carries at least one diagnostic. Each diagnostic must have a
+nonblank code from the [error registry](ERROR-CODES.md).
+`Diagnostics` is a read-only snapshot, ordered stably by start offset with unlocated entries
+last. The diagnostic, severity and location types live in `Database.Types`.
 
-The existing `DatabaseObjectLockedException` constructors accept optional diagnostic metadata.
-They snapshot it through the same carrier, supplying the refusal's text and Error severity when
-those fields are absent. Models can therefore code ownership refusals with their own vocabulary
-and source locations while preserving the sealed ownership exception and its message. No new
-exception subtype, public method, interface, reference or visibility grant is needed.
+`DatabaseObjectLockedException` supplies CK03003, the refusal text and Error severity
+when the model omits these fields. Models can supply their own codes and source locations.
 
 SQL, OQL and GQL text factories, including `GraphPathsQueryRequest.FromGql`, retain their
 first-error Message and carry every diagnostic on `DatabaseParseException`. A session rejects
@@ -1136,9 +1133,9 @@ remain available for the existing variant families.
 
 `DatabaseException` (inherits `Exception` per the area-scoped exception rule) is
 the root for **the contract root and everything built *above* it**: the model
-engines and their satellites (`SqlCatalogException`, engine-thrown
-`DatabaseException`s), the client core (`DatabaseClientException`,
-`SqlClientException`), the server, and `Database.Embedded`.
+engines and their satellites (including `SqlCatalogException` and `KeyValueCatalogException`),
+the server, and `Database.Embedded`. Client exceptions derive directly from `Exception`
+and expose a protocol error code and a separate diagnostics collection.
 The root defines semantic subtypes, each because the distinction is part
 of a public contract: `DatabaseNotFoundException` is the exact absence signal
 from `DatabaseEngine.OpenDatabaseAsync` (so provisioning and server binding do
@@ -1158,7 +1155,7 @@ or data files: the storage stopped writing (the storage's `StorageOfflineExcepti
 `CK06002`, is its inner exception), and the database refuses everything until
 `DatabaseEngine.OpenDatabaseAsync` reopens it and recovery decides the unconfirmed
 commit — PostgreSQL's `PANIC` on a failed WAL fsync, scoped to one database instead of
-the process. Its `Diagnostics` carry the model code (also exposed by the existing `Code` getter): `CS04004`,
+the process. Its diagnostic carries the model code in `Diagnostics[0].Code`, one of `CS04004`,
 `CV06102`, `CD06102`, `CG06012`, `CB06002`. Every wire server reports it as
 `Unavailable`. `DatabaseOfflineException.Create` builds it from the storage error, and its
 message names what failed from the storage's typed `StorageOfflineException.Cause`
@@ -1179,8 +1176,7 @@ an operation that met the offline storage ("… went offline while the operation
 …"), and `Create(code, database, TransactionCommitUnconfirmedException)` for a transaction whose
 commit record the kernel wrote but could not make durable ("… went offline while a transaction
 was committing …"), the explicit commit and an automatic statement's own commit alike, with the
-kernel's exception as the inner exception. Until #1272 the kernel path carried the kernel's
-message alone, without a code.
+kernel's exception as the inner exception.
 
 **Child roots own independent exception roots** — `StorageException`,
 `DatabaseTypeException`, `ProtocolException`,
@@ -1501,8 +1497,7 @@ text (`src/backend/utils/error/elog.c:875-884`, local reference clone); no code 
 
 Offline refusals and both unconfirmed-commit factories populate the existing carrier with
 an Error diagnostic. Their Message is unprefixed detail from root resx resources, and their
-original inner exception survives. The existing `DatabaseOfflineException.Code` getter stays;
-no nullable Code property is added to DatabaseException and no public signature changes.
+original inner exception survives. Callers read the model code from `Diagnostics[0].Code`.
 Servers send structured diagnostics and plain error messages. The model codes remain
 CS04004, CV06102, CD06102, CG06012 and CB06002. SQL division by zero remains
 CS02001 / SQLSTATE 22012; Graph syntax remains CG00008. Error locations come from the
@@ -1611,13 +1606,10 @@ A model's coded abort, original cause and disposal abort-reason instance remain 
 normal session-teardown reason reuses a cached resource string. Successful operations gain no
 allocation, counter or process-wide atomic.
 
-The precise absence exception adds
-`DatabaseNotFoundException(string message, IEnumerable<Diagnostic> diagnostics, Exception? innerException)`.
-The third argument is required, so the existing `(message, null)` call remains unambiguous.
-Both legacy constructors keep their contracts. The new overload copies and orders diagnostics
-through DatabaseException and preserves the actual cause, including null; no artificial wrapper
-is introduced. Shared Engine extensions are internal to each model assembly and operate on
-foreign root-owned exception types. The root does not compile that module itself.
+`DatabaseNotFoundException` takes a message, the absence diagnostics and an explicit cause
+that may be null. When an incomplete file set signals absence, the engine passes the original
+failure's diagnostics and retains the failure as the cause. Shared Engine extensions are
+internal to each model assembly.
 
 All models attach CK03001 to duplicate logical database/storage creation and CK03002 to ordinary
 logical absence. SQL and KeyValuePair attach CK06004 to orphan-directory creation refusal and

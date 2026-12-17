@@ -418,7 +418,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         // Result-shape validation has no AST of its own; retain this exchange's complete text span.
         _statementLocation = Location.Create(1, 1 + message.Statement.Count(character => character == '\n'), 0, message.Statement.Length);
         Dictionary<string, object?>? parameters = null;
-        bool containsArray = false;
+        bool invalidScalar = false;
 
         if (message.Parameters.Count > 0)
         {
@@ -428,7 +428,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             {
                 try
                 {
-                    parameters[name] = GraphCompositeEncoding.DecodeParameter(encoded, ref containsArray);
+                    parameters[name] = GraphCompositeEncoding.DecodeParameter(encoded, ref invalidScalar);
                 }
                 catch (DatabaseTypeException exception)
                 {
@@ -470,7 +470,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
             {
                 result = await _databaseSession!.ExecuteStatementAsync(() =>
                 {
-                    if (containsArray) { throw new GraphPlanningException("CG03003", ErrorMessages.VectorUnsupported); }
+                    if (invalidScalar) { throw new GraphPlanningException("CG03003", ErrorMessages.PropertyKindUnsupported); }
                     return paths ? ParsePathsRequest(message.Statement, parameters) : ParseScalarRequest(message.Statement, parameters);
                 }, cancellationToken).ConfigureAwait(false);
             }

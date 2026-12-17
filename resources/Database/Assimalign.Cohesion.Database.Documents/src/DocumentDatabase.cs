@@ -465,8 +465,8 @@ public sealed class DocumentDatabase : DatabaseInstance
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,
-        TransactionDeadlockException => new DatabaseTransactionDeadlockException(error.Message, error),
-        TransactionAbortedException => new DatabaseTransactionAbortedException(error.Message, error),
+        TransactionDeadlockException => DatabaseTransactionDeadlockException.CreateEngineDeadlock(error),
+        TransactionAbortedException => DatabaseTransactionAbortedException.CreateEngineAbort("CD04101", error),
         TransactionCommitUnconfirmedException unconfirmed => DatabaseTransactionCommitUnconfirmedException.Create(OfflineCode, Name, unconfirmed),
         _ when DatabaseFailure.Find<IOException>(error) is not null || DatabaseFailure.Find<Assimalign.Cohesion.Database.Storage.StorageException>(error) is not null => CodedFailure("CD06104", error),
         _ when DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexException>(error) is not null => CodedFailure("CD06105", error),

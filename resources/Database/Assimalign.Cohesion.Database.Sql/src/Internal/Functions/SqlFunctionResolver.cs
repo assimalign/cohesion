@@ -345,7 +345,7 @@ internal static class SqlFunctionResolver
             return SqlValue.FromDouble(value.AsSingle());
         }
 
-        throw new DatabaseException(
+        throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode,
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlFunctionResolverCoerceDatabase, function.Name, function.ParameterAt(index).Name, index + 1, SqlType.NameOf(value.Type)));
     }
 

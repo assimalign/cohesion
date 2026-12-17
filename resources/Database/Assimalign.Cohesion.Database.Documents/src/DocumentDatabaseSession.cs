@@ -557,7 +557,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
 
         if (operation is not null)
         {
-            await operation.AbortAsync(new DatabaseException(ErrorMessages.SessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
+            await operation.AbortAsync(DatabaseException.CreateEngineFailure("CK07004", ErrorMessages.SessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
         }
     }
 

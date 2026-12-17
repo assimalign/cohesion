@@ -8,11 +8,13 @@ The codec reserves `byte[]` for binary data. Stored properties and
 index keys accept scalars only. A list expression can supply an individual
 scalar property through a subscript.
 
-Graph refuses `DatabaseType.Array` and `DatabaseType.Vector` declarations and
-rejects either scalar tag in a parameter with `CG03003`, including inside a list
-or map. A vector returned by an application function fails with `CG05021`.
-Direct `GraphStore` callers receive `CG03003` in `ArgumentException.Data["Code"]`
-for vector or array properties and lookup keys.
+Graph accepts `DatabaseVector` and `GraphPoint` in expressions, parameters, results and
+stored properties. Graph uses the shared vector codec and a point with a shared
+`DatabaseCoordinate` plus SRID and optional Z. The shared geometry API represents XY
+only. Closed types and property type constraints admit VECTOR and POINT. Exact property
+indexes refuse either kind during build, write or key lookup with `CG03003` (also in
+`ArgumentException.Data["Code"]` at the store boundary). Text indexes skip nonstrings.
+SQL arrays, arbitrary geometry and geography remain unsupported.
 
 ## Engine root permissions (owner decisions 115 and 121)
 
@@ -75,7 +77,7 @@ CG06006. Catalog v5 and earlier are refused with CG06019 through the recovered r
 WAL-only records, preserving every file. No legacy reader is present. The mutually exclusive catalog definition slot holds a shared
 text-kind tag in memory, preserving ordinary CatalogRecord size. Physical kind-3 index
 definitions reuse their existing revision word as the immutable discriminator (0 exact,
-1 text). Their layout and entity format 5 do not change. The catalog fence admits the new
+1 text). Their layout remains unchanged in entity format 6. The catalog fence admits the new
 semantics before writable open. The read-only gate validates the physical definition revision
 (0 exact, 1 text), the catalog kind byte and signed registration-root discriminators before
 AnalyzeAndScrub can append to the journal. Exact and text indexes on one pair have separate tree ids.
@@ -216,7 +218,7 @@ now yields before each candidate/page batch to size/interval checkpoints, pendin
 signals and admission pauses. Maintenance owns the coordinator apply gate already; the shared
 physical freeing helper does not recursively acquire it. The registry/rebuild lock order,
 read-only discriminator/liveness preflight and receipt validation remain unchanged.
-Graph catalog format 6, record format 5 and B-tree format 3 are current. The index lifecycle
+Graph catalog format 6, record format 6 and B-tree format 3 are current. The index lifecycle
 changes introduce no new persisted discriminator; graph-type modes require catalog v6. Start/stop events 16/17 carry database, physical
 objectId and succeeded on stop; PagesReclaimed (18, #1842) reports each committed owner-page
 batch. No indexed value is emitted and no diagnostic identity is added.
@@ -491,8 +493,8 @@ definition revisions, signed index registrations and roots, and catalog v6 recor
 index-kind bytes. Receipt checks use read-only lifecycle classification to determine recovered liveness. The engine validates these through Storage's recovered read-only
 view before acquiring writable file handles.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
-catalog v3 and B-tree page format 2 therefore reports only CK06101, in its existing message-only
-carrier, before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
+catalog v3 and B-tree page format 2 therefore reports only CK06101 in `Diagnostics`
+before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
 repeated opens preserve that order (FormatOrderIntegrationTests, #1809, #1644).
 A refusal preserves data, journals, backups, catalog files and sidecars byte for byte, including
 committed and uncommitted crash records. Acceptance discards the probe, opens the original files
@@ -930,8 +932,8 @@ Each logical database owns `graph.dat`, `graph.log` and `graph.bak`, in the dire
 `<RootPath>/<storage name>` when it is file-backed (see "Database names and directories" below).
 All records start with the
 shared 16-byte little-endian writer/deleter transaction stamp. The graph payload's byte 16 is the
-kind, byte 17 is format version 5, bytes 18–25 are a nonzero unsigned 64-bit identity and bytes
-26–33 hold the entity's increasing revision (or the immutable 0 exact / 1 text discriminator for kind 3). Formats 1, 2, 3 and 4 are refused before logical recovery scrub,
+kind, byte 17 is format version 6, bytes 18–25 are a nonzero unsigned 64-bit identity and bytes
+26–33 hold the entity's increasing revision (or the immutable 0 exact / 1 text discriminator for kind 3). Formats 1 through 5 are refused before logical recovery scrub,
 with CG06017 and the remedy to recreate the database; no upgrade path exists. Graph
 identities are reserved from the shared storage sequence allocator, so rollback does not recycle
 an identity. Database-local IDs must always be paired with the correct session.
@@ -941,6 +943,8 @@ an identity. Database-local IDs must always be paired with the correct session.
 | Owner 0, catalog | Catalog-specific version, discriminant and encoded definition; see Graph.Catalog's format |
 | Owner 2, kind 1 | Common graph header, label count and (string, catalog GUID) pairs, then scalar property map |
 | Owner 2, kind 2 | Common graph header, source ID, target ID, catalog type GUID, type string, scalar property map |
+| Owner 2, kinds 1 and 2, overflow | Common header, endpoints for relationships, overflow marker, byte count and head location |
+| Owner 2⁶³, kinds 1 and 2 | Version header, remaining byte count, next location and immutable payload |
 | Owner 2, kind 3 | Common graph header, indexed label and property key |
 | Owner 1, kind 4 | Zero stamps, kind/version, tree object ID, signed root page (negative while retiring); 34 bytes total |
 
@@ -2034,16 +2038,13 @@ terminal statement rejection before the first path also keeps Graph.Client's con
 Failures after path output still discard the connection. Planner messages quote at
 most 256 UTF-16 code units of a label expression, cut so that no surrogate pair is split.
 
-Two storage limits remain, recorded here rather than hidden behind the language. A node's labels
-and properties, or a relationship's type and properties, share one graph record of at most 8,092
-bytes (`GraphRecordCodec`), so the number of distinct labels one node can carry is bounded by their
-encoded size, and an indexed property value must fit the 1,016-byte index key. Past either limit the
-store throws `GraphElementTooLargeException` before it writes anything for the element, and the
-engine fails the statement with `CG02009`, element too large: the operation aborts like any other
-statement failure (an explicit transaction is aborted until the caller rolls back) and the session, in process and over the
-wire, stays open. A search for a value too long for its index matches nothing, since no write can
-store one. Neo4j instead spills labels to dynamic label records and long properties to property
-chains, which this store's format does not yet have. Catalog discovery uses identity and parent
+Labels, type names, property keys, scalar values from format 5 and the fixed fields
+share a budget of 8,092 bytes. Format 6 adds overflow storage for vectors and points
+up to a total logical record size of 16 MiB. An exact property index key allows
+1,016 bytes for the encoded value. Exceeding a size limit raises
+`GraphElementTooLargeException` before publication and reports `CG02009` to the
+statement. The session stays open. An oversized lookup key matches nothing.
+Catalog discovery uses identity and parent
 directories (#1229), so introducing N definitions takes O(N log N) catalog work or better,
 including property discovery. Neither physical size limit counts expression length.
 
@@ -2866,11 +2867,11 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG04007` | A retryable catalog conflict, or the session's explicit transaction is aborted by a failed statement: a statement, BEGIN or COMMIT is refused until a rollback completes; the message and `InnerException` name the original failure |
 | `CG04024` | MERGE: retryable Snapshot match-or-create decision invalidated by a committed entity replacement/deletion or a new matching pattern |
 | `CG05008` | Statement too complex: parsing, planning or evaluating it needs more stack than the executing thread has left (ISO SQLSTATE 54001). The statement fails and the session stays open; Graph.Client retains the connection after a terminal rejection before path output |
-| `CG02009` | Element too large: catalog metadata, a node's labels and properties, or a relationship's type and properties, exceed the 8,092-byte graph record, or an indexed property value exceeds the 1,016-byte index key. Nothing is written for the element; the statement fails and the session stays open |
+| `CG02009` | Element too large: catalog metadata or ordinary fields exceed the 8,092-byte slot, the logical record exceeds 16 MiB, or an indexed property value exceeds the 1,016-byte index key. Nothing is written for the element; the statement fails and the session stays open |
 | `CG01010` | **Warning**, not a failure: a read-only statement or `GetIndexesAsync` names a label the database does not have at the statement's snapshot. No node carries it, so the read returns the rows the expression still matches (none for a required label), reports this `DiagnosticSeverity.Warning` diagnostic in `DatabaseResult.Diagnostics` or `GraphSchemaResult<T>.Diagnostics`, and leaves an explicit transaction active. Neo4j's `UnknownLabelWarning`, GQLSTATUS 01N50 |
 | `CG01011` | **Warning**, not a failure: the same for a relationship type the database does not have; no relationship has it. Neo4j's `UnknownRelationshipTypeWarning`, GQLSTATUS 01N51 |
 | `CG06012` | The database is offline (#1243): a durable flush of its journal or data file failed. Every operation is refused with `DatabaseOfflineException` until `OpenDatabaseAsync` reopens it; `Unavailable` on the wire. The storage's `StorageOfflineException` (`CK06002`) is the inner exception ("Storage operations") |
-| `CG02013` | Value error (#1140): non-Boolean conditions, invalid arithmetic, concatenation, container, index or field types, invalid paging counts, function/CAST kind or value failures, unsupported computed property values, zero divisor, overflow or non-finite result. Reused by #1142, #1146, #1147 and #1148; structured Diagnostic, code-free Message |
+| `CG02013` | Value error including invalid point coordinates or CRS, invalid vectors, vector inequalities, non-Boolean conditions, invalid arithmetic, concatenation, container, index or field types, invalid paging counts, function/CAST kind or value failures, unsupported computed property values, zero divisor, overflow or non-finite result. Reused by #1142, #1146, #1147 and #1148; structured Diagnostic, code-free Message |
 | `CG01014` | Multiple map keys normalize to the same bare parameter name |
 | `CG01015` | Duplicate final result column name, implicit or explicit, under ordinal case-sensitive comparison; rejected during planning before execution |
 | `CG01016` | A path search prefilter, with or without an explicit selector, references a variable introduced by a peer path in the same MATCH; located at the offending reference. Its own path bindings (including quantified singletons) and the scope entering MATCH are allowed |
@@ -2890,7 +2891,7 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG02015` | Reduce/list-predicate source is neither a list nor NULL; known incompatible kinds fail planning |
 | `CG02016` | Values/types — runtime correlated argument has an incompatible entity kind |
 | `CG02017` | Composite operand result shapes are incompatible |
-| `CG06017` | Unsupported graph record or tree-registration format, including formats 1–4: opening is refused before logical recovery scrub with the remedy to recreate the database. Graph.Storage retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
+| `CG06017` | Unsupported graph record or tree-registration format, including formats 1–5: opening is refused before logical recovery scrub with the remedy to recreate the database. Graph.Storage retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
 | `CG06018` | Missing or unrecoverable files; preserve the complete file set for recovery and restore missing sidecars from backup |
 | `CG09019` | The database or a resource used by a statement was disposed. ExecutionFailure on the wire; the session remains ready. Pre-statement direct-API lifetime guards retain ObjectDisposedException |
 | `CG05020` | Accounted retained execution memory exceeds the statement limit; no partial result escapes and every owned cursor/lease is released |
@@ -3370,7 +3371,9 @@ followed by those bytes. There is no padding.
 | 69 (`Path`) | Server → client | Ordered node and relationship sequences in the format below |
 | 70 (`PathsComplete`) | Server → client | Exactly eight bytes: nonnegative `int64` count of Path frames in this exchange |
 
-GraphValueCodec frames each parameter. Unmarked scalar result columns use DatabaseValueCodec. The precise scalar tags,
+GraphValueCodec frames each parameter. It uses tags 8 and 9 for vectors and points.
+Marked result columns wrap these components with row tag 1. The payloads match path tags 15
+and 16 below. Unmarked scalar result columns use DatabaseValueCodec. The precise scalar tags,
 numeric transforms and variable-length escaping are specified in
 [the unchanged SQL scalar wire encoding](../../Assimalign.Cohesion.Database.Sql/docs/WIRE-PROTOCOL.md).
 The catalog response is Header, zero or more Row frames, Complete; command responses may have only
@@ -3453,6 +3456,8 @@ from the shared catalog tuple codec. Their precise payloads are:
 | 12 | Single | Four-byte IEEE-754 binary32 bit pattern |
 | 13 | Double | Eight-byte IEEE-754 binary64 bit pattern |
 | 14 | Decimal | Four 32-bit words: low, middle, high 96-bit unsigned coefficient limbs, then flags |
+| 15 | Vector | Little-endian Int32 length and a shared vector component of 9–64,005 bytes |
+| 16 | Point | Little-endian Int32 SRID, dimension byte, then two or three little-endian Float64 coordinates |
 
 For Decimal, flags bit 31 is the sign, bits 16–23 hold the scale 0–28, and all other bits must be
 zero. Its value is `(-1)^sign × coefficient / 10^scale`. Each word is big-endian; limb order is low,
@@ -4019,12 +4024,12 @@ protection against a duplicate-key lower-bound seek starting in a later leaf aft
 shared B+Tree split. A regression creates 240 incident edges, forces splits, reopens the
 file set, and checks all edges. There is no kernel change.
 
-#### Storage: Version 5 record format
+#### Storage: Version 6 record format
 
 All multibyte fixed-width values below are little-endian unless a key explicitly says
 otherwise. Every slotted record starts with the shared 16-byte stamp prefix: writer
 sequence at offsets 0-7, deleter sequence at offsets 8-15. Zero deleter means live.
-Graph records have kind at offset 16, format version `5` at offset 17 and a nonzero
+Graph records have kind at offset 16, format version `6` at offset 17 and a nonzero
 64-bit logical identity at offsets 18-25 and a UInt64 revision at offsets 26-33. Revision starts at zero and increases with each replacement. The remaining payload is:
 
 | Kind | Meaning | Payload after identity |
@@ -4050,36 +4055,79 @@ The explicit scalar encoding is:
 | 9, 10 | Int64, UInt64 |
 | 11 | Decimal, BinaryWriter's four Int32 words |
 | 12, 13 | Finite IEEE-754 Float64, Float32 |
+| 14 | Int32 component length, then exactly one shared `DatabaseType.Vector` component with 1–16,000 finite Float32 coordinates |
+| 15 | Int32 SRID, dimension byte (2 or 3), then finite Float64 X, Y and optional Z |
 
-Record length is limited to the shared `SlottedPage.MaxRecordSize` (8,092 bytes).
-Unsupported CLR objects, empty or whitespace names and non-finite floating values fail
-with `ArgumentException`, a caller error, before insertion. An oversized record fails
-with the public `GraphElementTooLargeException`, a `StorageException`, before anything
-is written: the size is the element's, not a store fault, so the Graph engine reports it
-as the statement failure `CG02009` and keeps the session. This version does not define
-arrays, nested objects or overflow chains; Neo4j spills large label sets to dynamic label
-records and long values to property chains, and an overflow-record format is a follow-up. Nodes and
-relationships are immutable versions. UpdateNodeAsync replaces labels and properties;
+The component length for a vector of dimension D is 5 + 4D bytes, at most 64,005.
+The largest vector field including the tag and length is 64,010 bytes. A point uses
+22 or 30 bytes including the tag. SRID 0 allows either dimension. SRIDs 4326 and
+7203 require two coordinates, 4979 and 9157 require three. WGS-84 longitude and
+latitude on disk must lie within ±180 and ±90 respectively.
+
+**Overflow chains**
+
+The complete encoding stays inline through `SlottedPage.MaxRecordSize` (8,092 bytes).
+Only tags 14 and 15 can extend the record. Subtracting their tagged fields must
+leave at most one slot, including all keys. Long strings, binary data and label
+sets receive no new capacity. The logical record may occupy up to 16 MiB. Exceeding
+either limit fails before insertion with `CG02009`. Arrays and nested objects cannot
+be stored. The statement grant accounts for retained vector coordinates, points,
+entity maps and results. Exhaustion raises `CG05020`.
+
+A larger record keeps a short root in owner 2. A node keeps its first 34 bytes and
+writes Int32 −1 in place of the label count. A relationship keeps its first 50
+bytes including both endpoints and writes an empty GUID in place of its type ID.
+Both append the Int32 length of the displaced suffix and its UInt64 head location.
+The resulting roots are 50 and 78 bytes. Each location packs a page number above a
+16-bit slot number. Zero terminates the chain.
+
+Chunks use owner 2⁶³ and share pages when tails fit. Each carries the first 34 bytes
+of its own version, an Int32 remaining length including this chunk, a UInt64 next
+location and up to 8,046 payload bytes. All except the final chunk are full. A read
+checks the owner, writer, kind, format, identity, revision, remaining length, exact
+chunk size and termination. A missing, cyclic, truncated or mismatched chain is
+storage corruption. The fixed length bounds the walk even for corrupted pointers.
+
+The writer inserts chunks from tail to head and publishes the root last in the same
+journaled physical statement. Replacement always builds a separate chain. Removal
+marks the root and chunks with the same deleter. Visibility comes from the root,
+so a pinned snapshot can still read its immutable payload. Each created slot and
+tombstone participates in the ordinary version ledger. Reverse undo removes the
+abandoned version and clears prior deleters for savepoint or transaction rollback.
+Purge releases obsolete chunks only past the snapshot low watermark. The final
+deleted slot returns its page to the free pool.
+
+A statement that fails after allocating overflow pages leaves those pages empty
+and owned by the overflow owner. A later overflow write reuses them, and returning
+them to the free pool on rollback is Storage’s responsibility under #2143.
+
+Recovery applies committed physical brackets and scrubs aborted logical writers
+through the same stamps on all owners. Reopen skips dead roots because an interrupted
+purge can already have removed some of their chunks. The remaining tombstones can
+be purged independently. The preflight checks the recovered view of owner 1 and 2
+before any write, including an unclean format 5 image.
+
+Nodes and relationships are immutable versions. UpdateNodeAsync replaces labels and properties;
 UpdateRelationshipAsync replaces properties and preserves endpoints and type. Both publish a
 replacement even when the supplied values equal the visible version. The engine filters entities
 whose assignments were all no-ops; a changed-then-restored entity retains its write conflict. Creation accepts complete StoredGraphNode/StoredGraphRelationship
 records whose nonzero identities the caller reserves from the backing storage's durable sequence;
 duplicate identities are refused. Reserving identities before insertion lets the engine stage all
-changes before first publication. Formats 1, 2, 3 and 4 are refused before logical recovery scrub with CG06017
+changes before first publication. Formats 1 through 5 are refused before logical recovery scrub with CG06017
 and the remedy to recreate the database; no legacy reader or upgrade path exists. The existing
 StorageCorruptionException retains the code in its internal format-refusal cause's Diagnostics; the engine retains it in DatabaseCorruptionException.Diagnostics beside CK06003 and CG06018.
-The graph record and tree-registration version is 5; catalog and B-tree page formats are unchanged.
+The graph record and tree-registration version is 6, and catalog and B-tree page formats are unchanged.
 GraphRecordCodec.FormatVersion is the single fence used by pre-recovery validation and open.
 Format 3 shipped with #1532's typed adjacency and entity revisions. Format 4 (#1534) adds a
 catalog GUID after each node label and a label-postings tree. Format 5 (#1633) requires
-a persisted relationship-type postings tree; format-4 databases must also be recreated.
+a persisted relationship-type postings tree; format 6 adds the two typed fields and chain layout.
 The version fence refuses the old labeled-node layout with CG06017 before any write, using the
 recovered preflight when replay is needed and leaving clean and crashed file sets byte-identical (#1744). There is no backfill, upgrade path or legacy reader.
 Open reconstructs label-name/token and relationship-type-name/token mappings
 and advisory label posting counts from retained records and attaches persisted trees.
 
 Owner-one physical registration records are exactly 34 bytes: a zero stamp prefix,
-kind `4`, version `5`, UInt64 object ID, and Int64 root page ID. Every tree is named
+kind `4`, version `6`, UInt64 object ID, and Int64 root page ID. Every tree is named
 `graph`; its object ID distinguishes it. A tree's root page stays fixed through splits
 (#1159), so a registration changes only when a tree is created; every mutation bracket
 still saves changed registrations as a backstop, and registrations are reloaded after
@@ -4113,6 +4161,10 @@ they cannot silently remove the cached reference as though the slot held a valid
 A well-formed different identity still invalidates the old reference. The two damaged-header
 tests returned absence before the fix and now report damage; repairing the bytes restores the
 same cached lookup. A separate valid-replacement control still returns absence.
+
+Graph records use strict UTF-8 for labels, property names and string values.
+Malformed text raises `CK06003` with the record's page and slot and retains the
+decoder failure. Exact string index keys use a separate binary ordering.
 
 Neo4j likewise checks decode errors after its cursor retry and before verifying record use:
 `community/record-storage-engine/src/main/java/org/neo4j/kernel/impl/store/CommonAbstractStore.java:785-792`,
@@ -4503,12 +4555,12 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-## Model failure producer completion
+## Engine failure diagnostics
 
-Previously uncoded engine refusals now attach an Error diagnostic at their producer. Exception
-types and message detail are preserved; the code stays in Diagnostics. These refusals have no
-statement span, so Start and End remain absent. Existing argument, disposal and cancellation
-exceptions retain their identity, and transaction disposal retains its original abort cause.
+The engine attaches an Error diagnostic to each of the following failures. The code lives
+in `Diagnostics`. These failures have no statement span, so `Start` and `End` are absent.
+Argument, disposal and cancellation exceptions retain their identity. Transaction disposal
+retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |

@@ -22,8 +22,8 @@ does not set reads as unset, and a host run stops on the scope's shutdown signal
 process's. A program resolves its environment name as
 `COHESION_ENVIRONMENT ?? DOTNET_ENVIRONMENT ?? "Production"`.
 
-The kernel agent treats the program as managed when `COHESION_CONTROL_PLANE_ENDPOINT` is set.
-When it is unset, the program runs unmanaged.
+`COHESION_CONTROL_PLANE_ENDPOINT`, `COHESION_BOOTSTRAP_TOKEN_PATH` and `COHESION_TRUST_BUNDLE_PATH`
+are reserved. The kernel agent that read them was removed (2026-12-17), and nothing reads them now.
 
 ## Variable contract
 
@@ -50,14 +50,14 @@ When it is unset, the program runs unmanaged.
 | `COHESION_DEPENDENCY_<RES>_<EP>_SCHEME` | URI scheme | Reserved, with the matching dependency URL |
 | `COHESION_MOUNT_<M>_PATH` | Absolute mounted path | When the platform supplies a declared mount |
 | `COHESION_CONFIG__<Section>__<Key>` | Configuration value. `__` maps to `:` | For each application setting supplied to the program (`Orders:Url` → `COHESION_CONFIG__Orders__Url`) |
-| `COHESION_BOOTSTRAP_TOKEN_PATH` | Path to a file containing a bearer credential | When the kernel agent reads a file-backed credential to authenticate to the control plane |
-| `COHESION_TRUST_BUNDLE_PATH` | Path to a PEM bundle containing only trust-anchor certificates | When the kernel agent needs platform-supplied trust anchors for its control-plane connection |
+| `COHESION_BOOTSTRAP_TOKEN_PATH` | Path to a file containing a bearer credential | Reserved: a file-backed credential for the control plane |
+| `COHESION_TRUST_BUNDLE_PATH` | Path to a PEM bundle containing only trust-anchor certificates | Reserved: platform-supplied trust anchors for the control-plane connection |
 | `COHESION_STOP_EVENT` | Windows named-event identifier | Reserved: a stop channel for a Windows out-of-process instance |
 | `COHESION_TELEMETRY_ENDPOINT` | Absolute OTLP collector URI | Reserved |
 | `COHESION_TELEMETRY_PROTOCOL` | `otlp-grpc` or `otlp-http` | Reserved, with the telemetry endpoint |
 | `COHESION_TELEMETRY_HEADERS_PATH` | Path to an OTLP headers file | Reserved, with the telemetry endpoint |
 | `COHESION_LOG_FORMAT` | `json`; unset means ordinary stdout/stderr text | Reserved |
-| `COHESION_CONTROL_PLANE_ENDPOINT` | Control-plane address the kernel agent connects to | On managed programs |
+| `COHESION_CONTROL_PLANE_ENDPOINT` | Control-plane address | Reserved |
 
 ## Name construction
 

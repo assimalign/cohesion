@@ -22,6 +22,21 @@ var parameters = new Dictionary<string, object?> { ["xs"] = Enumerable.Range(0, 
 int checks = 0;
 
 await CheckVectorSubstrate();
+var embedding = DatabaseVector.Create(Enumerable.Range(0, 2000).Select(i => (float)i).ToArray());
+var location = GraphPoint.Create(4979, 12, 34, 56);
+foreach (object value in new object[] { embedding, location })
+{
+    if (!value.Equals(GraphValueCodec.Decode(GraphValueCodec.Encode(value))))
+    { throw new InvalidOperationException("Graph value codec mismatch."); }
+    checks++;
+}
+parameters["embedding"] = embedding;
+parameters["location"] = location;
+await session.ExecuteAsync("INSERT (:TypedSmoke {v:$embedding,p:point({longitude:12,latitude:34,height:56})})", parameters, CancellationToken.None);
+await Check("MATCH (n:TypedSmoke) RETURN n.v=$embedding,n.p=$location,n.p.srid,n.p.height,vector([1])=vector([1])", [[1,1,4979,56,1]]);
+await session.ExecuteAsync("MATCH (n:TypedSmoke) DELETE n", cancellationToken: CancellationToken.None);
+parameters.Remove("embedding");
+parameters.Remove("location");
 
 var renderedPath = GraphQueryRequest.FromGql("MATCH p = SHORTEST 2 WALK GROUPS ((a WHERE a.k>0)->{0,3}(b) WHERE a.k<>b.k) RETURN p")
     .Statement.GqlExpression.Matches[0].ToString();

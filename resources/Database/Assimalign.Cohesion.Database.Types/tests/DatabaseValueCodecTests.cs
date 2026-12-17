@@ -58,7 +58,7 @@ public class DatabaseValueCodecTests
         decoded.ShouldBe(values);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Types] - ValueCodec: single-component payloads round-trip and reject trailing data")]
+    [Fact(DisplayName = "Cohesion Test [Database.Types] - ValueCodec: reject trailing data and invalid UTF-8 in keys and values")]
     public void EncodeDecodeComponent_SingleValue_ShouldRoundTripAndStayStrict()
     {
         // Act
@@ -73,6 +73,37 @@ public class DatabaseValueCodecTests
         DatabaseValueCodec.Append(writer, 1);
         DatabaseValueCodec.Append(writer, 2);
         Should.Throw<DatabaseTypeException>(() => DatabaseValueCodec.DecodeComponent(writer.WrittenSpan));
+
+        AssertInvalidUtf8();
+    }
+
+    private static void AssertInvalidUtf8()
+    {
+        // Each payload has intact framing. Only its Unicode scalar sequence is bad.
+        string[] invalid = ["80", "C2", "E282", "F09F98", "C080", "EDA080", "F4908080"];
+        var accepted = new List<string>();
+        foreach (string hex in invalid)
+        {
+            byte[] bytes = Convert.FromHexString(hex);
+            byte[] value = [(byte)DatabaseType.String, 0, .. bytes, 0, 0];
+            Check("value", hex, () => (string)DatabaseValueCodec.DecodeComponent(value)!);
+            foreach (byte id in new byte[] { 0, 2, 3 })
+            {
+                byte[] key = [(byte)DatabaseType.String, id, .. bytes, 0, 0];
+                Check($"key {id}", hex, () => new DatabaseKeyReader(key).ReadString(out _));
+            }
+        }
+        accepted.ShouldBeEmpty();
+
+        void Check(string path, string hex, Func<string> read)
+        {
+            try { accepted.Add($"{path} {hex} returned '{read()}'"); }
+            catch (DatabaseTypeException error)
+            {
+                error.Message.ShouldStartWith("CK02016:", Case.Sensitive);
+                error.InnerException.ShouldBeOfType<System.Text.DecoderFallbackException>();
+            }
+        }
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Types] - ValueCodec: unsupported runtime types fail loudly")]

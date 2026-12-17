@@ -597,8 +597,7 @@ all. The unconfirmed commit's Diagnostics carry the model's code on every path, 
 commit and an automatic statement's own commit alike (owner decision 24 of 2026-10-06, #1272):
 `Database '{name}' went offline while a transaction was committing: ...`, built by the
 root's `DatabaseTransactionCommitUnconfirmedException.Create(code, database, cause)` with the
-kernel's `TransactionCommitUnconfirmedException` as its inner exception. Before #1272 this path
-carried the kernel's message alone, without a code. Storage failures still surface as the
+kernel's `TransactionCommitUnconfirmedException` as its inner exception. Storage failures still surface as the
 storage child root's exceptions. Since phase 4 of the concrete-types plan the end state machine
 this section describes is the root `DatabaseTransaction` base's, and the session state, the "already active" check and the
 one-statement hold are the root `DatabaseSession` base's; the model supplies `CD04101`,
@@ -3050,9 +3049,8 @@ message length at 4+C, message bytes at 8+C, and the five i32 fields start at 8+
 -1 represents nullable start/end/severity/location; line is one-based. Severity and location use
 Database.Types enum values. Failure accepts only ParseFailure, ExecutionFailure and Unavailable.
 The Failure diagnostics come from the exception carrier, preserving code, message, severity,
-location kind and nullable Start/End/Line fields. Older offline and unconfirmed-commit exceptions
-with an empty carrier retain their existing unlocated CD06102 fallback; a supplied carrier
-always takes precedence. Other uncoded engine failures have an empty diagnostics list.
+location kind and nullable Start/End/Line fields. Offline and unconfirmed-commit exceptions
+carry CD06102. Failures outside the `DatabaseException` hierarchy can have an empty list.
 The server limits failure/diagnostic messages to 4096 UTF-16 characters,
 diagnostic codes to 256 characters and the list to 256 entries. Truncated text is marked and
 omitted entries are announced in the failure message. Surrogate pairs are not split; all retained
@@ -3507,6 +3505,10 @@ format version at 17. All integers are little-endian. Strings are Int32 UTF-8 by
 by those bytes; length -1 means null where explicitly allowed. Strings use strict UTF-8. GUIDs
 are the 16 bytes produced by `Guid.ToByteArray()` (the .NET mixed-endian layout). These choices
 are explicit so a reader in another language can decode the format without .NET serialization.
+
+Invalid UTF-8 in collection names, document identifiers or index names (including
+physical registrations) raises `CD06105` at the catalog boundary. The underlying
+`CK06003` identifies the page and slot of the malformed record.
 
 The fields below appear consecutively beginning at offset 18. No trailing fields are accepted.
 
@@ -4323,12 +4325,12 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-## Model failure producer completion
+## Engine failure diagnostics
 
-Previously uncoded engine refusals now attach an Error diagnostic at their producer. Exception
-types and message detail are preserved; the code stays in Diagnostics. These refusals have no
-statement span, so Start and End remain absent. Existing argument, disposal and cancellation
-exceptions retain their identity, and transaction disposal retains its original abort cause.
+The engine attaches an Error diagnostic to each of the following failures. The code lives
+in `Diagnostics`. These failures have no statement span, so `Start` and `End` are absent.
+Argument, disposal and cancellation exceptions retain their identity. Transaction disposal
+retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |

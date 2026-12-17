@@ -56,7 +56,6 @@ public sealed class FrameworkManifestTests
             "Assimalign.Cohesion.FileSystem",
             "Assimalign.Cohesion.FileSystem.Physical",
             "Assimalign.Cohesion.Hosting",
-            "Assimalign.Cohesion.Hosting.Agent",
             "Assimalign.Cohesion.Logging",
             "Assimalign.Cohesion.Logging.Console",
             "Assimalign.Cohesion.Logging.EventSource",
@@ -71,8 +70,7 @@ public sealed class FrameworkManifestTests
             .ToArray();
 
         // Assert
-        roots.Length.ShouldBe(15);
-        roots.ShouldContain("Assimalign.Cohesion.Hosting.Agent");
+        roots.Length.ShouldBe(14);
         declaredAssemblies.ShouldBe([AppFramework]);
         actualClosure.ShouldBe(expectedClosure);
     }

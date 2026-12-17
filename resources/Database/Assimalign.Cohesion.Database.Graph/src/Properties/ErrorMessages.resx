@@ -135,7 +135,7 @@
     <value>Inserted property maps may reference only variables bound before this INSERT clause.</value>
   </data>
   <data name="MemberBindingRequired" xml:space="preserve">
-    <value>Member access requires a binding that may contain a map, node or relationship.</value>
+    <value>Member access requires a binding that may contain a point, map, node or relationship.</value>
   </data>
   <data name="PathShapeInvalid" xml:space="preserve"><value>A path requires consistent elements, a defined outer mode, valid non-nested quantifiers and a sum of repetition bounds at most 64 relationships; INSERT patterns cannot carry modes, quantifiers or parenthesized paths.</value></data>
   <data name="GroupBindingConflict" xml:space="preserve"><value>A group variable cannot also bind a singleton or another quantified segment.</value></data>
@@ -158,7 +158,7 @@
   <data name="DatabaseFilesUnrecoverable" xml:space="preserve"><value>Database '{0}' has missing or unrecoverable storage files. Preserve all files and restore the complete file set from backup. OpenDatabaseAsync requires the original journal and backup; replacing a missing sidecar could discard acknowledged commits or reopen a partially dropped database.</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
 
-  <data name="RecordFormatUnsupported" xml:space="preserve"><value>Unsupported graph record format. This engine requires format 5; recreate the database with this engine. No upgrade path is available.</value></data>
+  <data name="RecordFormatUnsupported" xml:space="preserve"><value>Unsupported graph record format. This engine requires format 6. Please recreate the database with this engine. No upgrade path is available.</value></data>
 
   <data name="RelationshipTypePostingInvalid" xml:space="preserve"><value>Malformed graph relationship-type posting key.</value></data>
   <data name="LabelPostingInvalid" xml:space="preserve">
@@ -368,5 +368,10 @@
     <value>This account cannot change the mode of engine root directory '{0}' from {1} to 0700. Use 0700 or 0750, with no group write and no access to others. Point RootPath at a new subdirectory, which the engine creates with mode 0700, or make this account the directory's owner and run chmod 700 "{0}".</value>
   </data>
   <data name="EntityDeletedInStatement" xml:space="preserve"><value>The entity was deleted earlier in this statement.</value></data>
-  <data name="VectorUnsupported" xml:space="preserve"><value>The graph model does not accept SQL arrays, vectors or spatial values as scalar values or property types.</value></data>
+  <data name="PropertyKindUnsupported" xml:space="preserve"><value>Unsupported graph value, property type or exact index key. Exact indexes cannot store vectors or points.</value></data>
+  <data name="GraphLogicalSize" xml:space="preserve"><value>An encoded graph element exceeds 16 MiB.</value></data>
+  <data name="OverflowInvalid" xml:space="preserve"><value>Invalid graph overflow reference, chunk identity or payload length.</value></data>
+  <data name="PointInvalid" xml:space="preserve"><value>The point requires compatible coordinates, dimension and reference system.</value></data>
+  <data name="VectorInvalid" xml:space="preserve"><value>A vector requires 1 to 16000 finite single-precision numbers.</value></data>
+  <data name="VectorComparison" xml:space="preserve"><value>Vectors support equality and ORDER BY. Inequality predicates are undefined.</value></data>
 </root>

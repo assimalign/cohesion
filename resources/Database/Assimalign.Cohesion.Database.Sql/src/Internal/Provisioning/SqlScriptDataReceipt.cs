@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -39,13 +40,19 @@ internal static class SqlScriptDataReceipt
             while (iterator.MoveNext())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var values = SqlRowCodec.Decode(iterator.Current.Data.Span, _table, out var writer, out _, out _);
+                var unit = iterator.Current;
+                var values = SqlRowCodec.DecodeStored(unit.Data.Span, unit.PageId, unit.SlotIndex,
+                    _table, out var writer, out _, out _);
                 if (snapshot.IsVisible(writer))
                 {
                     receipts.Add(((string)values[0]!, (string)values[1]!, (int)values[2]!));
                 }
             }
             return receipts;
+        }
+        catch (StorageCorruptionException corruption)
+        {
+            throw DatabaseCorruptionException.Create(database.Name, corruption);
         }
         finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None).ConfigureAwait(false); }
     }

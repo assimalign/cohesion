@@ -68,10 +68,10 @@ public sealed class SqlMergeReviewRegressionTests
         (await RowsAsync(session, "SELECT id,pid FROM t ORDER BY id", timeout.Token)).ShouldBe(["1,", "2,"]);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: host rollback and abandoned owners keep ordinary uncoded aborts (#1715)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: host rollback and abandoned owners keep ordinary transaction aborts (#1715)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ExecuteAsync_HostEndsSelectedTransaction_ShouldKeepUncodedAbort(bool abandoned)
+    public async Task ExecuteAsync_HostEndsSelectedTransaction_ShouldReportTransactionAbort(bool abandoned)
     {
         // Arrange: end the manager transaction after selection while the statement pin lives.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -96,7 +96,7 @@ public sealed class SqlMergeReviewRegressionTests
 
             // Assert
             rollbacks.ShouldBe(1);
-            failure.Diagnostics.ShouldBeEmpty();
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04005");
             await using var observer = await database.CreateSessionAsync(timeout.Token);
             (await RowsAsync(observer, "SELECT id FROM t", timeout.Token)).ShouldBe(["1"]);
         }
@@ -235,10 +235,10 @@ public sealed class SqlMergeReviewRegressionTests
         finally { SqlPlanExecutor.MergeActionsSelected = null; }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: parent and cascade snapshot conflicts retain plain DML's uncoded abort (#1715)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - MERGE: parent and cascade snapshot conflicts retain plain DML's transaction abort (#1715)")]
     [InlineData("parent")]
     [InlineData("cascade")]
-    public async Task ExecuteAsync_NonTargetVersionConflict_ShouldKeepUncodedAbort(string conflict)
+    public async Task ExecuteAsync_NonTargetVersionConflict_ShouldReportTransactionAbort(string conflict)
     {
         // Arrange: the transaction snapshot predates the referenced version change.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -260,7 +260,7 @@ public sealed class SqlMergeReviewRegressionTests
         var failure = await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await session.ExecuteAsync(sql, cancellationToken: timeout.Token));
 
         // Assert: CS04064 belongs to direct target-version rechecks, not shared RI checks.
-        failure.Diagnostics.ShouldBeEmpty();
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04005");
         failure.InnerException.ShouldBeOfType<TransactionAbortedException>();
         await transaction.RollbackAsync(timeout.Token);
         (await RowsAsync(writer, "SELECT id,pid FROM t ORDER BY id", timeout.Token)).ShouldBe(conflict == "parent" ? ["2,"] : ["2,", "3,1"]);
