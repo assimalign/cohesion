@@ -506,7 +506,9 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   stop. Blob's server differed on one path until its phase-4 PR moved it onto the base (below).
 - **Server session identity.** The base creates the ID on accept. Protected one-shot setters
   record the version negotiated during the handshake and the principal authenticated by the
-  server (owner decision 30, 2026-10-06).
+  server (owner decision 30, 2026-10-06). Each session visible in `DatabaseServer.Sessions` already
+  exposes its own pump's completion to the model. Disposing the session waits for the pump
+  to finish teardown, including removal from the registry and the `SessionClosed` event.
 - **Shared lifecycle behavior.** The following checks and outcomes apply across the models.
   - the messages above, the session-disposal shape (always an `AggregateException` named "The
     session failed to close.": Graph, Documents and Blob change only the message, while SQL and
