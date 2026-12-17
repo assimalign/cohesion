@@ -244,6 +244,24 @@ public sealed class SqlSystemViewTests
             .Single().ShouldBe(new object?[] { "fk_code", "uq_code", action.Length == 0 ? "NO ACTION" : action });
     }
 
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Unknown information schema views report a missing table")]
+    [InlineData("INFORMATION_SCHEMA.INDEXES")]
+    [InlineData("INFORMATION_SCHEMA.UNKNOWN_VIEW")]
+    public async Task Select_UnknownInformationSchemaView_ShouldReportMissingTable(string name)
+    {
+        // Arrange
+        await using var engine = CreateEngine();
+        var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, $"SELECT * FROM {name}"));
+
+        // Assert
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01014");
+        error.Message.ShouldBe($"Table '{name}' does not exist.");
+    }
+
     /// <summary>The Cohesion index view includes each index key and its unique and primary-key flags.</summary>
     /// <returns>The asynchronous test operation.</returns>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - System views: Indexes expose key order and unique and primary flags")]
@@ -257,6 +275,15 @@ public sealed class SqlSystemViewTests
         await session.ExecuteAsync("CREATE INDEX ix_pair ON orders(a,b)");
 
         // Act / Assert
+        await using var result = (await session.ExecuteAsync(
+            "SELECT * FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME = 'pk_orders'", cancellationToken: CancellationToken.None))
+            .ShouldBeAssignableTo<DatabaseResultSet>();
+        result.Columns.Select(column => column.Name).ShouldBe([
+            "TABLE_CATALOG", "TABLE_SCHEMA", "TABLE_NAME", "INDEX_NAME", "COLUMN_NAME", "ORDINAL_POSITION",
+            "IS_UNIQUE", "IS_PRIMARY_KEY", "PREDICATE", "DIRECTION", "NULL_PLACEMENT"]);
+        (await ReadRowsAsync(result)).ShouldHaveSingleItem().ShouldBe(
+            ["app", "dbo", "orders", "pk_orders", "id", 1L, "YES", "YES", null, null, null]);
+
         var rows = await RowsAsync(session,
             "SELECT INDEX_NAME, COLUMN_NAME, ORDINAL_POSITION, IS_UNIQUE, IS_PRIMARY_KEY FROM COHESION_SCHEMA.INDEXES WHERE TABLE_NAME = 'orders' ORDER BY INDEX_NAME, ORDINAL_POSITION");
         rows.Select(row => row[0]).ShouldBe(new object?[] { "ix_pair", "ix_pair", "pk_orders", "uq_pair", "uq_pair" });

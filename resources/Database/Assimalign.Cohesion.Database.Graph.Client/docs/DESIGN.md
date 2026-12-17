@@ -49,7 +49,7 @@ and uncommitted rows are absent. Faulted partial undo uses existing Ready E and 
 Typed schema changes are visible through the existing SHOW exchanges on InMemory and TCP.
 SHOW PROPERTY KEYS returns effective named/unnamed rules; SHOW OBJECT OWNERSHIP includes
 CONSTRAINT names with inherited parent authority. Column shapes stay fixed. Wire regressions
-create type/existence rules locally, verify metadata, exercise rejected CREATE/INSERT writes,
+create type/existence rules locally, verify metadata, exercise rejected INSERT writes,
 drop independent rules and indexes, and retain one authenticated session. Enforcement failures
 carry structured CG03003. No client production source, capability or wire version changes.
 

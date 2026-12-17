@@ -1540,7 +1540,7 @@ public sealed class SqlLanguageConformanceTests
             async (session, _) =>
             {
                 await ExecuteAsync(session, "CREATE INDEX IF NOT EXISTS ix_payload ON t(age) INCLUDE (id);");
-                await ExpectRowsAsync(session, "SELECT column_name, direction FROM information_schema.indexes WHERE index_name='ix_payload' ORDER BY ordinal_position;",
+                await ExpectRowsAsync(session, "SELECT column_name, direction FROM cohesion_schema.indexes WHERE index_name='ix_payload' ORDER BY ordinal_position;",
                     [["age", null], ["name", "INCLUDE"]]);
             }),
         [SqlClauses.IndexKeyOrder] = new("CREATE INDEX ix_order ON t(age DESC,name);", _seed,
@@ -1870,7 +1870,7 @@ public sealed class SqlLanguageConformanceTests
         // Assert
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
         guarded.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
-        await ExpectRowsAsync(session, "SELECT column_name FROM information_schema.indexes WHERE index_name='ix'", []);
+        await ExpectRowsAsync(session, "SELECT column_name FROM cohesion_schema.indexes WHERE index_name='ix'", []);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Index INCLUDE admits up to 32 key and payload columns together")]

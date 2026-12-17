@@ -17,7 +17,7 @@ public sealed class GqlParameterParserTests
     public void Parse_ParameterOperands_ShouldPreserveNamesAndLocations(string reference, string name)
     {
         // Arrange / Act
-        foreach (string verb in new[] { "MATCH", "INSERT", "CREATE" })
+        foreach (string verb in new[] { "MATCH", "INSERT", "WITH 1 AS x INSERT" })
         {
             string source = $"{verb} (a:P {{k: {reference}}})-[r:T {{k: {reference}}}]->(b) RETURN a";
             var statement = (GqlQueryStatement)new GqlQueryParser().Parse(source);

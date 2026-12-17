@@ -26,7 +26,7 @@ public sealed class GraphTypeFixTests
         [GraphEdgeType.Create("R", "A", "B", [GraphPropertyType.Create("p", DatabaseType.Int64, true)])]);
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Graph type label additions: typed imports fit the default limits (#1806)")]
-    [InlineData("UNWIND $rows AS i CREATE (a:A)-[:R {p:1}]->(b:B) SET a:Tagged", 1000)]
+    [InlineData("UNWIND $rows AS i INSERT (a:A)-[:R {p:1}]->(b:B) SET a:Tagged", 1000)]
     [InlineData("UNWIND $rows AS i MERGE (a:A {id:i})-[:R {p:1}]->(b:B {id:i}) ON CREATE SET a:New", 1400)]
     public async Task Execute_TypedImportWithLabelAddition_ShouldCompleteAsync(string query, int count)
     {

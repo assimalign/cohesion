@@ -477,7 +477,7 @@ internal static class Program
         await session.ExecuteAsync("UPDATE partial_guard SET active=FALSE WHERE k=7 AND active");
         await session.ExecuteAsync("INSERT INTO partial_guard VALUES(7,TRUE)");
         Check("in process: partial index canonical metadata", await RowsAsync(session,
-            "SELECT PREDICATE FROM INFORMATION_SCHEMA.INDEXES WHERE INDEX_NAME='partial_uq'"), [["active"]]);
+            "SELECT PREDICATE FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME='partial_uq'"), [["active"]]);
         Check("in process: partial index never supplies an incomplete query", await RowsAsync(session,
             "SELECT COUNT(*) FROM partial_guard WHERE k=7"), [[3L]]);
         await session.ExecuteAsync("CREATE TABLE directed_guard(id INT,a INT,b INT)");
@@ -486,7 +486,7 @@ internal static class Program
         Check("in process: directed equality-prefix range", await RowsAsync(session,
             "SELECT id FROM directed_guard WHERE a=1 AND b>=2 AND b<=3 ORDER BY b DESC"), [[2], [1]]);
         Check("in process: directed canonical metadata", await RowsAsync(session,
-            "SELECT DIRECTION,NULL_PLACEMENT FROM INFORMATION_SCHEMA.INDEXES WHERE INDEX_NAME='directed_ix' ORDER BY ORDINAL_POSITION"),
+            "SELECT DIRECTION,NULL_PLACEMENT FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME='directed_ix' ORDER BY ORDINAL_POSITION"),
             [["DESC", null], [null, null]]);
         await session.ExecuteAsync("INSERT INTO partial_guard VALUES(7,TRUE) ON CONFLICT(k) WHERE active=TRUE DO UPDATE SET active=FALSE");
         Check("in process: partial inference applies replacement membership", await RowsAsync(session,

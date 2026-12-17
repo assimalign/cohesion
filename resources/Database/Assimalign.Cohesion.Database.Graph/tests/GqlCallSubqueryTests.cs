@@ -47,7 +47,7 @@ public sealed class GqlCallSubqueryTests
     [InlineData("CALL () { INSERT (:X) MATCH (n:X) } MATCH (n:X) RETURN count(n)", "1")]
     [InlineData("CALL () { CALL () { INSERT (:X) } MATCH (n:X) } MATCH (n:X) RETURN count(n)", "1")]
     [InlineData("CALL { INSERT (:N) RETURN 1 AS y } RETURN y", "1")]
-    [InlineData("CALL { CREATE (:N) RETURN 1 AS y } RETURN y", "1")]
+    [InlineData("CALL { INSERT (n:N {k:1}) RETURN n.k AS y } RETURN y", "1")]
     [InlineData("CALL { MERGE (:N) RETURN 1 AS y } RETURN y", "1")]
     [InlineData("CALL { MATCH (n) SET n.k=1 RETURN 1 AS y } RETURN y", "")]
     [InlineData("CALL { MATCH (n) REMOVE n.k RETURN 1 AS y } RETURN y", "")]

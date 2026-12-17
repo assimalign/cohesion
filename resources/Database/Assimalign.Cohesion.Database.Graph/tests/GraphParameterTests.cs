@@ -143,7 +143,7 @@ public sealed class GraphParameterTests
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Parameters: node and relationship property maps bind on insertion and matching")]
     [InlineData("INSERT")]
-    [InlineData("CREATE")]
+    [InlineData("insert")]
     public async Task Execute_RelationshipParameters_ShouldBindOnBothMapPaths(string verb)
     {
         // Arrange
@@ -262,8 +262,8 @@ public sealed class GraphParameterTests
             bound.Select(row => ((GraphNode)row[0]!).Id).ShouldBe(inline.Select(row => ((GraphNode)row[0]!).Id));
             bound.Count.ShouldBe(value is null && template.Contains("WHERE", StringComparison.Ordinal) ? 0 : 1);
         }
-        (await session.ExecuteAsync("CREATE (:Bound {x: @p})", parameters, CancellationToken.None)).AffectedCount.ShouldBe(1);
-        (await session.ExecuteAsync($"CREATE (:Inline {{x: {literal}}})", cancellationToken: CancellationToken.None)).AffectedCount.ShouldBe(1);
+        (await session.ExecuteAsync("INSERT (:Bound {x: @p})", parameters, CancellationToken.None)).AffectedCount.ShouldBe(1);
+        (await session.ExecuteAsync($"INSERT (:Inline {{x: {literal}}})", cancellationToken: CancellationToken.None)).AffectedCount.ShouldBe(1);
         var stored = (await RowsAsync(session, "MATCH (a:Bound) RETURN a.x")).Single()[0];
         stored.ShouldBe(value);
         stored?.GetType().ShouldBe(value?.GetType());

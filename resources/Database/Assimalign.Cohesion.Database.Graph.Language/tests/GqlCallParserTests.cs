@@ -16,11 +16,11 @@ public sealed class GqlCallParserTests
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - CALL scopes and nested composites retain semantic AST and render")]
     [InlineData("CALL { RETURN 1 AS y } RETURN y", false, false, -1)]
     [InlineData("CALL () { INSERT (:N) }", false, false, 0)]
-    [InlineData("CALL () { CREATE (n:N) RETURN n AS y } RETURN y", false, false, 0)]
+    [InlineData("CALL () { INSERT (n:N) RETURN n AS y } RETURN y", false, false, 0)]
     [InlineData("CALL () { MERGE (n:N) ON MATCH SET n.x=1 REMOVE n.x } NEXT RETURN 1", false, false, 0)]
     [InlineData("MATCH (n) CALL (n) { DELETE n RETURN 1 AS y } RETURN y", false, false, 1)]
     [InlineData("OPTIONAL CALL () { INSERT (:X) MATCH (n:X) }", true, false, 0)]
-    [InlineData("RETURN 1 AS x NEXT CALL (x) { CALL (x) { CREATE (:N {v:x}) } } NEXT RETURN 1", false, false, 1)]
+    [InlineData("RETURN 1 AS x NEXT CALL (x) { CALL (x) { INSERT (:N {v:x}) } } NEXT RETURN 1", false, false, 1)]
     [InlineData("CALL () { RETURN 1 AS y } RETURN y", false, false, 0)]
     [InlineData("LET x=1 CALL (x) { RETURN x+1 AS y } RETURN y", false, false, 1)]
     [InlineData("LET x=1 CALL (*) { RETURN x+1 AS y } RETURN y", false, true, 0)]
@@ -44,8 +44,8 @@ public sealed class GqlCallParserTests
 
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - CALL write classification follows nested stages and composite operands")]
     [InlineData("CALL () { MATCH (n) RETURN n } RETURN n", false)]
-    [InlineData("CALL () { RETURN 'CREATE (:N)' AS y } RETURN y", false)]
-    [InlineData("CALL () { CALL () { CREATE (:N) } }", true)]
+    [InlineData("CALL () { RETURN 'INSERT (:N)' AS y } RETURN y", false)]
+    [InlineData("CALL () { CALL () { INSERT (:N) } }", true)]
     [InlineData("CALL () { RETURN 1 AS n UNION CALL () { MERGE (:N) } RETURN 2 AS n } RETURN n", true)]
     public void ContainsWrites_NestedStage_ShouldReflectActualMutation(string source, bool expected)
     {
@@ -78,10 +78,10 @@ public sealed class GqlCallParserTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Language] - expression-only bodies refuse embedded CALL at its source location")]
-    [InlineData("RETURN EXISTS { CALL { CREATE (:N) } }")]
-    [InlineData("RETURN COUNT { CALL { CREATE (:N) } }")]
-    [InlineData("RETURN COLLECT { CALL { CREATE (:N) } RETURN 1 AS x }")]
-    [InlineData("RETURN [(a)-[]->(b) | CALL { CREATE (:N) }]")]
+    [InlineData("RETURN EXISTS { CALL { INSERT (:N) } }")]
+    [InlineData("RETURN COUNT { CALL { INSERT (:N) } }")]
+    [InlineData("RETURN COLLECT { CALL { INSERT (:N) } RETURN 1 AS x }")]
+    [InlineData("RETURN [(a)-[]->(b) | CALL { INSERT (:N) }]")]
     public void Parse_InlineCallInExpression_ShouldRefuseAtCall(string source)
     {
         // Arrange / Act

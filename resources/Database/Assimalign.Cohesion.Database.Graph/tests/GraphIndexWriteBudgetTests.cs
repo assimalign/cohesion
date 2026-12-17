@@ -23,7 +23,7 @@ public sealed class GraphIndexWriteBudgetTests
         // Arrange / Act.
         var without = await MeasureAsync(false);
         var with = await MeasureAsync(true);
-        // Assert: each CREATE, the bulk SET and the bulk DELETE have the same charge.
+        // Assert: each INSERT, the bulk SET and the bulk DELETE have the same charge.
         _output.WriteLine($"WRITE_CHARGES|without={string.Join(',', without)}|with={string.Join(',', with)}");
         with.ShouldBe(without);
         // A 200-character exact key needs 5,080 bytes of build workspace. Even an
@@ -45,7 +45,7 @@ public sealed class GraphIndexWriteBudgetTests
         var charges = new List<long>();
         for (int i = 0; i < 32; i++)
         {
-            await session.ExecuteAsync("CREATE (:Person {name:'" + new string('x', 200) + "'})", cancellationToken: CancellationToken.None);
+            await session.ExecuteAsync("INSERT (:Person {name:'" + new string('x', 200) + "'})", cancellationToken: CancellationToken.None);
             charges.Add(session.LastStatementMetrics!.Memory.PeakRetainedBytes);
         }
         foreach (string query in new[] { "MATCH (n:Person) SET n.age=1", "MATCH (n:Person) DELETE n" })

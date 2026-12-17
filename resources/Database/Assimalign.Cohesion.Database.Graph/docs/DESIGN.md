@@ -307,7 +307,7 @@ dependencies scan kind 7, and neither label lookup scans edge declarations.
 A node carrying an identifying label must carry every implied label and satisfy its property
 types and NOT NULL rules. Missing implied labels are refused, never synthesized. Multiple matching
 node types all apply. Open semantics keep additional labels, types and properties writable. Validation uses ValidateNodeAsync for typed creates and staged INSERT,
-CREATE, MERGE, SET and REMOVE. MERGE defers required properties and implied labels until its
+MERGE, SET and REMOVE. MERGE defers required properties and implied labels until its
 final working copy, permitting ON CREATE to complete them. Removing an identifying label removes
 that membership. A closed node must retain at least one membership; deleting a node is permitted. Missing implied labels use CG03012; property
 type and NOT NULL violations retain CG03003. Snapshot writes
@@ -411,16 +411,16 @@ their names, implied labels and properties before retention. Each element must f
 record (CG02009). The codec measures strict UTF-8 lengths before allocating an exact-sized payload
 buffer, so an oversized declaration does not first allocate its encoded bytes. Ordinary catalog
 definitions and graph-type variants share one object slot, keeping property/index records from
-growing for the new variants. Allocation measurement children pin DOTNET_TieredCompilation=0: background tiering otherwise
-shifted CREATE by 144 bytes depending on an injected control allocation. The shared strict
-UTF-8 codec lowers ordinary CREATE/SET/DELETE minima to 38,552/65,944/49,568 bytes and
-typed-label minima to 39,896/67,272/49,568 bytes. Every ceiling is tightened to its new minimum
-plus exactly 128 bytes; the 129-byte/1-KiB regression controls remain unchanged.
-The untyped MATCH (a:U) REMOVE a:Extra allocation guard retains its base minimum of 63,480 bytes
+growing for the new variants. Allocation measurement children pin DOTNET_TieredCompilation=0
+to keep background tiering from shifting INSERT measurements by 144 bytes during injected controls.
+Ordinary INSERT/SET/DELETE minima are 38,368/65,720/49,400 bytes per statement.
+Typed-label minima are 39,712/67,048/49,400 bytes. Each ceiling allows exactly 128 bytes
+above the measured minimum. The regression controls inject 129 bytes or 1 KiB.
+The untyped MATCH (a:U) REMOVE a:Extra allocation guard uses its base minimum of 63,288 bytes
 plus the same 128 bytes, with injected 129-byte and 1-KiB regression controls.
 Typed, indexed and untyped label-removal measurement children reserve and verify a no-GC window so pool trimming cannot
 discard a single minimum sample; production execution retains its normal GC policy.
-The CREATE/SET/DELETE fresh-process minima agree on win-arm64 and win-x64; typed writes have their
+The INSERT/SET/DELETE fresh-process minima agree on win-arm64 and win-x64; typed writes have their
 own allocation guard and injected control. Child measurement processes use the testhost's
 runtime root and assert the matching architecture, including under --arch x64.
 Publication reserves 512 bytes for the singleton type route and
@@ -632,7 +632,7 @@ type denotes existence (a non-null property is required); a type rule permits ab
 CreateConstraintAsync streams the owner's label or relationship-type postings, including self-loops,
 under the writer lock and latest visibility, refusing violations with CG03010. It never materializes
 the graph or the owner's entities and stops at the first violation; an empty type visits no nodes.
-Validation on CREATE/INSERT, SET, REMOVE and MERGE uses the same effective property metadata as unnamed rules.
+Validation on INSERT, SET, REMOVE and MERGE uses the same effective property metadata as unnamed rules.
 DELETE can remove constrained entities. Property validation now carries CG03003 in structured
 diagnostics with unprefixed message text; catalog caller-error translation preserves its actual
 code. The wire continues composing codes at its existing boundary. Dropping one named constraint preserves other constraints
@@ -665,7 +665,7 @@ including for uncheckpointed v1 images.
 
 The graph entity/tree format remains 5. Internal record variants reuse the existing payload
 slots, and constraint-free property reads skip constraint-list allocation. This keeps ordinary
-CREATE/SET/DELETE within the unchanged allocation guards. The NativeAOT guard checks named creation, discovery,
+INSERT/SET/DELETE within the unchanged allocation guards. The NativeAOT guard checks named creation, discovery,
 enforcement and independent drops. Catalog SaveIndexAsync retains same-record upsert semantics;
 typed CreateIndexAsync refuses every existing schema name. Crash images cover committed and abandoned constraint
 creation/drop, independent identities and named-index drop. An empty catalog has no versioned
@@ -1205,17 +1205,17 @@ value lookup of transaction-state index additions at
 (local clone, behavior consulted; no code copied). Latest probes retain
 the dropped-index fallback to a label scan. Ordinary MATCH anchor selection is unchanged.
 EXPLAIN describes the probe and both branches; InMemory/TCP conformance and NativeAOT exercise the
-same stage. Ordinary CREATE/SET/DELETE/MATCH retain their existing paths and lock resources. Release fixtures
+same stage. Ordinary INSERT/SET/DELETE/MATCH retain their existing paths and lock resources. Release fixtures
 retain their base allocation ceilings: the MERGE count box is allocated only in its branch, and
 flow cleanup reuses RunAsync's existing finally without growing ordinary operations.
 The fix-pass Release fixtures retain the pre-fix MATCH planning/execution minima and enforce
-the measured ordinary CREATE, SET and DELETE allocation ceilings; MERGE-only checks avoid
+the measured ordinary INSERT, SET and DELETE allocation ceilings; MERGE-only checks avoid
 captured delegates that would grow every plan's closure.
 Ordinary-write measurements run their own warm-up in a fresh fixture process with fixed catalog
 label identities, keeping the posting layout and runner state reproducible. Their ceilings use
 that fixture's current-head minima plus 128 bytes, excluding the 4096-byte difference previously
 observed in combined runs; that difference is not attributed to snapshot bookkeeping. Injection
-tests require the guards to reject an additional 1 KiB on CREATE and DELETE, and a 129-byte payload on SET and DELETE. Successful assertions stay
+tests require the guards to reject an additional 1 KiB on INSERT and DELETE, and a 129-byte payload on SET and DELETE. Successful assertions stay
 outside measured loops; unexpected outcomes still fail immediately. Existing MATCH ceilings
 and runtime compilation settings are unchanged.
 
@@ -1244,7 +1244,7 @@ allocator's range, so no allocated catalog/property-index object can collide. Th
 No registry, public API, Transactions change or storage format is needed. These locks belong to
 the transaction and remain held through commit/rollback, including an empty or matched return.
 The writer lock is mandatory: differently expressed overlapping patterns, and ordinary writes,
-must also serialize with this decision. Ordinary CREATE/SET/DELETE acquire no additional lock and
+must also serialize with this decision. Ordinary INSERT/SET/DELETE acquire no additional lock and
 pay no new check. The source comment establishes lock/latch order; probes take only read latches
 and must neither mutate nor acquire locks. Normal operation abort and coordinator undo release
 ownership on exception/cancellation/disposal; an ended owner's late grant is explicitly released.
@@ -1547,7 +1547,7 @@ Neo4j references followed. No public interface, disk or wire contract changes ar
 ### Inline CALL planning and execution (#1807, GQ-N1 and GQ-N2)
 
 [OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs its body once for each incoming row, in input order.
-A body may use MATCH, INSERT/CREATE, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write in its
+A body may use MATCH, INSERT, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write in its
 final segment. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
 all current bindings; a name list imports exactly those names. Imports retain their binding kinds
 and remain visible across inner WITH, NEXT and composite boundaries. Inner declarations stay
@@ -1784,7 +1784,7 @@ GraphUnionWireTests covers InMemory and TCP, refusals, entity-list admission and
 
 The planner validates each source-ordered stage against its incoming scope. LET adds bindings; FOR/UNWIND retains a proven node or relationship element kind from COLLECT, homogeneous entity lists and compatible result branches, while unproven or mixed elements stay Value bindings; a RETURN/NEXT or WITH boundary retains only referenceable projected columns, including entity kinds, optionality, composite possibilities and Int64 COUNT metadata. Carried columns use binding names independently of displayed source text; duplicate carried names are CG01015 during planning, including EXPLAIN. MATCH anchors prefer carried entities. An INSERT introduces its label and relationship-type names for later stages without retaining negative token-cache entries. Unknown names empty only their MATCH stage.
 
-WITH WHERE validates independently of ORDER BY expression reuse. DISTINCT or aggregation restricts it to projected bindings; other WITH predicates also see incoming bindings. An out-of-scope reference or aggregate in WHERE is CG05001 during planning; aggregate aliases remain usable. MATCH declares every comma-separated pattern part before validating its maps. For paths without selectors or inline WHERE, inline maps are predicates on the complete bound clause: available inputs can filter early, while references to later pattern parts wait until the clause is fully bound, including anonymous elements and either expansion direction. Only literal/parameter equalities supply property-index seeks, so a deferred predicate cannot narrow the scan candidates. INSERT/CREATE maps may reference only the incoming scope (CG05001 otherwise). Member access on value bindings admits maps and entities and propagates the accessed value's composite/entity shape; known scalar owners are CG03003 during planning, and invalid runtime containers are CG02013.
+WITH WHERE validates independently of ORDER BY expression reuse. DISTINCT or aggregation restricts it to projected bindings; other WITH predicates also see incoming bindings. An out-of-scope reference or aggregate in WHERE is CG05001 during planning; aggregate aliases remain usable. MATCH declares every comma-separated pattern part before validating its maps. For paths without selectors or inline WHERE, inline maps are predicates on the complete bound clause: available inputs can filter early, while references to later pattern parts wait until the clause is fully bound, including anonymous elements and either expansion direction. Only literal/parameter equalities supply property-index seeks, so a deferred predicate cannot narrow the scan candidates. INSERT maps may reference only the incoming scope (CG05001 otherwise). Member access on value bindings admits maps and entities and propagates the accessed value's composite/entity shape; known scalar owners are CG03003 during planning, and invalid runtime containers are CG02013.
 
 Behavior consulted, no code copied, relative to C:/Source/repos/neo4j/neo4j:
 community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Clause.scala:1723-1724,1965,1998-2030; front-end/rewriting/src/main/scala/org/neo4j/cypher/internal/rewriting/rewriters/PropertyPredicateNormalizer.scala:35-41; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticPatternCheck.scala:101-103; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticError.scala:725; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticExpressionCheck.scala:495 and interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/commands/expressions/Property.scala:43-79 (the latter paths are also under community/cypher).
@@ -2479,8 +2479,8 @@ and catalog queries are rejected as path requests before execution. This new req
 existing public interfaces and does not infer paths from scalar rows.
 
 The [supported-clause matrix](../../Assimalign.Cohesion.Database.Graph.Language/docs/DESIGN.md#supported-clause-matrix)
-is the single executable-language inventory: MATCH, OPTIONAL MATCH, WHERE, LET, FILTER, FOR/UNWIND, RETURN/NEXT, WITH, INSERT, CREATE (compatibility
-extension), DELETE, DETACH DELETE, SHOW (catalog extension), GROUP BY and LABEL EXPRESSION.
+is the single executable-language inventory: MATCH, OPTIONAL MATCH, WHERE, LET, FILTER, FOR/UNWIND, RETURN/NEXT, WITH, INSERT,
+DELETE, DETACH DELETE, SHOW (catalog extension), GROUP BY and LABEL EXPRESSION.
 COUNT, SUM, AVG, MIN, MAX, COLLECT_LIST and collect execute with implicit or explicit grouping.
 Core scalar functions and CAST execute as described below; graph selection and language DDL are not advertised. ORDER BY, OFFSET, SKIP and LIMIT execute
 after RETURN, as described below. Label/type/index management is the
@@ -2782,7 +2782,7 @@ model-owned catalog exchange over the shared `Database.Client` connection infras
 the server owns the listener and its accepted sessions. Startup authentication binds each connection
 to one database. Typed scalar result columns and rows use the Graph-owned codecs, including GUID
 identities and nullable ownership values. The same `Execute` exchange now serves scalar `MATCH`,
-`CREATE`, `DELETE` and `DETACH DELETE` through the engine session; ownership, cycle and mutation
+`INSERT`, `DELETE` and `DETACH DELETE` through the engine session; ownership, cycle and mutation
 validation remain engine responsibilities. Entity and path projections use `ExecutePaths`, which
 dispatches a `GraphPathsQueryRequest` and writes one `Path` frame for each real engine path,
 followed by `PathsComplete`. Ordinary `Execute` rejects unsupported entity-shaped values instead
@@ -4665,7 +4665,7 @@ Before direct open records a receipt for an unknown index owner, it loads every 
 
 The journal bound is also checked with a 256 KiB trigger above the largest chunk delta, requiring a window that accumulates multiple chunks. The original 64 KiB comparison still measures the reduction from the former whole-build bracket.
 
-Exact property keys count UTF-16BE bytes and zero escapes before encoding, and builds reserve their temporary prefix and composite buffers before allocation through a high-water mark. Ordinary CREATE, SET and DELETE do not reserve exact-key workspace, with any text index, including one on the same label and property. Text extraction already walks the original string and reserves each fixed nine-byte trigram before yielding it. Planner enum validation uses allocation-free comparisons; GC eviction of reflection enum caches must not alter ordinary-write allocation floors or ceilings.
+Exact property keys count UTF-16BE bytes and zero escapes before encoding, and builds reserve their temporary prefix and composite buffers before allocation through a high-water mark. Ordinary INSERT, SET and DELETE do not reserve exact-key workspace, with any text index, including one on the same label and property. Text extraction already walks the original string and reserves each fixed nine-byte trigram before yielding it. Planner enum validation uses allocation-free comparisons; GC eviction of reflection enum caches must not alter ordinary-write allocation floors or ceilings.
 
 Indexed-write allocation children warm and measure in a verified GC-free window, so Gen2 trimming cannot hide their unique smallest encoded-preimage sample and raise the observed DELETE floor by 248 B. Preallocated probes record allocations, pre-image bytes, page counts and threads, emitting diagnostics after measurement; Debug and Release hosts run the optimized child with unchanged ceilings, 128 B headroom and injected 129-byte controls.
 

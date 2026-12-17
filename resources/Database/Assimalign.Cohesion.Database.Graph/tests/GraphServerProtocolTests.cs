@@ -101,7 +101,7 @@ public sealed class GraphServerProtocolTests
     [Theory(DisplayName = "Cohesion Test [Database.Graph] - Server: invalid path requests fail without returning scalar frames")]
     [InlineData("MATCH (n) RETURN n.name")]
     [InlineData("MATCH (n) RETURN n,n")]
-    [InlineData("CREATE (n:Injected) RETURN n")]
+    [InlineData("INSERT (n:Injected) RETURN n")]
     [InlineData("MATCH (n) DETACH DELETE n")]
     [InlineData("SHOW LABELS")]
     [InlineData("EXPLAIN MATCH (n) RETURN n")]

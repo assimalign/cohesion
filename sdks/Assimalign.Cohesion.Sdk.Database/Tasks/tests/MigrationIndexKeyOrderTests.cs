@@ -54,7 +54,7 @@ public sealed class MigrationIndexKeyOrderTests
         statements.ShouldContain(statement => statement.Contains("(a DESC NULLS FIRST)", StringComparison.Ordinal));
         var metadata = new System.Collections.Generic.List<object?[]>();
         await using (var result = (await session.ExecuteAsync(
-            "SELECT INDEX_NAME,COLUMN_NAME,IS_UNIQUE,IS_PRIMARY_KEY,DIRECTION,NULL_PLACEMENT FROM INFORMATION_SCHEMA.INDEXES WHERE TABLE_NAME='t' ORDER BY INDEX_NAME,ORDINAL_POSITION",
+            "SELECT INDEX_NAME,COLUMN_NAME,IS_UNIQUE,IS_PRIMARY_KEY,DIRECTION,NULL_PLACEMENT FROM COHESION_SCHEMA.INDEXES WHERE TABLE_NAME='t' ORDER BY INDEX_NAME,ORDINAL_POSITION",
             cancellationToken: CancellationToken.None)).ShouldBeAssignableTo<Assimalign.Cohesion.Database.Execution.DatabaseResultSet>())
         {
             await foreach (var row in result.GetRowsAsync(CancellationToken.None))

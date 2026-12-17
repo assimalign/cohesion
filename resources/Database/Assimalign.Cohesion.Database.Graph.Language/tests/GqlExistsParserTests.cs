@@ -74,7 +74,7 @@ public sealed class GqlExistsParserTests
     [InlineData("EXISTS { CALL something() }")]
     [InlineData("EXISTS { MATCH (a) ORDER BY a.k }")]
     [InlineData("EXISTS { MATCH (a) LIMIT 1 }")]
-    [InlineData("EXISTS { CREATE (a) }")]
+    [InlineData("EXISTS { MATCH (a) INSERT (b) }")]
     [InlineData("EXISTS { INSERT (a) }")]
     [InlineData("EXISTS { MATCH (a) SET a.k = 1 }")]
     [InlineData("EXISTS { MATCH (a) DELETE a }")]

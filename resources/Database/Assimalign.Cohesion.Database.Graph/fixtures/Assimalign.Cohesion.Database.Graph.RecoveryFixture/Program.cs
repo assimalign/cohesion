@@ -38,7 +38,7 @@ if (args[0] == "seed")
 {
     var db = await engine.CreateDatabaseAsync("crash");
     await using var session = await db.CreateSessionAsync();
-    await session.ExecuteAsync("CREATE (a:Person {name:'a'})-[r:LINK]->(b:Person {name:'b'})");
+    await session.ExecuteAsync("INSERT (a:Person {name:'a'})-[r:LINK]->(b:Person {name:'b'})");
     await GraphSchema.Open(db, session).CreateIndexAsync("Person", "by_name", "name");
     await session.ExecuteAsync("MATCH (a:Person {name:'a'}) SET a.committed=TRUE");
     await session.ExecuteAsync("FOR k IN [1,2,1] CALL (k) { MERGE (n:CallRecovery {k:k}) ON CREATE SET n.visits=1 ON MATCH SET n.visits=n.visits+1 }");
@@ -48,7 +48,7 @@ if (args[0] == "seed")
     await session.BeginTransactionAsync();
     await session.ExecuteAsync("FOR k IN [1,3] CALL (k) { MERGE (n:CallRecovery {k:k}) SET n.visits=99 }");
     await session.ExecuteAsync("MATCH (a:Person {name:'a'}) DETACH DELETE a");
-    await session.ExecuteAsync("CREATE (a:Person {name:'partial'})-[r:PARTIAL]->(b:Person {name:'partial2'})");
+    await session.ExecuteAsync("INSERT (a:Person {name:'partial'})-[r:PARTIAL]->(b:Person {name:'partial2'})");
     await session.ExecuteAsync("MATCH (b:Person {name:'b'}) SET b.name='b2'");
     await session.ExecuteAsync("MATCH (b:Person {name:'b2'}) REMOVE b:Person SET b:Other");
     if (!before.SequenceEqual(await PersonNamesAsync(observer)))
