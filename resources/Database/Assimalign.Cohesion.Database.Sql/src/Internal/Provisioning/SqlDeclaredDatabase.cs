@@ -188,7 +188,7 @@ internal sealed partial class SqlDeclaredDatabase
         Collation existing = database.Catalog.DefaultCollation;
         if (existing.Id != Collation.Id)
         {
-            throw new SqlSchemaMigrationException(
+            throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.CollationMismatch,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredDatabaseProvisionAsyncFailure, SqlProvisioningCodes.CollationMismatch, engine.Name, Name, existing.Name, Collation.Name));
         }
 
@@ -218,18 +218,20 @@ internal sealed partial class SqlDeclaredDatabase
             : database.Definitions.FindUnresolvedPreparation(preparation, cancellationToken);
         if (validation.Definition is { } unresolved)
         {
+            var failure = SqlEvaluationException.UnregisteredFunction(unresolved);
             throw new SqlSchemaMigrationException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredDatabaseProvisionAsyncFailure2, engine.Name, Name, unresolved.Describe()),
-                SqlEvaluationException.UnregisteredFunction(unresolved));
+                failure.Diagnostics, failure);
         }
 
         // The same rule for a column of a domain (phase E3): the database opens and writes to the
         // column fail, but the application that declares the database removed the domain.
         if (validation.Domain is { } domain)
         {
+            var failure = SqlEvaluationException.UnregisteredDomain(domain);
             throw new SqlSchemaMigrationException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredDatabaseProvisionAsyncFailure3, engine.Name, Name, domain.Describe()),
-                SqlEvaluationException.UnregisteredDomain(domain));
+                failure.Diagnostics, failure);
         }
     }
 
@@ -250,7 +252,7 @@ internal sealed partial class SqlDeclaredDatabase
             {
                 throw new SqlSchemaMigrationException(
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenOrCreateAsyncFailure, SqlProvisioningCodes.Drift, engine.Name, Name),
-                    missing);
+                    missing.Diagnostics, missing);
             }
         }
 
@@ -261,7 +263,7 @@ internal sealed partial class SqlDeclaredDatabase
     private static SqlSchemaMigrationException Refuse(string engineName, DatabaseName databaseName, string reason, Exception? inner)
     {
         string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDeclaredDatabaseRefuseFailure, SqlProvisioningCodes.DeclarationRefused, engineName, databaseName, reason);
-        return inner is null ? new SqlSchemaMigrationException(message) : new SqlSchemaMigrationException(message, inner);
+        return SqlSchemaMigrationException.Create(SqlProvisioningCodes.DeclarationRefused, message, inner);
     }
 
     private sealed class DebugView

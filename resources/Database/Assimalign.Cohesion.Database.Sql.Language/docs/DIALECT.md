@@ -3518,7 +3518,7 @@ NOT NULL, CHECK, domain or identity failures on SET NULL/DEFAULT rows, following
 executor/nodeModifyTable.c:2371-2383 and utils/adt/ri_triggers.c:887,923-955. A retained failure
 performs no further parent-row locking, so a stale matched parent cannot mask the statement error.
 CS04064 identifies actual target-version conflicts. Cascade snapshot crosschecks and matched-parent
-version checks retain plain DML's uncoded transaction-abort contract, as do host-ended transactions
+version checks retain plain DML's CS04005 transaction-abort diagnostic, as do host-ended transactions
 and abandoned lock owners. The
 [review regression corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeReviewRegressionTests.cs)
 pins these conditions and unchanged tables on refusal.

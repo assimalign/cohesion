@@ -178,7 +178,7 @@ internal sealed class TestEngine : DatabaseEngine
         {
             if (_databases.ContainsKey(name) || _existing.Contains(name))
             {
-                throw new DatabaseException($"Database '{name}' already exists.");
+                throw DatabaseException.CreateRootFailure("CK03001", $"Database '{name}' already exists.");
             }
 
             var database = new TestDatabase(name, this, log: Log, closeGate: CloseGate);
@@ -220,7 +220,7 @@ internal sealed class TestEngine : DatabaseEngine
 
             if (!_existing.Contains(name))
             {
-                throw new DatabaseNotFoundException($"Database '{name}' does not exist.");
+                throw new DatabaseNotFoundException($"Database '{name}' does not exist.", [new Types.Diagnostic { Code = "CK03002", Severity = Types.DiagnosticSeverity.Error }], null);
             }
 
             var reopened = new TestDatabase(name, this, log: Log, closeGate: CloseGate);
@@ -239,7 +239,7 @@ internal sealed class TestEngine : DatabaseEngine
         {
             if (!_existing.Remove(name))
             {
-                throw new DatabaseNotFoundException($"Database '{name}' does not exist.");
+                throw new DatabaseNotFoundException($"Database '{name}' does not exist.", [new Types.Diagnostic { Code = "CK03002", Severity = Types.DiagnosticSeverity.Error }], null);
             }
 
             // Let go of the instance first, then close it under the lock: the close waits for one a

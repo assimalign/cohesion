@@ -367,7 +367,7 @@ public sealed class BlobDatabaseSession : DatabaseSession
 
         if (operation is not null)
         {
-            await operation.AbortAsync(new DatabaseException(_errorSessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
+            await operation.AbortAsync(DatabaseException.CreateEngineFailure("CK07004", _errorSessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
         }
     }
 

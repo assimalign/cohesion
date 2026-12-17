@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide.Web.Tests</RootNamespace>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide.Web" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide.Web.WebFixture" />
+    </ItemGroup>
+</Project>

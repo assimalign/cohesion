@@ -15,7 +15,8 @@ Each tool's descriptor identifies it in the sidebar. The tool returns data for
 the shell to render, including forms, file pickers, and modal questions. A tool can open a
 multi-file picker, advertise file drops on a tree action, or resume a command with the
 answer to a question. The [Database tool](../../Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md)
-is the first implementation.
+and [Web APIs tool](../../Assimalign.Cohesion.Ide.Web/docs/OVERVIEW.md)
+share the contract. A `TextView` displays literal, read-only text such as an HTTP response body.
 
 Use `IdeJsonContext.Default` for serialization and `RpcFraming` for streams. Send
 `cohesion/initialize` with contract version 1 before making tool requests. The

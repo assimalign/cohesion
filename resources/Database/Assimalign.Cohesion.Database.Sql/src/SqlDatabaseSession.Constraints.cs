@@ -62,7 +62,7 @@ public sealed partial class SqlDatabaseSession
                 transaction.Context.State == TransactionState.Active && !TransactionCoordinator.IsPartialUndoPending(transaction.Context))
             { _coordinator.LockManager.ReleaseSince(start); }
             if (error is TransactionDeadlockException deadlock) { throw SqlExecutionException.Deadlock(deadlock); }
-            if (error is TransactionAbortedException aborted) { throw new DatabaseTransactionAbortedException(aborted.Message, aborted); }
+            if (error is TransactionAbortedException aborted) { throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, aborted); }
             if (transaction is not null && SqlDatabase.IsStorageFailure(error))
             {
                 var failure = transaction.RecordStorageFailure(_database.TranslateFailure(error));

@@ -5,14 +5,25 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Text.Json;
 using System.Text.Unicode;
 
 // Deviates from the repo RootNamespace rule per design decision: linked source keeps the
-// Database.Hosting namespace in the IDE Database tool (general-rules.md, Shared source).
-namespace Assimalign.Cohesion.Database.Hosting.Internal;
+// Hosting namespace in every consumer (general-rules.md, Shared source).
+namespace Assimalign.Cohesion.Hosting.Internal;
 
-internal sealed record ConnectionResource(string Kind, string Engine, string Model, string[] Endpoints, string[] Databases);
+internal abstract record ConnectionResource(string Kind, string[] Endpoints);
+
+internal sealed record DatabaseResource(string Engine, string Model, string[] Endpoints, string[] Databases)
+    : ConnectionResource("database", Endpoints);
+
+internal sealed record WebResource(string[] Endpoints, WebRoute[] Routes, OpenApiRoute[] OpenApi, bool RoutesTruncated = false)
+    : ConnectionResource("web", Endpoints);
+
+internal sealed record WebRoute(string[] Methods, string Pattern, string? Name = null);
+
+internal sealed record OpenApiRoute(string Document, string Format);
 
 internal sealed record ConnectionFile(
     int ProcessId,
@@ -23,7 +34,8 @@ internal sealed record ConnectionFile(
     string? CohesionVersion = null,
     string? ProjectPath = null)
 {
-    private const int maxBytes = 64 * 1024;
+    internal const int MaxRoutes = 4096;
+    private const int maxBytes = 1024 * 1024;
     private const int maxStringLength = 512;
 
     internal static string? DefaultDirectory
@@ -35,9 +47,9 @@ internal sealed record ConnectionFile(
         }
     }
 
-    internal string FileName => GetFileName(ProcessId, Application, 0);
+    internal string FileName => GetFileName(ProcessId, Application, 0, web: Resources is [WebResource]);
 
-    internal static string GetFileName(int processId, string application, long sequence)
+    internal static string GetFileName(int processId, string application, long sequence, bool web = false)
     {
         Span<char> name = stackalloc char[Math.Min(application.Length, 64)];
         for (int i = 0; i < name.Length; i++)
@@ -45,9 +57,28 @@ internal sealed record ConnectionFile(
             char c = application[i];
             name[i] = char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' ? c : '_';
         }
+        string suffix = web ? ".web" : string.Empty;
         return sequence == 0
-            ? string.Create(CultureInfo.InvariantCulture, $"{processId}-{name}.json")
-            : string.Create(CultureInfo.InvariantCulture, $"{processId}-{name}.{sequence}.json");
+            ? string.Create(CultureInfo.InvariantCulture, $"{processId}-{name}{suffix}.json")
+            : string.Create(CultureInfo.InvariantCulture, $"{processId}-{name}{suffix}.{sequence}.json");
+    }
+
+    internal static string FormatEndpoint(string scheme, IPEndPoint endpoint)
+    {
+        IPAddress address = endpoint.Address;
+        if (address.Equals(IPAddress.Any)) { address = IPAddress.Loopback; }
+        if (address.Equals(IPAddress.IPv6Any)) { address = IPAddress.IPv6Loopback; }
+        return $"{scheme}://{new IPEndPoint(address, endpoint.Port)}";
+    }
+
+    // File-system messages can include the profile or even a failing parent directory.
+    // Call only inside the consuming event source's IsEnabled check.
+    internal static string GetFailureMessage(Exception exception, string directory)
+    {
+        string message = exception.Message.Replace(directory + Path.DirectorySeparatorChar, string.Empty, StringComparison.Ordinal)
+            .Replace(directory, "run", StringComparison.Ordinal);
+        return message.Contains(Path.DirectorySeparatorChar) || message.Contains(Path.AltDirectorySeparatorChar)
+            ? "The local connection file path is unavailable." : message;
     }
 
     // A temporary file may be incomplete, so the sweep needs only its leading PID.
@@ -113,16 +144,51 @@ internal sealed record ConnectionFile(
         {
             writer.WriteStartObject();
             writer.WriteString("kind", resource.Kind);
-            writer.WriteString("engine", resource.Engine);
-            writer.WriteString("model", resource.Model);
-            WriteStrings(writer, "endpoints", resource.Endpoints);
-            WriteStrings(writer, "databases", resource.Databases);
+            if (resource is DatabaseResource database)
+            {
+                writer.WriteString("engine", database.Engine);
+                writer.WriteString("model", database.Model);
+                WriteStrings(writer, "endpoints", database.Endpoints);
+                WriteStrings(writer, "databases", database.Databases);
+            }
+            else if (resource is WebResource web)
+            {
+                WriteWeb(writer, web);
+            }
             writer.WriteEndObject();
         }
         writer.WriteEndArray();
         writer.WriteEndObject();
         writer.Flush();
         return buffer.WrittenSpan.ToArray();
+    }
+
+    private static void WriteWeb(Utf8JsonWriter writer, WebResource web)
+    {
+        WriteStrings(writer, "endpoints", web.Endpoints);
+        writer.WriteStartArray("routes");
+        foreach (WebRoute route in web.Routes)
+        {
+            writer.WriteStartObject();
+            WriteStrings(writer, "methods", route.Methods);
+            writer.WriteString("pattern", route.Pattern);
+            if (route.Name is not null) { writer.WriteString("name", route.Name); }
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
+        if (web.RoutesTruncated) { writer.WriteBoolean("routesTruncated", true); }
+        if (web.OpenApi.Length > 0)
+        {
+            writer.WriteStartArray("openApi");
+            foreach (OpenApiRoute route in web.OpenApi)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("document", route.Document);
+                writer.WriteString("format", route.Format);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
     }
 
     private static void WriteStrings(Utf8JsonWriter writer, string name, string[] values)
@@ -137,7 +203,8 @@ internal sealed record ConnectionFile(
 
     // Bound the read itself, even if the path is replaced between the stat and the open.
     // Callers decide whether to report I/O failures or retry on the next scan.
-    internal static bool TryRead(string path, [NotNullWhen(true)] out ConnectionFile? file, bool requirePrivateWrite = false)
+    internal static bool TryRead(string path, [NotNullWhen(true)] out ConnectionFile? file,
+        bool requirePrivateWrite = false, string? resourceKind = null)
     {
         file = null;
         var info = new FileInfo(path);
@@ -161,10 +228,11 @@ internal sealed record ConnectionFile(
 
         byte[] bytes = new byte[length];
         return stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false) == bytes.Length
-            && stream.ReadByte() == -1 && TryParse(bytes, out file);
+            && stream.ReadByte() == -1 && TryParse(bytes, out file, resourceKind);
     }
 
-    internal static bool TryParse(ReadOnlyMemory<byte> utf8, [NotNullWhen(true)] out ConnectionFile? file)
+    internal static bool TryParse(ReadOnlyMemory<byte> utf8, [NotNullWhen(true)] out ConnectionFile? file,
+        string? resourceKind = null)
     {
         file = null;
         if (utf8.Length > maxBytes || !Utf8.IsValid(utf8.Span))
@@ -199,21 +267,29 @@ internal sealed record ConnectionFile(
                 {
                     return false;
                 }
-                if (kind != "database")
+                // A tool interested in one kind need not validate or materialize another kind's fields.
+                if (resourceKind is not null && kind != resourceKind)
                 {
-                    // Other areas define their own resource fields within the same document.
                     continue;
                 }
 
-                if (!TryString(item, "engine", out string? engine) || string.IsNullOrWhiteSpace(engine)
-                    || !TryString(item, "model", out string? model) || string.IsNullOrEmpty(model)
-                    || !TryStrings(item, "endpoints", 16, out string[] endpoints)
-                    || !TryStrings(item, "databases", 256, out string[] databases)
-                    || Array.Exists(databases, string.IsNullOrWhiteSpace))
+                if (kind == "database")
                 {
-                    return false;
+                    if (!TryString(item, "engine", out string? engine) || string.IsNullOrWhiteSpace(engine)
+                        || !TryString(item, "model", out string? model) || string.IsNullOrEmpty(model)
+                        || !TryStrings(item, "endpoints", 16, out string[] endpoints)
+                        || !TryStrings(item, "databases", 256, out string[] databases)
+                        || Array.Exists(databases, string.IsNullOrWhiteSpace))
+                    {
+                        return false;
+                    }
+                    resources[index++] = new DatabaseResource(engine, model, endpoints, databases);
                 }
-                resources[index++] = new ConnectionResource(kind, engine, model, endpoints, databases);
+                else if (kind == "web")
+                {
+                    if (!TryReadWeb(item, out var web)) { return false; }
+                    resources[index++] = web;
+                }
             }
 
             Array.Resize(ref resources, index);
@@ -229,6 +305,68 @@ internal sealed record ConnectionFile(
             // GetString rejects unpaired surrogate escapes when decoding a JSON string.
             return false;
         }
+    }
+
+    private static bool TryReadWeb(JsonElement item, [NotNullWhen(true)] out WebResource? resource)
+    {
+        resource = null;
+        if (!TryStrings(item, "endpoints", int.MaxValue, out string[] endpoints)
+            || Array.Exists(endpoints, static endpoint => !IsWebEndpoint(endpoint))
+            || !TryArray(item, "routes", MaxRoutes, out JsonElement entries))
+        {
+            return false;
+        }
+
+        bool truncated = false;
+        if (item.TryGetProperty("routesTruncated", out var flag))
+        {
+            if (flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) { return false; }
+            truncated = flag.GetBoolean();
+        }
+
+        var routes = new WebRoute[entries.GetArrayLength()];
+        int index = 0;
+        foreach (JsonElement route in entries.EnumerateArray())
+        {
+            if (route.ValueKind != JsonValueKind.Object
+                || !TryStrings(route, "methods", int.MaxValue, out string[] methods)
+                || Array.Exists(methods, static method => method.Length is 0 or > 32
+                    || method.AsSpan().ContainsAnyExcept("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+                || !TryString(route, "pattern", out string? pattern)
+                || !TryString(route, "name", out string? name, optional: true) || name is "")
+            {
+                return false;
+            }
+            routes[index++] = new WebRoute(methods, pattern!, name);
+        }
+
+        OpenApiRoute[] documents = [];
+        if (item.TryGetProperty("openApi", out var openApi))
+        {
+            if (openApi.ValueKind != JsonValueKind.Array) { return false; }
+            documents = new OpenApiRoute[openApi.GetArrayLength()];
+            index = 0;
+            foreach (JsonElement document in openApi.EnumerateArray())
+            {
+                if (document.ValueKind != JsonValueKind.Object
+                    || !TryString(document, "document", out string? pattern)
+                    || !TryString(document, "format", out string? format) || format is not ("json" or "yaml"))
+                {
+                    return false;
+                }
+                documents[index++] = new OpenApiRoute(pattern!, format);
+            }
+        }
+
+        resource = new WebResource(endpoints, routes, documents, truncated);
+        return true;
+    }
+
+    private static bool IsWebEndpoint(string value)
+    {
+        int prefix = value.StartsWith("https://", StringComparison.Ordinal) ? 8
+            : value.StartsWith("http://", StringComparison.Ordinal) ? 7 : 0;
+        return prefix != 0 && IPEndPoint.TryParse(value.AsSpan(prefix), out var endpoint) && endpoint.Port > 0;
     }
 
     private static bool TryInteger(JsonElement parent, string name, out int value)
@@ -288,10 +426,32 @@ internal sealed record ConnectionFile(
         {
             ConnectionResource left = Resources[i];
             ConnectionResource right = other.Resources[i];
-            if (left.Kind != right.Kind || left.Engine != right.Engine || left.Model != right.Model
-                || !left.Endpoints.AsSpan().SequenceEqual(right.Endpoints) || !left.Databases.AsSpan().SequenceEqual(right.Databases))
+            if (left.Kind != right.Kind || !left.Endpoints.AsSpan().SequenceEqual(right.Endpoints))
             {
                 return false;
+            }
+            if (left is DatabaseResource a && right is DatabaseResource b
+                && (a.Engine != b.Engine || a.Model != b.Model || !a.Databases.AsSpan().SequenceEqual(b.Databases)))
+            {
+                return false;
+            }
+            if (left is WebResource x && right is WebResource y)
+            {
+                if (x.RoutesTruncated != y.RoutesTruncated || !x.OpenApi.AsSpan().SequenceEqual(y.OpenApi)
+                    || x.Routes.Length != y.Routes.Length)
+                {
+                    return false;
+                }
+                for (int j = 0; j < x.Routes.Length; j++)
+                {
+                    WebRoute first = x.Routes[j];
+                    WebRoute second = y.Routes[j];
+                    if (first.Pattern != second.Pattern || first.Name != second.Name
+                        || !first.Methods.AsSpan().SequenceEqual(second.Methods))
+                    {
+                        return false;
+                    }
+                }
             }
         }
         return true;

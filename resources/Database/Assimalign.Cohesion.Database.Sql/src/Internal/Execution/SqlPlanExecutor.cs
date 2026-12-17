@@ -1595,8 +1595,7 @@ internal sealed partial class SqlPlanExecutor
         {
             Storage = _storage,
             ExistingIndexes = [registration with { ObjectId = _indexManager.PageOwner(registration) }],
-            TransactionSource = context => coordinator.TryGetStorageTransaction(context, out var bracket) ? bracket
-                : throw new DatabaseException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ResolveStatementBracketDatabase, context.Sequence)),
+            TransactionSource = context => SqlDatabase.ResolveStatementBracket(coordinator, context),
         });
         manager.TryGetIndex(_indexManager.PageOwner(registration), name, out var index);
         return index!;

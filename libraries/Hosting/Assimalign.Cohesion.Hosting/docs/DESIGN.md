@@ -205,6 +205,31 @@ developer-machine environment; `IsDevelopment()` identifies an ordinary deployab
 and grants no developer-only fallback. Names come from `AppEnvironment.Keys`; plain-host and
 Core unset defaults remain Production.
 
+## Local run files
+
+The internal [RunFiles module](../shared/RunFiles) defines the
+[version 1 snapshot](../../../../assets/schemas/cohesion.run.json) for local resource discovery.
+[Database.Hosting](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file),
+[Web.Hosting](../../../../resources/Web/Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file)
+and [Ide.Database](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+link it as shared source. Each assembly gets private types in `Assimalign.Cohesion.Hosting.Internal`.
+The generic host itself has no publication policy or dependency on resource assemblies.
+
+`ConnectionFile` reads and writes UTF-8 JSON explicitly, with a 1 MiB limit, up to 64
+resources and strings up to 512 characters. The resource kind selects the database or
+Web fields. Unknown properties and kinds are skipped. A reader can select one kind before
+decoding its fields, so the Database tool never needs to materialize a Web route table.
+Process checks pair the PID with the UTC start time, allowing two seconds of clock skew.
+
+Each runtime owns its sequence counter, event source, error messages and application-local
+lock. Its publisher captures resources after startup and uses `RunFilePublisher<TContext>`
+for the shared file operations. The writer refuses a linked run directory, enforces owner-only
+permissions on Unix (`0700` directory, `0600` file), sweeps dead processes' files and flushes
+a unique temporary file in the same directory before atomic replacement. The move and stop
+share the application's lock so a late publish cannot recreate a stopped program's file.
+The runtime removes only its own file. The Web suffix separates the two runtimes' sequences
+when both programs have the same PID and entry assembly.
+
 ## Startup-hook rejection (Phase 29)
 
 A failure in `OnStartingAsync` consumes no service lifecycle work. The host resets

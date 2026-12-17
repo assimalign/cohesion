@@ -361,6 +361,7 @@ public sealed class GraphTransactionFailureTests
 
         // Assert
         rejections.Count.ShouldBe(5);
+        traversal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05001");
         traversal.Message.ShouldStartWith("CG05001", Case.Sensitive);
         state.ShouldBe(TransactionState.Active);
         transaction.State.ShouldBe(TransactionState.Committed);
@@ -960,7 +961,7 @@ public sealed class GraphTransactionFailureTests
         // Assert
         unspent.ShouldBe(0);
         StorageOfflineException.Find(error).ShouldNotBeNull();
-        error.Code.ShouldBe("CG06012");
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06012");
         stateAfterCommit.ShouldBe(TransactionState.Faulted);
         session.CurrentTransaction.ShouldBeNull();
         (await Rows(observer, "SHOW LABELS")).ShouldBeEmpty();
