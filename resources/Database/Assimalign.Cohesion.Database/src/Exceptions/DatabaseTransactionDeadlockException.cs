@@ -15,27 +15,12 @@ namespace Assimalign.Cohesion.Database;
 /// The area-root surface of the transaction kernel's
 /// <c>TransactionDeadlockException</c>, wrapped at the model boundary per the
 /// area error policy. On the wire this is an <c>ExecutionFailure</c> whose
-/// diagnostics identify the deadlock when supplied by the model. Under statement atomicity,
+/// diagnostics identify the deadlock. Under statement atomicity,
 /// only the failed statement is undone; earlier transaction work and locks remain until
 /// the caller rolls the victim transaction back and retries. The session stays usable.
 /// </remarks>
 public sealed class DatabaseTransactionDeadlockException : DatabaseTransactionAbortedException
 {
-    /// <summary>
-    /// Initializes a new <see cref="DatabaseTransactionDeadlockException"/>.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    public DatabaseTransactionDeadlockException(string message)
-        : base(message) { }
-
-    /// <summary>
-    /// Initializes a new <see cref="DatabaseTransactionDeadlockException"/> with an inner exception.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    /// <param name="innerException">The underlying cause.</param>
-    public DatabaseTransactionDeadlockException(string message, Exception? innerException)
-        : base(message, innerException) { }
-
     /// <summary>Initializes a deadlock refusal with its complete structured diagnostics.</summary>
     /// <param name="message">The error message, without a diagnostic code prefix.</param>
     /// <param name="diagnostics">The diagnostics, copied and ordered by start offset; unlocated diagnostics follow located ones.</param>

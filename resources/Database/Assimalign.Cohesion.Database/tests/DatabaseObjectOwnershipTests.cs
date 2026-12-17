@@ -22,6 +22,8 @@ public class DatabaseObjectOwnershipTests
 
         var exception = new DatabaseObjectLockedException("Customers", "AppSchema", "DROP TABLE");
         exception.ShouldBeAssignableTo<DatabaseException>();
+        exception.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK03003");
+        exception.Diagnostics[0].Message.ShouldBe(exception.Message);
         exception.ObjectName.ShouldBe("Customers");
         exception.OwningSchema.ShouldBe("AppSchema");
         exception.Operation.ShouldBe("DROP TABLE");
@@ -36,6 +38,8 @@ public class DatabaseObjectOwnershipTests
         var exception = new DatabaseObjectLockedException("sales", "sales", "DROP DATABASE", "The declaration owns 'sales'.");
 
         // Assert
+        exception.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK03003");
+        exception.Diagnostics[0].Message.ShouldBe(exception.Message);
         exception.ObjectName.ShouldBe("sales");
         exception.OwningSchema.ShouldBe("sales");
         exception.Operation.ShouldBe("DROP DATABASE");

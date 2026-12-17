@@ -144,7 +144,7 @@ internal sealed class TestTransaction : DatabaseTransaction
         string message = commit
             ? AbortedCode + ": The session's transaction is aborted and cannot commit; nothing was committed." + reason
             : AbortedCode + ": The session's transaction is aborted; operations are refused until it is rolled back." + reason;
-        return new DatabaseException(message, cause);
+        return new DatabaseException(message, [new Types.Diagnostic { Code = AbortedCode, Message = message, Severity = Types.DiagnosticSeverity.Error }], cause);
     }
 
     protected override ValueTask DisposeAsyncCore()

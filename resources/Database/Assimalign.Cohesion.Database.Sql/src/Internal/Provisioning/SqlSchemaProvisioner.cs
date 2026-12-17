@@ -31,7 +31,7 @@ internal sealed partial class SqlSchemaProvisioner
         SqlCatalogReferentialAction.NoAction => CompiledSchemaReferentialAction.NoAction,
         SqlCatalogReferentialAction.Restrict => CompiledSchemaReferentialAction.Restrict,
         SqlCatalogReferentialAction.Cascade => CompiledSchemaReferentialAction.Cascade,
-        _ => throw new SqlSchemaMigrationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CompiledDeleteActionInvalid, constraint.OnDelete)),
+        _ => throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused, string.Format(CultureInfo.CurrentCulture, ErrorMessages.CompiledDeleteActionInvalid, constraint.OnDelete)),
     };
 
     private static CompiledSchemaReferentialAction CompiledUpdateAction(SqlCatalogReferentialAction action) => action switch
@@ -41,7 +41,7 @@ internal sealed partial class SqlSchemaProvisioner
         SqlCatalogReferentialAction.NoAction => CompiledSchemaReferentialAction.NoAction,
         SqlCatalogReferentialAction.SetNull => CompiledSchemaReferentialAction.SetNull,
         SqlCatalogReferentialAction.SetDefault => CompiledSchemaReferentialAction.SetDefault,
-        _ => throw new SqlSchemaMigrationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.CompiledUpdateActionInvalid, action)),
+        _ => throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused, string.Format(CultureInfo.CurrentCulture, ErrorMessages.CompiledUpdateActionInvalid, action)),
     };
 
     private readonly SqlDatabase _database;
@@ -164,7 +164,7 @@ internal sealed partial class SqlSchemaProvisioner
                 // The planner knows the schemas, not where they are applied.
                 throw new SqlSchemaMigrationException(
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlSchemaProvisionerApplyAsyncFailure2, SqlProvisioningCodes.PolicyRefused, Describe(), policyFailure.Message),
-                    policyFailure);
+                    policyFailure.Diagnostics, policyFailure);
             }
 
             LastPlan = plan;
@@ -242,15 +242,15 @@ internal sealed partial class SqlSchemaProvisioner
             }
             finally { EndJointPreparation(preparation); }
         }
-        catch (SqlSchemaMigrationException refusal) when (planning && refusal.Diagnostics.Count == 0)
+        catch (SqlSchemaMigrationException refusal) when (planning &&
+            refusal.Diagnostics is [{ Code: SqlProvisioningCodes.PolicyRefused }] &&
+            refusal.InnerException is null or SqlSchemaMigrationException)
         {
-            // Preserve the base's policy message while making its identity available
-            // through the structured diagnostic and Provisioning too.
-            // Joint execution failures have already left this planning boundary.
-            var coded = PlanningRefusal(schema, 0, refusal, refusal.Message);
+            // Direct refusals and contextualized planner failures precede the rendered steps.
+            ReportPlanningRefusal(schema, 0);
             EnsureFailureTrace(schema);
-            TraceFailure(coded);
-            throw coded;
+            TraceFailure(refusal);
+            throw;
         }
         catch (Exception failure) when (CaptureTraceFailure(schema, failure))
         {
@@ -323,7 +323,7 @@ internal sealed partial class SqlSchemaProvisioner
             // Name the first object that differs, so the developer need not diff the catalog by hand.
             reason = AppendCatalogDifference(reason, schema);
 
-            throw new SqlSchemaMigrationException(
+            throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.Drift,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SchemaProvisionerVerifyAsyncFailure, SqlProvisioningCodes.Drift, Describe(), schema.Hash, reason));
         }
         catch (Exception failure) when (CaptureTraceFailure(schema, failure))
@@ -390,7 +390,7 @@ internal sealed partial class SqlSchemaProvisioner
         if (types.Resolve(declared, out string? error) is not { } type)
         {
             throw error is not null
-                ? new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerResolveColumnTypeDatabase, column.Name, declared, error))
+                ? DatabaseException.CreateEngineFailure(SqlProvisioningCodes.PolicyRefused, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerResolveColumnTypeDatabase, column.Name, declared, error))
                 : SqlEvaluationException.UnknownType(declared, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnSubject, column.Name));
         }
 
@@ -398,7 +398,7 @@ internal sealed partial class SqlSchemaProvisioner
         if (type.Storage.Type != column.Type &&
             !(type.Storage.Type == DatabaseType.Character && column.Type == DatabaseType.String))
         {
-            throw new DatabaseException(
+            throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerResolveColumnTypeDatabase2, column.Name, declared, SqlType.NameOf(type.Storage.Type), SqlType.NameOf(column.Type)));
         }
 
@@ -423,7 +423,7 @@ internal sealed partial class SqlSchemaProvisioner
             if (!types.TryGetDomain(declared.Name, out var registered) || registered.Storage.Type != declared.StorageType ||
                 registered.Storage.Precision != declared.Precision || registered.Storage.Scale != declared.Scale)
             {
-                throw new DatabaseException(
+                throw DatabaseException.CreateEngineFailure(SqlProvisioningCodes.PolicyRefused,
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerBindDeclaredTypesDatabase, declared.Name, SqlType.ForStorage(new DatabaseTypeInfo(declared.StorageType, null, declared.Precision, declared.Scale)).Name));
             }
         }
@@ -481,7 +481,7 @@ internal sealed partial class SqlSchemaProvisioner
                 catch (DatabaseException exception)
                 {
                     throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerBindDeclaredChecksDatabase, table.Name, column.Name, exception.Message),
-                        SqlExecutionException.DiagnosticsOf(exception, discardLocations: true), exception);
+                        SqlExecutionException.WithoutLocations(exception), exception);
                 }
             }
 
@@ -517,7 +517,7 @@ internal sealed partial class SqlSchemaProvisioner
                 {
                     string reason = exception.Message.EndsWith('.') ? exception.Message : string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerBindDeclaredChecksDatabase3, exception.Message);
                     throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerBindDeclaredChecksDatabase2, constraint.Name, table.Name, reason),
-                        SqlExecutionException.DiagnosticsOf(exception, discardLocations: true), exception);
+                        SqlExecutionException.WithoutLocations(exception), exception);
                 }
             }
         }
@@ -583,7 +583,7 @@ internal sealed partial class SqlSchemaProvisioner
         {
             if (!string.Equals(catalogTable.Schema, SqlPlanner.DefaultSchema, StringComparison.OrdinalIgnoreCase))
             {
-                throw new SqlSchemaMigrationException(
+                throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused,
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerSnapshotCatalogFailure, Describe(), catalogTable.Schema, catalogTable.Name));
             }
 
@@ -656,7 +656,7 @@ internal sealed partial class SqlSchemaProvisioner
     {
         if (column.Identity is not null)
         {
-            throw new SqlSchemaMigrationException(string.Format(CultureInfo.CurrentCulture,
+            throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused, string.Format(CultureInfo.CurrentCulture,
                 ErrorMessages.IdentitySchemaOwnedForbidden, SqlProvisioningCodes.PolicyRefused, Describe(), column.Name));
         }
         CompiledSchemaColumn? declared = desiredTable?.Columns.FirstOrDefault(candidate =>
@@ -973,7 +973,7 @@ internal sealed partial class SqlSchemaProvisioner
             {
                 if (_catalog.RelationNameExists(SqlPlanner.DefaultSchema, table.Name))
                 {
-                    throw new SqlSchemaMigrationException(
+                    throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused,
                         string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateCatalogOwnershipFailure,
                             SqlProvisioningCodes.PolicyRefused, Describe(), schema.Name, table.Name));
                 }
@@ -982,7 +982,7 @@ internal sealed partial class SqlSchemaProvisioner
 
             if (!IsOwnedBy(actual.Owner, actual.OwningSchema, schema.Name))
             {
-                throw new SqlSchemaMigrationException(
+                throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused,
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateCatalogOwnershipFailure, SqlProvisioningCodes.PolicyRefused, Describe(), schema.Name, table.Name));
             }
 
@@ -999,7 +999,7 @@ internal sealed partial class SqlSchemaProvisioner
                 }
                 if (!IsOwnedBy(existing.Owner, existing.OwningSchema, schema.Name))
                 {
-                    throw new SqlSchemaMigrationException(
+                    throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused,
                         string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateCatalogOwnershipFailure2, SqlProvisioningCodes.PolicyRefused, Describe(), schema.Name, index.Name));
                 }
             }
@@ -1041,13 +1041,13 @@ internal sealed partial class SqlSchemaProvisioner
 
         if (!string.Equals(schema.Name, _database.Name.ToString(), StringComparison.OrdinalIgnoreCase))
         {
-            throw new SqlSchemaMigrationException(
+            throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateSupportedSchemaFailure, Describe(), schema.Name));
         }
 
         if (DescribeUnsupported(schema) is { } unsupported)
         {
-            throw new SqlSchemaMigrationException(
+            throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateSupportedSchemaFailure2, Describe(), schema.Name, unsupported));
         }
 
@@ -1061,7 +1061,7 @@ internal sealed partial class SqlSchemaProvisioner
         {
             throw new SqlSchemaMigrationException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ValidateSupportedSchemaFailure3, SqlProvisioningCodes.PolicyRefused, Describe(), schema.Name, invalid.Message),
-                invalid);
+                invalid.Diagnostics, invalid);
         }
     }
 

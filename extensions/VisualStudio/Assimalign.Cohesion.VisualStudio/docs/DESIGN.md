@@ -15,6 +15,8 @@ flowchart LR
     Host["Native host"] --> Contract
     Host --> Database["Database tool"]
     Database --> Contract
+    Host --> Web["Web APIs tool"]
+    Web --> Contract
 ```
 
 | Project | Responsibility |
@@ -23,6 +25,7 @@ flowchart LR
 | [`Assimalign.Cohesion.Ide`](../../../../tooling/Ide/Assimalign.Cohesion.Ide/docs/DESIGN.md) | Defines the view types, generated JSON metadata and byte framing. |
 | [`Assimalign.Cohesion.Ide.Host`](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Host/docs/DESIGN.md) | Hosts tools, routes requests and owns retained rows. |
 | [`Assimalign.Cohesion.Ide.Database`](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md) | Discovers programs, manages wire sessions and interprets database commands. |
+| [`Assimalign.Cohesion.Ide.Web`](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Web/docs/DESIGN.md) | Discovers local Web programs and sends HTTP requests. |
 
 A new tool that uses the existing view kinds needs only host registration. The shell forwards
 opaque ids, tool settings and form fields. It never opens database connections or infers
@@ -95,6 +98,7 @@ use the same folder artwork as other branches.
 | --- | --- |
 | Node | The picker uses advertised tool order. Expansion loads a branch once. Reloadable branches fetch on every expansion and can update the selected item's description and details. Root buttons and node menus use host actions. Double-click runs the default action. A command requests either a panel or command invocation according to its flag. Changes reload cached branches and restore expanded paths by id. Unknown icons get a fallback. |
 | Table | Each table builds a `XamlFragment` with an explicit themed header row. Header and cell grids share widths, alignment and horizontal scrolling. Names, types and values stay in bindings. Load more requests the next offset while `hasMore` is true. |
+| Text | `TextView` supplies literal text through a one-way binding to a read-only, monospaced `TextBox` with both scroll bars. HTTP bodies can be selected and copied. |
 | Properties and messages | The selected node's details start with Name and Type, followed by its ordered properties and description. Values wrap and can be selected and copied. Panels show ordered name/value pairs and messages with severity, elapsed time and affected rows. Query ranges use the full submitted snapshot, including the text before a selection. The shell displays one-based lines and columns and selects the range on double-click for errors and warnings while the document is open. |
 | Form | A [modal Remote UI dialog](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/prompts/dialogs) uses the host's submit label as its default action. Validation and host errors stay in the dialog. Numeric and Boolean inputs stay typed. File paths can use Browse. Text fields display optional hints while empty. Mixed panels expose actions that open the same dialog with the original panel and node. |
 | File transfer | Native open and save dialogs supply absolute paths. An upload with `multiple` uses `ShowOpenMultipleFilesDialogAsync` and repeats the command with the original arguments plus `paths`. A single-file transfer supplies `path`. [File and directory pickers](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/prompts/file-directory-pickers). |
@@ -121,14 +125,16 @@ contrast. Data remains in bindings and the shell keeps its own chrome.
 ## Query editors
 
 The [editor document types](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/editor/editor)
-`Cohesion.SQL`, `Cohesion.OQL` and `Cohesion.GQL` derive from the VS 18.11 LSP base
-`code-languageserver-preview`. Their `.csql`, `.coql` and `.cgql` extensions avoid SSDT's
-separate execution and connection UI. The provider filters on all three document types.
+`Cohesion.SQL`, `Cohesion.OQL`, `Cohesion.GQL` and `Cohesion.HTTP` derive from the VS 18.11 LSP base
+`code-languageserver-preview`. The provider filters on all four document types.
+The `.csql`, `.coql` and `.cgql` suffixes avoid SSDT's separate execution and
+connection UI. Web APIs opens `.chttp` files bound to a running application and
+offers completion and semantic colors through the same provider and tagger.
 Run Query continues to use the active file name.
 
 The SDK does not document LSP semantic coloring for these derived document
 types. `QueryTaggerProvider` registers a [classification tagger](https://learn.microsoft.com/visualstudio/extensibility/visualstudio-extensibility/recipes/editor/syntax-highlighting)
-for the same three filters. `QueryTagger` requests initial tags immediately,
+for the same four filters. `QueryTagger` requests initial tags immediately,
 debounces edits for 120 ms and cancels superseded requests. `ShellSession` uses
 the current target map or file suffix to send the full text over the existing
 `cohesion/language/classify` tool channel. Unbound files get lexical spans.
@@ -156,10 +162,12 @@ including both sides of a rename and all removals on restart.
 
 The Cohesion window and **View → Toolbars → Cohesion** share one toolbar with a single command,
 **Run Query**. **View → Other Windows → Cohesion** opens the window, and VS can restore it
-from the saved layout. Run Query is visible and enabled only on the three query extensions.
+from the saved layout. Run Query is visible and enabled only on the four query extensions.
 It also appears on the code editor context menu and responds to the
 **Ctrl+K, Ctrl+Alt+Q** chord. `GetActiveTextViewAsync` captures the primary selection and
-complete snapshot. The shell forwards the full text with optional UTF-16 start and end offsets.
+complete snapshot. The shell forwards the full text with both UTF-16 offsets.
+Equal offsets send the caret so Web APIs can choose a single request. Database runs
+the whole script in this case.
 A missing association prompts the user to open a query from Cohesion. The document listener
 moves a target on rename and removes it on close. The [documents API](https://learn.microsoft.com/visualstudio/extensibility/visualstudio.extensibility/document/documents)
 opens existing files. Each session uses its own folder under `%TEMP%\Cohesion\Queries`.

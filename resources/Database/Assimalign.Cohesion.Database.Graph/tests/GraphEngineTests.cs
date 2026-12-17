@@ -21,6 +21,17 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed class GraphEngineTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Unsupported property values carry the property type diagnostic")]
+    public void TypeOf_UnsupportedValue_ShouldReportPropertyType()
+    {
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => GraphDatabase.TypeOf(new object()));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
+        failure.Diagnostics[0].Message.ShouldBe(failure.Message);
+    }
+
     [Fact]
     public async Task Cyclic_traversal_visits_each_node_once_excludes_start_and_honors_depth_and_direction()
     {
@@ -306,6 +317,7 @@ public sealed class GraphEngineTests
             // Assert: the storage's coded refusal, named for the database; nothing written.
             failure.Message.ShouldStartWith("Database 'legacy' cannot be opened. " + StorageFormatException.ErrorCode + ": ", Case.Sensitive);
             failure.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06001");
             failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
             reopened.TryGetDatabase("legacy", out _).ShouldBeFalse();
             await reopened.DisposeAsync();

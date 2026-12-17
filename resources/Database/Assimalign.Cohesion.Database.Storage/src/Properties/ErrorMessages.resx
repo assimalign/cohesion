@@ -84,6 +84,8 @@
   <data name="StorageTupleFromBytesArgument2" xml:space="preserve"><value>Tuple field count cannot be negative.</value></data>
   <data name="StorageTupleFromBytesArgument3" xml:space="preserve"><value>Tuple payload is truncated while reading field name length.</value></data>
   <data name="StorageTupleFromBytesArgument4" xml:space="preserve"><value>Tuple payload contains an invalid field name length.</value></data>
+  <data name="DatabaseNameUtf8Invalid" xml:space="preserve"><value>The database name in the identity block contains invalid UTF-8.</value></data>
+  <data name="TupleNameUtf8Invalid" xml:space="preserve"><value>A tuple field name contains invalid UTF-8.</value></data>
   <data name="StorageTupleFromBytesArgument5" xml:space="preserve"><value>Tuple payload is truncated while reading field value length.</value></data>
   <data name="StorageTupleFromBytesArgument6" xml:space="preserve"><value>Tuple payload contains an invalid field value length.</value></data>
   <data name="StorageTupleFromBytesArgument7" xml:space="preserve"><value>Tuple payload contains trailing bytes.</value></data>
