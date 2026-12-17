@@ -305,6 +305,19 @@ internal sealed partial class DocumentPlanner
                                     ? "intersection_erases_order" : "not_selected") : "")));
                     }
                     break;
+                case DocumentPlanarRangePath planar:
+                    Add("PlanarRangeScan", parent, planar.Index.Name,
+                        $"predicate={planar.Predicate.Name}; bits={planar.Index.Planar!.Value.Bits}; recheck=exact");
+                    break;
+                case DocumentPlanarNearestPath nearest:
+                    Add("PlanarNearest", parent, nearest.Index.Name,
+                        $"top_k={nearest.Count}; filter=inside_scan; ties=ordinal_id; candidate_limit=exact_fallback" +
+                        (nearest.InferTypes ? "; paging_reason=result_type_inference" : ""));
+                    break;
+                case DocumentExactPlanarPath fallback:
+                    Add("ExactPlanar", parent, detail: "reason=" + fallback.Reason);
+                    AddAccess(fallback.Input, parent);
+                    break;
                 case DocumentVectorPath vector:
                     Add("HnswScan", parent, vector.Index.Name,
                         $"metric={DocumentVectorValue.Name(vector.Index.Similarity)}; dimension={vector.Index.Dimension}; top_k={vector.Count}; " +
@@ -411,6 +424,7 @@ internal sealed partial class DocumentPlanner
 
     private static string AccessName(DocumentAccessPath access) => access switch
     {
+        DocumentPlanarRangePath => "PlanarRangeScan",
         DocumentSearchPath => "FullTextSearch",
         DocumentIndexPath => "IndexSeek",
         DocumentIntersectionPath => "IndexIntersection",
@@ -425,6 +439,7 @@ internal sealed partial class DocumentPlanner
                 (access is DocumentOrderingPath { Consumed: not null }
                     ? "; consumed=True; sort=elided; early_paging=" + logical.CanStopEarly +
                         (logical.CanStopEarly ? "" : "; paging_reason=result_type_inference")
+                    : access is DocumentPlanarNearestPath ? "; sort=retained; order_reason=planar_candidates"
                     : access is DocumentVectorPath ? "; sort=retained; order_reason=vector_candidates"
                     : "; sort=retained; order_reason=" + (access is DocumentOrderingPath analysis
                         ? analysis.Input is DocumentIntersectionPath ? "intersection_erases_order" :

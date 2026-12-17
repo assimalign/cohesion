@@ -46,7 +46,7 @@ public sealed class DocumentWindowFreeAllocationTests
         }, CancellationToken.None);
         // Assert
         _output.WriteLine($"JOIN bytes={bytes}; architecture={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
-        bytes.ShouldBe(11760L); // .NET 11.0.0 x64 re-measure (64 B less than .NET 10).
+        bytes.ShouldBe(11768L); // Includes one 8-byte index options reference.
     }
     [Fact(DisplayName = "Cohesion Test [Database] - Window-free NestedChildren iterator retains base instance fields (#1805)")]
     public void Inspect_SharedIterator_ShouldKeepBaseFieldCount()

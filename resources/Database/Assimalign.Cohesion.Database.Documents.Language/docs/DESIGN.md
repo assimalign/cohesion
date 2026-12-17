@@ -828,7 +828,8 @@ object       := '{' [(string | identifier) ':' expression (',' (string | identif
 metadata     := META '(' [identifier] ')' '.' (id | version)
 create-collection := CREATE COLLECTION [IF NOT EXISTS] collection
 drop-collection   := DROP COLLECTION [IF EXISTS] collection
-create-index := CREATE [UNIQUE] INDEX [IF NOT EXISTS] identifier ON collection '(' index-path [INCLUDE MISSING] (',' index-path)* ')'
+create-index := CREATE [UNIQUE] INDEX [IF NOT EXISTS] identifier ON collection '(' index-path [INCLUDE MISSING] (',' index-path)* ')' [USING index-method [WITH method-options]]
+index-method := FTS | PLANAR
 create-vector-index := CREATE VECTOR INDEX [IF NOT EXISTS] identifier ON collection '(' index-path VECTOR ')' WITH vector-options
 vector-options := '{' dimension [',' similarity] '}' | '{' similarity ',' dimension '}'
 dimension    := '"dimension"' ':' integer
@@ -1191,11 +1192,24 @@ three arguments. The metric position also accepts a double-quoted string.
 The engine validates explicit string operands and metrics, resolves parameter
 arrays and chooses the access path. See [Vector indexes and nearest neighbors](DIALECT.md#vector-indexes-and-nearest-neighbors).
 
+The contextual USING suffix and its WITH object share one parser. The method
+selects the accepted names, literal types and defaults. `USING PLANAR` requires
+one path and populates `OqlCreateIndexExpression.PlanarMin`, `PlanarMax` and
+`PlanarBits`. All three are null for other methods. The parser checks finite,
+ordered bounds and 1–30 levels. Unsupported definitions use CD03029 and
+bad options use CD02029. Neither PLANAR nor the function names become keywords.
+
+`PLANAR_WITHIN_BOX`, `PLANAR_WITHIN_CIRCLE`, `PLANAR_WITHIN_POLYGON` and
+`PLANAR_DISTANCE` use ordinary `OqlCallExpression` nodes, array literals and
+parameters. The profile fixes arity and Boolean or decimal result type.
+The engine checks the shapes, chooses spatial access and rechecks candidates.
+See [Planar indexes and queries](DIALECT.md#planar-indexes-and-queries).
+
 The optional `USING FTS` suffix sets `OqlCreateIndexExpression.FullTextAnalyzer` to the
 analyzer name, including `simple` when WITH is absent. Other index kinds leave this property null.
 Both suffix words remain contextual. Capability validation admits WITH
-immediately after this suffix. A small option-object parser admits only a string analyzer
-here and a string index name for SEARCH. Both functions reuse `OqlCallExpression` and
+immediately after this suffix. The index option parser admits only a string analyzer
+here. SEARCH accepts a string index name in its own option object. Both functions reuse `OqlCallExpression` and
 ordinary parameters and paths. The language checks arity, option shape and the query
 argument kind. The engine binds the source and score per query block and parses the search
 text after resolving parameters. See [Full-text indexes and search](DIALECT.md#full-text-indexes-and-search).

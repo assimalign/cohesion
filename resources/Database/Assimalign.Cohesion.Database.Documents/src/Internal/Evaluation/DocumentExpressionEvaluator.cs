@@ -209,6 +209,13 @@ internal sealed partial class DocumentExpressionEvaluator
                 ValidateInputs(binary.Right);
                 break;
             case OqlCallExpression call:
+                if (DocumentPlanarShape.IsFunction(call.Name) && OqlFunctions.Find(call.Name)!.AcceptsArity(call.Arguments.Count) &&
+                    DocumentPlanarShape.FixedArguments(call))
+                {
+                    ValidateInputs(call.Arguments[0]);
+                    _ = PlanarShape(call);
+                    break;
+                }
                 if (DocumentVectors.IsDistance(call.Name) && call.Arguments.Count == 3)
                 {
                     // Refuse explicit string operands even on empty inputs. A document
