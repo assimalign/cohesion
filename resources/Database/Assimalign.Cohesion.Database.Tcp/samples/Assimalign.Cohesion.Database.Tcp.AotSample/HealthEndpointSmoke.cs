@@ -2,6 +2,7 @@ using System;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,10 +25,19 @@ internal static class HealthEndpointSmoke
         reservation.Stop();
         await ((IHost)application).StartAsync(cancellationToken);
         using var client = new HttpClient { BaseAddress = endpoint };
-        foreach (string path in new[] { "/readyz", "/livez" })
+        foreach (string path in new[] { "/healthz", "/readyz", "/livez" })
         {
             using HttpResponseMessage response = await client.GetAsync(path, cancellationToken);
             response.EnsureSuccessStatusCode();
+            var report = JsonElement.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            var entries = report.GetProperty("entries");
+            if (report.GetProperty("status").GetString() != "Healthy" ||
+                entries.TryGetProperty("database", out _) != (path != "/livez") ||
+                entries.TryGetProperty("database.accepting", out _) != (path != "/livez") ||
+                entries.TryGetProperty("database.process", out _) != (path != "/readyz"))
+            {
+                throw new InvalidOperationException($"Unexpected health report from {path}.");
+            }
         }
         await ((IHost)application).StopAsync(cancellationToken);
         using var peer = new TcpClient();

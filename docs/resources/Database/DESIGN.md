@@ -422,12 +422,9 @@ and `DROP INDEX` refuse schema-owned targets with `DatabaseObjectLockedException
 the internal compiled-schema apply path may change them. Objects created by ad-hoc
 statements remain ad-hoc and fully mutable through those statements.
 
-The internal `DatabaseAdminEndpointService` retains the private Web implementation of health,
-readiness and liveness routes when composed. The retired generated
-registration and bootstrap credential left with #1759; the remaining admin implementation refuses
-non-health namespaced calls and remote namespaced health callers.
-
-Hosting exposes health observations through `DatabaseApplicationContext.GetHealthAsync`.
+The internal `DatabaseAdminEndpointService` uses private Web routes for health, readiness and
+liveness. `DatabaseApplicationContext.GetHealthAsync` reports on engines, databases and the
+host's accept gate. The process check belongs only to HTTP.
 
 Each model server requires a listener supplied by the application. Database.Tcp's `Listen(Uri)`
 configures a plain TCP listener. Multiple servers need distinct bind addresses. If two servers
@@ -550,11 +547,17 @@ The integration architecture, in the order the work items landed:
   `engine/<escaped engine>`, `database/<escaped engine>/<escaped database>` and
   `database.accepting`. Database names lower-case only ASCII letters before URI-escaping, and
   every inventory uses the same component spelling. Engine registration rejects invalid UTF-16.
-  Engines follow registration order; databases follow component-name order. `/readyz` is the
-  minimum over all contributions; `/livez` is the minimum over engine and database contributions.
-  `database.accepting` alone is the outer host's accept gate, Healthy only after every server
-  confirms accept. The internal admin service serves `/healthz`, `/readyz` and `/livez` through
-  private `Web.Health` routes. Other paths return 404. `AddHealthEndpoint(Uri)` enables the listener.
+  Engines follow registration order and databases follow component-name order.
+  `AddHealthEndpoint(Uri)` enables the private `Web.Health` listener. `/healthz` reports all three
+  checks. `/readyz` takes the minimum of `database` (all engine and database contributions) and
+  `database.accepting` (Healthy only when the outer host reaches `Started` after all servers
+  confirm acceptance). `/livez` runs only the HTTP check `database.process`, which fails if the
+  outer host has failed or finished disposal while the listener still answers. It does not
+  track worker progress. Other paths return 404.
+  Configure the orchestrator to restart on `/livez` and route traffic on `/readyz`. A restart
+  discards the in-memory offline record and cannot repair a damaged file, so the next open
+  can fail again. See the
+  [HTTP health listener](../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#http-health-listener).
   A bind failure fails start with `CK07102`. The wire protocol's
   `Ping` remains distinct from readiness.
 - **Backup/restore (#161):** becomes an **engine-level, per-model operation on the data-machine contract** — a data machine that can be snapshotted while running (checkpoint + copy of the file sets; PITR later via WAL archiving per R11), not a host service (embedded consumers need it identically, R10). The storage layer already reserves the backup seams (`.bak` asset naming in the strategy contract). Design note only; the contract lands with #161.
