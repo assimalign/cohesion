@@ -10,6 +10,7 @@ namespace Assimalign.Cohesion.Database.Blob.Internal;
 
 internal static class BlobCatalogCodec
 {
+    private const byte MetadataRecordVersion = 2;
     private static readonly UTF8Encoding _utf8 = new(false, true);
 
     internal static byte[] Encode(CatalogRecord record, TransactionSequence writer)
@@ -19,7 +20,7 @@ internal static class BlobCatalogCodec
         binary.Write(writer.Value);
         binary.Write(0UL);
         binary.Write((byte)(record.Container is not null ? 1 : 2));
-        binary.Write((byte)1);
+        binary.Write(MetadataRecordVersion);
         if (record.Container is { } container)
         {
             binary.Write(container.Id.ToByteArray());
@@ -67,7 +68,7 @@ internal static class BlobCatalogCodec
             var header = Take(ref bytes, RecordVersionStamp.HeaderSize + 2);
             byte kind = header[^2];
             byte version = header[^1];
-            if (version != 1)
+            if (version != MetadataRecordVersion)
             {
                 throw new BlobCatalogException("CB06006", string.Format(CultureInfo.CurrentCulture,
                     ErrorMessages.CatalogFormatUnsupported, version)) { IsFormatRefusal = true };

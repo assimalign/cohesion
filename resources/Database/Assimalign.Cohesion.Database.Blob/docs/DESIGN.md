@@ -569,7 +569,7 @@ and UInt64 deleter at offset 8. The record kind at offset 16 distinguishes conta
 (1), blob metadata (2), and chunks (3). Metadata uses owner-zero pages; content uses nonzero
 owners. Packed locations store the page identifier in the high 48 bits and slot in the low
 16 bits. The catalog carries content length, content type, original creation and latest
-modification timestamps, a durable unique entity tag, CRC-32 and the head location. The chunk
+modification timestamps, a durable unique entity tag, CRC-32C and the head location. The chunk
 format specifies its own format byte and link/payload offsets in the storage document.
 
 ## Atomic publication and recovery
@@ -864,7 +864,7 @@ be nonempty and compare ordinally, case-sensitively. No Unicode normalization is
 | 70 | `Delete` | Client → server | `text container`, `text name` |
 | 71 | `GetProperties` | Client → server | `text container`, `text name` |
 | 72 | `List` | Client → server | `text container`, `text prefix` (empty selects every object) |
-| 73 | `Properties` | Server → client | `text name`, Int64 nonnegative length, UInt8 content-type presence (0 or 1), optional `text contentType`, UInt64 ETag, Int64 creation UTC ticks, Int64 modification UTC ticks, UInt32 CRC-32 |
+| 73 | `Properties` | Server → client | `text name`, Int64 nonnegative length, UInt8 content-type presence (0 or 1), optional `text contentType`, UInt64 ETag, Int64 creation UTC ticks, Int64 modification UTC ticks, UInt32 CRC-32C |
 | 74 | `OperationComplete` | Server → client | Int64 nonnegative result count |
 | 75 | `ListContainers` | Client → server | Empty |
 | 76 | `ContainerProperties` | Server → client | `text name`, UInt8 owner (`0` ad hoc, `1` schema), `text owningSchema` only for owner `1` |
@@ -890,6 +890,11 @@ packet-beta
 0-63: "TransferStart declared / Ack accepted / Complete actual length (i64, big-endian)"
 64-95: "TransferStart only: content-type byte length N (i32, big-endian)"
 ```
+
+`BlobPropertiesMessage` ends with the CRC-32C of the complete blob as a big-endian UInt32.
+To verify a download, process the concatenated `Chunk` payloads in order, excluding frame headers
+and metadata. Use Castagnoli with reflected polynomial `0x82F63B78`, initial value `0xFFFFFFFF`
+and final XOR `0xFFFFFFFF`. The ASCII bytes `123456789` give `0xE3069283`.
 
 Properties timestamps are ticks since 0001-01-01 UTC, limited to the DateTime range.
 Content-type presence distinguishes null from an explicitly empty string. ETags retain all 64 bits.
@@ -1711,13 +1716,16 @@ to the storage and the coordinator but does not own them; the engine that opens 
 This assembly contains
 no local pager, journal, transaction manager, or model-lock implementation.
 
-#### Catalog: Metadata disk format, version 1
+#### Catalog: Metadata disk format, version 2
 
 Every record is one slotted-page record in the owner-zero record space. Multibyte numeric
 values use little endian. Offsets are zero based. All records begin with the shared 16-byte
 `RecordVersionStamp`: unsigned 64-bit writer sequence at offset 0, unsigned 64-bit deleter
 sequence at offset 8; zero deleter means no tombstone. Offset 16 is the one-byte record kind
-(`1` container, `2` blob); offset 17 is the one-byte format version (`1`).
+(`1` container, `2` blob); offset 17 is the one-byte format version (`2`).
+Before recovery writes, `BlobDatabase.EnsureFormats` decodes these records through
+`BlobCatalogCodec`. The engine refuses unsupported versions with `CB06006` and
+has no upgrade path.
 
 Strings consist of a signed 32-bit UTF-8 byte length followed by exactly that many bytes;
 `-1` represents null. UTF-8 is strict. Names must be non-null and contain a non-whitespace
@@ -1741,7 +1749,7 @@ Identities cannot be empty. All fields below occur sequentially starting at offs
 | Entity tag | Unsigned 64-bit value |
 | Created time | Signed 64-bit UTC ticks since 0001-01-01, then signed 16-bit offset minutes |
 | Modified time | Same 10-byte encoding as created time |
-| Content checksum | Unsigned 32-bit CRC-32 |
+| Content checksum | Unsigned 32-bit CRC-32C |
 | Head location | Unsigned 64-bit packed chunk record reference, as defined by Blob.Storage |
 
 A head of zero is valid exactly when content length is zero. There is no trailing padding or
@@ -1814,8 +1822,7 @@ identity or visibility proofs: visibility is per record, and every chunk bracket
 runs under the coordinator's apply gate. A full 8,064-byte chunk still takes a
 page alone; the partly filled page it passes over is not revisited until the
 kernel tracks partial free space (Database.Storage DESIGN.md, "Per-owner record
-chains"). A file written with per-transaction owners needs no migration: its
-chunks stay readable, and its pages simply take no new chunks.
+chains").
 
 Every integer in a chunk record is unsigned little-endian unless stated otherwise.
 The chunk format is version 1:
@@ -1834,23 +1841,27 @@ A packed location contains the page number in its high 48 bits and the zero-base
 slot in its low 16 bits. Data pages start at page 1, so zero is an unambiguous null
 location. The maximum record is 8092 bytes: 8064 content bytes and the 28-byte
 chunk header. There is no padding inside a record. No empty chunk is emitted.
-Empty content is represented by a zero head, zero length, and zero CRC-32.
+Empty content is represented by a zero head, zero length, and zero CRC-32C.
 
-The catalog stores the head, signed nonnegative 64-bit total length, and IEEE
-CRC-32. The CRC uses reflected polynomial `0xEDB88320`, initial register
-`0xFFFFFFFF`, and final complement; ASCII `123456789` yields `0xCBF43926`.
-The checksum describes content bytes only, in chain order. A read checks page
+The catalog stores the head, signed nonnegative 64-bit total length, and CRC-32C
+of all content bytes in chain order. Both streams use the shared `Crc32C`
+implementation (Castagnoli, reflected polynomial `0x82F63B78`, initial value
+`0xFFFFFFFF` and final XOR `0xFFFFFFFF`). A read checks page
 CRC through the kernel, validates each chunk's kind/version/length/link, and
 checks the complete content checksum when it reaches the catalog length. Early
 termination, an extra link after the declared length, a cycle, or a checksum
 mismatch is corruption. Closing a partially consumed download does not claim
 that the unread suffix's aggregate checksum was checked.
 
+On x64 Linux with SSE4.2, writing and fully verifying one 64 MiB blob in memory
+took 815.86 ms with IEEE CRC-32 and 550.84 ms with CRC-32C (process CPU 827.56
+and 557.65 ms respectively, medians of 15 [Release measurements](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#content-checksum-measurements)).
+
 The head references the first chunk; every nonfinal chunk references the next.
 
 ```mermaid
 flowchart TD
-    Meta["Catalog metadata: head, length, CRC-32"] --> A["Chunk: stamp, next, content"]
+    Meta["Catalog metadata: head, length, CRC-32C"] --> A["Chunk: stamp, next, content"]
     A --> B["Chunk: stamp, next, content"]
     B --> C["Final chunk: stamp, zero next, content"]
 ```
