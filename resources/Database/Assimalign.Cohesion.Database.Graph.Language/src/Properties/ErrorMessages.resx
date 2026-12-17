@@ -77,4 +77,7 @@
   <data name="QueryParserParseCaseAbbreviationVoid" xml:space="preserve"><value>COALESCE requires at least two operands.</value></data>
   <data name="QueryParserParseCaseAbbreviationVoid2" xml:space="preserve"><value>NULLIF requires two operands.</value></data>
   <data name="FunctionNameInvalid" xml:space="preserve"><value>A function name must be a letter or underscore followed by letters, digits or underscores.</value></data>
+  <data name="FullTextDuplicate" xml:space="preserve"><value>An index target or property occurs more than once.</value></data>
+  <data name="VectorOptions" xml:space="preserve"><value>A vector index requires one integer dimension from 1 through 2000 and accepts one optional similarity of cosine or euclidean.</value></data>
+  <data name="PointOptions" xml:space="preserve"><value>Specify cartesianMin and cartesianMax together as pairs of finite numbers with each minimum below its maximum.</value></data>
 </root>

@@ -260,20 +260,30 @@ internal sealed class SqlIndexManager
         foreach (ulong owner in owners) { abandoned?.Invoke(owner); }
     }
 
-    internal ValueTask DropIndexAsync(TransactionContext transaction, ulong table, string name, CancellationToken token = default)
+    // The catalog has already retired the owner. Only its live name, root mapping
+    // and maintenance slot belong to this directory. Detached readers keep their tree.
+    internal void DetachIndex(BTreeIndexRegistration registration)
+        => DetachIndex(registration.ObjectId, registration.Definition.Name, CancellationToken.None, out _, registration.RootPageId);
+
+    private Entry? DetachIndex(ulong table, string name, CancellationToken token, out ulong owner, long? root = null)
     {
-        Entry? removed;
-        ulong owner = 0;
         lock (_sync)
         {
             token.ThrowIfCancellationRequested();
-            if (_alternate.Remove(Key(table, name), out removed))
-            {
-                owner = _owners.GetValueOrDefault(removed.Registration.RootPageId);
-                RemoveMaintenance(owner);
-                _owners.Remove(removed.Registration.RootPageId);
-            }
+            owner = 0;
+            var key = Key(table, name);
+            if (!_alternate.TryGetValue(key, out var entry) || root.HasValue && entry.Registration.RootPageId != root)
+            { return null; }
+            _alternate.Remove(key);
+            _owners.Remove(entry.Registration.RootPageId, out owner);
+            RemoveMaintenance(owner);
+            return entry;
         }
+    }
+
+    internal ValueTask DropIndexAsync(TransactionContext transaction, ulong table, string name, CancellationToken token = default)
+    {
+        var removed = DetachIndex(table, name, token, out ulong owner);
         if (removed is null) { return default; }
         // Catalog -> directory is the publication lock order. Never call back into
         // the catalog while holding the directory monitor, including failure cleanup.
@@ -320,9 +330,8 @@ internal sealed class SqlIndexManager
                 _prunePosition %= _maintenance.Count;
                 selected = _maintenance[_prunePosition];
             }
-            // A public catalog-only DROP can leave a stale directory handle. Its
-            // receipt owns maintenance now, including when the root was in the first
-            // reclaimed batch. Call back only after releasing the directory monitor.
+            // A DROP can retire the owner after selection. Its receipt now owns
+            // maintenance. Call back only after releasing the directory monitor.
             if (_retiringOwner(selected.Owner))
             { lock (_sync) { _prunePosition++; } continue; }
             // Index pages include branches, so this is a conservative leaf-work grant.

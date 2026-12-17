@@ -42,6 +42,8 @@ internal static class SqlTypeModifiers
         (DatabaseType.Guid, ["UUID", "GUID", "UNIQUEIDENTIFIER"]),
         (DatabaseType.Json, ["JSON"]),
         (DatabaseType.JsonBinary, ["JSONB"]),
+        (DatabaseType.Geometry, ["GEOMETRY"]),
+        (DatabaseType.Geography, ["GEOGRAPHY"]),
     ];
 
     private static readonly FrozenDictionary<string, DatabaseType> _storageTypes = _typeNames
@@ -63,6 +65,34 @@ internal static class SqlTypeModifiers
     // A bare decimal is unconstrained; an explicit precision implies scale zero everywhere.
     internal static int? NormalizeScale(DatabaseType? type, int? precision, int? scale)
         => type == DatabaseType.Decimal && precision is not null ? scale ?? 0 : scale;
+
+    internal static bool IsSpatial(string name) =>
+        name.Equals("GEOMETRY", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("GEOGRAPHY", StringComparison.OrdinalIgnoreCase);
+
+    // Only a declared subtype has a modifier. Bare GEOGRAPHY bypasses this rule.
+    internal static bool TryNormalizeGeographySrid(ref int? srid)
+    {
+        if (srid is not (null or 0 or 4326)) { return false; }
+        srid = 4326;
+        return true;
+    }
+
+    internal static bool TrySpatialKind(string name, out DatabaseGeometryKind kind)
+    {
+        kind = name.ToUpperInvariant() switch
+        {
+            "POINT" => DatabaseGeometryKind.Point,
+            "LINESTRING" => DatabaseGeometryKind.LineString,
+            "POLYGON" => DatabaseGeometryKind.Polygon,
+            "MULTIPOINT" => DatabaseGeometryKind.MultiPoint,
+            "MULTILINESTRING" => DatabaseGeometryKind.MultiLineString,
+            "MULTIPOLYGON" => DatabaseGeometryKind.MultiPolygon,
+            "GEOMETRYCOLLECTION" => DatabaseGeometryKind.GeometryCollection,
+            _ => default,
+        };
+        return kind != default || name.Equals("GEOMETRY", StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static bool AllowsMax(string name)
         => name.ToUpperInvariant() is "VARCHAR" or "NVARCHAR" or "VARBINARY";

@@ -190,7 +190,7 @@ internal sealed partial class SqlPlanExecutor
                     return new SqlCatalogColumn(column.Name, column.Type, column.IsNullable, column.DefaultLiteral,
                         column.Collation, column.DomainName, sameDefault ? previous!.DefaultFunctionCalls : column.DefaultFunctionCalls,
                         previous?.Identity ?? column.Identity, previous is null ? column.DefaultLiteral : previous.MissingValueLiteral)
-                        { RecastDefault = sameDefault && previous!.RecastDefault, Generation = column.Generation };
+                        { RecastDefault = sameDefault && previous!.RecastDefault, Generation = column.Generation, Spatial = column.Spatial };
                 }).ToArray();
                 var droppedOrdinals = old!.DroppedColumnOrdinals.Concat(old.Columns.Select((column, ordinal) => (column, ordinal))
                     .Where(item => table.FindColumn(item.column.Name) is null).Select(item => old.GetPhysicalOrdinal(item.ordinal))).ToArray();

@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace Assimalign.Cohesion.Database.Graph.Language;
 
 /// <summary>A standalone schema mutation; names use ordinal, case-sensitive comparison.</summary>
@@ -5,12 +7,36 @@ public sealed record GqlSchemaCommand
 {
     /// <summary>Gets a current graph-type alteration, or null for ordinary schema DDL.</summary>
     public GqlGraphTypeCommand? GraphType { get; init; }
+    /// <summary>
+    /// Gets the full-text target, or null for other commands.
+    /// </summary>
+    public GqlFullTextIndex? FullText { get; init; }
+    /// <summary>
+    /// Gets the required vector index dimension, or null for other commands.
+    /// </summary>
+    public int? Dimension { get; init; }
+    /// <summary>
+    /// Gets the normalized explicit vector similarity name, or null when omitted.
+    /// </summary>
+    public string? Similarity { get; init; }
     /// <summary>Gets whether this command drops its target.</summary>
     public bool Drop { get; init; }
     /// <summary>Gets the schema object kind.</summary>
     public GqlSchemaObjectKind Kind { get; init; }
     /// <summary>Gets whether an index uses case-sensitive Unicode trigrams.</summary>
     public bool IsText { get; init; }
+    /// <summary>
+    /// Gets whether this command creates a point index.
+    /// </summary>
+    public bool IsPoint { get; init; }
+    /// <summary>
+    /// Gets the explicit lower corner of the Cartesian extent, or null when omitted.
+    /// </summary>
+    public (double X, double Y)? CartesianMin { get; init; }
+    /// <summary>
+    /// Gets the explicit upper corner of the Cartesian extent, or null when omitted.
+    /// </summary>
+    public (double X, double Y)? CartesianMax { get; init; }
     /// <summary>Gets the explicit name, or null to generate a rule name deterministically.</summary>
     public string? Name { get; init; }
     /// <summary>Gets whether IF EXISTS or IF NOT EXISTS suppresses an absent drop or existing create.</summary>
@@ -32,12 +58,34 @@ public sealed record GqlSchemaCommand
     {
         if (GraphType is { } graphType) { return graphType.ToString(); }
         string kind = Kind switch { GqlSchemaObjectKind.RelationshipType => "RELATIONSHIP TYPE", _ => Kind.ToString().ToUpperInvariant() };
-        string prefix = (Drop ? "DROP " : "CREATE ") + (IsText && !Drop ? "TEXT " : "") + kind + (Name is null ? "" : " " + Quote(Name)) +
+        string prefix = (Drop ? "DROP " : "CREATE ") + (IsPoint ? "POINT " : Dimension is not null ? "VECTOR " : FullText is not null ? "FULLTEXT " : IsText && !Drop ? "TEXT " : "") + kind + (Name is null ? "" : " " + Quote(Name)) +
             (IfExists ? Drop ? " IF EXISTS" : " IF NOT EXISTS" : "");
         if (Drop || Kind is GqlSchemaObjectKind.Label or GqlSchemaObjectKind.RelationshipType) { return prefix; }
         string variable = Quote(Variable ?? "n");
+        if (FullText is { } index)
+        {
+            string target = variable + ":" + string.Join("|", index.LabelsOrTypes.Select(Quote));
+            string keys = string.Join(", ", index.Properties.Select(key => variable + "." + Quote(key)));
+            return prefix + " FOR " + (Relationship ? "()-[" + target + "]-()" : "(" + target + ")") +
+                " ON EACH [" + keys + "]" + (index.Analyzer is null ? "" :
+                    " OPTIONS {analyzer: '" + index.Analyzer.Replace("'", "''", System.StringComparison.Ordinal) + "'}");
+        }
         string pattern = variable + ":" + Quote(Definition ?? "");
         string property = variable + "." + Quote(Property ?? "");
+        if (IsPoint)
+        {
+            string options = CartesianMin is { } min && CartesianMax is { } max
+                ? System.FormattableString.Invariant($" OPTIONS {{cartesianMin: [{min.X:R}, {min.Y:R}], cartesianMax: [{max.X:R}, {max.Y:R}]}}")
+                : "";
+            return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +
+                " ON (" + property + ")" + options;
+        }
+        if (Dimension is { } dimension)
+        {
+            return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +
+                " ON (" + property + ") OPTIONS {dimension: " + dimension.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                (Similarity is null ? "" : ", similarity: '" + Similarity + "'") + "}";
+        }
         return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +
             (Kind == GqlSchemaObjectKind.Index ? " ON (" + property + ")" : " REQUIRE " + property +
                 (Type is null ? " IS NOT NULL" : " IS :: " + Type.Value.ToString().ToUpperInvariant()));

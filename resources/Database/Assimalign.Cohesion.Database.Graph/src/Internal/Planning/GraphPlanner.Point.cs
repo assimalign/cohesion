@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+
+using Assimalign.Cohesion.Database.Graph.Catalog;
+using Assimalign.Cohesion.Database.Graph.Language;
+using Assimalign.Cohesion.Database.Graph.Protocol;
+
+namespace Assimalign.Cohesion.Database.Graph.Internal;
+
+internal sealed partial class GraphPlanner
+{
+    // Variables and computed arguments may produce a non-point at runtime.
+    // Only literals and directly supplied parameters are checked during planning.
+    private bool AcceptsPointArgument(GqlExpression argument)
+        => argument is not (GqlLiteralExpression or GqlParameterExpression) ||
+            GraphExpressionEvaluator.ParameterOrLiteral(argument, _parameters) is GraphPoint or null;
+
+    private GraphAnchor PointAnchor(GraphAnchor scan, GraphPathShape shape, GqlExpression predicate,
+        IReadOnlySet<string> inputs, IReadOnlySet<string> bound, CancellationToken token)
+    {
+        // Preserve the scan position, estimate and ties selected by ChooseAnchor.
+        if (scan.RelationshipTypes is { Count: 1 } types &&
+            shape.Segments[scan.NodeIndex].Body.Edge?.Variable is { } edge &&
+            _database.Catalog.FindRelationshipType(types[0], _snapshot) is { } type)
+        { return Seek(edge, type.Id); }
+        if (scan.Label is not { } label || _database.Catalog.FindLabel(label, _snapshot) is not { } owner) { return scan; }
+        foreach (var node in shape.Nodes[scan.NodeIndex])
+        {
+            if (node.Variable is not { } variable || bound.Contains(variable)) { continue; }
+            var labels = node.LabelExpression is { } expression ? GraphLabelEvaluator.Conjunction(expression) : node.Labels;
+            if (labels?.Contains(label, StringComparer.Ordinal) == true && Seek(variable, owner.Id) is { Value: GraphPointAnchor } seek)
+            { return seek; }
+        }
+        return scan;
+
+        GraphAnchor Seek(string variable, Guid ownerId)
+        {
+            var indexes = _database.Catalog.GetIndexes(ownerId, _snapshot)
+                .Where(index => index.Kind == GraphIndexKind.Point)
+                .OrderBy(index => index.Name, StringComparer.Ordinal).ToLookup(index => index.Properties[0], StringComparer.Ordinal);
+            if (indexes.Count == 0) { return scan; }
+            var pending = new Stack<GqlExpression>();
+            pending.Push(predicate);
+            while (pending.TryPop(out var next))
+            {
+                token.ThrowIfCancellationRequested();
+                if (next is GqlLogicalExpression { Operator: GqlLogicalOperator.And } and)
+                {
+                    for (int i = and.Operands.Count - 1; i >= 0; i--) { pending.Push(and.Operands[i]); }
+                    continue;
+                }
+                GraphPointAnchor? probe = next switch
+                {
+                    GqlFunctionCallExpression { Function: GqlScalarFunction.PointWithinBBox, Arguments: [var p, var lo, var hi] }
+                        => Bind(p, lo, hi, null),
+                    GqlBinaryExpression { Operator: "=", Left: var a, Right: var b }
+                        => Bind(a, b, null, null) ?? Bind(b, a, null, null),
+                    GqlBinaryExpression { Operator: "<" or "<=" } less => Distance(less.Left, less.Right),
+                    GqlBinaryExpression { Operator: ">" or ">=" } greater => Distance(greater.Right, greater.Left),
+                    _ => null,
+                };
+                if (probe is not null) { return scan with { Value = probe }; }
+            }
+            return scan;
+
+            GraphPointAnchor? Distance(GqlExpression call, GqlExpression radius)
+                => call is GqlFunctionCallExpression { Function: GqlScalarFunction.PointDistance, Arguments: [var a, var b] }
+                    ? Bind(a, b, null, radius) ?? Bind(b, a, null, radius) : null;
+
+            GraphPointAnchor? Bind(GqlExpression receiver, GqlExpression point, GqlExpression? upper, GqlExpression? radius)
+            {
+                if (receiver is not GqlPropertyExpression property || property.Variable != variable ||
+                    !indexes.Contains(property.Property) || !Available(point) ||
+                    upper is not null && !Available(upper) || radius is not null && !Available(radius)) { return null; }
+                if (!AcceptsPointArgument(point) || upper is not null && !AcceptsPointArgument(upper)) { return null; }
+                return new(indexes[property.Property].First(), point, upper, radius);
+            }
+        }
+
+        bool Available(GqlExpression operand)
+        {
+            var pending = new Stack<GqlExpression>();
+            pending.Push(operand);
+            while (pending.TryPop(out var item))
+            {
+                token.ThrowIfCancellationRequested();
+                switch (item)
+                {
+                    case GqlLiteralExpression or GqlParameterExpression: break;
+                    case GqlVariableExpression value when inputs.Contains(value.Variable): break;
+                    case GqlPropertyExpression property when inputs.Contains(property.Variable): break;
+                    case GqlMapExpression or GqlFunctionCallExpression or GqlBinaryExpression or GqlUnaryExpression or GqlCastExpression:
+                        foreach (var child in GraphValueExpressions.Children(item)) { pending.Push(child); }
+                        break;
+                    default: return false;
+                }
+            }
+            return true;
+        }
+    }
+}

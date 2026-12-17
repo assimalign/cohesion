@@ -29,12 +29,13 @@ internal sealed partial class SqlPlanner
         var column = new SqlCatalogColumn(previous.Name, type.Storage, previous.IsNullable,
             previous.DefaultLiteral ?? type.DefaultLiteral, ResolveColumnCollation(change.Column, type.Storage), type.IsDomain ? type.Name : null,
             previous.DefaultLiteral is null ? DefaultCalls(type.DefaultLiteral) : previous.DefaultFunctionCalls,
-            previous.Identity, previous.MissingValueLiteral);
+            previous.Identity, previous.MissingValueLiteral) { Spatial = type.Spatial };
         return PlanColumnRewrite(table, column, type, change.UsingExpression, reference);
     }
 
     private bool RequiresColumnRewrite(SqlCatalogColumn previous, SqlCatalogColumn column)
-        => previous.Type.Type != column.Type.Type || previous.Type.Scale != column.Type.Scale ||
+        => previous.Spatial?.Kind != column.Spatial?.Kind || previous.Spatial?.Srid != column.Spatial?.Srid ||
+            previous.Type.Type != column.Type.Type || previous.Type.Scale != column.Type.Scale ||
             previous.Type.ElementType is not null && !SqlExpressionEvaluator.SameOutputTypeInfo(previous.Type, column.Type) ||
             !string.Equals(previous.DomainName, column.DomainName, StringComparison.OrdinalIgnoreCase) ||
             (previous.Collation ?? _catalog.DefaultCollation).Id != (column.Collation ?? _catalog.DefaultCollation).Id;
@@ -77,7 +78,7 @@ internal sealed partial class SqlPlanner
             SqlPersistedExpression.IsDefaultLiteral(SqlPersistedExpression.Load(text, "ALTER COLUMN DEFAULT"));
         var replacement = new SqlCatalogColumn(column.Name, column.Type, column.IsNullable, text, column.Collation,
             column.DomainName, literalDefault ? [] : column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral)
-            { RecastDefault = text is not null && !literalDefault && (recastDefault && previous.DefaultLiteral is not null || column.RecastDefault) };
+            { Spatial = column.Spatial, RecastDefault = text is not null && !literalDefault && (recastDefault && previous.DefaultLiteral is not null || column.RecastDefault) };
         // Only widening facets preserve physical values. Narrowing VARCHAR may
         // trim trailing spaces; CHAR width changes may repad (tablecmds.c:15142-15199).
         bool compatible = expression is null && !RequiresColumnRewrite(previous, replacement) &&

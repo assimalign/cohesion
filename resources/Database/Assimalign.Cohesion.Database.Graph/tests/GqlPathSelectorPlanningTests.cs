@@ -43,6 +43,7 @@ public sealed class GqlPathSelectorPlanningTests
         // Assert
         var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe("CG01016");
+        diagnostic.Message.ShouldBe($"Selected path prefilters cannot reference '{reference[0]}', which is introduced by another path in the same MATCH. Bind it in an earlier clause or in this path.");
         diagnostic.Start.ShouldBe(source.IndexOf(reference, StringComparison.Ordinal));
         diagnostic.End.ShouldNotBeNull().ShouldBeGreaterThan(diagnostic.Start!.Value);
     }

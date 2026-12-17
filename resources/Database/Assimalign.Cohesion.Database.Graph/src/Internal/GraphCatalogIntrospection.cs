@@ -81,20 +81,8 @@ internal static class GraphCatalogIntrospection
             token.ThrowIfCancellationRequested();
             if (surface == GqlCatalogSurface.Labels) { rows.Add([name, label.Id, label.Name]); }
             AddDefinition("LABEL", label.Id, label.Name, label.Owner, label.OwningSchema);
-            if (surface is GqlCatalogSurface.Indexes or GqlCatalogSurface.ObjectOwnership)
-            {
-                foreach (var index in catalog.GetIndexes(label.Id, snapshot))
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (surface == GqlCatalogSurface.Indexes)
-                    {
-                        rows.Add([name, label.Id, label.Name, index.Name, index.PropertyKey, false]);
-                    }
-                    else { Ownership("LABEL", label.Id, label.Name, "INDEX", index.Name, label.Owner, label.OwningSchema); }
-                }
-            }
         }
-        if (surface is GqlCatalogSurface.RelationshipTypes or GqlCatalogSurface.PropertyKeys or GqlCatalogSurface.Constraints or GqlCatalogSurface.ObjectOwnership)
+        if (surface is GqlCatalogSurface.Indexes or GqlCatalogSurface.RelationshipTypes or GqlCatalogSurface.PropertyKeys or GqlCatalogSurface.Constraints or GqlCatalogSurface.ObjectOwnership)
         {
             foreach (var type in catalog.GetRelationshipTypes(snapshot))
             {
@@ -108,6 +96,18 @@ internal static class GraphCatalogIntrospection
         void AddDefinition(string kind, Guid id, string definition, DatabaseObjectOwner owner, string? schema)
         {
             if (surface == GqlCatalogSurface.ObjectOwnership) { Ownership(kind, id, definition, kind, definition, owner, schema); }
+            if (surface == GqlCatalogSurface.Indexes)
+            {
+                foreach (var index in catalog.GetIndexes(id, snapshot))
+                {
+                    token.ThrowIfCancellationRequested();
+                    string method = index.Kind.ToString().ToUpperInvariant();
+                    string element = index.ElementKind.ToString().ToUpperInvariant();
+                    foreach (var key in index.Properties)
+                    { rows.Add([name, id, definition, index.Name, key, false, method, element, index.Analyzer,
+                        index.Dimension, index.Similarity?.ToString().ToLowerInvariant()]); }
+                }
+            }
             if (surface == GqlCatalogSurface.Constraints)
             {
                 foreach (var constraint in catalog.GetConstraints(id, snapshot))
@@ -129,6 +129,11 @@ internal static class GraphCatalogIntrospection
                 {
                     token.ThrowIfCancellationRequested();
                     Ownership(kind, id, definition, "CONSTRAINT", constraint.Name, owner, schema);
+                }
+                foreach (var index in catalog.GetIndexes(id, snapshot))
+                {
+                    token.ThrowIfCancellationRequested();
+                    Ownership(kind, id, definition, "INDEX", index.Name, owner, schema);
                 }
             }
         }
@@ -152,7 +157,9 @@ internal static class GraphCatalogIntrospection
                  ("DEFINITION_NAME", DatabaseType.String), ("PROPERTY_KEY", DatabaseType.String), ("DATA_TYPE", DatabaseType.String), ("IS_REQUIRED", DatabaseType.Boolean)],
             GqlCatalogSurface.Indexes =>
                 [("DATABASE_NAME", DatabaseType.String), ("LABEL_ID", DatabaseType.Guid), ("LABEL_NAME", DatabaseType.String),
-                 ("INDEX_NAME", DatabaseType.String), ("PROPERTY_KEY", DatabaseType.String), ("IS_UNIQUE", DatabaseType.Boolean)],
+                 ("INDEX_NAME", DatabaseType.String), ("PROPERTY_KEY", DatabaseType.String), ("IS_UNIQUE", DatabaseType.Boolean),
+                 ("INDEX_KIND", DatabaseType.String), ("ELEMENT_KIND", DatabaseType.String), ("ANALYZER", DatabaseType.String),
+                 ("DIMENSION", DatabaseType.Int32), ("SIMILARITY", DatabaseType.String)],
             GqlCatalogSurface.Constraints =>
                 [("DATABASE_NAME", DatabaseType.String), ("DEFINITION_TYPE", DatabaseType.String), ("DEFINITION_ID", DatabaseType.Guid),
                  ("DEFINITION_NAME", DatabaseType.String), ("CONSTRAINT_NAME", DatabaseType.String), ("PROPERTY_KEY", DatabaseType.String),
@@ -173,7 +180,7 @@ internal static class GraphCatalogIntrospection
                 Name = definitions[ordinal].Name,
                 Type = definitions[ordinal].Type,
                 Ordinal = ordinal,
-                IsNullable = definitions[ordinal].Name is "DATA_TYPE" or "OWNING_SCHEMA",
+                IsNullable = definitions[ordinal].Name is "DATA_TYPE" or "OWNING_SCHEMA" or "ANALYZER" or "DIMENSION" or "SIMILARITY",
             };
         }
         return columns;

@@ -38,7 +38,7 @@ public static class SqlTypeNames
                 if (length.HasValue || precision.HasValue || scale.HasValue ||
                     !SqlTypeModifiers.TrySplit(scalar, out scalar, out length, out scale)) { return false; }
             }
-            if (!TryResolve(scalar, length, precision, scale, out var element)) { return false; }
+            if (!TryResolve(scalar, length, precision, scale, out var element) || element.Type is DatabaseType.Geometry or DatabaseType.Geography) { return false; }
             typeInfo = new DatabaseTypeInfo(DatabaseType.Array, elementType: element);
             return true;
         }

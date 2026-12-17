@@ -32,7 +32,7 @@ internal sealed partial class SqlPlanner
             var body = (SqlSubqueryExpression)SqlPersistedExpression.Load(function.Body, function.Name);
             var types = function.ParameterTypes.Select(name => SqlDefinitionBinder.ResolveType(name, environment)).ToArray();
             var parameters = function.ParameterNames.Select((name, i) => new SqlCatalogColumn(name, types[i].Storage,
-                domainName: types[i].IsDomain ? types[i].Name : null)).ToArray();
+                domainName: types[i].IsDomain ? types[i].Name : null) { Spatial = types[i].Spatial }).ToArray();
             planner.BindQueryBody(body, query, ParameterRelation(function.Name), parameters, binding,
                 SqlFunctionResultSet.Load(function.ReturnType, environment) is not null);
         }

@@ -40,7 +40,7 @@ internal static class GraphTextTrigrams
         return count >= 3;
     }
 
-    internal static IEnumerable<IndexKey> Keys(string text, CancellationToken token, Action<long>? reserve = null, Action? visit = null)
+    internal static IEnumerable<IndexKey> Keys(string text, CancellationToken token, Action<long>? reserve = null, Action<int>? visit = null)
     {
         reserve?.Invoke(128);
         var seen = new HashSet<ulong>();
@@ -49,7 +49,7 @@ internal static class GraphTextTrigrams
         foreach (var scalar in text.EnumerateRunes())
         {
             token.ThrowIfCancellationRequested();
-            visit?.Invoke();
+            visit?.Invoke(1);
             rolling = ((rolling << 21) | (uint)scalar.Value) & 0x7fffffffffffffffUL;
             count++;
             if (count < 3 || seen.Contains(rolling)) { continue; }

@@ -195,7 +195,12 @@ public sealed partial class GraphStore
                 { throw new StorageCorruptionException(record.PageId, record.SlotIndex, ErrorMessages.RegistrationIdentityInvalid); }
             }
         }
-        BTreeIndexManager.EnsureFormat(storage, registrations.Where(entry => entry.Registration.RootPageId > 0).Select(entry => entry.Registration));
+        BTreeIndexManager.EnsureFormat(storage, registrations.Where(entry => entry.Registration.RootPageId > 0 &&
+            entry.Registration.Definition.Kind == IndexKind.BTree).Select(entry => entry.Registration));
+        PostingIndexManager.EnsureFormat(storage, registrations.Where(entry => entry.Registration.RootPageId > 0 &&
+            entry.Registration.Definition.Kind == IndexKind.Posting).Select(entry => PostingRegistration(entry.Registration)));
+        HnswIndexManager.EnsureFormat(storage, registrations.Where(entry => entry.Registration.RootPageId > 0 &&
+            entry.Registration.Definition.Kind == IndexKind.Hnsw).Select(entry => VectorRegistration(entry.Registration)));
     }
 
     /// <summary>Creates a node and maintains its label and property indexes.</summary>
@@ -214,7 +219,7 @@ public sealed partial class GraphStore
 
     internal async ValueTask<StoredGraphNode> CreateNodeAsync(StoredGraphNode node,
         IReadOnlyDictionary<string, Guid> labelIds, TransactionContext context, CancellationToken cancellationToken,
-        Action? visit, Action<long>? reserve)
+        Action<int>? visit, Action<long>? reserve)
     {
         ArgumentNullException.ThrowIfNull(labelIds);
         ArgumentNullException.ThrowIfNull(node.Labels);
@@ -236,7 +241,7 @@ public sealed partial class GraphStore
                 && node.Properties.ContainsKey(index.PropertyKey!))
                 .Select(index => (index.Id, Key: Composite(GraphRecordCodec.Key(node.Properties[index.PropertyKey!]), node.Id))).ToArray();
         bool published = false;
-        ulong inserted = await ApplyAsync(context, async bracket =>
+        ulong inserted = await ApplyInsertAsync(context, async bracket =>
         {
             if (record.LabelIds!.Length != 0) { await EnsureLabelsAsync(context, cancellationToken).ConfigureAwait(false); }
             var location = Insert(bracket, bytes, context);
@@ -248,7 +253,7 @@ public sealed partial class GraphStore
             SaveRegistrations(bracket);
             published = PublishMarked(record, location, context.Sequence);
             return location;
-        }, cancellationToken).ConfigureAwait(false);
+        }, record, visit, reserve, cancellationToken).ConfigureAwait(false);
         if (!published) { Add(record, inserted, context.Sequence); }
         return node;
     }
@@ -357,7 +362,8 @@ public sealed partial class GraphStore
         => CreateRelationshipAsync(relationship, typeId, context, cancellationToken, null);
 
     internal async ValueTask<StoredGraphRelationship> CreateRelationshipAsync(StoredGraphRelationship relationship, Guid typeId,
-        TransactionContext context, CancellationToken cancellationToken, Action<StoredGraphNode, StoredGraphNode>? validateEndpoints)
+        TransactionContext context, CancellationToken cancellationToken, Action<StoredGraphNode, StoredGraphNode>? validateEndpoints,
+        Action<int>? visit = null, Action<long>? reserve = null)
     {
         if (typeId == Guid.Empty) { throw new ArgumentException(ErrorMessages.RelationshipTypeIdInvalid, nameof(typeId)); }
         ArgumentException.ThrowIfNullOrWhiteSpace(relationship.Type);
@@ -389,6 +395,7 @@ public sealed partial class GraphStore
             var location = Insert(bracket, bytes, context);
             await InsertAdjacencyAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await InsertRelationshipTypeAsync(record, location, context, cancellationToken).ConfigureAwait(false);
+            await ChangeSearchIndexesAsync(record, location, true, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             SaveRegistrations(bracket);
             published = PublishMarked(record, location, context.Sequence);
             return location;
@@ -514,7 +521,7 @@ public sealed partial class GraphStore
         => DeleteNodeAsync(id, detach, context, cancellationToken, null, null);
 
     internal async ValueTask DeleteNodeAsync(ulong id, bool detach, TransactionContext context, CancellationToken cancellationToken,
-        Action? visit, Action<long>? reserve)
+        Action<int>? visit, Action<long>? reserve)
     {
         using var mutation = await EnterMutationAsync(context, cancellationToken).ConfigureAwait(false);
         context = mutation.RefreshSnapshot(context);
@@ -529,7 +536,7 @@ public sealed partial class GraphStore
         {
             foreach (var relationship in incident)
             {
-                await RemoveRelationshipAsync(Find(2, relationship.Id, context.Snapshot)!.Value, bracket, context, cancellationToken).ConfigureAwait(false);
+                await RemoveRelationshipAsync(Find(2, relationship.Id, context.Snapshot)!.Value, bracket, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             }
             var stored = node.Value.Record.Node!.Value;
             foreach (var definition in indexes)
@@ -540,6 +547,7 @@ public sealed partial class GraphStore
                     { await DeleteIndexEntryAsync(definition.Id, key, node.Value.Reference.Location, context, cancellationToken).ConfigureAwait(false); }
                 }
             }
+            await ChangeSearchIndexesAsync(node.Value.Record, node.Value.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             await DeleteLabelsAsync(node.Value.Record, node.Value.Reference.Location, context, cancellationToken).ConfigureAwait(false);
             Tombstone(bracket, node.Value.Reference, context);
             SaveRegistrations(bracket);
@@ -553,7 +561,11 @@ public sealed partial class GraphStore
     /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
     /// <exception cref="TransactionAbortedException">The relationship changed after the transaction snapshot, or the transaction ended while waiting for its writer lock.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    public async ValueTask DeleteRelationshipAsync(ulong id, TransactionContext context, CancellationToken cancellationToken = default)
+    public ValueTask DeleteRelationshipAsync(ulong id, TransactionContext context, CancellationToken cancellationToken = default)
+        => DeleteRelationshipAsync(id, context, cancellationToken, null, null);
+
+    internal async ValueTask DeleteRelationshipAsync(ulong id, TransactionContext context, CancellationToken cancellationToken,
+        Action<int>? visit, Action<long>? reserve)
     {
         using var mutation = await EnterMutationAsync(context, cancellationToken).ConfigureAwait(false);
         context = mutation.RefreshSnapshot(context);
@@ -561,15 +573,16 @@ public sealed partial class GraphStore
         if (Find(2, id, context.Snapshot) is not { } relationship) { return; }
         await ApplyAsync(context, async bracket =>
         {
-            await RemoveRelationshipAsync(relationship, bracket, context, cancellationToken).ConfigureAwait(false);
+            await RemoveRelationshipAsync(relationship, bracket, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             SaveRegistrations(bracket);
             return true;
         }, cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask RemoveRelationshipAsync(Found found, StorageTransaction bracket,
-        TransactionContext context, CancellationToken cancellationToken)
+        TransactionContext context, CancellationToken cancellationToken, Action<int>? visit, Action<long>? reserve)
     {
+        await ChangeSearchIndexesAsync(found.Record, found.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
         var relationship = found.Record.Relationship!.Value;
         await DeleteIndexEntryAsync(adjacencyId, AdjacencyKey(relationship.SourceId, GraphIncidentDirection.Outgoing, found.Record.TypeId, relationship.Id), found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
         await DeleteIndexEntryAsync(adjacencyId, AdjacencyKey(relationship.TargetId, GraphIncidentDirection.Incoming, found.Record.TypeId, relationship.Id), found.Reference.Location, context, cancellationToken).ConfigureAwait(false);
@@ -631,7 +644,11 @@ public sealed partial class GraphStore
             }
             versions.RelationshipType = record.Relationship?.Type;
             _records[(record.Kind, record.Id)] = versions;
-            if (record.Kind == 3) { _definitionIds.Add(record.Id); }
+            if (record.Kind == 3)
+            {
+                _definitionIds.Add(record.Id);
+                if (record.Revision == 4) { _hasPointIndexes = true; }
+            }
             if (undo is not null) { ledger!.RecordIndexEntryCreated(writer, undo, ReadOnlyMemory<byte>.Empty, 0); }
         }
     }

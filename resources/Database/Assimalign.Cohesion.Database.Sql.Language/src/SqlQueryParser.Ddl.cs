@@ -456,6 +456,32 @@ public sealed partial class SqlQueryParser
     private string ParseTypeArguments(ref TokenLexer lexer, string subject, string typeName)
     {
         Advance(ref lexer); // consume (
+        if (SqlTypeModifiers.IsSpatial(typeName))
+        {
+            int start = lexer.Current.Position;
+            string kind = CurrentText(ref lexer);
+            bool valid = IsIdentifierOrKeyword(ref lexer) && SqlTypeModifiers.TrySpatialKind(kind, out _);
+            if (valid) { Advance(ref lexer); }
+            int? srid = null;
+            if (valid && lexer.Current.Type == TokenType.Comma)
+            {
+                Advance(ref lexer);
+                valid = TryReadCastArgument(ref lexer, out srid);
+            }
+            if (valid && typeName.Equals("GEOGRAPHY", StringComparison.OrdinalIgnoreCase))
+            {
+                valid = SqlTypeModifiers.TryNormalizeGeographySrid(ref srid);
+            }
+            if (valid && lexer.Current.Type == TokenType.RightParen)
+            {
+                Advance(ref lexer);
+                return srid is null ? $"({kind.ToUpperInvariant()})" :
+                    string.Create(CultureInfo.InvariantCulture, $"({kind.ToUpperInvariant()},{srid})");
+            }
+            AddTypeModifierDiagnostic(subject, ErrorMessages.SpatialModifierInvalid, start, CurrentTokenEnd(ref lexer));
+            SkipToClosingParenthesis(ref lexer);
+            return string.Empty;
+        }
         if (IsKeywordOrFunction(ref lexer, "MAX") && SqlTypeModifiers.AllowsMax(typeName))
         {
             Advance(ref lexer);

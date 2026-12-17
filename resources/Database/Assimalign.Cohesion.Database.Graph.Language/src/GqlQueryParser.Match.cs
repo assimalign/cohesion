@@ -33,11 +33,13 @@ public sealed partial class GqlQueryParser
                 bool optional = Take("OPTIONAL");
                 Expect("MATCH");
                 var paths = Failed ? [] : ParsePatterns(allowPathVariable: true);
+                var search = !Failed && Take("SEARCH") ? ParseSearch(paths, optional) : null;
                 GqlExpression? predicate = null;
                 if (!Failed && Take("WHERE")) { predicate = ParsePredicate(); }
                 hasNamedBinding |= HasNamedBinding(paths);
-                stages.Add(new GqlMatchStage(new GqlMatchClause(paths, predicate, optional), Span(clauseStart, Previous)));
+                stages.Add(new GqlMatchStage(new GqlMatchClause(paths, predicate, optional) { Search = search }, Span(clauseStart, Previous)));
             }
+            else if (Is("SEARCH")) { Unsupported("SEARCH WITHOUT MATCH", Current); }
             else if (Take("MERGE"))
             {
                 var paths = ParsePatterns();
