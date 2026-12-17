@@ -1976,6 +1976,10 @@ terminal wire behavior. An internal format-refusal marker preserves that identit
 original message gains page/slot context. Malformed current-format metadata still carries
 located CK06003. No public type/member, format version or frame is added by this distinction.
 
+Container names, blob names and content types use strict UTF-8. Invalid bytes in
+these fields raise `CB06006` in the catalog with `CK06003` identifying the page
+and slot. Blob contents remain opaque bytes.
+
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns

@@ -359,6 +359,30 @@ public sealed class SqlTruncateTests
         // Assert
         (await RowsAsync(reader, "SELECT id FROM t ORDER BY id", timeout.Token)).Select(row => row[0]).ShouldBe(new object?[] { 2, 3 });
         restored.Catalog.Scripts.ShouldHaveSingleItem().CompletedStatements.ShouldBe(4);
+
+        // A script's data receipts are ordinary stored rows in a reserved chain.
+        StorageUnit unit;
+        using (var iterator = restored.DataStorage.GetUnitIterator(ulong.MaxValue))
+        {
+            iterator.MoveNext().ShouldBeTrue();
+            unit = iterator.Current;
+        }
+        byte[] record = unit.Data.ToArray();
+        int offset = record.AsSpan().IndexOf(DatabaseValueCodec.EncodeComponent("001"));
+        offset.ShouldBeGreaterThanOrEqualTo(0);
+        record[offset + 2] = 0x80;
+        using (var bracket = restored.DataStorage.BeginTransaction())
+        {
+            restored.DataStorage.UpdateRow(bracket, unit.PageId, unit.SlotIndex, record);
+            bracket.Commit();
+        }
+        var failure = await Should.ThrowAsync<DatabaseCorruptionException>(
+            () => SqlScriptDataReceipt.ReadAsync(restored, CancellationToken.None).AsTask());
+        failure.Code.ShouldBe("CK06003");
+        var corruption = failure.InnerException.ShouldBeOfType<StorageCorruptionException>();
+        corruption.PageId.ShouldBe(unit.PageId);
+        corruption.SlotIndex.ShouldBe(unit.SlotIndex);
+        corruption.InnerException.ShouldBeOfType<DatabaseTypeException>().Message.ShouldStartWith("CK02016:", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - TRUNCATE: a statement snapshot taken before publication retains its owner even when binding starts after it")]

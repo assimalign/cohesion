@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Text.Unicode;
 
 namespace Assimalign.Cohesion.Database.Types.Internal;
 
@@ -92,7 +93,7 @@ internal static class KeyComponentEncoding
     /// without copying it, validating the escape sequences exactly as
     /// <see cref="ReadEscaped"/> does.
     /// </summary>
-    internal static void SkipEscaped(ReadOnlySpan<byte> source, ref int position)
+    internal static void SkipEscaped(ReadOnlySpan<byte> source, ref int position, bool validateUtf8 = false)
     {
         while (true)
         {
@@ -100,6 +101,13 @@ internal static class KeyComponentEncoding
             if (escape < 0)
             {
                 throw new DatabaseTypeException(ErrorMessages.EncodingReadEscapedDatabaseType);
+            }
+
+            // An escaped U+0000 always falls between scalars. Validate each run
+            // in place, excluding the escape and terminator bytes.
+            if (validateUtf8 && !Utf8.IsValid(source.Slice(position, escape)))
+            {
+                throw new DatabaseTypeException(ErrorMessages.StringUtf8Invalid);
             }
 
             position += escape + 1;
