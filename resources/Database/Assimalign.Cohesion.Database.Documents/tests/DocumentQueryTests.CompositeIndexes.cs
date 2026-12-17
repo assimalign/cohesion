@@ -146,6 +146,7 @@ public sealed partial class DocumentQueryTests
             await PutAsync(collection, session, "two", "{\"a\":1.00,\"b\":2}"));
         error.IndexName.ShouldBe("uq"); error.CollectionName.ShouldBe("items"); error.SqlState.ShouldBe("23505");
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD03020");
+        error.Message.ShouldBe("Unique index 'uq' on collection 'items' rejects key '040802400200040802400300' held by document 'one' and duplicated by document 'two'.");
         await PutAsync(collection, session, "one", "{\"a\":1,\"b\":2}");
         foreach (string json in new[] { "{}", "{\"a\":1}", "{\"a\":null,\"b\":2}", "{\"a\":1,\"b\":null}" })
         {
@@ -180,6 +181,63 @@ public sealed partial class DocumentQueryTests
         await session.ExecuteAsync("CREATE INDEX uq ON items (a,b)");
         await session.ExecuteAsync("CREATE UNIQUE INDEX IF NOT EXISTS uq ON items (a)");
         (await RowsAsync(session, "SELECT IS_UNIQUE FROM COHESION_SCHEMA.INDEXES")).Single().GetBoolean(0).ShouldBeFalse();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - UNIQUE builds bound the displayed key and report only the conflicting ids")]
+    [InlineData(19, 122)]
+    [InlineData(20, 128)]
+    [InlineData(21, 134)]
+    private async Task CreateIndexAsync_DuplicateKey_ShouldBoundDiagnosticAsync(int characters, int displayLength)
+    {
+        // Each ASCII x is a zero-escaped UTF-16BE code unit in the index.
+        await using var engine = DocumentDatabaseEngine.Create("key-display", new());
+        var database = await engine.CreateDatabaseAsync("test");
+        await using var session = await database.CreateSessionAsync();
+        var collection = await session.CreateCollectionAsync("items");
+        string value = new string('x', characters);
+        string key = "050A" + string.Concat(Enumerable.Repeat("00FF78", characters)) + "0000";
+        key.Length.ShouldBe(displayLength);
+        await PutAsync(collection, session, "second", $"{{\"k\":\"{value}\",\"secret\":\"hidden-2\"}}");
+        await PutAsync(collection, session, "first", $"{{\"k\":\"{value}\",\"secret\":\"hidden-1\"}}");
+
+        var error = await Should.ThrowAsync<DocumentConstraintViolationException>(async () =>
+            await session.ExecuteAsync("CREATE UNIQUE INDEX uq ON items (k)", cancellationToken: CancellationToken.None));
+
+        string shown = displayLength > 128 ? key[..126] + "…" : key;
+        string expected = $"Unique index 'uq' on collection 'items' rejects key '{shown}' held by document 'first' and duplicated by document 'second'.";
+        error.Message.ShouldBe(expected);
+        var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CD03020");
+        diagnostic.Message.ShouldBe(expected);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents] - A duplicate precedes an earlier invalid UNIQUE key without publishing the tree")]
+    [InlineData(false)]
+    [InlineData(true)]
+    private async Task CreateIndexAsync_InvalidKeyFirst_ShouldReportDuplicateAsync(bool oversized)
+    {
+        await using var engine = DocumentDatabaseEngine.Create("duplicate-first", new());
+        var database = await engine.CreateDatabaseAsync("test");
+        await using var session = await database.CreateSessionAsync();
+        var collection = await session.CreateCollectionAsync("items");
+        await PutAsync(collection, session, "a-invalid", oversized ? "{\"k\":\"" + new string('x', 400) + "\"}" : "{\"k\":[]}");
+        await PutAsync(collection, session, "b", "{\"k\":1.00,\"active\":true}");
+        await PutAsync(collection, session, "c", "{\"k\":1,\"active\":true}");
+
+        const string ddl = "CREATE UNIQUE INDEX uq ON items (k,active)";
+        var error = await Should.ThrowAsync<DocumentConstraintViolationException>(async () =>
+            await session.ExecuteAsync(ddl, cancellationToken: CancellationToken.None));
+
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD03020");
+        error.Message.ShouldBe("Unique index 'uq' on collection 'items' rejects key '04080240020003' held by document 'b' and duplicated by document 'c'.");
+        (await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.INDEXES")).ShouldBeEmpty();
+
+        // With the duplicate gone the same build must still refuse the invalid key.
+        await collection.DeleteAsync(session, "c", cancellationToken: CancellationToken.None);
+        var invalid = await Should.ThrowAsync<DatabaseException>(async () =>
+            await session.ExecuteAsync(ddl, cancellationToken: CancellationToken.None));
+        invalid.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(oversized ? "CD02026" : "CD02021");
+        (await RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.INDEXES")).ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents] - Composite choice ranks equality, range, uniqueness and name (#1135)")]

@@ -212,6 +212,7 @@ public sealed partial class DocumentCatalog
             }, cancellationToken).ConfigureAwait(false);
             AfterIndexRetirementMutation?.Invoke("build-root");
             int applied = 0;
+            ExceptionDispatchInfo? invalidKey = null;
             IEnumerable<(Reference Reference, IndexKey Key)> Entries()
             {
                 const int documentChunkSize = 16;
@@ -239,7 +240,16 @@ public sealed partial class DocumentCatalog
                     {
                         if (reference is null) { continue; }
                         using var extraction = memory.Reserve();
-                        var keys = KeysFor(document, metadata, out _, cancellationToken, extraction.Charge);
+                        HashSet<IndexKey> keys;
+                        try { keys = KeysFor(document, metadata, out _, cancellationToken, extraction.Charge); }
+                        catch (Exception error) when (isUnique && error is
+                            DocumentConstraintViolationException { Path: not null } or DocumentCatalogException { Code: "CD02026" })
+                        {
+                            // Keep the first key refusal in scan order. The remaining valid
+                            // entries can still prove a duplicate before publication.
+                            invalidKey ??= ExceptionDispatchInfo.Capture(error);
+                            continue;
+                        }
                         IndexBuildStateCaptured?.Invoke("keys", keys, extraction.Bytes);
                         IndexBuildPostingsBuffered?.Invoke(keys.Count);
                         foreach (var key in keys) { yield return (reference, key); }
@@ -286,6 +296,7 @@ public sealed partial class DocumentCatalog
                     // key, rather than a collection-wide UNIQUE preflight hash set.
                     await using var cursor = index.OpenCursor(context.Snapshot, IndexKeyRange.All, cancellationToken: token);
                     IndexKey? previous = null;
+                    ulong previousReference = 0;
                     while (await cursor.MoveNextAsync(token).ConfigureAwait(false))
                     {
                         var key = cursor.CurrentKey;
@@ -295,9 +306,18 @@ public sealed partial class DocumentCatalog
                             int offset = component == 0 ? 0 : DocumentIndexKeys.OrderPrefix(key, component).Length;
                             if (key.Encoded.Span[offset] is 0 or 1) { unknown = true; break; }
                         }
-                        if (!unknown && previous is { } last && last.Equals(key)) { throw Duplicate(metadata, context.Snapshot); }
+                        if (!unknown && previous is { } last && last.Equals(key))
+                        {
+                            string holder = IndexDocumentId(metadata, previousReference, context.Snapshot);
+                            string duplicate = IndexDocumentId(metadata, cursor.CurrentEntryReference, context.Snapshot);
+                            // Restore ordinal scan order for entries tied by physical reference.
+                            if (string.CompareOrdinal(holder, duplicate) > 0) { (holder, duplicate) = (duplicate, holder); }
+                            throw Duplicate(metadata, context.Snapshot, key, holder, duplicate);
+                        }
                         previous = unknown ? null : key;
+                        previousReference = cursor.CurrentEntryReference;
                     }
+                    invalidKey?.Throw();
                 }
                 var location = await ApplyAsync(context, bracket =>
                 {
@@ -576,11 +596,17 @@ public sealed partial class DocumentCatalog
         }
     }
 
-    private DocumentConstraintViolationException Duplicate(DocumentIndexMetadata metadata, TransactionSnapshot snapshot)
-        => DocumentConstraintViolationException.Duplicate(metadata.Name,
-            GetCollections(snapshot).First(collection => collection.Id == metadata.CollectionId).Name);
+    private string IndexDocumentId(DocumentIndexMetadata metadata, ulong reference, TransactionSnapshot snapshot)
+        => PostingDocument(metadata.CollectionId, reference, snapshot)?.Id
+            ?? throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid);
 
-    private async ValueTask CheckUniqueAsync(List<IndexChange> changes,
+    private DocumentConstraintViolationException Duplicate(DocumentIndexMetadata metadata, TransactionSnapshot snapshot,
+        IndexKey key, string holderId, string duplicateId)
+        => DocumentConstraintViolationException.Duplicate(metadata.Name,
+            GetCollections(snapshot).First(collection => collection.Id == metadata.CollectionId).Name,
+            key.ToString(), holderId, duplicateId);
+
+    private async ValueTask CheckUniqueAsync(List<IndexChange> changes, string documentId,
         TransactionContext context, CancellationToken cancellationToken)
     {
         TransactionSnapshot? latest = null;
@@ -595,7 +621,11 @@ public sealed partial class DocumentCatalog
             await using var cursor = ResolveIndex(change.Metadata).OpenCursor(latest, new IndexKeyRange(key, key, true, true), cancellationToken: cancellationToken);
             while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (cursor.CurrentEntryReference != change.OldLocation) { throw Duplicate(change.Metadata, latest); }
+                if (cursor.CurrentEntryReference != change.OldLocation)
+                {
+                    string holder = IndexDocumentId(change.Metadata, cursor.CurrentEntryReference, latest);
+                    throw Duplicate(change.Metadata, latest, key, holder, documentId);
+                }
             }
         }
     }

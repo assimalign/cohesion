@@ -1050,12 +1050,15 @@ public sealed partial class SqlCatalog
         return DropIndexCoreAsync(tableObjectId, name, registrations, cancellationToken, publication);
     }
 
-    private ValueTask DropIndexCoreAsync(
+    internal Action<BTreeIndexRegistration>? DetachIndex { get; set; }
+
+    internal ValueTask DropIndexCoreAsync(
         ulong tableObjectId,
         string name,
         IReadOnlyList<BTreeIndexRegistration> registrations,
         CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
+        SqlCatalogScriptPublication? publication,
+        bool sessionDrop = false)
     {
         ArgumentNullException.ThrowIfNull(registrations);
         cancellationToken.ThrowIfCancellationRequested();
@@ -1074,6 +1077,7 @@ public sealed partial class SqlCatalog
             }
 
             var table = FindTableByObjectId(tableObjectId)!;
+            var registration = _registrations[(tableObjectId, slot.Index.Name)].Registration;
             using var checkpointAdmission6 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)tableObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)tableObjectId)))
             {
@@ -1084,6 +1088,10 @@ public sealed partial class SqlCatalog
             }
 
             RemoveIndexSlot((tableObjectId, name));
+            // A session removes the physical directory with its transaction after commit.
+            // A direct caller has no such step. Keep the name live through rollback and
+            // detach it under the catalog monitor before a replacement can be published.
+            if (!sessionDrop) { DetachIndex?.Invoke(registration); }
         }
         IndexReclamationRequested?.Invoke();
         return default;

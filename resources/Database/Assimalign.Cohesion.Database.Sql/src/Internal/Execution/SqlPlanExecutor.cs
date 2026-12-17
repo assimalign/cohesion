@@ -2062,9 +2062,8 @@ internal sealed partial class SqlPlanExecutor
         EnsureSameIdentity(plan.Table, currentTable);
 
         // DROP uses the current catalog slot under its publication lock.
-        await SelfCommitAsync(statement, statement.ScriptReceipt is null
-            ? _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [], cancellationToken)
-            : _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [], statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.DropIndexCoreAsync(plan.Table.ObjectId, metadata.Name, [],
+            cancellationToken, statement.ScriptReceipt, sessionDrop: true)).ConfigureAwait(false);
 
         await RemoveDroppedIndexesAsync(statement, [metadata], cancellationToken: CancellationToken.None).ConfigureAwait(false);
 

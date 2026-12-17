@@ -233,6 +233,16 @@ Each model project includes Catalog (schema/metadata and constraint enforcement)
 
 **Layout verdict (owner-directed model consolidation, 2026-10-20):** Catalog and Storage are components inside their model assembly; the empty model Security projects and Cache Catalog/Storage placeholders are removed. Folder boundaries and semantic tests preserve the former assembly dependency direction. This is an assembly-identity API break for every formerly public satellite type, with no member, namespace, diagnostic, wire or disk-format change. Deliberate asymmetries: Blob and KeyValuePair have no `.Language` project (Blob is API-driven; KV commands are protocol verbs); `Database.Memory` remains the in-memory storage strategy used by tests and embedded scenarios; `Database.Embedded` is the in-process consumption facade for the platform data layer (R10).
 
+#### Graph write allocation measurements
+
+The Graph recovery fixture measures the same ordinary INSERT both synchronously and while a
+second session holds the writer lock with a SET. Each of 500 measured INSERTs must return
+incomplete before the holder commits and affect one entity after it resumes. The synchronous
+counter is thread-local. The suspended measurement uses the precise process-wide allocation
+counter across the wait and subtracts the holder's synchronous commit work on the calling
+thread. The observed minima are 38,368 and 40,896 bytes respectively, each with 128 bytes
+of headroom.
+
 #### Database names and their files (#1392)
 
 `DatabaseName` compares ordinally, ignoring case, so `sales` and `SALES` name one database. Every model maps a name to its files through one function, `DatabaseFileNames`, compiled from the root's `shared/` folder into each of the five model assemblies. Until #1392 each model built the directory from the name as the caller spelled it. On a case-sensitive file system (Linux, the container target) a database created as `sales` and opened or declared as `SALES` was not found, and the engine created a second, empty database beside it. Ubuntu CI failed `KeyValueEngineDeclarationTests.BuildAsync_DeclaredDatabaseExists_ShouldOpenItWithItsData` on exactly that.

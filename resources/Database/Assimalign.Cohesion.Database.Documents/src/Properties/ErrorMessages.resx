@@ -119,7 +119,7 @@
   <data name="CatalogOpenFailed" xml:space="preserve"><value>Database '{0}' cannot be opened. {1}</value></data>
   <data name="DatabaseOpenFailed" xml:space="preserve"><value>Database '{0}' could not be opened because a storage operation failed. Retry OpenDatabaseAsync after the condition is resolved. {1}</value></data>
 
-  <data name="UniqueIndexViolation" xml:space="preserve"><value>Unique index '{0}' on collection '{1}' rejects a duplicate key.</value></data>
+  <data name="UniqueIndexViolation" xml:space="preserve"><value>Unique index '{0}' on collection '{1}' rejects key '{2}' held by document '{3}' and duplicated by document '{4}'.</value></data>
 
   <data name="UniqueIndexNonScalar" xml:space="preserve"><value>Unique index '{0}' requires a scalar value at path '{1}'.</value></data>
 

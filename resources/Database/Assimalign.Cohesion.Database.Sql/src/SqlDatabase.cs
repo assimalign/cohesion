@@ -244,6 +244,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
             throw;
         }
         _catalog.IndexPageOwner = _indexManager.PageOwner;
+        _catalog.DetachIndex = _indexManager.DetachIndex;
         _catalog.IndexOwnerKnown = registration => _indexManager.IsKnownRegistration(registration) &&
             _storage.GetOwnerIndexPageCount(_indexManager.PageOwner(registration)) != 0;
         TableReclamation = new SqlTableReclamation(this);
