@@ -44,6 +44,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     private readonly DatabaseAuthenticator _authenticator;
     private readonly CancellationTokenSource _lifetimeSource;
     private readonly long _acceptedTimestamp;
+    private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private ProtocolChannel? _channel;
     private ProtocolFrameReader? _reader;
@@ -54,7 +55,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     private CancellationTokenSource? _terminalDrainSource;
     private CancellationTokenSource? _terminalDeadlineSource;
     private CancellationTokenRegistration _terminalDrainRegistration;
-    private Task _completion = Task.CompletedTask;
+    private int _teardownClaimed;
     private string _closeReason = GraphDatabaseEventSource.CloseReason.Unknown;
 
     // Set by Abort before it cancels the lifetime, so the pump can tell the server's own teardown
@@ -90,7 +91,7 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     /// Gets the task that completes when the session pump has fully wound down.
     /// Never faults — the pump owns its errors.
     /// </summary>
-    internal Task Completion => _completion;
+    internal Task Completion => _completion.Task;
 
     /// <summary>
     /// Gets why the session ended, for its <c>SessionClosed</c> event; the pump sets it on the
@@ -104,9 +105,27 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     /// </summary>
     internal long AcceptedTimestamp => _acceptedTimestamp;
 
-    internal void Start(CancellationToken softStop, CancellationToken hardAbort)
+    internal async ValueTask StartAsync(int activeSessions, CancellationToken softStop, CancellationToken hardAbort)
     {
-        _completion = RunAsync(softStop, hardAbort);
+        // Claim teardown before publication. A disposer that finds us in Sessions must
+        // wait even if the accept loop has not yet handed control to the pump.
+        if (Interlocked.Exchange(ref _teardownClaimed, 1) != 0) { return; }
+        bool started = false;
+        try
+        {
+            if (!_server.TryRegisterSession(this, activeSessions)) { return; }
+            if (_server.BeforeSessionPump is { } beforePump)
+            {
+                await beforePump(this).ConfigureAwait(false);
+            }
+
+            _ = RunAsync(softStop, hardAbort);
+            started = true;
+        }
+        finally
+        {
+            if (!started) { await CleanupAsync().ConfigureAwait(false); }
+        }
     }
 
     /// <summary>
@@ -139,19 +158,32 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
     /// <remarks>Idempotent: aborting a session that already wound down is a no-op.</remarks>
     protected override async ValueTask DisposeAsyncCore()
     {
-        Abort();
-        await _completion.ConfigureAwait(false);
+        try
+        {
+            Abort();
+        }
+        finally
+        {
+            // Only a session disposed before StartAsync must do its own cleanup.
+            if (Interlocked.Exchange(ref _teardownClaimed, 1) == 0)
+            {
+                await CleanupAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                await Completion.ConfigureAwait(false);
+            }
+        }
     }
 
     private async Task RunAsync(CancellationToken softStop, CancellationToken hardAbort)
     {
-        // Yield so Start returns immediately and registration completes before frames flow.
-        await Task.Yield();
-
-        CancellationTokenRegistration abortRegistration = hardAbort.Register(static state => ((GraphDatabaseServerSession)state!).Abort(), this);
-
+        CancellationTokenRegistration abortRegistration = default;
         try
         {
+            // Let the accept loop continue independently of frame processing.
+            await Task.Yield();
+            abortRegistration = hardAbort.Register(static state => ((GraphDatabaseServerSession)state!).Abort(), this);
             Stream stream = _connection.AsStream();
             _channel = new ProtocolChannel(stream, GraphProtocol.Family, leaveOpen: true, batchWrites: true);
             _reader = _channel.Reader;
@@ -214,16 +246,22 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
         finally
         {
-            await DrainTerminalResponseAsync().ConfigureAwait(false);
-            // A write can resume inline before the deadline's abort callback runs.
-            if (_terminalDeadlineSource?.IsCancellationRequested == true) { OnTerminalDrainDeadline(); }
-            // Detach from the abort signal before the lifetime source is disposed
-            // so a late hard abort cannot race a disposed token source.
-            await abortRegistration.DisposeAsync().ConfigureAwait(false);
-            await _terminalDrainRegistration.DisposeAsync().ConfigureAwait(false);
-            _terminalDrainSource?.Dispose();
-            _terminalDeadlineSource?.Dispose();
-            await CleanupAsync().ConfigureAwait(false);
+            try
+            {
+                await DrainTerminalResponseAsync().ConfigureAwait(false);
+                // A write can resume inline before the deadline's abort callback runs.
+                if (_terminalDeadlineSource?.IsCancellationRequested == true) { OnTerminalDrainDeadline(); }
+                // Detach from the abort signal before the lifetime source is disposed
+                // so a late hard abort cannot race a disposed token source.
+                await abortRegistration.DisposeAsync().ConfigureAwait(false);
+                await _terminalDrainRegistration.DisposeAsync().ConfigureAwait(false);
+                _terminalDrainSource?.Dispose();
+                _terminalDeadlineSource?.Dispose();
+            }
+            finally
+            {
+                await CleanupAsync().ConfigureAwait(false);
+            }
         }
     }
 
@@ -895,8 +933,15 @@ internal sealed class GraphDatabaseServerSession : DatabaseServerSession
         }
         finally
         {
-            _lifetimeSource.Dispose();
-            _server.OnSessionCompleted(this);
+            try
+            {
+                _lifetimeSource.Dispose();
+                _server.OnSessionCompleted(this);
+            }
+            finally
+            {
+                _completion.SetResult();
+            }
         }
     }
 

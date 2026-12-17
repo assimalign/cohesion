@@ -92,6 +92,9 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
     /// </summary>
     internal KeyValueDatabaseServerOptions ServerOptions => _options;
 
+    // Tests can pause after publication and before the pump takes its first step.
+    internal Func<KeyValueDatabaseServerSession, Task>? BeforeSessionPump { get; set; }
+
     /// <inheritdoc />
     public override IReadOnlyCollection<DatabaseServerSession> Sessions => [.. _sessions.Values];
 
@@ -247,16 +250,17 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
             }
 
             var session = new KeyValueDatabaseServerSession(this, connection, _options, _engine, _authenticator);
-
-            // The server-session gauge follows the registry exactly: up once here, down once when
-            // OnSessionCompleted removes the session.
-            if (_sessions.TryAdd(session.Id, session))
-            {
-                KeyValueDatabaseEventSource.Log.SessionAccepted(_engine, session, activeSessions + 1);
-            }
-
-            session.Start(softStop, hardAbort);
+            await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
         }
+    }
+
+    internal bool TryRegisterSession(KeyValueDatabaseServerSession session, int activeSessions)
+    {
+        if (!_sessions.TryAdd(session.Id, session)) { return false; }
+
+        // OnSessionCompleted balances the gauge only for the session we added.
+        KeyValueDatabaseEventSource.Log.SessionAccepted(_engine, session, activeSessions);
+        return true;
     }
 
     /// <summary>
@@ -321,7 +325,7 @@ public sealed class KeyValueDatabaseServer : DatabaseServer
 
     internal void OnSessionCompleted(KeyValueDatabaseServerSession session)
     {
-        if (_sessions.TryRemove(session.Id, out _))
+        if (_sessions.TryRemove(new KeyValuePair<Guid, KeyValueDatabaseServerSession>(session.Id, session)))
         {
             KeyValueDatabaseEventSource.Log.SessionClosed(session, session.CloseReason, session.AcceptedTimestamp);
         }

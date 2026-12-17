@@ -2655,6 +2655,10 @@ disposes the transport and completes/removes the registry entry. ObjectDisposedE
 draining input means the transport closed, including a TLS reader closed by output completion;
 it is not SessionCleanupFailed.
 
+From the moment a session appears in `Sessions`, its `Completion` task belongs to that
+session's pump. Both `Completion` and `DisposeAsync` wait for teardown, including rollback
+of any open transaction, removal from `Sessions` and the `SessionClosed` event.
+
 StopCoreAsync intentionally joins all session and rejection completions after hard abort,
 without another timeout. Abort must release transport I/O, and teardown must join that I/O
 before disposing its token sources, transport and engine session. Abandoning the final join
