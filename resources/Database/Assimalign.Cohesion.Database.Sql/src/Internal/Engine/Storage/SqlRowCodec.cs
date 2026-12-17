@@ -372,7 +372,7 @@ internal static class SqlRowCodec
             case DatabaseType.TimeSpan: writer.AppendTimeSpan((TimeSpan)value); break;
             case DatabaseType.Guid: writer.AppendGuid((Guid)value); break;
             default:
-                throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlRowCodecAppendValueDatabase, type));
+                throw DatabaseException.CreateEngineFailure(SqlExecutionException.UnsupportedCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlRowCodecAppendValueDatabase, type));
         }
     }
 

@@ -144,7 +144,8 @@ tbody tr:nth-child(even) { background: color-mix(in srgb, currentColor 5%, trans
 td.null { font-style: italic; color: var(--muted); }
 td.right { font-variant-numeric: tabular-nums; }
 tbody tr:hover { background: var(--vscode-list-hoverBackground); }
-td, pre { font-family: var(--vscode-editor-font-family); }
+td, pre { font-family: var(--vscode-editor-font-family), monospace; }
+pre.result-text { min-width: 0; max-height: 60vh; overflow: auto; user-select: text; }
 .left { text-align: left; }
 .center { text-align: center; }
 .right { text-align: right; }

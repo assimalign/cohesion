@@ -2,15 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Sdk.Database.Tasks;
 
@@ -18,6 +23,59 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 public sealed class MigrationDefaultParityTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Migration defaults retain the SQL refusal code")]
+    [InlineData("'unterminated", "CS03059")]
+    [InlineData("1 + 2", "CS03105")]
+    [InlineData("NEXTVAL('seq')", "CS03074")]
+    public void CanonicalDefault_InvalidDefault_ShouldCarrySqlDiagnostic(string text, string code)
+    {
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => SqlMigrationDefaultLiteral.CanonicalDefault(text));
+
+        // Assert
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe(code);
+        diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
+        diagnostic.Message.ShouldBe(failure.Message);
+        if (code == "CS03074") { diagnostic.Start.ShouldNotBeNull(); }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Literal rendering distinguishes unsupported and invalid output")]
+    [InlineData(false, "CS03059")]
+    [InlineData(true, "CS05060")]
+    public void CanonicalizeLiteral_InvalidLiteral_ShouldReportRenderingFailure(bool roundTrip, string code)
+    {
+        // Arrange
+        var expression = CreateLiteral("(", roundTrip ? SqlLiteralType.Integer : (SqlLiteralType)999, null);
+
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => SqlMigrationDefaultBindings.CanonicalizeLiteral(expression));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        if (!roundTrip) { failure.InnerException.ShouldBeOfType<NotSupportedException>(); }
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    private static extern SqlLiteralExpression CreateLiteral(string value, SqlLiteralType literalType, Location? location);
+
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Migration statement rejection preserves parser diagnostics")]
+    public void ParseMigrationStatement_InvalidSql_ShouldPreserveParserDiagnostics()
+    {
+        // Arrange
+        const string text = "SELECT 1 + ;";
+        var expected = new SqlQueryParser().Parse(text).Diagnostics;
+        var error = expected.First(item => item.Severity == DiagnosticSeverity.Error);
+
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => CreateDatabaseMigrationTask.ParseMigrationStatement(text));
+
+        // Assert
+        failure.Message.ShouldBe($"SQL parse error {error.Code}: {error.Message}");
+        failure.Diagnostics.Select(item => (item.Code, item.Start, item.End, item.Message))
+            .ShouldBe(expected.Select(item => (item.Code, item.Start, item.End, item.Message)));
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Migration DEFAULT: new tables match runtime DDL and baseline")]
     [InlineData(DatabaseType.Int32, "7")]
     [InlineData(DatabaseType.Int32, "+7")]

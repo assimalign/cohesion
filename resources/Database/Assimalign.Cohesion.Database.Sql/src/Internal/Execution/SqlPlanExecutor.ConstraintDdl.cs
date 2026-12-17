@@ -473,6 +473,6 @@ internal sealed partial class SqlPlanExecutor
         }
 
         DatabaseException UsedByConstraint(SqlCatalogConstraint constraint, Exception? cause = null)
-            => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogDropColumnCoreAsyncSqlCatalog2, columnName, constraint.Name), cause);
+            => DatabaseException.CreateEngineFailure(SqlExecutionException.DependentObjectsCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogDropColumnCoreAsyncSqlCatalog2, columnName, constraint.Name), cause);
     }
 }

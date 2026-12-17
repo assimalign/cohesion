@@ -32,8 +32,7 @@ public sealed class FormatOrderIntegrationTests
                 {
                     var failure = await Should.ThrowAsync<DatabaseException>(async () =>
                         await engine.OpenDatabaseAsync("probe", CancellationToken.None));
-                    // IndexFormatException keeps its established message-only carrier.
-                    failure.Diagnostics.ShouldBeEmpty();
+                    failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06101");
                     failure.Message.Split("CK06101", StringSplitOptions.None).Length.ShouldBe(2);
                     failure.Message.ShouldContain("B-tree page format 2", Case.Sensitive);
                     failure.Message.ShouldNotContain("CG06019", Case.Sensitive);

@@ -386,18 +386,25 @@ internal sealed partial class SqlSchemaProvisioner
         return CodedMigrationFailure(SqlProvisioningCodes.JointFailed, message, failure);
     }
 
-    private SqlSchemaMigrationException PlanningRefusal(SqlCompiledSchema schema, int steps, Exception refusal, string? message = null)
+    private SqlSchemaMigrationException PlanningRefusal(SqlCompiledSchema schema, int steps, Exception refusal)
     {
-        message ??= string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.JointPlanningRefused, refusal.Message);
-        _database.ReportProvisioning(new DatabaseProvisioningProgress("Planning", schema.Name, 1, Math.Max(1, steps),
-            false, failureCode: SqlProvisioningCodes.PolicyRefused));
-        TraceStage("Planning", SqlProvisioningCodes.PolicyRefused, stepCount: steps);
+        var message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.JointPlanningRefused, refusal.Message);
+        ReportPlanningRefusal(schema, steps);
         return CodedMigrationFailure(SqlProvisioningCodes.PolicyRefused, message, refusal);
     }
 
+    private void ReportPlanningRefusal(SqlCompiledSchema schema, int steps)
+    {
+        _database.ReportProvisioning(new DatabaseProvisioningProgress("Planning", schema.Name, 1, Math.Max(1, steps),
+            false, failureCode: SqlProvisioningCodes.PolicyRefused));
+        TraceStage("Planning", SqlProvisioningCodes.PolicyRefused, stepCount: steps);
+    }
+
     private static SqlSchemaMigrationException CodedMigrationFailure(string code, string message, Exception? cause = null)
-        => new(message, new DatabaseException(message,
-            [new Diagnostic { Code = code, Message = message, Severity = DiagnosticSeverity.Error }], cause));
+    {
+        var failure = DatabaseException.CreateEngineFailure(code, message, cause);
+        return new SqlSchemaMigrationException(message, failure.Diagnostics, failure);
+    }
 
     internal static bool IsJointUnconfirmed(Exception failure)
         => failure is DatabaseException coded && coded.Diagnostics.Any(diagnostic => diagnostic.Code == SqlProvisioningCodes.JointUnconfirmed) ||

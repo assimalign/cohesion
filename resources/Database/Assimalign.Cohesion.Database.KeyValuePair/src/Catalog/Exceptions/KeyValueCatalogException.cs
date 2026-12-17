@@ -17,23 +17,4 @@ public sealed class KeyValueCatalogException : DatabaseException
             Message = message,
             Severity = DiagnosticSeverity.Error,
         }], innerException) { }
-
-    /// <summary>
-    /// Initializes a new <see cref="KeyValueCatalogException"/>.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    public KeyValueCatalogException(string message)
-        : base(message)
-    {
-    }
-
-    /// <summary>
-    /// Initializes a new <see cref="KeyValueCatalogException"/> with an inner exception.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    /// <param name="innerException">The underlying cause.</param>
-    public KeyValueCatalogException(string message, Exception? innerException)
-        : base(message, innerException)
-    {
-    }
 }

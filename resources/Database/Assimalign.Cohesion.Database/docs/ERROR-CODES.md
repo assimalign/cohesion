@@ -58,6 +58,8 @@ error and has no production diagnostic code.
 | Code | Condition family |
 |---|---|
 | CK00001 | Unsupported language clause, including COPY FROM, array use in VIRTUAL generation, JSON_TABLE PLAN or PLAN DEFAULT and a direct LATERAL source item in UPDATE FROM, DELETE USING or MERGE USING |
+| CK03003 | Schema ownership or a conflicting schema operation prevents the requested change |
+| CK04015 | The transaction kernel selected a deadlock victim in Blob, Documents, Graph or KeyValuePair |
 | CK05001 | Engine temporary physical-byte quota exceeded |
 | CK05002 | Statement temporary physical-byte quota exceeded |
 | CK05003 | Temporary page would cross the engine free-space reserve |
@@ -84,6 +86,7 @@ error and has no production diagnostic code.
 | CK08001 | Listener option refusal |
 | CK08002 | Session count refusal |
 | CK08003 | Server timeout refusal |
+| CK08004 | Embedded engine registration is empty, contains a null engine or repeats an engine name |
 
 SQL root sort spilling (#1789, SQ-L2b) carries CK05001–CK05006 as located SQL execution or
 delivery errors, retaining each identity. Temporary I/O never becomes a durable-storage
@@ -142,8 +145,8 @@ subquery shape condition. No new diagnostic identity is allocated.
 Within category 03, condition bands 000–099 cover catalog/DDL, 100–199 provisioning,
 200–299 declared scripts, 300–399 registered definitions, and 400–499 generic constraint failures.
 These bands make allocation predictable while callers continue to match the complete identity.
-The declared-script `CS03201`–`CS03205` refusals retain their existing message-only contract;
-structured-carrier messages remain unprefixed.
+Declared-script failures carry `CS03201`–`CS03205` in their diagnostics. A script message
+may include the code for display. Consumers branch on the structured diagnostic.
 
 | Code | Category |
 |---|---|
@@ -318,20 +321,21 @@ structured-carrier messages remain unprefixed.
 | CS03088 | An explicit write targets a generated column. Use DEFAULT or omit the target. |
 | CS03089 | DROP EXPRESSION targets an ordinary column without IF EXISTS. |
 | CS03090 | A virtual generated column uses a user-defined function, conversion or type, appears in an index key, predicate, INCLUDE, primary key, UNIQUE or foreign key, or is the target of DROP EXPRESSION. |
-| CS03101 | Schema/constraints |
-| CS03102 | Schema/constraints |
-| CS03103 | Schema/constraints |
+| CS03101 | Typed schema validation or declared database configuration failed |
+| CS03102 | The stored and declared default collations differ |
+| CS03103 | Verification found a missing database or a schema that differs from the declaration |
 | CS03105 | The typed schema would adopt an index with SQL INCLUDE columns, or another compiled-schema policy refuses the change, including explicit apply of an earlier first-applied declaration with non-Safe steps, dropped-table/column re-creation or existing-data validation; rollback ignores destructive opt-in; non-literal compiled DEFAULT (imperative apply and script generation; Build phase 3 leads its message with CS03101) (#1779, #1788) |
+| CS03106 | A migration plan has a mismatched source hash or an invalid operation payload |
 | CS03402 | Joint preparation/space admission failed or unpublished target/route discarded; old schema retained, unsafe-storage latches still apply |
 | CS03403 | Joint publication commit unconfirmed; recovery determines old/new schema |
 | CS03404 | Session relation creation or table rename names an unpublished table reserved by a pending joint plan |
 | CS03405 | Build holds an earlier first-applied schema whose reversal is non-Safe, re-creates a dropped table/column or validates existing data; stored schema stays online, Degraded, with hashes and refused steps |
 | CS03406 | SET CONSTRAINTS DEFERRED names a nondeferrable constraint (42809) |
-| CS03201 | Schema/constraints |
-| CS03202 | Schema/constraints |
-| CS03203 | Schema/constraints |
-| CS03204 | Schema/constraints |
-| CS03205 | Schema/constraints |
+| CS03201 | Declared script checksum, target, ownership or receipt is inconsistent |
+| CS03202 | Verification found an incomplete or missing script receipt |
+| CS03203 | Declared script contains transaction control |
+| CS03204 | A declared script statement was refused |
+| CS03205 | A declared script would alter or drop typed schema objects |
 | CS03301 | Invalid SQL definition, including recursive calls, incompatible volatility or a result incompatible with a declared array or set result |
 | CS03302 | A dependent object blocks DROP or ALTER, including a query in a SQL function or a function or domain used in stored generation (2BP01) |
 | CS03303 | Schema/constraints |
@@ -649,6 +653,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CB06004 | Storage/durability |
 | CB06005 | Storage/durability |
 | CB06006 | Storage/durability |
+| CB09003 | The engine state prevents a Blob session from starting an exchange |
 
 | Code | Condition | Client behavior |
 |---|---|---|

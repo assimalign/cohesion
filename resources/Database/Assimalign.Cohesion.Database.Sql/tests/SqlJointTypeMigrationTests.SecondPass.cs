@@ -209,7 +209,7 @@ public sealed partial class SqlJointTypeMigrationTests
             else if (kind == "disposed") { throw new ObjectDisposedException("test"); }
             else if (kind == "corrupt") { throw new StorageCorruptionException((PageId)2, "test"); }
             else if (kind == "catalog-corrupt") { throw new SqlCatalogException("CS06059", "test"); }
-            else if (kind == "unsupported") { throw new SqlUnsupportedQueryException("test"); }
+            else if (kind == "unsupported") { throw new SqlUnsupportedQueryException("test", location: null); }
             else { throw new OperationCanceledException(guard.Token); }
         };
 

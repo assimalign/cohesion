@@ -4,6 +4,7 @@
 !LICENSE
 !media/*.svg
 !language-configuration.json
+!http-language-configuration.json
 !syntaxes/*.json
 !dist/extension.js
 !dist/web.js

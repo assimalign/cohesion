@@ -52,7 +52,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         if (clearing == 1) { await engine.DropDatabaseAsync("stored", guard.Token); }
         if (clearing == 2)
         {
-            SetFailedOpenHook(engine, _ => throw new DatabaseNotFoundException("stored"));
+            SetFailedOpenHook(engine, _ => throw new DatabaseNotFoundException("stored", [new Types.Diagnostic { Code = "CK03002", Severity = Types.DiagnosticSeverity.Error }], null));
             await Should.ThrowAsync<DatabaseNotFoundException>(async () => await engine.OpenDatabaseAsync("stored", guard.Token));
         }
         if (clearing == 3) { await engine.DisposeAsync(); }

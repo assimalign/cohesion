@@ -35,18 +35,38 @@ public sealed class DatabaseDiagnosticTests
         Should.Throw<ArgumentNullException>(() => new DatabaseTransactionAbortedException("message", diagnostics: null!));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database] - Diagnostics: ordinary exceptions have an empty carrier")]
-    public void Constructor_NoDiagnostics_ShouldExposeEmptyList()
+    [Fact(DisplayName = "Cohesion Test [Database] - Diagnostics require a nonempty collection of coded entries")]
+    public void Constructor_MissingDiagnostics_ShouldRejectInvalidCarriers()
     {
-        // Arrange / Act / Assert
-        new DatabaseException().Diagnostics.ShouldBeEmpty();
-        new DatabaseException("message").Diagnostics.ShouldBeEmpty();
-        new DatabaseException("message", new InvalidOperationException()).Diagnostics.ShouldBeEmpty();
-        new DatabaseParseException("message").Diagnostics.ShouldBeEmpty();
-        new DatabaseNotFoundException("message").Diagnostics.ShouldBeEmpty();
-        var absent = new DatabaseNotFoundException("message", null);
-        absent.Diagnostics.ShouldBeEmpty();
+        // Arrange
+        var cause = new InvalidOperationException();
+        var diagnostic = new Diagnostic { Code = "CK03002" };
+
+        // Act / Assert
+        Should.Throw<ArgumentNullException>(() => new DatabaseException("message", null!));
+        Should.Throw<ArgumentException>(() => new DatabaseException("message", [])).ParamName.ShouldBe("diagnostics");
+        Should.Throw<ArgumentException>(() => new DatabaseException("message", [null!], cause));
+        Should.Throw<ArgumentException>(() => new DatabaseParseException("message", [new Diagnostic()]));
+        Should.Throw<ArgumentException>(() => new DatabaseNotFoundException("message", [diagnostic, new Diagnostic { Code = " " }], null));
+        var absent = new DatabaseNotFoundException("message", [diagnostic], null);
+        absent.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK03002");
         absent.InnerException.ShouldBeNull();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - A failure keeps the supplied diagnostic and inner exception")]
+    public void Constructor_CodedFailure_ShouldPreserveMessageAndCause()
+    {
+        // Arrange
+        var cause = new InvalidOperationException();
+        var diagnostic = new Diagnostic { Code = "CK04003", Message = "message", Severity = DiagnosticSeverity.Error };
+
+        // Act
+        var failure = new DatabaseException("message", [diagnostic], cause);
+
+        // Assert
+        failure.Message.ShouldBe("message");
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK04003");
+        failure.InnerException.ShouldBeSameAs(cause);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Diagnostics: snapshots preserve every diagnostic and sort source offsets stably")]
@@ -89,6 +109,6 @@ public sealed class DatabaseDiagnosticTests
         failure.InnerException.ShouldBeSameAs(cause);
         Should.Throw<NotSupportedException>(() => ((IList<Diagnostic>)failure.Diagnostics).Clear());
         Should.Throw<ArgumentNullException>(() => new DatabaseNotFoundException("message", null!, null));
-        new DatabaseNotFoundException("message", Array.Empty<Diagnostic>(), null).Diagnostics.ShouldBeEmpty();
+        Should.Throw<ArgumentException>(() => new DatabaseNotFoundException("message", Array.Empty<Diagnostic>(), null));
     }
 }
