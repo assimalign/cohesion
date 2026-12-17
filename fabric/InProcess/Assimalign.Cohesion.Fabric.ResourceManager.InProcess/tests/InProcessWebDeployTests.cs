@@ -5,12 +5,12 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Shouldly;
+using Xunit;
+
 using Assimalign.Cohesion.Fabric.ResourceManager.Hosting;
 using Assimalign.Cohesion.Fabric.ResourceManager.InProcess.Tests.TestObjects;
 using Assimalign.Cohesion.Fabric.ResourceManager.Web;
-
-using Shouldly;
-using Xunit;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.InProcess.Tests;
 
@@ -48,14 +48,14 @@ public sealed class InProcessWebDeployTests
             },
         };
         await using var platform = new InProcessPlatform(programs, AppContext.BaseDirectory);
-        await using var manager = ResourceManagerBuilder.Create()
+        await using var manager = ResourceManagerApplication.CreateBuilder()
             .UseTenant(application.Tenant.Name)
             .AddPlatform(platform)
             .AddProvider(new WebResourceProvider())
             .AddProvider(observer)
             .Build();
 
-        var deployment = await manager.DeployAsync(builder.Build());
+        var deployment = (await manager.DeployAsync(builder.Build())).Value.ShouldBeOfType<ResourceDeployResult>();
         deployment.Diagnostics.ShouldBeEmpty();
         deployment.Revision.ShouldBe(1);
         var url = observer.Url;

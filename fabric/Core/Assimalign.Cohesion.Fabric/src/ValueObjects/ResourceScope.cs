@@ -1,3 +1,5 @@
+using System;
+
 namespace Assimalign.Cohesion.Fabric;
 
 /// <summary>
@@ -5,6 +7,39 @@ namespace Assimalign.Cohesion.Fabric;
 /// </summary>
 public union ResourceScope(TenantId, ApplicationId)
 {
+    /// <summary>
+    /// Parses a canonical tenant or application path.
+    /// </summary>
+    /// <param name="value">The path of the scope.</param>
+    /// <param name="scope">The parsed scope, or the default value when parsing fails.</param>
+    /// <returns>Whether the path identifies a scope.</returns>
+    public static bool TryParse(string? value, out ResourceScope scope)
+    {
+        scope = default;
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+        try
+        {
+            switch (value.AsSpan().Count('/'))
+            {
+                case 1:
+                    scope = TenantId.ParsePath(value);
+                    return true;
+                case 3:
+                    scope = ApplicationId.ParsePath(value);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+        catch (Exception exception) when (exception is FormatException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Gets the tenant ID when a tenant owns this scope.
     /// </summary>

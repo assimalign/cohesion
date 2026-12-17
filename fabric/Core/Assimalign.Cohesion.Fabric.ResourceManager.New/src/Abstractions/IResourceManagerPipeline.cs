@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -42,14 +40,18 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager;
  */
 
 
+/// <summary>
+/// Dispatches a context to the registered pipeline.
+/// </summary>
 public interface IResourceManagerPipeline
 {
     /// <summary>
-    /// 
+    /// Dispatches a supported operation context through the manager pipeline.
     /// </summary>
-    /// <typeparam name="TContext"></typeparam>
-    /// <param name="context"></param>
-    /// <param name="cancellationToken"></param>
-    /// <returns></returns>
+    /// <typeparam name="TContext">The operation context type.</typeparam>
+    /// <param name="context">The context for the operation.</param>
+    /// <param name="cancellationToken">A token that cancels the operation.</param>
+    /// <returns>A task that completes when dispatch finishes.</returns>
+    /// <exception cref="NotSupportedException">The pipeline does not support the context.</exception>
     Task InvokeAsync<TContext>(TContext context, CancellationToken cancellationToken = default);
 }

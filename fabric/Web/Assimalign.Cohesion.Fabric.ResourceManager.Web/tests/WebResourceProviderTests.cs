@@ -3,12 +3,13 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Shouldly;
+using Xunit;
+
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
 using Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests.TestObjects;
 using Assimalign.Cohesion.Fabric.Web;
 using Assimalign.Cohesion.Fabric.Workloads;
-
-using Shouldly;
-using Xunit;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests;
 
@@ -25,7 +26,7 @@ public sealed class WebResourceProviderTests
         const string image = "registry.example/storefront:1";
         var web = new WebResource("storefront")
         {
-            Properties = { Program = new ProgramInfo { ProjectPath = project, AssemblyName = assembly, Image = image } },
+            Properties = new WebResourceProperties { Program = new ProgramInfo { ProjectPath = project, AssemblyName = assembly, Image = image } },
         };
         var validation = new ResourceValidationContext();
         var model = new ResourceModelBuilder(new ApplicationId(new TenantId("local"), "storefront")).AddResource(web).Build();
@@ -34,8 +35,8 @@ public sealed class WebResourceProviderTests
 
         var plan = await new WebResourceProvider().PlanAsync(web);
         var workload = plan.Children.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResource>();
-        workload.Properties.Program.ShouldBe(web.Properties.Program);
-        workload.Properties.Program.ShouldNotBeSameAs(web.Properties.Program);
+        workload.Properties!.Program.ShouldBe(web.Properties!.Program);
+        workload.Properties!.Program.ShouldNotBeSameAs(web.Properties!.Program);
         workload.Source.Program.ShouldBe(assembly);
         workload.Source.Image.ShouldBe(image);
     }
@@ -71,8 +72,8 @@ public sealed class WebResourceProviderTests
         var workload = plan.Children.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResource>();
         workload.Name.ShouldBe(web.Name);
         workload.Id.ShouldBe(ResourceId.GetWorkloadId("storefront"));
-        workload.Properties.Image.ShouldBeNull();
-        workload.Properties.Identity.ShouldBeNull();
+        workload.Properties!.Image.ShouldBeNull();
+        workload.Properties!.Identity.ShouldBeNull();
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Web] - PlanAsync: Should give the workload a copy of the Web resource's program")]
@@ -86,9 +87,9 @@ public sealed class WebResourceProviderTests
         var plan = await provider.PlanAsync(web);
 
         // Assert
-        var program = plan.Children.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResource>().Properties.Program;
+        var program = plan.Children.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResource>().Properties!.Program;
         program.ShouldNotBeNull();
-        program.ShouldNotBeSameAs(web.Properties.Program);
+        program.ShouldNotBeSameAs(web.Properties!.Program);
         program.ProjectPath.ShouldBe("web/Storefront.csproj");
         program.AssemblyName.ShouldBe("Storefront");
     }
@@ -104,7 +105,7 @@ public sealed class WebResourceProviderTests
         var plan = await provider.PlanAsync(web);
 
         // Assert
-        var port = plan.Children.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResource>().Properties.Ports.ShouldHaveSingleItem();
+        var port = plan.Children.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResource>().Properties!.Ports.ShouldHaveSingleItem();
         port.Name.ShouldBe("http");
         port.Number.ShouldBe(8080);
         port.Protocol.ShouldBe(WorkloadPortProtocol.Tcp);
@@ -123,7 +124,7 @@ public sealed class WebResourceProviderTests
 
         // Assert
         var workload = plan.Children.ShouldHaveSingleItem().ShouldBeOfType<WorkloadResource>();
-        workload.Properties.Identity.ShouldBe(identity.Id);
+        workload.Properties!.Identity.ShouldBe(identity.Id);
     }
 
     [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Web] - PlanAsync: Should refuse a null resource")]
@@ -163,7 +164,7 @@ public sealed class WebResourceProviderTests
         // Arrange
         var provider = new WebResourceProvider();
         var web = new WebResource("storefront");
-        web.Properties.Program = new ProgramInfo { ProjectPath = projectPath, AssemblyName = "Storefront" };
+        web.Properties!.Program = new ProgramInfo { ProjectPath = projectPath, AssemblyName = "Storefront" };
 
         // Act
         var exception = Should.Throw<InvalidOperationException>(() => { _ = provider.PlanAsync(web); });
@@ -204,7 +205,7 @@ public sealed class WebResourceProviderTests
         var result = await provider.ReconcileAsync(context);
 
         // Assert
-        result.State.ShouldBe(ResourceReconcileState.Ready);
+        result.State.ShouldBe(ProviderResourceReconcileState.Ready);
         result.Diagnostics.ShouldBeEmpty();
         result.Outputs.Count.ShouldBe(1);
         result.Outputs["url"].ShouldBe(url);
@@ -337,21 +338,32 @@ public sealed class WebResourceProviderTests
         Should.Throw<OperationCanceledException>(release);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Web] - ReleaseAsync: Should confirm an absent Web resource on every retry")]
+    public async Task ReleaseAsync_WithAbsentWebResource_ShouldSucceedOnEveryRetry()
+    {
+        var provider = new WebResourceProvider();
+        var resource = Web("missing");
+        var context = Context(resource, await provider.PlanAsync(resource));
+
+        (await provider.ReleaseAsync(context)).ShouldBeTrue();
+        (await provider.ReleaseAsync(context)).ShouldBeTrue();
+    }
+
     private static WebResource Web(ResourceName name)
     {
         var web = new WebResource(name);
-        web.Properties.Program = new ProgramInfo { ProjectPath = "web/Storefront.csproj", AssemblyName = "Storefront" };
+        web.Properties!.Program = new ProgramInfo { ProjectPath = "web/Storefront.csproj", AssemblyName = "Storefront" };
         return web;
     }
 
     private static ResourceOutputReference Output(ResourceScope scope, ResourceId resource, string name)
         => new(new ResourceAddress(scope, resource), name);
 
-    private static ResourceOperationContext Context(WebResource web, ResourcePlan plan,
+    private static ProviderResourceOperationContext Context(WebResource web, ProviderResourcePlan plan,
         params (ResourceOutputReference Reference, string Value)[] outputs)
         => Context(web, plan, _application, outputs);
 
-    private static ResourceOperationContext Context(WebResource web, ResourcePlan plan, ResourceScope scope,
+    private static ProviderResourceOperationContext Context(WebResource web, ProviderResourcePlan plan, ResourceScope scope,
         params (ResourceOutputReference Reference, string Value)[] outputs)
     {
         var recorded = new Dictionary<ResourceOutputReference, string>();
@@ -360,7 +372,7 @@ public sealed class WebResourceProviderTests
             recorded[output.Reference] = output.Value;
         }
 
-        return new ResourceOperationContext
+        return new ProviderResourceOperationContext
         {
             Address = new ResourceAddress(scope, web.Id),
             Resource = web,

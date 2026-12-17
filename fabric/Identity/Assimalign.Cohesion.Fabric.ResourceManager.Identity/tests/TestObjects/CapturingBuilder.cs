@@ -4,28 +4,27 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Identity.Tests.TestObjects;
 
-internal sealed class CapturingBuilder : IResourceManagerBuilder
+internal sealed class CapturingBuilder : IResourceManagerApplicationBuilder
 {
-    internal List<IResourceProvider> Providers { get; } = [];
+    internal List<IResourceManagerProvider> Providers { get; } = [];
 
-    public IResourceManagerBuilder UseTenant(TenantName tenant) => throw new NotSupportedException();
+    public IResourceManagerApplicationBuilder AddPlatform(Func<IResourceManagerApplicationContext, IResourceManagerPlatform> configure)
+        => throw new NotSupportedException();
 
-    public IResourceManagerBuilder UseActions(Action<IResourceManagerPipeline> configure) => throw new NotSupportedException();
-
-    public IResourceManagerBuilder AddProvider(IResourceProvider provider)
+    public IResourceManagerApplicationBuilder AddProvider(IResourceManagerProvider provider)
     {
         Providers.Add(provider);
         return this;
     }
 
-    public IResourceManagerBuilder AddProvider(Func<IResourceManagerContext, IResourceProvider> configure)
+    public IResourceManagerApplicationBuilder AddProvider(Func<IResourceManagerApplicationContext, IResourceManagerProvider> configure)
         => throw new NotSupportedException();
 
-    internal IResourceAccessProvider? AccessProvider { get; private set; }
+    internal IResourceManagerAccessProvider? AccessProvider { get; private set; }
 
-    public IResourceManagerBuilder AddPlatform(IResourcePlatform platform) => throw new NotSupportedException();
+    public IResourceManagerApplicationBuilder AddPlatform(IResourceManagerPlatform platform) => throw new NotSupportedException();
 
-    public IResourceManagerBuilder AddAccessProvider(IResourceAccessProvider provider)
+    public IResourceManagerApplicationBuilder AddAccessProvider(IResourceManagerAccessProvider provider)
     {
         AccessProvider = provider;
         return this;
@@ -33,7 +32,7 @@ internal sealed class CapturingBuilder : IResourceManagerBuilder
 
     internal ResourcePatchOptions PatchOptions { get; } = new();
 
-    public IResourceManagerBuilder AddPatchContract<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TProperties>(
+    public IResourceManagerApplicationBuilder AddPatchContract<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] TProperties>(
         ResourceCategory category, Action<ResourcePatchContract<TProperties>>? configure = null)
         where TProperties : ResourceProperties
     {
@@ -41,5 +40,5 @@ internal sealed class CapturingBuilder : IResourceManagerBuilder
         return this;
     }
 
-    public IResourceManager Build() => throw new NotSupportedException();
+    public IResourceManagerApplication Build() => throw new NotSupportedException();
 }

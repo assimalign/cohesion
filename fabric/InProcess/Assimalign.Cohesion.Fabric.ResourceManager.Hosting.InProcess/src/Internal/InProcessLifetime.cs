@@ -10,14 +10,14 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess.Internal;
 internal sealed class InProcessLifetime : IHostService
 {
     private readonly Lock _gate = new();
-    private readonly ResourceManagerHost _manager;
+    private readonly ResourceManagerApplication _manager;
     private readonly IHostService _managerService;
     private readonly InProcessPlatform _platform;
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _stop;
     private Task? _dispose;
 
-    internal InProcessLifetime(ResourceManagerHost manager, InProcessPlatform platform)
+    internal InProcessLifetime(ResourceManagerApplication manager, InProcessPlatform platform)
     {
         _manager = manager;
         _managerService = manager.AsService();

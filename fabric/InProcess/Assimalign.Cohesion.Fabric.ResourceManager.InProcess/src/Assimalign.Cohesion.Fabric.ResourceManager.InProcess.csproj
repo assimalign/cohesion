@@ -8,7 +8,7 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Core" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.New" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Platforms" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Storage" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Workloads" />

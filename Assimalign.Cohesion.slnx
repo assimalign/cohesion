@@ -204,6 +204,23 @@
 	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Provider/tests/">
 		<Project Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Provider/tests/Assimalign.Cohesion.Fabric.ResourceManager.Provider.Tests.csproj" />
 	</Folder>
+	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.New/docs/">
+		<File Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.New/docs/DESIGN.md" />
+		<File Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.New/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.New/src/">
+		<Project Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.New/src/Assimalign.Cohesion.Fabric.ResourceManager.New.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/docs/">
+		<File Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/docs/DESIGN.md" />
+		<File Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/src/">
+		<Project Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/src/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/tests/">
+		<Project Path="fabric/Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/tests/Assimalign.Cohesion.Fabric.ResourceManager.Hosting.Tests.csproj" />
+	</Folder>
 	<Folder Name="/cohesion/fabric/Core/Assimalign.Cohesion.Fabric.Platforms/docs/">
 		<File Path="fabric/Core/Assimalign.Cohesion.Fabric.Platforms/docs/DESIGN.md" />
 		<File Path="fabric/Core/Assimalign.Cohesion.Fabric.Platforms/docs/OVERVIEW.md" />

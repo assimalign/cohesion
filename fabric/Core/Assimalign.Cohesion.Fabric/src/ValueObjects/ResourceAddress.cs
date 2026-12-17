@@ -28,9 +28,19 @@ public readonly record struct ResourceAddress(ResourceScope Scope, ResourceId Re
     /// <returns>The value of <see cref="Value"/>.</returns>
     public override string ToString() => Value;
 
-    internal static bool TryParse(string value, out ResourceAddress address)
+    /// <summary>
+    /// Parses a canonical tenant or application resource address.
+    /// </summary>
+    /// <param name="value">The canonical address to parse.</param>
+    /// <param name="address">The parsed address, or the default value when parsing fails.</param>
+    /// <returns>Whether the supplied path is a resource address.</returns>
+    public static bool TryParse(string? value, out ResourceAddress address)
     {
         address = default;
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
         var parts = value.Split('/');
         if (parts.Length is not (7 or 9))
         {
@@ -46,7 +56,10 @@ public readonly record struct ResourceAddress(ResourceScope Scope, ResourceId Re
         try
         {
             var scopePath = string.Join('/', parts, 0, scopeLength);
-            ResourceScope scope = parts.Length == 9 ? new ApplicationId(scopePath) : new TenantId(scopePath);
+            if (!ResourceScope.TryParse(scopePath, out var scope))
+            {
+                return false;
+            }
             var id = new ResourceId(parts[^1], new ResourceCategory(parts[scopeLength + 1], parts[scopeLength + 2]));
             address = new ResourceAddress(scope, id);
             return true;

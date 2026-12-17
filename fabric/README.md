@@ -9,12 +9,37 @@ reference. A deployment profile can publish the same model with its program imag
 
 Names drop the `Assimalign.Cohesion.` prefix.
 
+Active project references point toward the dependency. The diagram groups related resource
+models and providers. The table also lists parked and archived projects.
+
+```mermaid
+flowchart LR
+    Local["Hosting.InProcess"] --> Host["ResourceManager.Hosting"]
+    Local --> InProcess["ResourceManager.InProcess"]
+    Host --> Manager["ResourceManager.New"]
+    Host --> Platforms["Platforms"]
+    InProcess --> Manager
+    InProcess --> Platforms
+    InProcess --> Bases["Storage and Workloads providers"]
+    Bases --> Models["Identity, Networking, Storage, Workloads and Web models"]
+    Bases --> Manager
+    Providers["Identity and Web providers"] --> Models
+    Providers --> Manager
+    Manager --> Platforms
+    Manager --> Core["Fabric Core"]
+    Platforms --> Core
+    Models --> Core
+    Programs["Programs"] --> Core
+    Factory["ResourceManager.Provider"] --> Core
+```
+
 | Project | Role | State |
 | --- | --- | --- |
 | `Core/Fabric` | Shared resource model: resources, definitions, bindings, identity, serialization | Shipped |
 | `Core/Fabric.ResourceManager.Provider` | A domain's manifest factory and in-process program entry points | Active |
 | `Core/Fabric.Platforms` | Platform resource contracts and platform names | Shipped |
-| `Core/Fabric.ResourceManager.New` | Replacement Resource Manager contracts | In development |
+| [Core/Fabric.ResourceManager.New](Core/Assimalign.Cohesion.Fabric.ResourceManager.New/docs/OVERVIEW.md) | Provider, access, patch, action and snapshot contracts | Active |
+| [Core/Fabric.ResourceManager.Hosting](Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/docs/OVERVIEW.md) | Scoped deployment, persistence and HTTP endpoints | Active |
 | `_old/` | Previous Application, Application.Hosting, ResourceManager, Client and Hosting projects | Archived |
 | `Identity/Fabric.Identity` | Identity, role definition and role assignment resources | Shipped |
 | `Identity/Fabric.ResourceManager.Identity` | Identity provider for the resource manager | Shipped |
@@ -30,10 +55,20 @@ Names drop the `Assimalign.Cohesion.` prefix.
 | `Workloads/Fabric.Workloads` | Workloads resource contract | Shipped |
 | `Workloads/Fabric.ResourceManager.Workloads` | Resource manager contracts for workloads | Shipped |
 
+## Host and provider dependencies
+
+Each tenant or application deploys one complete Core model (decided 2026-12-16). The
+[manager contracts](Core/Assimalign.Cohesion.Fabric.ResourceManager.New/docs/DESIGN.md) depend on
+Core and Platforms. Providers in Identity, Storage, Web and Workloads implement those contracts.
+The in-process platform groups providers for local execution.
+
+The [manager host](Core/Assimalign.Cohesion.Fabric.ResourceManager.Hosting/docs/DESIGN.md)
+owns admission, reconciliation, persistence and HTTP. The in-process host composes that manager
+with the platform. The project and shared-source indexes exclude the archive.
+
 ## Previous host and provider dependencies
 
-The following graph records the previous host design. Area providers that reference the archived
-manager contracts need migration before the full Fabric solution can build.
+The following graph records the previous host design.
 
 ```mermaid
 flowchart LR
@@ -121,10 +156,9 @@ ready, failed or timed out (decided 2026-12-09). Only ready results publish outp
 timeout defaults to two minutes. `InProcessHost` sets a 30-second default before the AppHost's builder
 callback runs. A timed-out resource reports `ReconcileTimedOut` and the deployment keeps its previous revision.
 
-An AppHost can pass `ResourceManagerHost.AsRunner()` to its application builder to deploy through any
-platform it embeds. The runner reports the revision and diagnostics. The in-process host uses the
-same runner and prints workload URLs after a successful deploy. With `UseHttp`, a host exposes
-these operations over HTTP. An AppHost can deploy to it with `ResourceManagerClient.Create(endpoint, tenant).AsRunner()`.
+Submit a model to `ResourceManagerApplication.DeployAsync` or POST the same Core document to its
+scope path. `InProcessHost.DeployAsync` starts the parent on demand, deploys through the manager,
+and prints the revision, diagnostics and ready workload URLs for that scope.
 
 ## Area surface
 

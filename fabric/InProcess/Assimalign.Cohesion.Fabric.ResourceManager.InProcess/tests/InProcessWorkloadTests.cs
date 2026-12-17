@@ -9,13 +9,14 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Fabric.Diagnostics;
-using Assimalign.Cohesion.Fabric.ResourceManager.InProcess.Tests.TestObjects;
-using Assimalign.Cohesion.Fabric.Storage.ResourceModel;
-using Assimalign.Cohesion.Fabric.Workloads;
-
 using Shouldly;
 using Xunit;
+
+using Assimalign.Cohesion.Fabric.Diagnostics;
+using Assimalign.Cohesion.Fabric.ResourceManager.InProcess.Tests.TestObjects;
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
+using Assimalign.Cohesion.Fabric.Storage.ResourceModel;
+using Assimalign.Cohesion.Fabric.Workloads;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.InProcess.Tests;
 
@@ -24,6 +25,25 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.InProcess.Tests;
 /// </summary>
 public sealed class InProcessWorkloadTests
 {
+    [Fact(DisplayName = TestResources.DisplayPrefix + "Workload: Should diagnose missing properties and allow repeated release")]
+    public async Task ReconcileAsync_WithoutProperties_ShouldReportPropertiesMissingAndAllowRelease()
+    {
+        await using var platform = Create((_, _) => Task.FromResult(0));
+        var provider = TestResources.Workloads(platform);
+        var resource = TestResources.Workload();
+        resource.Properties = null;
+        var context = TestResources.Context(resource);
+
+        var result = await provider.ReconcileAsync(context);
+
+        result.State.ShouldBe(ProviderResourceReconcileState.Failed);
+        var diagnostic = result.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("PropertiesMissing");
+        diagnostic.Path.ShouldBe("properties");
+        (await provider.ReleaseAsync(context)).ShouldBeTrue();
+        (await provider.ReleaseAsync(context)).ShouldBeTrue();
+    }
+
     private static readonly TimeSpan _testTimeout = TimeSpan.FromSeconds(10);
 
     [Theory(DisplayName = TestResources.DisplayPrefix + "Reconcile: Should pass the runtime variables and retain the same program for the same plan")]
@@ -60,20 +80,20 @@ public sealed class InProcessWorkloadTests
             var volumeResult = await volumes.ReconcileAsync(TestResources.Context(volume));
             string directory = Path.Combine(root.FullName, volumeResult.Outputs["name"]);
             var workload = TestResources.Workload();
-            workload.Properties.Program!.Image = image;
-            workload.Properties.Tier = "worker-tier";
-            workload.Properties.Stateful = true;
-            workload.Properties.Ports.Add(new WorkloadPort("http", 8080));
-            workload.Properties.Mounts.Add(new WorkloadMount(volume.Id, "/data"));
+            workload.Properties!.Program!.Image = image;
+            workload.Properties!.Tier = "worker-tier";
+            workload.Properties!.Stateful = true;
+            workload.Properties!.Ports.Add(new WorkloadPort("http", 8080));
+            workload.Properties!.Mounts.Add(new WorkloadMount(volume.Id, "/data"));
             var reference = new ResourceOutputReference(new ResourceAddress(TestResources.Application, volume.Id), "name");
-            workload.Properties.Settings.Add("Literal:Key", new ResourceValue<string>.Literal("literal"));
-            workload.Properties.Settings.Add("Recorded:Key", new ResourceValue<string>.Output(reference));
+            workload.Properties!.Settings.Add("Literal:Key", new ResourceValue<string>.Literal("literal"));
+            workload.Properties!.Settings.Add("Recorded:Key", new ResourceValue<string>.Output(reference));
             var context = TestResources.Context(workload, new Dictionary<ResourceOutputReference, string> { [reference] = "recorded" });
             var provider = TestResources.Workloads(platform);
 
-            (await provider.ReconcileAsync(context)).State.ShouldBe(ResourceReconcileState.Pending);
+            (await provider.ReconcileAsync(context)).State.ShouldBe(ProviderResourceReconcileState.Pending);
             var actual = await started.Task.WaitAsync(_testTimeout);
-            var ready = await WaitForAsync(provider, context, ResourceReconcileState.Ready);
+            var ready = await WaitForAsync(provider, context, ProviderResourceReconcileState.Ready);
             actual.ShouldBe(new Invocation("worker-tier", actual.Args, "test-app", context.Address.Value, "inprocess",
                 "worker-tier", "127.0.0.1", "http", "literal", "recorded", directory, actual.Port));
             actual.Args.ShouldBeEmpty();
@@ -81,10 +101,10 @@ public sealed class InProcessWorkloadTests
             ready.Outputs["url"].ShouldBe($"http://127.0.0.1:{actual.Port}");
 
             workload.Metadata["owner"] = "another-owner";
-            workload.Properties.Replicas = 2;
-            workload.Properties.Ports[0] = new WorkloadPort("http", 9090);
+            workload.Properties!.Replicas = 2;
+            workload.Properties!.Ports[0] = new WorkloadPort("http", 9090);
             var same = await provider.ReconcileAsync(context);
-            same.State.ShouldBe(ResourceReconcileState.Ready);
+            same.State.ShouldBe(ProviderResourceReconcileState.Ready);
             same.Outputs["url"].ShouldBe(ready.Outputs["url"]);
             same.Diagnostics.ShouldHaveSingleItem().Severity.ShouldBe(ResourceDiagnosticSeverity.Warning);
             Volatile.Read(ref starts).ShouldBe(1);
@@ -129,15 +149,15 @@ public sealed class InProcessWorkloadTests
             await provider.ReconcileAsync(context);
             await started.Task.WaitAsync(_testTimeout);
 
-            workload.Properties.Tier = "second";
-            (await provider.ReconcileAsync(context)).State.ShouldBe(ResourceReconcileState.Pending);
+            workload.Properties!.Tier = "second";
+            (await provider.ReconcileAsync(context)).State.ShouldBe(ProviderResourceReconcileState.Pending);
             await stopping.Task.WaitAsync(_testTimeout);
-            (await provider.ReconcileAsync(context)).State.ShouldBe(ResourceReconcileState.Pending);
+            (await provider.ReconcileAsync(context)).State.ShouldBe(ProviderResourceReconcileState.Pending);
             replacement.Task.IsCompleted.ShouldBeFalse();
             Volatile.Read(ref starts).ShouldBe(1);
 
             allowExit.TrySetResult();
-            await WaitForAsync(provider, context, ResourceReconcileState.Ready);
+            await WaitForAsync(provider, context, ProviderResourceReconcileState.Ready);
             await replacement.Task.WaitAsync(_testTimeout);
             Volatile.Read(ref starts).ShouldBe(2);
         }
@@ -182,20 +202,20 @@ public sealed class InProcessWorkloadTests
             }
         });
         var workload = TestResources.Workload();
-        workload.Properties.Ports.Add(new WorkloadPort("http", 8080));
-        workload.Properties.Readiness = new WorkloadProbe("http", "/ready");
+        workload.Properties!.Ports.Add(new WorkloadPort("http", 8080));
+        workload.Properties!.Readiness = new WorkloadProbe("http", "/ready");
         var provider = TestResources.Workloads(platform);
         var context = TestResources.Context(workload);
 
         await TestResources.ObserveAsync(async () =>
         {
             var observation = await provider.ReconcileAsync(context);
-            observation.State.ShouldBe(ResourceReconcileState.Pending);
+            observation.State.ShouldBe(ProviderResourceReconcileState.Pending);
             return probed.Task.IsCompleted;
         }, static received => received);
 
         allowSuccess.TrySetResult();
-        var ready = await WaitForAsync(provider, context, ResourceReconcileState.Ready);
+        var ready = await WaitForAsync(provider, context, ProviderResourceReconcileState.Ready);
         ready.Outputs.ShouldContainKey("url");
     }
 
@@ -227,7 +247,7 @@ public sealed class InProcessWorkloadTests
             if (timesOut)
             {
                 var failed = await provider.ReconcileAsync(context);
-                failed.State.ShouldBe(ResourceReconcileState.Failed);
+                failed.State.ShouldBe(ProviderResourceReconcileState.Failed);
                 failed.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("ShutdownTimedOut");
                 await platform.DisposeAsync();
                 (await execution.Task).IsCompleted.ShouldBeFalse();
@@ -253,13 +273,13 @@ public sealed class InProcessWorkloadTests
     }
 
     [Theory(DisplayName = TestResources.DisplayPrefix + "Reconcile: Should report exceptions, unexpected exits and successful one-shot programs")]
-    [InlineData(true, false, 0, ResourceReconcileState.Failed, "fixture threw")]
-    [InlineData(false, false, 0, ResourceReconcileState.Failed, "exit code 0")]
-    [InlineData(false, false, 23, ResourceReconcileState.Failed, "exit code 23")]
-    [InlineData(false, true, 23, ResourceReconcileState.Failed, "exit code 23")]
-    [InlineData(false, true, 0, ResourceReconcileState.Ready, null)]
+    [InlineData(true, false, 0, ProviderResourceReconcileState.Failed, "fixture threw")]
+    [InlineData(false, false, 0, ProviderResourceReconcileState.Failed, "exit code 0")]
+    [InlineData(false, false, 23, ProviderResourceReconcileState.Failed, "exit code 23")]
+    [InlineData(false, true, 23, ProviderResourceReconcileState.Failed, "exit code 23")]
+    [InlineData(false, true, 0, ProviderResourceReconcileState.Ready, null)]
     public async Task Reconcile_CompletedEntry_ShouldReportOutcome(bool throws, bool oneShot, int exitCode,
-        ResourceReconcileState state, string? message)
+        ProviderResourceReconcileState state, string? message)
     {
         int starts = 0;
         await using var platform = Create((_, _) =>
@@ -268,7 +288,7 @@ public sealed class InProcessWorkloadTests
             return throws ? throw new InvalidOperationException("fixture threw") : Task.FromResult(exitCode);
         });
         var workload = TestResources.Workload();
-        workload.Properties.OneShot = oneShot;
+        workload.Properties!.OneShot = oneShot;
         var provider = TestResources.Workloads(platform);
         var context = TestResources.Context(workload);
 
@@ -300,23 +320,23 @@ public sealed class InProcessWorkloadTests
         var workload = TestResources.Workload();
         if (diagnosticCode == "ProgramEntryMissing")
         {
-            workload.Properties.Program = new ProgramInfo { ProjectPath = TestResources.Project.ToUpperInvariant() };
+            workload.Properties!.Program = new ProgramInfo { ProjectPath = TestResources.Project.ToUpperInvariant() };
         }
         if (diagnosticCode == "ImageUnsupported")
         {
-            workload.Properties.Program = null;
-            workload.Properties.Image = "example:1";
+            workload.Properties!.Program = null;
+            workload.Properties!.Image = "example:1";
         }
         if (diagnosticCode == "SettingOutputMissing")
         {
-            workload.Properties.Settings.Add("Dependency", new ResourceValue<string>.Output(
+            workload.Properties!.Settings.Add("Dependency", new ResourceValue<string>.Output(
                 new ResourceOutputReference(
                     new ResourceAddress(TestResources.Application, ResourceId.GetWorkloadId("upstream")), "url")));
         }
 
         var result = await TestResources.Workloads(platform).ReconcileAsync(TestResources.Context(workload));
 
-        result.State.ShouldBe(ResourceReconcileState.Failed);
+        result.State.ShouldBe(ProviderResourceReconcileState.Failed);
         var diagnostic = result.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe(diagnosticCode);
         diagnostic.Severity.ShouldBe(ResourceDiagnosticSeverity.Error);
@@ -338,14 +358,14 @@ public sealed class InProcessWorkloadTests
         });
         var provider = TestResources.Workloads(platform);
         var first = TestResources.Workload("first");
-        first.Properties.Ports.Add(new WorkloadPort("http", 8080));
+        first.Properties!.Ports.Add(new WorkloadPort("http", 8080));
         var second = TestResources.Workload("second");
-        second.Properties.Ports.Add(new WorkloadPort("http", 8080));
+        second.Properties!.Ports.Add(new WorkloadPort("http", 8080));
         var firstContext = TestResources.Context(first);
         var secondContext = TestResources.Context(second);
 
-        var firstReady = await WaitForAsync(provider, firstContext, ResourceReconcileState.Ready);
-        var secondReady = await WaitForAsync(provider, secondContext, ResourceReconcileState.Ready);
+        var firstReady = await WaitForAsync(provider, firstContext, ProviderResourceReconcileState.Ready);
+        var secondReady = await WaitForAsync(provider, secondContext, ProviderResourceReconcileState.Ready);
         firstReady.Outputs["port.http"].ShouldNotBe(secondReady.Outputs["port.http"]);
 
         await Task.WhenAll(platform.DisposeAsync().AsTask(), platform.DisposeAsync().AsTask());
@@ -354,7 +374,7 @@ public sealed class InProcessWorkloadTests
         exits[firstContext.Address.Value].IsCompletedSuccessfully.ShouldBeTrue();
         exits[secondContext.Address.Value].IsCompletedSuccessfully.ShouldBeTrue();
         var disposed = await provider.ReconcileAsync(firstContext);
-        disposed.State.ShouldBe(ResourceReconcileState.Failed);
+        disposed.State.ShouldBe(ProviderResourceReconcileState.Failed);
         disposed.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("PlatformDisposed");
 
         async Task<int> RunAsync(string resource)
@@ -372,13 +392,13 @@ public sealed class InProcessWorkloadTests
     private static InProcessPlatform Create(Func<string?, string[], Task<int>> entry, TimeSpan? shutdownTimeout = null)
         => new(Programs(entry), AppContext.BaseDirectory, shutdownTimeout);
 
-    private static Task<ResourceReconcileResult> WaitForAsync(
-        IResourceProvider provider, ResourceOperationContext context, ResourceReconcileState state)
+    private static Task<ProviderResourceReconcileResult> WaitForAsync(
+        IResourceManagerProvider provider, ProviderResourceOperationContext context, ProviderResourceReconcileState state)
         => TestResources.ObserveAsync(() => provider.ReconcileAsync(context), result =>
         {
-            if (state != ResourceReconcileState.Failed)
+            if (state != ProviderResourceReconcileState.Failed)
             {
-                result.State.ShouldNotBe(ResourceReconcileState.Failed, string.Join(", ", result.Diagnostics));
+                result.State.ShouldNotBe(ProviderResourceReconcileState.Failed, string.Join(", ", result.Diagnostics));
             }
             return result.State == state;
         });

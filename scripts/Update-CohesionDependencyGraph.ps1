@@ -99,10 +99,20 @@ $allFiles = New-Object System.Collections.Generic.List[object]
 foreach ($root in $scanRoots) {
     $rootPath = Join-Path $RepositoryRoot $root
     if (-not (Test-Path -LiteralPath $rootPath)) { continue }
-    foreach ($file in Get-ChildItem -LiteralPath $rootPath -Filter '*.csproj' -Recurse -File) {
-        $relative = $file.FullName.Substring($RepositoryRoot.Length + 1).Replace('\', '/')
-        if ($relative -match '(^|/)(bin|obj)/') { continue }
-        $allFiles.Add([pscustomobject]@{ Relative = $relative; Root = $root })
+    # Prune generated and archived trees before descending. Generated paths can exceed Windows path limits.
+    $directories = New-Object System.Collections.Generic.Stack[string]
+    $directories.Push($rootPath)
+    while ($directories.Count) {
+        foreach ($item in Get-ChildItem -LiteralPath $directories.Pop()) {
+            $relative = $item.FullName.Substring($RepositoryRoot.Length + 1).Replace('\', '/')
+            if ($item.PSIsContainer) {
+                if ($relative -match '(^|/)(bin|obj)$|^fabric/_old$' -or
+                    ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { continue }
+                $directories.Push($item.FullName)
+            } elseif ($item.Extension -eq '.csproj') {
+                $allFiles.Add([pscustomobject]@{ Relative = $relative; Root = $root })
+            }
+        }
     }
 }
 

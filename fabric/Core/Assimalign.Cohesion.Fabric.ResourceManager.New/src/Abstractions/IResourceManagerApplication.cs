@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-using System.Threading;
+﻿using System.Threading;
 using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager;
@@ -47,12 +44,22 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager;
  * 
  */
 
-public interface IResourceManagerApplication
+/// <summary>
+/// Runs the manager and exposes scoped deployment operations.
+/// </summary>
+public interface IResourceManagerApplication : IResourceManagerOperations
 {
     /// <summary>
     /// Gets the state shared by the running resource manager.
     /// </summary>
     IResourceManagerApplicationContext Context { get; }
+
+    /// <summary>
+    /// Creates a caller view bound to a credential for the configured access provider.
+    /// </summary>
+    /// <param name="credential">The credential to check for each operation.</param>
+    /// <returns>The operations available to the caller.</returns>
+    IResourceManagerOperations AsCaller(string credential);
 
     /// <summary>
     /// Starts the resource manager.

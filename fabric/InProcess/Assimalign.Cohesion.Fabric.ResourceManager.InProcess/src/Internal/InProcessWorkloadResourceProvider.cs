@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Diagnostics;
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
 using Assimalign.Cohesion.Fabric.ResourceManager.Workloads;
 using Assimalign.Cohesion.Fabric.Workloads;
 
@@ -42,13 +43,13 @@ internal sealed class InProcessWorkloadResourceProvider : WorkloadResourceProvid
         }
     }
 
-    protected override Task<ResourcePlan> PlanAsync(WorkloadResource workload, CancellationToken cancellationToken)
+    protected override Task<ProviderResourcePlan> PlanAsync(WorkloadResource workload, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(new ResourcePlan());
+        return Task.FromResult(new ProviderResourcePlan());
     }
 
-    public override ValueTask<ResourceReconcileResult> ReconcileAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+    public override ValueTask<ProviderResourceReconcileResult> ReconcileAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
@@ -57,7 +58,7 @@ internal sealed class InProcessWorkloadResourceProvider : WorkloadResourceProvid
         }
     }
 
-    public override ValueTask<bool> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+    public override ValueTask<bool> ReleaseAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
@@ -128,7 +129,7 @@ internal sealed class InProcessWorkloadResourceProvider : WorkloadResourceProvid
         }
     }
 
-    private ResourceReconcileResult Reconcile(ResourceOperationContext context)
+    private ProviderResourceReconcileResult Reconcile(ProviderResourceOperationContext context)
     {
         _runs.TryGetValue(context.Address, out var run);
         if (_disposal is not null)
@@ -140,7 +141,11 @@ internal sealed class InProcessWorkloadResourceProvider : WorkloadResourceProvid
                 : result;
         }
 
-        var properties = ((WorkloadResource)context.Resource).Properties;
+        if (context.Resource is not WorkloadResource { Properties: { } properties })
+        {
+            return InProcessDiagnostics.Failed(context.Address, nameof(InProcessErrorMessages.PropertiesMissing),
+                InProcessErrorMessages.PropertiesMissing, "properties");
+        }
         var diagnostics = new List<ResourceDiagnostic>();
         if (properties.Replicas > 1)
         {
@@ -186,7 +191,7 @@ internal sealed class InProcessWorkloadResourceProvider : WorkloadResourceProvid
         var settings = ResolveSettings(context, properties, diagnostics);
         if (settings is null)
         {
-            return new ResourceReconcileResult { State = ResourceReconcileState.Failed, Diagnostics = diagnostics };
+            return new ProviderResourceReconcileResult { State = ProviderResourceReconcileState.Failed, Diagnostics = diagnostics };
         }
 
         var plan = new InProcessWorkloadPlan(project, properties.Tier, properties.OneShot, properties.Readiness,
@@ -223,7 +228,7 @@ internal sealed class InProcessWorkloadResourceProvider : WorkloadResourceProvid
     }
 
     private static (string Key, ResourceValue<string> Source, string Value)[]? ResolveSettings(
-        ResourceOperationContext context, WorkloadResourceProperties properties, List<ResourceDiagnostic> diagnostics)
+        ProviderResourceOperationContext context, WorkloadResourceProperties properties, List<ResourceDiagnostic> diagnostics)
     {
         var settings = new List<(string Key, ResourceValue<string> Source, string Value)>(properties.Settings.Count);
         foreach (var setting in properties.Settings.OrderBy(static setting => setting.Key, StringComparer.Ordinal))
@@ -259,7 +264,7 @@ internal sealed class InProcessWorkloadResourceProvider : WorkloadResourceProvid
     private bool HasStopTimedOut(InProcessWorkloadRun run)
         => run.StoppingSince is not null && !run.Execution.IsCompleted && run.ShutdownRemaining(_shutdownTimeout) <= TimeSpan.Zero;
 
-    private ResourceReconcileResult ShutdownTimedOut(ResourceAddress address, List<ResourceDiagnostic> diagnostics)
+    private ProviderResourceReconcileResult ShutdownTimedOut(ResourceAddress address, List<ResourceDiagnostic> diagnostics)
         => InProcessDiagnostics.Failed(address, nameof(InProcessErrorMessages.ShutdownTimedOut),
             string.Format(CultureInfo.CurrentCulture, InProcessErrorMessages.ShutdownTimedOut, _shutdownTimeout), diagnostics: diagnostics);
 }

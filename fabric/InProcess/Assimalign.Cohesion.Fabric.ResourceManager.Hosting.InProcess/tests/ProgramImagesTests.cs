@@ -5,16 +5,16 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Fabric.InProcess.AppHostFixture;
-using Assimalign.Cohesion.Fabric.Web;
-
 using Shouldly;
 using Xunit;
+
+using Assimalign.Cohesion.Fabric.InProcess.AppHostFixture;
+using Assimalign.Cohesion.Fabric.Web;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess.Tests;
 
 /// <summary>
-/// Covers the image map and the runner generated into the runnable AppHost fixture.
+/// Covers the image map and image deployment through the runnable AppHost fixture.
 /// </summary>
 [Collection("AppHost")]
 public sealed class ProgramImagesTests
@@ -36,14 +36,14 @@ public sealed class ProgramImagesTests
             var copy = await new ProgramImages { ImagesFile = path, ProjectFile = "absent.csproj" }.ApplyAsync(original);
 
             copy.ShouldNotBeSameAs(original);
-            copy.Application.ShouldBe(original.Application);
+            copy.Scope.ShouldBe(original.Scope);
             var updated = (WebResource)copy.Definitions[0].Resource;
-            updated.Properties.Program.Image.ShouldBe(image);
-            updated.Properties.Program.ProjectPath.ShouldBe(web.Properties.Program.ProjectPath);
+            updated.Properties!.Program.Image.ShouldBe(image);
+            updated.Properties!.Program.ProjectPath.ShouldBe(web.Properties!.Program.ProjectPath);
             updated.Metadata["owner"].ShouldBe("sales");
-            web.Properties.Program.Image.ShouldBeNull();
+            web.Properties!.Program.Image.ShouldBeNull();
             copy.Definitions[1].Resource.ShouldBeSameAs(existing);
-            existing.Properties.Program.Image.ShouldBe("registry.example/existing:1");
+            existing.Properties!.Program.Image.ShouldBe("registry.example/existing:1");
         }
         finally
         {
@@ -65,7 +65,7 @@ public sealed class ProgramImagesTests
 
             exception.Message.ShouldContain("cohesion.web/app/unmapped");
             exception.Message.ShouldContain("web/Unmapped.csproj");
-            web.Properties.Program.Image.ShouldBeNull();
+            web.Properties!.Program.Image.ShouldBeNull();
         }
         finally
         {
@@ -119,19 +119,20 @@ public sealed class ProgramImagesTests
         }
     }
 
-    [Fact(DisplayName = displayPrefix + "Projects.WithImages: Should hand the fixture runner the program image supplied by the pipeline")]
-    public async Task WithImages_WithFile_ShouldApplyImagesBeforeRunning()
+    [Fact(DisplayName = displayPrefix + "DeployImagesAsync: Should hand the deployment callback the program image supplied by the pipeline")]
+    public async Task DeployImagesAsync_WithFile_ShouldApplyImagesBeforeRunning()
     {
         string path = Path.GetTempFileName();
         try
         {
-            var runner = new RecordingRunner();
-            await using var app = Program.BuildImageApplication(runner, new ProgramImages { ImagesFile = path });
+            ResourceModel? submitted = null;
+            var model = Program.BuildModel();
+            var images = new ProgramImages { ImagesFile = path };
             File.WriteAllText(path, $$"""{"{{JsonEncodedText.Encode(Program.WebProjectPath)}}":"{{image}}"}""");
-            await ((IApplication)app).StartAsync();
+            await Program.DeployImagesAsync(model, images, value => { submitted = value; return Task.CompletedTask; });
 
-            ProgramOf(runner.Model!).Image.ShouldBe(image);
-            ProgramOf(app.Context.Model).Image.ShouldBeNull();
+            ProgramOf(submitted!).Image.ShouldBe(image);
+            ProgramOf(model).Image.ShouldBeNull();
         }
         finally
         {
@@ -139,20 +140,21 @@ public sealed class ProgramImagesTests
         }
     }
 
-    [Fact(DisplayName = displayPrefix + "Projects.WithImages: Should leave the fixture runner uncalled when applying images fails")]
-    public async Task WithImages_WithMissingEntry_ShouldLeaveTheInnerRunnerUncalled()
+    [Fact(DisplayName = displayPrefix + "DeployImagesAsync: Should leave the deployment callback uncalled when applying images fails")]
+    public async Task DeployImagesAsync_WithMissingEntry_ShouldLeaveDeploymentUncalled()
     {
         string path = Path.GetTempFileName();
         try
         {
             File.WriteAllText(path, "{}");
-            var runner = new RecordingRunner();
-            await using var app = Program.BuildImageApplication(runner, new ProgramImages { ImagesFile = path });
+            ResourceModel? submitted = null;
+            var model = Program.BuildModel();
+            var images = new ProgramImages { ImagesFile = path };
 
-            var exception = await Should.ThrowAsync<InvalidOperationException>(() => ((IApplication)app).StartAsync());
+            var exception = await Should.ThrowAsync<InvalidOperationException>(() => Program.DeployImagesAsync(model, images, value => { submitted = value; return Task.CompletedTask; }));
 
             exception.Message.ShouldContain(Program.WebProjectPath);
-            runner.Model.ShouldBeNull();
+            submitted.ShouldBeNull();
         }
         finally
         {
@@ -160,8 +162,8 @@ public sealed class ProgramImagesTests
         }
     }
 
-    [Fact(DisplayName = displayPrefix + "Projects.WithImages: Should build a program archive through the fixture AppHost")]
-    public async Task WithImages_WithAppHostProject_ShouldBuildAndApplyTheArchiveReference()
+    [Fact(DisplayName = displayPrefix + "DeployImagesAsync: Should build a program archive through the fixture AppHost")]
+    public async Task DeployImagesAsync_WithAppHostProject_ShouldBuildAndApplyTheArchiveReference()
     {
         string archive = Path.Combine(Path.GetTempPath(), $"cohesion-{Guid.NewGuid():N}.tar.gz");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -173,15 +175,16 @@ public sealed class ProgramImagesTests
 #endif
         try
         {
-            var runner = new RecordingRunner();
-            await using var app = Program.BuildImageApplication(runner, new ProgramImages { Archive = archive, Configuration = configuration });
-            await ((IApplication)app).StartAsync(timeout.Token);
+            ResourceModel? submitted = null;
+            var model = Program.BuildModel();
+            var images = new ProgramImages { Archive = archive, Configuration = configuration };
+            await Program.DeployImagesAsync(model, images, value => { submitted = value; return Task.CompletedTask; }, timeout.Token);
 
             File.Exists(archive).ShouldBeTrue();
-            var program = ProgramOf(runner.Model!);
+            var program = ProgramOf(submitted!);
             program.ProjectPath.ShouldBe(Program.WebProjectPath);
             program.Image.ShouldNotBeNull().ShouldMatch("^assimalign.cohesion.fabric.inprocess.webfixture:[a-f0-9]{64}$");
-            ProgramOf(app.Context.Model).Image.ShouldBeNull();
+            ProgramOf(model).Image.ShouldBeNull();
         }
         finally
         {
@@ -190,7 +193,7 @@ public sealed class ProgramImagesTests
     }
 
     private static ProgramInfo ProgramOf(ResourceModel model)
-        => ((WebResource)model.Definitions.Single().Resource).Properties.Program;
+        => ((WebResource)model.Definitions.Single().Resource).Properties!.Program;
 
     private static ResourceModel Model(params WebResource[] resources)
     {
@@ -203,16 +206,5 @@ public sealed class ProgramImagesTests
     }
 
     private static WebResource Web(string name, string? project, string? existingImage = null)
-        => new(name) { Properties = { Program = new ProgramInfo { ProjectPath = project, Image = existingImage } } };
-
-    private sealed class RecordingRunner : IApplicationRunner
-    {
-        internal ResourceModel? Model { get; private set; }
-
-        public Task RunAsync(ResourceModel model, CancellationToken cancellationToken = default)
-        {
-            Model = model;
-            return Task.CompletedTask;
-        }
-    }
+        => new(name) { Properties = new WebResourceProperties { Program = new ProgramInfo { ProjectPath = project, Image = existingImage } } };
 }

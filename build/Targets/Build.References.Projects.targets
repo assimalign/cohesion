@@ -56,7 +56,7 @@
              tooling\templates\**\content\ is excluded: those csproj files become customer
              projects, and several share the placeholder name CohesionProject. -->
         <_CohesionProject Include="$(CohesionRepositoryDirectory)libraries\**\*.csproj;$(CohesionRepositoryDirectory)fabric\**\*.csproj;$(CohesionRepositoryDirectory)resources\**\*.csproj;$(CohesionRepositoryDirectory)tooling\**\*.csproj"
-                          Exclude="$(CohesionRepositoryDirectory)tooling\templates\**\content\**\*.csproj" />
+                          Exclude="$(CohesionRepositoryDirectory)fabric\_old\**\*.csproj;$(CohesionRepositoryDirectory)tooling\templates\**\content\**\*.csproj" />
         <!-- Extension tests reference the implementation by name like other area tests. -->
         <_CohesionProject Include="$(CohesionRepositoryDirectory)extensions\**\src\*.csproj" />
         <_CohesionProject Update="@(_CohesionProject)" ProjectId="%(_CohesionProject.Filename)" ProjectPath="%(_CohesionProject.Identity)" />

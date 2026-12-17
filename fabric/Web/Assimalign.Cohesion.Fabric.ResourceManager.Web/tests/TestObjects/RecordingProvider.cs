@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
+
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests.TestObjects;
 
 /// <summary>
 /// A provider for one category that records each call and the context it reconciled.
 /// </summary>
-internal sealed class RecordingProvider : IResourceProvider
+internal sealed class RecordingProvider : IResourceManagerProvider
 {
     private readonly List<string> _log;
 
@@ -20,25 +22,25 @@ internal sealed class RecordingProvider : IResourceProvider
 
     public ResourceCategory Category { get; }
 
-    internal Func<ResourceOperationContext, ResourceReconcileResult> Reconcile { get; init; } =
-        static _ => new ResourceReconcileResult { State = ResourceReconcileState.Ready };
+    internal Func<ProviderResourceOperationContext, ProviderResourceReconcileResult> Reconcile { get; init; } =
+        static _ => new ProviderResourceReconcileResult { State = ProviderResourceReconcileState.Ready };
 
-    internal List<ResourceOperationContext> Reconciled { get; } = [];
+    internal List<ProviderResourceOperationContext> Reconciled { get; } = [];
 
-    public Task<ResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
+    public Task<ProviderResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
     {
         _log.Add($"plan {resource.Id}");
-        return Task.FromResult(new ResourcePlan());
+        return Task.FromResult(new ProviderResourcePlan());
     }
 
-    public ValueTask<ResourceReconcileResult> ReconcileAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+    public ValueTask<ProviderResourceReconcileResult> ReconcileAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
     {
         _log.Add($"reconcile {context.Resource.Id}");
         Reconciled.Add(context);
         return ValueTask.FromResult(Reconcile(context));
     }
 
-    public ValueTask<bool> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+    public ValueTask<bool> ReleaseAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
     {
         _log.Add($"release {context.Resource.Id}");
         return ValueTask.FromResult(true);

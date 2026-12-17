@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
 using Assimalign.Cohesion.Fabric.ResourceManager.Storage;
 using Assimalign.Cohesion.Fabric.Storage.ResourceModel;
 
@@ -23,19 +24,25 @@ internal sealed class InProcessVolumeResourceProvider : VolumeResourceProvider
         _isDisposed = isDisposed;
     }
 
-    protected override Task<ResourcePlan> PlanAsync(VolumeResource volume, CancellationToken cancellationToken)
+    protected override Task<ProviderResourcePlan> PlanAsync(VolumeResource volume, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(new ResourcePlan());
+        return Task.FromResult(new ProviderResourcePlan());
     }
 
-    public override ValueTask<ResourceReconcileResult> ReconcileAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+    public override ValueTask<ProviderResourceReconcileResult> ReconcileAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (_isDisposed())
         {
             return ValueTask.FromResult(InProcessDiagnostics.Failed(context.Address, nameof(InProcessErrorMessages.PlatformDisposed),
                 InProcessErrorMessages.PlatformDisposed));
+        }
+
+        if (context.Resource is not VolumeResource { Properties: not null })
+        {
+            return ValueTask.FromResult(InProcessDiagnostics.Failed(context.Address, nameof(InProcessErrorMessages.PropertiesMissing),
+                InProcessErrorMessages.PropertiesMissing, "properties"));
         }
 
         string path = GetPath(_contentRoot, context.Address);
@@ -48,17 +55,21 @@ internal sealed class InProcessVolumeResourceProvider : VolumeResourceProvider
             return ValueTask.FromResult(InProcessDiagnostics.Failed(context.Address, nameof(InProcessErrorMessages.VolumeDirectoryFailed),
                 string.Format(CultureInfo.CurrentCulture, InProcessErrorMessages.VolumeDirectoryFailed, exception.Message)));
         }
-        return ValueTask.FromResult(new ResourceReconcileResult
+        return ValueTask.FromResult(new ProviderResourceReconcileResult
         {
-            State = ResourceReconcileState.Ready,
+            State = ProviderResourceReconcileState.Ready,
             Outputs = new Dictionary<string, string>(StringComparer.Ordinal) { ["name"] = Path.GetFileName(path) },
         });
     }
 
-    public override ValueTask<bool> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+    public override ValueTask<bool> ReleaseAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (((VolumeResource)context.Resource).Properties.Reclaim == VolumeReclaim.Retain)
+        if (context.Resource is not VolumeResource volume)
+        {
+            return ValueTask.FromResult(false);
+        }
+        if (volume.Properties is null || volume.Properties.Reclaim == VolumeReclaim.Retain)
         {
             return ValueTask.FromResult(true);
         }

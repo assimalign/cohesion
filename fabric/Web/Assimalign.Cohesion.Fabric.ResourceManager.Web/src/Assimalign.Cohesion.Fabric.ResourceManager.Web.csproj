@@ -6,7 +6,7 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.New" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Identity" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Web" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Workloads" />

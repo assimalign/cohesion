@@ -2,11 +2,15 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
+
 namespace Assimalign.Cohesion.Fabric.ResourceManager.InProcess.Tests.TestObjects;
 
-internal sealed class DeploymentProbe : Resource, IResourceProvider
+internal sealed class DeploymentProbe : Resource, IResourceManagerProvider
 {
-    private readonly ResourceOutputReference _output;
+    private readonly ResourceOutputReference? _output;
+
+    internal DeploymentProbe(ResourceName name) : base(name, new("tests", "deploymentProbe")) { }
 
     internal DeploymentProbe(ApplicationId application, ResourceId web) : base("deployment-probe", new("tests", "deploymentProbe"))
     {
@@ -17,15 +21,15 @@ internal sealed class DeploymentProbe : Resource, IResourceProvider
 
     internal string? Url { get; private set; }
 
-    public Task<ResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
-        => Task.FromResult(new ResourcePlan());
+    public Task<ProviderResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
+        => Task.FromResult(new ProviderResourcePlan());
 
-    public ValueTask<ResourceReconcileResult> ReconcileAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+    public ValueTask<ProviderResourceReconcileResult> ReconcileAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
     {
-        Url = context.Outputs.GetValueOrDefault(_output);
-        return ValueTask.FromResult(new ResourceReconcileResult { State = ResourceReconcileState.Ready });
+        Url = context.Outputs.GetValueOrDefault(_output!);
+        return ValueTask.FromResult(new ProviderResourceReconcileResult { State = ProviderResourceReconcileState.Ready });
     }
 
-    public ValueTask<bool> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+    public ValueTask<bool> ReleaseAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
         => ValueTask.FromResult(true);
 }

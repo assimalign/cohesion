@@ -1,11 +1,16 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Fabric.Storage.ResourceModel;
-
 using Shouldly;
 using Xunit;
+
+using Assimalign.Cohesion.Fabric.ResourceManager.InProcess;
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
+using Assimalign.Cohesion.Fabric.Storage.ResourceModel;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Storage.Tests;
 
@@ -19,8 +24,8 @@ public sealed class VolumeResourceProviderTests
     {
         // Arrange
         var adapter = new TestProvider();
-        IResourceProvider provider = adapter;
-        var volume = new VolumeResource("data") { Properties = { CapacityBytes = 10L << 30 } };
+        IResourceManagerProvider provider = adapter;
+        var volume = new VolumeResource("data") { Properties = new VolumeResourceProperties { CapacityBytes = 10L << 30 } };
         using var cancellation = new CancellationTokenSource();
 
         // Act
@@ -36,7 +41,7 @@ public sealed class VolumeResourceProviderTests
     public void PlanAsync_OtherResource_ShouldRefuse()
     {
         // Arrange
-        IResourceProvider provider = new TestProvider();
+        IResourceManagerProvider provider = new TestProvider();
         var other = new OtherResource();
 
         // Act
@@ -46,25 +51,53 @@ public sealed class VolumeResourceProviderTests
         exception.ParamName.ShouldBe("resource");
     }
 
+    [Fact(DisplayName = "Cohesion Test [Storage] - ReleaseAsync: Should confirm an absent volume on every retry")]
+    public async Task ReleaseAsync_WithAbsentVolume_ShouldSucceedOnEveryRetry()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        await using var platform = new InProcessPlatform(new Dictionary<string, Func<string?, string[], Task<int>>>(), root);
+        var provider = platform.Providers.OfType<VolumeResourceProvider>().Single();
+        var resource = new VolumeResource("missing")
+        {
+            Properties = new VolumeResourceProperties { CapacityBytes = 1024, Reclaim = VolumeReclaim.Delete }
+        };
+        var context = new ProviderResourceOperationContext
+        {
+            Address = new ResourceAddress(new TenantId("contoso"), resource.Id),
+            Resource = resource,
+            Plan = new ProviderResourcePlan(),
+            Outputs = new Dictionary<ResourceOutputReference, string>()
+        };
+
+        (await provider.ReleaseAsync(context)).ShouldBeTrue();
+        (await provider.ReleaseAsync(context)).ShouldBeTrue();
+        Directory.Exists(root).ShouldBeFalse();
+    }
+
     private sealed class TestProvider : VolumeResourceProvider
     {
         public VolumeResource? Volume { get; private set; }
 
         public CancellationToken CancellationToken { get; private set; }
 
-        protected override Task<ResourcePlan> PlanAsync(VolumeResource volume, CancellationToken cancellationToken)
+        protected override Task<ProviderResourcePlan> PlanAsync(VolumeResource volume, CancellationToken cancellationToken)
         {
             Volume = volume;
             CancellationToken = cancellationToken;
-            return Task.FromResult(new ResourcePlan());
+            return Task.FromResult(new ProviderResourcePlan());
         }
 
-        public override ValueTask<ResourceReconcileResult> ReconcileAsync(ResourceOperationContext context,
+        public override ValueTask<ProviderResourceReconcileResult> ReconcileAsync(ProviderResourceOperationContext context,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
-        public override ValueTask<bool> ReleaseAsync(ResourceOperationContext context,
+        public override ValueTask<bool> ReleaseAsync(ProviderResourceOperationContext context,
             CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private sealed class OtherResource() : Resource("other", new("test", "other"));
+    private sealed class OtherResource : Resource
+    {
+        internal OtherResource() : base("other", new("test", "other"))
+        {
+        }
+    }
 }

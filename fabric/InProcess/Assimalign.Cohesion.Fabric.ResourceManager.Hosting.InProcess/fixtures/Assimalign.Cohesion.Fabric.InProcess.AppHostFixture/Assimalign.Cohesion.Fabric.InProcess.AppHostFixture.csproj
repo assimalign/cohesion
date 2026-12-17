@@ -4,11 +4,13 @@
 		<OutputType>Exe</OutputType>
 		<!-- Keep runtimeconfig paths within the Windows path limit used by project-reference copying. -->
 		<BaseOutputPath>$(CohesionRepositoryDirectory)_out\fabric-inprocess\AppHostFixture\</BaseOutputPath>
+		<!-- Keep intermediate assembly and runtimeconfig paths within the Windows path limit used by project-reference copying. -->
+		<IntermediateOutputPath>$(BaseOutputPath)obj\$(Configuration)\</IntermediateOutputPath>
 		<Nullable>enable</Nullable>
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 	<ItemGroup>
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.Application.Hosting" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.InProcess.WebFixture" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Web" />

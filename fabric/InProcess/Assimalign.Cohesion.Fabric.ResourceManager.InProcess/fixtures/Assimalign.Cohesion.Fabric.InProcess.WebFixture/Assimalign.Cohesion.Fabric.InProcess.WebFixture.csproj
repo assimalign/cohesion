@@ -5,6 +5,8 @@
 		<RootNamespace>Assimalign.Cohesion.Fabric.InProcess.WebFixture</RootNamespace>
 		<OutputType>Exe</OutputType>
 		<BaseOutputPath>$(CohesionRepositoryDirectory)_out\fabric-inprocess\WebFixture\</BaseOutputPath>
+		<!-- Keep the Linux publish intermediates within the Windows path limit. The default obj path can exceed 260 characters when copying the fixture deps.json. -->
+		<IntermediateOutputPath>$(BaseOutputPath)obj\$(Configuration)\</IntermediateOutputPath>
 		<Nullable>enable</Nullable>
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>

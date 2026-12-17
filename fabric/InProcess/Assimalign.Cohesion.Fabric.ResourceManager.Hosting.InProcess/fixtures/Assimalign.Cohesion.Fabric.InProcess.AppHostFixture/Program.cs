@@ -1,14 +1,15 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Fabric.Application.Hosting;
+using Assimalign.Cohesion.Fabric.ResourceManager;
 using Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess;
 using Assimalign.Cohesion.Fabric.ResourceManager.Web;
-
-using AppHostApplication = Assimalign.Cohesion.Fabric.Application.Hosting.Application;
+using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Fabric.InProcess.AppHostFixture;
 
@@ -21,7 +22,7 @@ internal static class Program
     internal static async Task<int> RunAsync(
         CancellationToken cancellationToken = default,
         Func<Func<string?, string[], Task<int>>, Func<string?, string[], Task<int>>>? decorate = null,
-        Action<InProcessHost, AppHostApplication>? applicationBuilt = null)
+        Action<InProcessHost, ResourceModel, Task<ResourceManagerResult<ResourceDeployResult>>>? deploymentStarted = null)
     {
         try
         {
@@ -30,9 +31,23 @@ internal static class Program
                 : Projects.Programs.ToDictionary(static entry => entry.Key, entry => decorate(entry.Value), StringComparer.Ordinal);
             await using var local = InProcessHost.Create(_tenant, programs,
                 manager => manager.AddProvider(new WebResourceProvider()));
-            await using var app = BuildApplication(local.Runner);
-            applicationBuilt?.Invoke(local, app);
-            await app.RunAsync(cancellationToken);
+            var model = BuildModel();
+            var deployment = local.DeployAsync(model, cancellationToken: cancellationToken);
+            deploymentStarted?.Invoke(local, model, deployment);
+            if (await deployment is ResourceManagerError error)
+            {
+                Console.Error.WriteLine(error.Message);
+                Console.Error.WriteLine("The deployment reported an error.");
+                return 1;
+            }
+            try
+            {
+                await local.Context.WaitForShutdownAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // The caller ended the run. Disposal drains the programs.
+            }
             return 0;
         }
         catch (InvalidOperationException exception)
@@ -44,8 +59,15 @@ internal static class Program
 
     internal static string WebProjectPath => Projects.Assimalign_Cohesion_Fabric_InProcess_WebFixture.Path;
 
-    internal static AppHostApplication BuildImageApplication(IApplicationRunner runner, ProgramImages? images = null)
-        => BuildApplication(Projects.WithImages(runner, images));
+    internal static async Task DeployImagesAsync(ResourceModel model, ProgramImages images, Func<ResourceModel, Task> deploy,
+        CancellationToken cancellationToken = default)
+    {
+        var options = images with { ProjectFile = images.ProjectFile ?? FixtureProject() };
+        await deploy(await options.ApplyAsync(model, cancellationToken));
+
+        static string FixtureProject([CallerFilePath] string source = "")
+            => Path.Combine(Path.GetDirectoryName(source)!, "Assimalign.Cohesion.Fabric.InProcess.AppHostFixture.csproj");
+    }
 
     internal static InProcessHost CreateHttpHost(Action<Uri> onProgramEndpoint)
     {
@@ -64,9 +86,9 @@ internal static class Program
         };
     }
 
-    internal static AppHostApplication BuildApplication(IApplicationRunner runner)
+    internal static ResourceModel BuildModel()
     {
-        var builder = ApplicationBuilder.Create(_tenant, "storefront", runner);
+        var builder = new ResourceModelBuilder(new ApplicationId(new TenantId(_tenant), "storefront"));
         builder.Web.AddProject<Projects.Assimalign_Cohesion_Fabric_InProcess_WebFixture>("storefront", static (_, _) => { });
         return builder.Build();
     }

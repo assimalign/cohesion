@@ -1,6 +1,3 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,6 +5,9 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager;
 
 using Provider;
 
+/// <summary>
+/// Plans, reconciles and releases resources in one category.
+/// </summary>
 public interface IResourceManagerProvider
 {
     /// <summary>
@@ -37,5 +37,9 @@ public interface IResourceManagerProvider
     /// <param name="context">What the release observes.</param>
     /// <param name="cancellationToken">A token that cancels the release.</param>
     /// <returns>Whether the resource is released.</returns>
+    /// <remarks>
+    /// Report success when the resource is already gone. The manager retries releases after a
+    /// cancelled delete or a failed cleanup.
+    /// </remarks>
     ValueTask<bool> ReleaseAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default);
 }

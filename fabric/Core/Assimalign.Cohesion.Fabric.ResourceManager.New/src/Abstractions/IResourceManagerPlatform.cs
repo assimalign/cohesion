@@ -1,11 +1,13 @@
 ﻿
-using System;
 using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager;
 
 using Assimalign.Cohesion.Fabric.Platforms;
 
+/// <summary>
+/// Groups the providers supplied by a named deployment platform.
+/// </summary>
 public interface IResourceManagerPlatform
 {
     /// <summary>

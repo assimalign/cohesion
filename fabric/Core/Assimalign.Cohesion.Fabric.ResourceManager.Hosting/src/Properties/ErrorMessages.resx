@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="TenantMissing" xml:space="preserve"><value>A resource manager needs a tenant. Call UseTenant before Build.</value></data>
+  <data name="TenantDuplicate" xml:space="preserve"><value>A resource manager serves one tenant. UseTenant was called more than once.</value></data>
+  <data name="TenantMismatch" xml:space="preserve"><value>This resource manager cannot deploy a model for tenant '{0}'.</value></data>
+  <data name="PlatformMissing" xml:space="preserve"><value>A resource manager needs a platform. Call AddPlatform before Build.</value></data>
+  <data name="PlatformDuplicate" xml:space="preserve"><value>A platform name was registered more than once.</value></data>
+  <data name="ProviderDuplicate" xml:space="preserve"><value>More than one provider operates category '{0}'.</value></data>
+  <data name="BuilderAlreadyBuilt" xml:space="preserve"><value>The resource manager builder has already built its resource manager.</value></data>
+  <data name="DeploymentMissing" xml:space="preserve"><value>Scope '{0}' has no deployment in this resource manager.</value></data>
+  <data name="RevisionChanged" xml:space="preserve"><value>The request's deployment revision is no longer current.</value></data>
+  <data name="ResourceMissing" xml:space="preserve"><value>Resource '{0}' is not present in the current deployment.</value></data>
+  <data name="ProviderMissing" xml:space="preserve"><value>No provider operates category '{1}' of resource '{0}'.</value></data>
+  <data name="ChildNested" xml:space="preserve"><value>Child resource '{0}' planned children of its own. One level of children is supported.</value></data>
+  <data name="ReconcileFailed" xml:space="preserve"><value>Resource '{0}' failed to reconcile.</value></data>
+  <data name="ReconcileTimedOut" xml:space="preserve"><value>Resource '{0}' did not reach readiness within {1}.</value></data>
+  <data name="NonLoopbackAccessProviderRequired" xml:space="preserve"><value>A non-loopback HTTP endpoint requires an access provider.</value></data>
+  <data name="HttpPathSegmentMissing" xml:space="preserve"><value>A required path segment is missing.</value></data>
+  <data name="ReleaseIncomplete" xml:space="preserve"><value>Resource '{0}' was not released.</value></data>
+  <data name="ActionNotExposed" xml:space="preserve"><value>Action '{0}' is not declared for resource '{1}'.</value></data>
+  <data name="ActionDuplicate" xml:space="preserve"><value>Action '{0}' was registered more than once for category '{1}'.</value></data>
+  <data name="ActionRegistrationClosed" xml:space="preserve"><value>Action registration has completed.</value></data>
+  <data name="ActionResultMissing" xml:space="preserve"><value>An action must return the addressed resource or an error.</value></data>
+  <data name="AccessProviderDuplicate" xml:space="preserve"><value>A resource manager has one access provider. AddAccessProvider was called more than once.</value></data>
+  <data name="AccessProviderMissing" xml:space="preserve"><value>A caller-checked client needs an access provider. Call AddAccessProvider before Build.</value></data>
+  <data name="AccessDenied" xml:space="preserve"><value>The caller does not have permission '{0}' on '{1}'.</value></data>
+  <data name="HttpDocumentEmpty" xml:space="preserve"><value>A request or response document was empty.</value></data>
+  <data name="HttpDocumentMalformed" xml:space="preserve"><value>A request or response document is malformed.</value></data>
+  <data name="HttpWrongTenant" xml:space="preserve"><value>Tenant '{0}' is not served by this resource manager.</value></data>
+  <data name="HttpCredentialRequired" xml:space="preserve"><value>A bearer credential is required.</value></data>
+  <data name="HttpServerError" xml:space="preserve"><value>The resource manager could not complete the request.</value></data>
+  <data name="ChangePropertyMissing" xml:space="preserve"><value>Every change needs a property name.</value></data>
+  <data name="PlatformSelection" xml:space="preserve"><value>Select one of the registered platforms with UsePlatform.</value></data>
+  <data name="PlatformUnknown" xml:space="preserve"><value>The selected platform is not registered.</value></data>
+  <data name="SnapshotInvalid" xml:space="preserve"><value>The snapshot does not match its scope or resource ID.</value></data>
+  <data name="StoreFailure" xml:space="preserve"><value>The deployment store could not complete the operation.</value></data>
+  <data name="ChildDuplicate" xml:space="preserve"><value>Resource '{0}' has more than one owner or is also declared in the model.</value></data>
+  <data name="OutputMissing" xml:space="preserve"><value>Output '{0}' of resource '{1}' is missing or not ready.</value></data>
+  <data name="ScopeMismatch" xml:space="preserve"><value>The model scope must match the route scope.</value></data>
+  <data name="RevisionInvalid" xml:space="preserve"><value>If-Match must contain one nonnegative revision.</value></data>
+  <data name="ModelInvalid" xml:space="preserve"><value>The submitted resource model is invalid.</value></data>
+  <data name="DeleteIncomplete" xml:space="preserve"><value>The scope still has resources awaiting release.</value></data>
+  <data name="CategoryMismatch" xml:space="preserve"><value>The definition category does not match resource '{0}'.</value></data>
+  <data name="ActionFailed" xml:space="preserve"><value>The action on resource '{0}' failed.</value></data>
+  <data name="ProviderFailed" xml:space="preserve"><value>The provider for resource '{0}' failed.</value></data>
+  <data name="ReentrantWrite" xml:space="preserve"><value>A nested write is not allowed while this store's writer lease for scope '{0}' is held.</value></data>
+  <data name="ContextUnsupported" xml:space="preserve"><value>The resource manager pipeline does not support context type '{0}'.</value></data>
+  <data name="RecoveryIncomplete" xml:space="preserve"><value>Recovery could not confirm release or storage of resource '{0}'.</value></data>
+  <data name="ReleaseAmendFailed" xml:space="preserve"><value>The release of resource '{0}' was confirmed but could not be recorded. A later deployment may retry it.</value></data>
+  <data name="ReconciliationFailed" xml:space="preserve"><value>The deployment could not be reconciled.</value></data>
+  <data name="PlatformFactoryNull" xml:space="preserve"><value>The platform factory returned null.</value></data>
+  <data name="ProviderFactoryNull" xml:space="preserve"><value>The provider factory returned null.</value></data>
+  <data name="WriterReleaseFailed" xml:space="preserve"><value>The store could not confirm release of the writer lease for scope '{0}'.</value></data>
+</root>

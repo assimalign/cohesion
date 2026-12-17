@@ -1,12 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Actions;
 
-
-
-public sealed class ResourceActionError
-{
-
-}
+/// <summary>
+/// Describes a rejected action without changing the deployment.
+/// </summary>
+public sealed record ResourceActionError(string Code, string Message);

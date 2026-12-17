@@ -1,6 +1,6 @@
 using System;
-using System.Collections.ObjectModel;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Diagnostics;
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
 using Assimalign.Cohesion.Fabric.ResourceManager.Workloads;
 using Assimalign.Cohesion.Fabric.Workloads;
 
@@ -85,7 +86,7 @@ internal sealed class InProcessWorkloadRun
     internal TimeSpan ShutdownRemaining(TimeSpan timeout)
         => StoppingSince is { } started ? timeout - Stopwatch.GetElapsedTime(started) : timeout;
 
-    internal ResourceReconcileResult Observe(List<ResourceDiagnostic> diagnostics)
+    internal ProviderResourceReconcileResult Observe(List<ResourceDiagnostic> diagnostics)
     {
         if (Execution.IsCompletedSuccessfully)
         {
@@ -243,16 +244,16 @@ internal sealed class InProcessWorkloadRun
         return new ReadOnlyDictionary<string, string>(outputs);
     }
 
-    private ResourceReconcileResult Ready(List<ResourceDiagnostic> diagnostics) => new()
+    private ProviderResourceReconcileResult Ready(List<ResourceDiagnostic> diagnostics) => new()
     {
-        State = ResourceReconcileState.Ready,
+        State = ProviderResourceReconcileState.Ready,
         Outputs = _outputs,
         Diagnostics = diagnostics,
     };
 
-    internal static ResourceReconcileResult Pending(List<ResourceDiagnostic> diagnostics) => new()
+    internal static ProviderResourceReconcileResult Pending(List<ResourceDiagnostic> diagnostics) => new()
     {
-        State = ResourceReconcileState.Pending,
+        State = ProviderResourceReconcileState.Pending,
         Diagnostics = diagnostics,
     };
 

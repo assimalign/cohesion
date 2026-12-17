@@ -18,4 +18,5 @@
   <data name="ProgramThrew" xml:space="preserve"><value>The program threw: {0}</value></data>
   <data name="ProgramExited" xml:space="preserve"><value>The program returned exit code {0}.</value></data>
   <data name="ShutdownTimedOut" xml:space="preserve"><value>The program did not stop within {0} after shutdown was requested.</value></data>
+  <data name="PropertiesMissing" xml:space="preserve"><value>The resource properties are missing.</value></data>
 </root>

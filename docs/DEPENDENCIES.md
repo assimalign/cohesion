@@ -29,12 +29,12 @@ not an edge.
 
 | | Count |
 | --- | --- |
-| Projects indexed | 606 |
-| Shipped library/resource projects | 238 |
+| Projects indexed | 608 |
+| Shipped library/resource projects | 236 |
 | Library areas | 21 |
 | Resource areas | 18 |
-| Declared project references | 598 |
-| Declared shared-source links | 89 |
+| Declared project references | 589 |
+| Declared shared-source links | 87 |
 
 ## Ambiguous project names
 
@@ -91,7 +91,7 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 | Area | References |
 | --- | --- |
-| `fabric/Core` | libraries/Configuration, libraries/Core, libraries/DependencyInjection, libraries/Hosting, libraries/Logging, resources/Web |
+| `fabric/Core` | libraries/Core, libraries/Hosting, resources/Web |
 | `fabric/Identity` | fabric/Core |
 | `fabric/InProcess` | fabric/Core, fabric/Storage, fabric/Workloads, libraries/Core, libraries/Hosting |
 | `fabric/Networking` | fabric/Core |
@@ -143,40 +143,32 @@ An `sdks/Assimalign.Cohesion.Sdk.<Area>` project may reference resources in its 
 
 ### `fabric/Core`
 
-7 shipped projects.
+5 shipped projects.
 
 Intra-area references:
 
 ```mermaid
 flowchart LR
     N0["Fabric"]
-    N1["Fabric.Application"]
-    N2["Fabric.Application.Hosting"]
-    N3["Fabric.Platforms"]
-    N4["Fabric.ResourceManager"]
-    N5["Fabric.ResourceManager.Client"]
-    N6["Fabric.ResourceManager.Hosting"]
+    N1["Fabric.Platforms"]
+    N2["Fabric.ResourceManager.Hosting"]
+    N3["Fabric.ResourceManager.New"]
+    N4["Fabric.ResourceManager.Provider"]
     N1 --> N0
     N2 --> N1
+    N2 --> N3
     N3 --> N0
+    N3 --> N1
     N4 --> N0
-    N4 --> N3
-    N5 --> N1
-    N5 --> N4
-    N6 --> N1
-    N6 --> N3
-    N6 --> N4
 ```
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
 | `Assimalign.Cohesion.Fabric` | `Assimalign.Cohesion.Core` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Application` | `Assimalign.Cohesion.Fabric` | — | — | — |
-| `Assimalign.Cohesion.Fabric.Application.Hosting` | `Assimalign.Cohesion.Configuration`<br>`Assimalign.Cohesion.DependencyInjection`<br>`Assimalign.Cohesion.Fabric.Application`<br>`Assimalign.Cohesion.Hosting`<br>`Assimalign.Cohesion.Logging` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Platforms` | `Assimalign.Cohesion.Fabric` | — | — | — |
-| `Assimalign.Cohesion.Fabric.ResourceManager` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Platforms` | — | — | — |
-| `Assimalign.Cohesion.Fabric.ResourceManager.Client` | `Assimalign.Cohesion.Fabric.Application`<br>`Assimalign.Cohesion.Fabric.ResourceManager` | — | `Assimalign.Cohesion.Fabric.ResourceManager/ApplicationRunner`<br>`Assimalign.Cohesion.Fabric.ResourceManager/Http` | — |
-| `Assimalign.Cohesion.Fabric.ResourceManager.Hosting` | `Assimalign.Cohesion.Fabric.Application`<br>`Assimalign.Cohesion.Fabric.Platforms`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Hosting` | `Assimalign.Cohesion.Web.Hosting`<br>`Assimalign.Cohesion.Web.Routing` | `Assimalign.Cohesion.Fabric.ResourceManager/ApplicationRunner`<br>`Assimalign.Cohesion.Fabric.ResourceManager/Http` | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Hosting` | `Assimalign.Cohesion.Fabric.Platforms`<br>`Assimalign.Cohesion.Fabric.ResourceManager.New`<br>`Assimalign.Cohesion.Hosting` | `Assimalign.Cohesion.Web.Hosting`<br>`Assimalign.Cohesion.Web.Routing` | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.New` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Platforms` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Provider` | `Assimalign.Cohesion.Fabric` | — | — | — |
 
 ### `fabric/Identity`
 
@@ -194,7 +186,7 @@ flowchart LR
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
 | `Assimalign.Cohesion.Fabric.Identity` | `Assimalign.Cohesion.Fabric` | — | — | — |
-| `Assimalign.Cohesion.Fabric.ResourceManager.Identity` | `Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.ResourceManager` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Identity` | `Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.ResourceManager.New` | — | — | — |
 
 ### `fabric/InProcess`
 
@@ -211,8 +203,8 @@ flowchart LR
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess` | `Assimalign.Cohesion.Fabric.Application`<br>`Assimalign.Cohesion.Fabric.ResourceManager.Hosting`<br>`Assimalign.Cohesion.Fabric.ResourceManager.InProcess`<br>`Assimalign.Cohesion.Hosting` | — | — | — |
-| `Assimalign.Cohesion.Fabric.ResourceManager.InProcess` | `Assimalign.Cohesion.Core`<br>`Assimalign.Cohesion.Fabric.Platforms`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.ResourceManager.Storage`<br>`Assimalign.Cohesion.Fabric.ResourceManager.Workloads` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess` | `Assimalign.Cohesion.Fabric.ResourceManager.Hosting`<br>`Assimalign.Cohesion.Fabric.ResourceManager.InProcess`<br>`Assimalign.Cohesion.Hosting` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.InProcess` | `Assimalign.Cohesion.Core`<br>`Assimalign.Cohesion.Fabric.Platforms`<br>`Assimalign.Cohesion.Fabric.ResourceManager.New`<br>`Assimalign.Cohesion.Fabric.ResourceManager.Storage`<br>`Assimalign.Cohesion.Fabric.ResourceManager.Workloads` | — | — | — |
 
 ### `fabric/Networking`
 
@@ -255,7 +247,7 @@ flowchart LR
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric.ResourceManager.Storage` | `Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Storage` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Storage` | `Assimalign.Cohesion.Fabric.ResourceManager.New`<br>`Assimalign.Cohesion.Fabric.Storage` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Storage` | `Assimalign.Cohesion.Fabric` | — | — | — |
 
 ### `fabric/Web`
@@ -273,7 +265,7 @@ flowchart LR
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric.ResourceManager.Web` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Web`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Web` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Identity`<br>`Assimalign.Cohesion.Fabric.Programs`<br>`Assimalign.Cohesion.Fabric.ResourceManager.New`<br>`Assimalign.Cohesion.Fabric.Web`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Web` | `Assimalign.Cohesion.Fabric.Programs` | — | — | — |
 
 ### `fabric/Workloads`
@@ -291,7 +283,7 @@ flowchart LR
 
 | Project | References | Private references | Shared source | Packages |
 | --- | --- | --- | --- | --- |
-| `Assimalign.Cohesion.Fabric.ResourceManager.Workloads` | `Assimalign.Cohesion.Core`<br>`Assimalign.Cohesion.Fabric.Platforms`<br>`Assimalign.Cohesion.Fabric.ResourceManager`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
+| `Assimalign.Cohesion.Fabric.ResourceManager.Workloads` | `Assimalign.Cohesion.Core`<br>`Assimalign.Cohesion.Fabric.Platforms`<br>`Assimalign.Cohesion.Fabric.ResourceManager.New`<br>`Assimalign.Cohesion.Fabric.Workloads` | — | — | — |
 | `Assimalign.Cohesion.Fabric.Workloads` | `Assimalign.Cohesion.Fabric`<br>`Assimalign.Cohesion.Fabric.Programs` | — | — | — |
 
 ### `libraries/Amqp`
@@ -1166,10 +1158,10 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 | `Assimalign.Cohesion.Connections.Tcp` | 37 | Assimalign.Cohesion.Amqp.Connections.AotSample, Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Connections.Tcp.Tests, Assimalign.Cohesion.Database.Blob.Client.Tests, … |
 | `Assimalign.Cohesion.Web.Hosting` | 32 | Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.Fabric.InProcess.WebFixture, Assimalign.Cohesion.Fabric.ResourceManager.Hosting, … |
 | `Assimalign.Cohesion.Connections.InMemory` | 31 | Assimalign.Cohesion.Amqp.Connections.Tests, Assimalign.Cohesion.Amqp.Tests, Assimalign.Cohesion.Connections.InMemory.Tests, Assimalign.Cohesion.Connections.Security.Tests, … |
-| `Assimalign.Cohesion.Hosting` | 28 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.Database.Testing, … |
+| `Assimalign.Cohesion.Hosting` | 27 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.Database.Testing, … |
 | `Assimalign.Cohesion.Http.Streaming` | 26 | Assimalign.Cohesion.Http.Connections.Tests, Assimalign.Cohesion.Http.Proxy, Assimalign.Cohesion.Http.ServerSentEvents, Assimalign.Cohesion.Http.ServerSentEvents.Examples.Sse, … |
 | `Assimalign.Cohesion.Web.Testing` | 26 | Assimalign.Cohesion.Web.Antiforgery.Tests, Assimalign.Cohesion.Web.Api.Tests, Assimalign.Cohesion.Web.Authentication.Bearer.Tests, Assimalign.Cohesion.Web.Authentication.Cookie.Tests, … |
-| `Assimalign.Cohesion.DependencyInjection` | 24 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.DependencyInjection.Tests, … |
+| `Assimalign.Cohesion.DependencyInjection` | 23 | Assimalign.Cohesion.ApiManager.Hosting, Assimalign.Cohesion.ConfigurationStore.Hosting, Assimalign.Cohesion.Database.Hosting, Assimalign.Cohesion.DependencyInjection.Tests, … |
 | `Assimalign.Cohesion.Database.Types` | 22 | Assimalign.Cohesion.Database, Assimalign.Cohesion.Database.Blob.Client, Assimalign.Cohesion.Database.Client, Assimalign.Cohesion.Database.Documents, … |
 | `Assimalign.Cohesion.Http.Forwarded` | 22 | Assimalign.Cohesion.Http.Antiforgery, Assimalign.Cohesion.Http.Antiforgery.Tests, Assimalign.Cohesion.Http.Forwarded.Tests, Assimalign.Cohesion.Http.Proxy, … |
 | `Assimalign.Cohesion.Web.Server` | 22 | Assimalign.Cohesion.Web.Antiforgery, Assimalign.Cohesion.Web.Authentication.Bearer, Assimalign.Cohesion.Web.Authentication.Certificate, Assimalign.Cohesion.Web.Authentication.Cookie, … |
@@ -1178,15 +1170,15 @@ warning, not a problem in itself: these are the assemblies whose contracts cost 
 | `Assimalign.Cohesion.Database.Protocol` | 15 | Assimalign.Cohesion.Database, Assimalign.Cohesion.Database.Blob, Assimalign.Cohesion.Database.Blob.Client, Assimalign.Cohesion.Database.Blob.Protocol, … |
 | `Assimalign.Cohesion.Database.Sql` | 15 | Assimalign.Cohesion.Database.Client.Tests, Assimalign.Cohesion.Database.Hosting.Tests, Assimalign.Cohesion.Database.Sql.AotSample, Assimalign.Cohesion.Database.Sql.Benchmarks, … |
 | `Assimalign.Cohesion.Database.Blob` | 13 | Assimalign.Cohesion.Database.Blob.Client.StreamingFixture, Assimalign.Cohesion.Database.Blob.Client.Tests, Assimalign.Cohesion.Database.Blob.StreamingFixture, Assimalign.Cohesion.Database.Blob.Tests, … |
+| `Assimalign.Cohesion.Fabric.ResourceManager.New` | 13 | Assimalign.Cohesion.Fabric.ResourceManager.Hosting, Assimalign.Cohesion.Fabric.ResourceManager.Identity, Assimalign.Cohesion.Fabric.ResourceManager.Identity.Tests, Assimalign.Cohesion.Fabric.ResourceManager.InProcess, … |
 | `Assimalign.Cohesion.Web.Authentication` | 13 | Assimalign.Cohesion.IntegrationCheck, Assimalign.Cohesion.Web.AotGuard, Assimalign.Cohesion.Web.Authentication.Bearer, Assimalign.Cohesion.Web.Authentication.Certificate, … |
-| `Assimalign.Cohesion.Configuration` | 12 | Assimalign.Cohesion.Configuration.CommandLine, Assimalign.Cohesion.Configuration.EnvironmentVariables, Assimalign.Cohesion.Configuration.FileSystem, Assimalign.Cohesion.Configuration.FileSystem.Tests, … |
 | `Assimalign.Cohesion.Database` | 12 | Assimalign.Cohesion.Database.Blob, Assimalign.Cohesion.Database.Documents, Assimalign.Cohesion.Database.Embedded, Assimalign.Cohesion.Database.Graph, … |
 | `Assimalign.Cohesion.Database.Documents` | 12 | Assimalign.Cohesion.Database.Documents.AotSample, Assimalign.Cohesion.Database.Documents.Client.Tests, Assimalign.Cohesion.Database.Documents.RecoveryFixture, Assimalign.Cohesion.Database.Documents.Tests, … |
-| `Assimalign.Cohesion.Http.Cookies` | 12 | Assimalign.Cohesion.Http.Antiforgery, Assimalign.Cohesion.Http.Antiforgery.Tests, Assimalign.Cohesion.Http.Connections.Tests, Assimalign.Cohesion.Http.Cookies.Tests, … |
+| `Assimalign.Cohesion.Fabric` | 12 | Assimalign.Cohesion.Fabric.Identity, Assimalign.Cohesion.Fabric.InProcess.AppHostFixture, Assimalign.Cohesion.Fabric.Networking, Assimalign.Cohesion.Fabric.Platforms, … |
 
 ## Harnesses
 
-285 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
+287 test, sample, example, and fixture projects are indexed for fan-in but excluded from the
 area graphs above: they consume the shipped assemblies rather than forming part of the product
 graph, and the dependency guards exempt them by path.
 
@@ -1199,9 +1191,9 @@ membership is an item list, not a project reference: App's kernel roots in
 | Kind | Count |
 | --- | --- |
 | `examples/` | 5 |
-| `fixtures/` | 21 |
+| `fixtures/` | 25 |
 | `samples/` | 13 |
-| `tests/` | 246 |
+| `tests/` | 244 |
 
 Samples, which live in the repository-root `samples/` tree:
 

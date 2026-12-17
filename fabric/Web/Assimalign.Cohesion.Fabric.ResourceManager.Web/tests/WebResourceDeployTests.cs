@@ -3,13 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
+using Shouldly;
+using Xunit;
+
 using Assimalign.Cohesion.Fabric.ResourceManager.Hosting;
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
 using Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests.TestObjects;
 using Assimalign.Cohesion.Fabric.Web;
 using Assimalign.Cohesion.Fabric.Workloads;
-
-using Shouldly;
-using Xunit;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Web.Tests;
 
@@ -33,14 +34,14 @@ public sealed class WebResourceDeployTests
         var web = Web("storefront");
 
         // Act
-        var result = await manager.DeployAsync(Model(web));
+        var result = (await manager.DeployAsync(Model(web))).Value.ShouldBeOfType<ResourceDeployResult>();
 
         // Assert
         result.Diagnostics.ShouldBeEmpty();
         result.Revision.ShouldBe(1);
         var workload = workloads.Reconciled.ShouldHaveSingleItem().Resource.ShouldBeOfType<WorkloadResource>();
         workload.Name.ShouldBe(web.Name);
-        workload.Properties.Program.ShouldNotBeNull().ProjectPath.ShouldBe("web/Storefront.csproj");
+        workload.Properties!.Program.ShouldNotBeNull().ProjectPath.ShouldBe("web/Storefront.csproj");
         log.ShouldBe([
             $"plan {ResourceId.GetWorkloadId("storefront")}",
             $"plan {TestResource.Observers}/observer",
@@ -58,18 +59,18 @@ public sealed class WebResourceDeployTests
         var web = Web("storefront");
         web.Metadata["owner"] = "payments";
         var address = new ResourceAddress(_application, web.Id);
-        var first = await manager.DeployAsync(Model(web));
-        (await manager.GetResourceAsync(address)).Resource.Metadata["owner"].ShouldBe("payments");
+        var first = (await manager.DeployAsync(Model(web))).Value.ShouldBeOfType<ResourceDeployResult>();
+        (await manager.GetResourceAsync(address)).Value.ShouldBeOfType<ResourceReadResult>().Resource.Metadata["owner"].ShouldBe("payments");
 
         // Act
         var updated = Web(web.Name);
         updated.Metadata["owner"] = "billing";
-        var second = await manager.DeployAsync(Model(updated));
+        var second = (await manager.DeployAsync(Model(updated))).Value.ShouldBeOfType<ResourceDeployResult>();
 
         // Assert
         first.Diagnostics.ShouldBeEmpty();
         second.Diagnostics.ShouldBeEmpty();
-        (await manager.GetResourceAsync(address)).Resource.Metadata["owner"].ShouldBe("billing");
+        (await manager.GetResourceAsync(address)).Value.ShouldBeOfType<ResourceReadResult>().Resource.Metadata["owner"].ShouldBe("billing");
         workloads.Reconciled.Count.ShouldBe(2);
         var before = workloads.Reconciled[0];
         var after = workloads.Reconciled[1];
@@ -77,9 +78,9 @@ public sealed class WebResourceDeployTests
         after.Address.ShouldBe(before.Address);
         var beforeWorkload = before.Resource.ShouldBeOfType<WorkloadResource>();
         var afterWorkload = after.Resource.ShouldBeOfType<WorkloadResource>();
-        afterWorkload.Properties.Program.ShouldBe(beforeWorkload.Properties.Program);
-        afterWorkload.Properties.Ports.ShouldBe(beforeWorkload.Properties.Ports);
-        afterWorkload.Properties.Identity.ShouldBe(beforeWorkload.Properties.Identity);
+        afterWorkload.Properties!.Program.ShouldBe(beforeWorkload.Properties!.Program);
+        afterWorkload.Properties!.Ports.ShouldBe(beforeWorkload.Properties!.Ports);
+        afterWorkload.Properties!.Identity.ShouldBe(beforeWorkload.Properties!.Identity);
         afterWorkload.Metadata.ShouldBeEmpty();
         log.ShouldNotContain(entry => entry.StartsWith("release ", StringComparison.Ordinal));
     }
@@ -113,7 +114,7 @@ public sealed class WebResourceDeployTests
         log.Clear();
 
         // Act
-        var result = await manager.DeployAsync(new ResourceModelBuilder(_application).Build());
+        var result = (await manager.DeployAsync(new ResourceModelBuilder(_application).Build())).Value.ShouldBeOfType<ResourceDeployResult>();
 
         // Assert
         result.Diagnostics.ShouldBeEmpty();
@@ -123,15 +124,15 @@ public sealed class WebResourceDeployTests
 
     private static RecordingProvider WorkloadProvider(List<string> log) => new(ResourceCategory.Workload, log)
     {
-        Reconcile = static _ => new ResourceReconcileResult
+        Reconcile = static _ => new ProviderResourceReconcileResult
         {
-            State = ResourceReconcileState.Ready,
+            State = ProviderResourceReconcileState.Ready,
             Outputs = new Dictionary<string, string> { ["url"] = url },
         },
     };
 
-    private static ResourceManagerHost Build(RecordingProvider workloads, RecordingProvider observers)
-        => ResourceManagerBuilder.Create()
+    private static ResourceManagerApplication Build(RecordingProvider workloads, RecordingProvider observers)
+        => ResourceManagerApplication.CreateBuilder()
             .UseTenant(_application.Tenant.Name)
             .AddPlatform(new TestPlatform(workloads, observers))
             .AddProvider(new WebResourceProvider())
@@ -152,7 +153,7 @@ public sealed class WebResourceDeployTests
     private static WebResource Web(ResourceName name)
     {
         var web = new WebResource(name);
-        web.Properties.Program = new ProgramInfo { ProjectPath = "web/Storefront.csproj", AssemblyName = "Storefront" };
+        web.Properties!.Program = new ProgramInfo { ProjectPath = "web/Storefront.csproj", AssemblyName = "Storefront" };
         return web;
     }
 }

@@ -5,6 +5,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Fabric.ResourceManager.Identity.Tests.TestObjects;
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Identity.Tests;
 
@@ -74,7 +75,7 @@ public sealed class IdentityProviderTests
         var result = await Find(provider, ResourceCategory.Identity).ReconcileAsync(Context(resource));
 
         // Assert
-        result.State.ShouldBe(ResourceReconcileState.Ready);
+        result.State.ShouldBe(ProviderResourceReconcileState.Ready);
         identity.Calls.ShouldBe(["identity operations"]);
     }
 
@@ -123,6 +124,28 @@ public sealed class IdentityProviderTests
         identity.Calls.ShouldBe(["remove operations-reader"]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Fabric.ResourceManager.Identity] - ReleaseAsync: Should confirm all absent identity categories on retry")]
+    public async Task ReleaseAsync_WithAbsentIdentityResources_ShouldSucceedOnEveryRetry()
+    {
+        var (identity, builder) = Arrange();
+        Resource[] resources =
+        [
+            new IdentityResource("operations"),
+            new IdentityRoleDefinitionResource("reader"),
+            new IdentityRoleAssignmentResource("operations-reader")
+        ];
+
+        foreach (var resource in resources)
+        {
+            var provider = Find(builder, resource.Id.Category);
+            var context = Context(resource);
+            (await provider.ReleaseAsync(context)).ShouldBeTrue();
+            (await provider.ReleaseAsync(context)).ShouldBeTrue();
+        }
+        identity.Calls.ShouldBe(["remove operations", "remove operations", "remove reader", "remove reader",
+            "remove operations-reader", "remove operations-reader"]);
+    }
+
     private static (RecordingIdentityProvider Identity, CapturingBuilder Builder) Arrange()
     {
         var identity = new RecordingIdentityProvider();
@@ -131,14 +154,14 @@ public sealed class IdentityProviderTests
         return (identity, builder);
     }
 
-    private static IResourceProvider Find(CapturingBuilder builder, ResourceCategory category)
+    private static IResourceManagerProvider Find(CapturingBuilder builder, ResourceCategory category)
         => builder.Providers.Single(provider => provider.Category == category);
 
-    private static ResourceOperationContext Context(Resource resource) => new()
+    private static ProviderResourceOperationContext Context(Resource resource) => new()
     {
         Address = new ResourceAddress(_application, resource.Id),
         Resource = resource,
-        Plan = new ResourcePlan(),
+        Plan = new ProviderResourcePlan(),
         Outputs = new System.Collections.Generic.Dictionary<ResourceOutputReference, string>(),
     };
 }

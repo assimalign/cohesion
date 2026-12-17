@@ -13,7 +13,6 @@
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess" />
-		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.ResourceManager.Client" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Fabric.InProcess.AppHostFixture" />
 	</ItemGroup>
 </Project>

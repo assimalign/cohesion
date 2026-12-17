@@ -6,12 +6,14 @@
 sets the tenant, platform and a 30-second per-resource readiness timeout before calling the caller's
 builder callback (decided 2026-12-09). The callback can override the timeout and register area providers
 and resource types. The AppHost supplies the generated program entries by project path.
-The runnable AppHost and Web fixtures also exercise the generated image runner and the archive build.
+The runnable AppHost and Web fixtures also exercise `ProgramImages.ApplyAsync` and the archive build.
 Volumes use the `.cohesion` directory under the AppHost's application base directory.
+The manager identifies supported types by provider category. Core discovers the registered JSON
+converters through generated code. The builder accepts patch contracts for editable properties.
 
 The parent has one fixed hosting service that owns the resource manager and the platform. It
-starts the resource manager as a nested host. The runner starts the parent on the first
-submission and serializes startup for concurrent submissions. On stop the parent cancels runner
+starts the resource manager as a nested host. `InProcessHost.DeployAsync` starts the parent on the first
+submission and serializes startup for concurrent submissions. On stop the parent cancels
 submissions, stops the resource manager, and disposes the platform. The platform signals its program scopes in reverse
 start order. This is how each program participates in the parent's lifetime. Reconciles change the
 platform's task registry while the shared host's service collection stays fixed.
@@ -28,7 +30,7 @@ COHFAB003 allowance covers this composition root.
 ## HTTP deployment
 
 The resource manager builder callback can enable `UseHttp`. An AppHost can start the in-process
-host and pass `ResourceManagerClient.Create(endpoint, tenant).AsRunner()` to its application builder.
+host and POST a complete model with `HttpClient` to its canonical path on `ResourceManager.HttpEndpoint`.
 The hosting tests deploy the fixture this way and verify its program responds on its own endpoint.
 
 ## Deployment reporting
@@ -38,10 +40,10 @@ deployment. The hosting adapter tracks each ready workload's `url` by resource a
 the entry when a reconcile loses readiness, the workload stops supplying a URL, or release begins
 draining the workload.
 
-The runner starts the parent and links the parent's shutdown token to the submission. It calls the
-runner from `ResourceManagerHost.AsRunner()` to deploy the model and report the revision and diagnostics.
+`InProcessHost.DeployAsync` starts the parent and links the parent's shutdown token to the submission.
+It calls `ResourceManagerApplication.DeployAsync` to deploy the model and reports the revision and diagnostics.
 After a successful submission, it prints each available workload URL in the model's scope as `<workload address> url <value>`.
-An error diagnostic causes application startup to throw. The fixture prints the error, disposes the
+A failed deployment returns a `ResourceManagerError`. The fixture prints the error, disposes the
 parent, and returns exit code 1.
 
 The Web provider's planned workload declares an HTTP port. TCP readiness lets it run with

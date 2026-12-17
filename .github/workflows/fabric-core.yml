@@ -70,7 +70,9 @@ jobs:
         projects: [[
             "Assimalign.Cohesion.Fabric",
             "Assimalign.Cohesion.Fabric.Platforms",
-            "Assimalign.Cohesion.Fabric.ResourceManager.Provider"
+            "Assimalign.Cohesion.Fabric.ResourceManager.Provider",
+            "Assimalign.Cohesion.Fabric.ResourceManager.New",
+            "Assimalign.Cohesion.Fabric.ResourceManager.Hosting"
           ]]
     steps:
       - uses: actions/checkout@v7

@@ -7,10 +7,11 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Fabric.Platforms;
 using Assimalign.Cohesion.Fabric.ResourceManager.InProcess;
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
 
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Hosting.InProcess.Internal;
 
-internal sealed class UrlTrackingInProcessPlatform : IResourcePlatform
+internal sealed class UrlTrackingInProcessPlatform : IResourceManagerPlatform
 {
     private readonly ConcurrentDictionary<ResourceAddress, string> _urls = new();
 
@@ -24,19 +25,19 @@ internal sealed class UrlTrackingInProcessPlatform : IResourcePlatform
 
     public PlatformName Name { get; }
 
-    public IReadOnlyList<IResourceProvider> Providers { get; }
+    public IReadOnlyList<IResourceManagerProvider> Providers { get; }
 
     internal IEnumerable<(ResourceAddress Address, string Url)> GetUrls(ResourceScope scope)
         => _urls.Where(entry => entry.Key.Scope.GetPath() == scope.GetPath())
             .OrderBy(static entry => entry.Key.Value, StringComparer.Ordinal)
             .Select(static entry => (entry.Key, entry.Value));
 
-    private sealed class Workload : IResourceProvider
+    private sealed class Workload : IResourceManagerProvider
     {
-        private readonly IResourceProvider _inner;
+        private readonly IResourceManagerProvider _inner;
         private readonly ConcurrentDictionary<ResourceAddress, string> _urls;
 
-        internal Workload(IResourceProvider inner, ConcurrentDictionary<ResourceAddress, string> urls)
+        internal Workload(IResourceManagerProvider inner, ConcurrentDictionary<ResourceAddress, string> urls)
         {
             _inner = inner;
             _urls = urls;
@@ -44,10 +45,10 @@ internal sealed class UrlTrackingInProcessPlatform : IResourcePlatform
 
         public ResourceCategory Category => _inner.Category;
 
-        public Task<ResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
+        public Task<ProviderResourcePlan> PlanAsync(Resource resource, CancellationToken cancellationToken = default)
             => _inner.PlanAsync(resource, cancellationToken);
 
-        public async ValueTask<bool> ReleaseAsync(ResourceOperationContext context, CancellationToken cancellationToken = default)
+        public async ValueTask<bool> ReleaseAsync(ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
         {
             bool released = await _inner.ReleaseAsync(context, cancellationToken).ConfigureAwait(false);
             // A draining workload was removed from the submitted model.
@@ -55,11 +56,11 @@ internal sealed class UrlTrackingInProcessPlatform : IResourcePlatform
             return released;
         }
 
-        public async ValueTask<ResourceReconcileResult> ReconcileAsync(
-            ResourceOperationContext context, CancellationToken cancellationToken = default)
+        public async ValueTask<ProviderResourceReconcileResult> ReconcileAsync(
+            ProviderResourceOperationContext context, CancellationToken cancellationToken = default)
         {
             var result = await _inner.ReconcileAsync(context, cancellationToken).ConfigureAwait(false);
-            if (result.State == ResourceReconcileState.Ready && result.Outputs.TryGetValue("url", out var url))
+            if (result.State == ProviderResourceReconcileState.Ready && result.Outputs.TryGetValue("url", out var url))
             {
                 _urls[context.Address] = url;
             }

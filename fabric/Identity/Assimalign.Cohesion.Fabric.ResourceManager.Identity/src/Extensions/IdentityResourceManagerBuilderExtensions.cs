@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Fabric.ResourceManager.Identity;
 /// </summary>
 public static partial class IdentityResourceManagerBuilderExtensions
 {
-    extension(IResourceManagerBuilder builder)
+    extension(IResourceManagerApplicationBuilder builder)
     {
         /// <summary>
         /// Registers providers and patch contracts for identities, role definitions, and role assignments.
@@ -19,7 +19,7 @@ public static partial class IdentityResourceManagerBuilderExtensions
         /// <returns>The builder.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="provider"/> is <see langword="null"/>.</exception>
         /// <exception cref="InvalidOperationException">The builder already has an access provider.</exception>
-        public IResourceManagerBuilder AddIdentityProvider(IdentityProvider provider)
+        public IResourceManagerApplicationBuilder AddIdentityProvider(IdentityProvider provider)
         {
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentNullException.ThrowIfNull(provider);

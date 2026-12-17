@@ -1,6 +1,8 @@
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Fabric.ResourceManager.Provider;
+
 namespace Assimalign.Cohesion.Fabric.ResourceManager.Identity.Internal;
 
 /// <summary>
@@ -12,6 +14,6 @@ internal sealed class IdentityResourceAdapter : IdentityProviderAdapter<Identity
     {
     }
 
-    protected override ValueTask<ResourceReconcileResult> ApplyAsync(IdentityResource resource, ResourceOperationContext context,
+    protected override ValueTask<ProviderResourceReconcileResult> ApplyAsync(IdentityResource resource, ProviderResourceOperationContext context,
         CancellationToken cancellationToken) => Provider.ApplyAsync(resource, context, cancellationToken);
 }
