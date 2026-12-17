@@ -67,7 +67,7 @@ public class DatabaseOfflineExceptionTests
 
         // Assert
         error.ShouldBeAssignableTo<DatabaseException>();
-        error.Code.ShouldBe("COHDBX002");
+        error.Diagnostics.ShouldHaveSingleItem().Message.ShouldBe(error.Message);
         error.Message.ShouldBe("Database 'x' is offline.");
         error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("COHDBX002");
         error.InnerException.ShouldBeSameAs(cause);

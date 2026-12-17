@@ -2,9 +2,24 @@
 
 The Graph encoder writes `IList` values, including typed CLR arrays, with
 list tag 1. Values assignable to `byte[]` use the binary scalar encoding.
-A peer that sends SQL array tag 21 or a vector in a scalar envelope receives
-`CG03003` at statement admission, even inside a list or map. Either scalar
-type in a result is a protocol violation.
+
+## Vector and point encoding
+
+Value tags 8 and 9 and path property tags 15 and 16 belong to the single Graph
+wire format on both InMemory and TCP. Peers do not negotiate these tags.
+
+| Value | Parameter or GraphValueCodec tag | Path property tag | Bytes after tag |
+| --- | --- | --- | --- |
+| `DatabaseVector` | 8 | 15 | Little-endian Int32 byte count and one shared vector component (9–64,005 bytes) |
+| `GraphPoint` | 9 | 16 | Little-endian Int32 SRID, dimension byte 2 or 3, then little-endian Float64 X, Y and optional Z |
+
+The shared component encodes 1–16,000 finite Float32 coordinates. Supported SRIDs
+are 0 (2D or 3D), 4326 and 7203 (2D), 4979 and 9157 (3D). A result column uses
+bit 7 and row tag 1 followed by a little-endian Int32 length and the tagged value.
+Declared types use `DatabaseType.Vector` and `DatabaseType.Geometry` respectively.
+The same values can occur in a list or map. A malformed component or an invalid
+result header is a protocol violation. SQL arrays, vectors and general spatial
+values in a scalar envelope fail parameter admission with `CG03003`.
 
 This independently consumable contract library owns Graph framing payloads, validation and transferred values. Its direct contract references are Database.Protocol and Database.Types for scalar and diagnostic values. The engine and client use the same CLR DTO types and family singleton; there are no duplicate DTOs or type forwarders. Model request, planner, executor, catalog, storage and server state remain engine-owned.
 

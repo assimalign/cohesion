@@ -201,7 +201,7 @@ internal static class GraphCatalogCodec
         {
             throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecValidateArgument3);
         }
-        if (record.Property?.Type is { } type && (byte)type > (byte)DatabaseType.JsonBinary)
+        if (record.Property?.Type is { } type && (byte)type > (byte)DatabaseType.JsonBinary && type is not (DatabaseType.Vector or DatabaseType.Geometry))
         {
             throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument3);
         }
@@ -213,7 +213,7 @@ internal static class GraphCatalogCodec
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(constraint.Name);
             ArgumentException.ThrowIfNullOrWhiteSpace(constraint.PropertyKey);
-            if (constraint.Type is { } constraintType && (byte)constraintType > (byte)DatabaseType.JsonBinary)
+            if (constraint.Type is { } constraintType && (byte)constraintType > (byte)DatabaseType.JsonBinary && constraintType is not (DatabaseType.Vector or DatabaseType.Geometry))
             {
                 throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument3);
             }

@@ -15,6 +15,8 @@ internal sealed class BTreeShape
 
     internal int Height { get; private set; }
 
+    internal int PageCount { get; private set; }
+
     internal List<int> LeafCounts { get; } = new();
 
     internal long UsedLeafBytes { get; private set; }
@@ -59,6 +61,7 @@ internal sealed class BTreeShape
         }
 
         Visit(root, 1);
+        shape.PageCount = visited.Count;
         for (int i = 0; i < leaves.Count; i++)
         {
             using var handle = storage.PageManager.GetPage(leaves[i]);

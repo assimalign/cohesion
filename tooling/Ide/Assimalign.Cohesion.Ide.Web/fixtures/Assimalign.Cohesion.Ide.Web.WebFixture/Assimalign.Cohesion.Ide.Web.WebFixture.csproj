@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide.Web.WebFixture</RootNamespace>
+        <OutputType>Exe</OutputType>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.Web.Hosting" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Web.OpenApi" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.Web.Routing" />
+    </ItemGroup>
+    <ItemGroup>
+        <CohesionAnalyzerReference Include="Assimalign.Cohesion.SourceGeneration" />
+    </ItemGroup>
+</Project>

@@ -293,8 +293,8 @@ public sealed class BlobDatabase : DatabaseInstance
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,
-        TransactionDeadlockException => new DatabaseTransactionDeadlockException(error.Message, error),
-        TransactionAbortedException => new DatabaseTransactionAbortedException(error.Message, error),
+        TransactionDeadlockException => DatabaseTransactionDeadlockException.CreateEngineDeadlock(error),
+        TransactionAbortedException => DatabaseTransactionAbortedException.CreateEngineAbort("CB04001", error),
         TransactionCommitUnconfirmedException unconfirmed => DatabaseTransactionCommitUnconfirmedException.Create(OfflineCode, Name, unconfirmed),
         _ when DatabaseFailure.Find<IOException>(error) is not null || DatabaseFailure.Find<Assimalign.Cohesion.Database.Storage.StorageException>(error) is not null => CodedFailure("CB06005", error),
         BlobUploadException => CodedFailure(BlobUploadException.Code, error),

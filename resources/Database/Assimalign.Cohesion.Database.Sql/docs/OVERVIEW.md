@@ -581,14 +581,12 @@ data. Existing message text, codes and source-span policy are preserved for thes
 Handshake refusal prose uses these resources too, preserving its numeric protocol categories and
 current-culture formatting.
 
-Owned catalog producers no longer depend on the public message-only SqlCatalogException
-constructor. Malformed persisted catalog metadata reports CS06059 (SQLSTATE XX001); unsupported
-catalog metadata formats/versions report CS06060 (0A000). Table/index declaration, stale identity,
+`SqlCatalogException` carries a diagnostic for each catalog refusal. Malformed persisted
+catalog metadata reports CS06059 (SQLSTATE XX001). Unsupported catalog metadata formats
+or versions report CS06060 (0A000). Table/index declaration, stale identity,
 identity range/type and script-state refusals use their existing specific identities. A truncated
 typed decode receives CS06059 at the catalog boundary while retaining the same SqlCatalogException,
-StorageCorruptionException, original cause, page and slot. Existing authored carriers remain intact.
-The public legacy constructor, refusal behavior, storage versions and lack of upgrade readers are
-unchanged. Runtime regressions pin the new carriers alongside existing message/location checks.
+StorageCorruptionException, original cause, page and slot.
 
 ## Shared lifecycle diagnostic completion
 

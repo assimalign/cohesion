@@ -62,6 +62,7 @@ public sealed partial class SqlDefinedFunctionTests
         });
 
         // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
         failure.Message.ShouldContain("CS03201");
         failure.Message.ShouldContain("001");
         failure.Message.ShouldContain("wanted");

@@ -650,12 +650,12 @@ internal sealed class SqlBoundTableCache
             // unreleased and carries no such definition forward (#1152); the open fails, coded.
             throw new DatabaseException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlBoundTableCacheBindCheckDatabase, subject, constraint.CheckExpression, failure.Message, SqlPersistedExpression.UncheckedCallHint),
-                SqlExecutionException.DiagnosticsOf(failure, SqlExecutionException.DamagedDefinitionCode, discardLocations: true), failure);
+                SqlExecutionException.WithoutLocations(failure), failure);
         }
 
         throw new DatabaseException(
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlBoundTableCacheBindCheckDatabase2, subject, constraint.CheckExpression, failure.Message, SqlPersistedExpression.DamagedCatalogHint),
-            SqlExecutionException.DiagnosticsOf(failure, SqlExecutionException.DamagedDefinitionCode, discardLocations: true), failure);
+            SqlExecutionException.WithoutLocations(failure), failure);
     }
 
     /// <summary>

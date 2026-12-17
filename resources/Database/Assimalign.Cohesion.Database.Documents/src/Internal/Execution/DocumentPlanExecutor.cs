@@ -55,6 +55,13 @@ internal static partial class DocumentPlanExecutor
         var query = plan.Logical.Query;
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(query), parameters, cancellationToken, writeVerb, operation.TransactionStart,
             query.Unnest.Count > 0 ? DocumentSourceName.Of(query) : null, database.Engine.Functions, database.Name, operation: operation);
+        if (plan.Access is DocumentVectorPath vector)
+        {
+            var page = await TryVectorPageAsync(database, operation, plan, vector, evaluator, cancellationToken).ConfigureAwait(false);
+            if (page is not null) { return page; }
+            // A finite exploration can drain early, even without hitting a
+            // bound (late discoveries). Reopen the full input at this pin.
+        }
         if (plan.Access is DocumentOrderingPath { Consumed: { } consumed })
         { return await ExecuteOrderedSelectAsync(database, operation, plan, consumed, evaluator, cancellationToken).ConfigureAwait(false); }
         var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access is DocumentOrderingPath ordering ? ordering.Input : plan.Access, cancellationToken).ConfigureAwait(false);
@@ -460,7 +467,7 @@ internal static partial class DocumentPlanExecutor
         if (plan.IfNotExists && database.Catalog.GetIndexes(plan.Collection.Id, operation.Context.Snapshot).Any(index => index.Name == plan.IndexName))
         { return DocumentCommandResult.Success; }
         await database.Catalog.CreateIndexAsync(plan.Collection.Id, plan.IndexName, plan.Keys, plan.IsUnique,
-            plan.IncludeMissing, plan.AnalyzerId, operation.Context, cancellationToken).ConfigureAwait(false);
+            plan.IncludeMissing, plan.AnalyzerId, operation.Context, cancellationToken, plan.Dimension, plan.Similarity).ConfigureAwait(false);
         return DocumentCommandResult.Success;
     }
 

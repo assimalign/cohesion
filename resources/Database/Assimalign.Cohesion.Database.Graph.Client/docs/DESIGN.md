@@ -4,10 +4,22 @@ The client sends a CLR array such as
 `new[] { 1, 2, 3 }` as a GQL list with the same bytes as a `List<int>`.
 This rule also applies inside lists and maps. The wire format carries element
 tags and omits the CLR collection type. A GUID inside a composite parameter
-raises `CG03003`. The codec handles `byte[]` as binary. A connection without
-composite support refuses lists locally.
-A vector parameter produces a recoverable `CG03003` statement failure.
-A SQL array tag in a result header or cell is a protocol violation.
+raises `CG03003`. The codec handles `byte[]` as binary.
+
+## Typed properties and parameters
+
+Use `DatabaseVector.Create([1f, 2f])` and `GraphPoint.Create(4979, 12, 51, 6)`
+as values in the existing parameter dictionary. The same immutable types appear
+in result cells, nested lists and maps, and path properties. A CLR float array
+on its own remains a list. `GraphPoint` exposes a shared XY `DatabaseCoordinate`,
+SRID, CRS name and optional Z. The shared geometry types have no third ordinate.
+
+A result column with type `DatabaseType.Geometry` holds a `GraphPoint`, and
+`DatabaseType.Vector` denotes a `DatabaseVector`. Graph does not support general
+geometry. A marked column carries either value under row tag 1. See the
+[wire layout](../../Assimalign.Cohesion.Database.Graph.Protocol/docs/DESIGN.md)
+for lengths and coordinate encoding. A SQL array tag in a result header or cell
+is a protocol violation.
 
 ## Savepoint lifecycle conformance (#1726, XT-5)
 

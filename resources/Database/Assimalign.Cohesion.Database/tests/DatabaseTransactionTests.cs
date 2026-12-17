@@ -421,7 +421,7 @@ public class DatabaseTransactionTests
     public async Task CommitAsync_KernelAbortsTheCommit_ShouldEndTheTransactionWithTheLeafsError()
     {
         // Arrange
-        var failure = new DatabaseTransactionAbortedException("write-write conflict");
+        var failure = new DatabaseTransactionAbortedException("write-write conflict", [new Types.Diagnostic { Code = "CS04064", Severity = Types.DiagnosticSeverity.Error }]);
         var transaction = new TestTransaction { CommitFailure = failure };
 
         // Act
@@ -492,7 +492,7 @@ public class DatabaseTransactionTests
     {
         // Arrange
         var transaction = new TestTransaction();
-        var closure = new DatabaseException("The session closed before the transaction ended.");
+        var closure = DatabaseException.CreateRootFailure("CK07004", "The session closed before the transaction ended.");
 
         // Act
         await transaction.Close(closure);
@@ -516,7 +516,7 @@ public class DatabaseTransactionTests
 
         // Act
         await transaction.Abort(new InvalidOperationException("late failure"));
-        await transaction.Close(new DatabaseException("closed"));
+        await transaction.Close(DatabaseException.CreateRootFailure("CK07004", "closed"));
         var error = await Should.ThrowAsync<DatabaseException>(async () => await transaction.CommitAsync());
 
         // Assert
@@ -555,7 +555,7 @@ public class DatabaseTransactionTests
 
         // Act
         await aborted.Abort(new InvalidOperationException("failed"));
-        await closed.Close(new DatabaseException("closed"));
+        await closed.Close(DatabaseException.CreateRootFailure("CK07004", "closed"));
         await disposed.DisposeAsync();
 
         // Assert
