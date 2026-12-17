@@ -1286,6 +1286,81 @@ carry structured diagnostics. OQL index DDL is autocommit-only; an explicit tran
 it with CD04105 before catalog access. After a failed autocommit statement the next can run immediately.
 PATHS in COHESION_SCHEMA.INDEXES is the ordered array, PATH is its first entry, and IS_UNIQUE is real.
 
+### Planar indexes and queries
+
+```sql
+CREATE INDEX [IF NOT EXISTS] name ON collection (path)
+    USING PLANAR [WITH {"min": n, "max": n, "bits": n}]
+DROP INDEX [IF EXISTS] name ON collection
+
+CREATE INDEX places ON shops (address.xy) USING PLANAR
+    WITH {"min": -500, "max": 500, "bits": 20}
+
+SELECT META(s).id AS id, PLANAR_DISTANCE(s.address.xy, @origin) AS distance
+FROM shops s
+WHERE PLANAR_WITHIN_BOX(s.address.xy, [-20,-10], [20,10]) AND s.open = TRUE
+ORDER BY PLANAR_DISTANCE(s.address.xy, @origin) ASC NULLS LAST LIMIT 10 OFFSET 5
+```
+
+The key is a single document path. `PLANAR` is contextual. The four function names
+remain identifiers outside calls. UNIQUE, INCLUDE MISSING, array projections, a
+second key and a trailing WHERE conflict with this method (CD03029).
+Conditional DDL, autocommit, collection ownership and ordinary DROP rules apply.
+
+| Option | Default | Accepted values |
+|---|---|---|
+| `min` | −180 | Finite inclusive lower bound on both axes |
+| `max` | 180 | Finite exclusive upper bound on both axes, strictly greater than min |
+| `bits` | 26 | Integer from 1 through 30, one grid level per bit per axis |
+
+Supply any subset once, in any order. Invalid, repeated and unknown options
+raise CD02029. `COHESION_SCHEMA.INDEXES` reports `INDEX_KIND = 'PLANAR'`,
+`MIN`, `MAX` and `BITS`. The three settings are NULL for other kinds.
+
+A point is a JSON array of exactly two finite numbers `[x,y]`. The index maps
+each axis onto the closed grid [min, max] and checks **min ≤ coordinate < max**
+before assignment. The lower bound and the largest representable number below
+max belong to the grid. A number below min or at or above max on either axis
+raises CD02032. A refused INSERT, UPDATE, UPSERT or put leaves no change.
+CREATE checks the existing documents before building the tree. Missing, NULL
+and malformed values have no spatial key. All four functions return NULL for
+them. Query shapes can extend beyond the index extent.
+
+| Expression | Exact result |
+|---|---|
+| `PLANAR_WITHIN_BOX(path, [x1,y1], [x2,y2])` | Inside the axis-aligned box between opposite corners, including all edges and corners. A collapsed dimension gives a segment or point. |
+| `PLANAR_WITHIN_CIRCLE(path, [x,y], radius)` | At most the nonnegative finite radius from the center, including the circumference. Radius zero matches the center. |
+| `PLANAR_WITHIN_POLYGON(path, [[x,y], ...])` | Inside one simple polygon, including edges and vertices. Supply at least three vertices in either winding. Closing the ring explicitly is optional. |
+| `PLANAR_DISTANCE(path, [x,y])` | Euclidean distance in coordinate units, returned as an OQL decimal. |
+
+Malformed shape arguments raise CD02033, including self-intersecting polygons.
+Literal and parameter shapes are checked even for an empty collection. The closed
+ring may contain up to 65,536 positions. Use JSON array parameters for points and
+rings and a number for the radius.
+
+A mandatory WHERE predicate (alone or under AND) over a matching path with
+literal or parameter arguments can drive `PlanarRangeScan`. Every candidate
+passes through the original exact predicate. A single ascending distance key
+with LIMIT and **LIMIT + OFFSET ≤ 4,096** can drive `PlanarNearest`. The search
+checks the entire WHERE before ranking, including another shape on the same path.
+Equal distances use ascending ordinal document ID. NULL distances come first by
+default and last with NULLS LAST, including when a page cuts through a tie.
+Paths with data-dependent result types require all matches for type inference.
+The same exact functions apply with or without an index. EXPLAIN reports
+`ExactPlanar` with the reason when a spatial access cannot be used, including
+a larger window, descending order or an origin outside the closed grid.
+
+#### Differences from MongoDB 2d
+
+- **Syntax.** MongoDB uses a `2d` key and `$box`, `$center`, `$polygon` and `$near`. Cohesion uses USING PLANAR and the four OQL functions above.
+- **Embedded objects.** MongoDB accepts the first two fields of an embedded object as coordinates. Cohesion accepts only the two-number array.
+- **Malformed locations.** MongoDB rejects malformed locations in a 2d-indexed field. Cohesion skips them and returns NULL for the location.
+- **Multiple locations.** MongoDB can index several coordinate pairs in one field. Cohesion indexes one pair at the path.
+- **Index definition.** MongoDB supports a compound 2d index with a secondary field and partial index filters. Cohesion accepts one path and no partial WHERE.
+- **Resolution.** MongoDB accepts up to 32 bits per axis. Cohesion supports up to 30, the shared grid's maximum level.
+- **Nearest rows.** MongoDB requires a geospatial index for `$near` and returns locations. Cohesion can sort without an index and includes rows with NULL distance according to OQL null placement.
+- **Spherical operators.** MongoDB permits `$nearSphere` and `$centerSphere` with legacy coordinates. Cohesion's planar functions use Cartesian coordinates only.
+
 ### Vector indexes and nearest neighbors
 
 ```sql
@@ -1397,7 +1472,7 @@ adjacent phrase cannot bridge that gap. Each indexed path has its own term names
 The case-sensitive analyzer names are `simple` (default) and `english`. Both use the core's
 Unicode word analysis with accents preserved. English removes stop words and stems terms.
 The analyzer processes both indexed values and query terms, including prefixes.
-`COHESION_SCHEMA.INDEXES` reports `INDEX_KIND` (`FTS`, `BTREE` or `VECTOR`) and `ANALYZER` (the analyzer
+`COHESION_SCHEMA.INDEXES` reports `INDEX_KIND` (`FTS`, `BTREE`, `VECTOR` or `PLANAR`) and `ANALYZER` (the analyzer
 name or NULL for other kinds). `PATH` is still the first rendered path, `PATHS` the ordered array.
 Both flags are false for FTS. Normal ownership, conditional DDL, DROP and autocommit rules apply.
 
@@ -1519,8 +1594,8 @@ per row, so key swaps may fail. A failed explicit transaction requires RollbackA
 The wire uses ExecutionFailure (6) without a protocol change and keeps the connection usable.
 The path-count cap reports CD00009 at the 33rd key (CD03022 for a directly constructed AST). Duplicate/empty keys, expressions, wildcards, ASC/DESC, partial
 WHERE receive CD00002. ALL array keys get one CK00001 at ALL.
-The catalog uses v6 index records and refuses v1/v2/v3/v4/v5 indexes before recovery writes.
-there is no upgrade path or legacy reader. Composite seeks support a leading equality prefix
+The catalog uses v7 index records and refuses v1/v2/v3/v4/v5/v6 indexes before recovery writes.
+There is no upgrade path or legacy reader. Composite seeks support a leading equality prefix
 and one range on the next path. Bounded snapshot-visible probes rank candidate cost first;
 ties use prefix length, range, UNIQUE, then ordinal name. Comparable complete inputs may
 intersect document identities before JSON reads. The full predicate always filters candidates.

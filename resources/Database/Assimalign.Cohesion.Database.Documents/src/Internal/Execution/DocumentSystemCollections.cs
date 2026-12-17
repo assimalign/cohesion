@@ -82,11 +82,23 @@ internal static class DocumentSystemCollections
             writer.WriteEndArray();
             writer.WriteBoolean("IS_UNIQUE", index.IsUnique);
             writer.WriteBoolean("INCLUDE_MISSING", index.IncludeMissing);
-            writer.WriteString("INDEX_KIND", index.Dimension != 0 ? "VECTOR" : index.AnalyzerId == 0 ? "BTREE" : "FTS");
+            writer.WriteString("INDEX_KIND", index.Planar.HasValue ? "PLANAR" : index.Dimension != 0 ? "VECTOR" : index.AnalyzerId == 0 ? "BTREE" : "FTS");
             writer.WriteString("ANALYZER", index.AnalyzerId == 0 ? null : DocumentTextAnalysis.Analyzer(index.AnalyzerId).Descriptor.Name);
             if (index.Dimension == 0) { writer.WriteNull("DIMENSION"); }
             else { writer.WriteNumber("DIMENSION", index.Dimension); }
             writer.WriteString("SIMILARITY", DocumentVectorValue.Name(index.Similarity));
+            if (index.Planar is { } planar)
+            {
+                writer.WriteNumber("MIN", planar.Min);
+                writer.WriteNumber("MAX", planar.Max);
+                writer.WriteNumber("BITS", planar.Bits);
+            }
+            else
+            {
+                writer.WriteNull("MIN");
+                writer.WriteNull("MAX");
+                writer.WriteNull("BITS");
+            }
             writer.WriteEndObject();
         }
         using var document = JsonDocument.Parse(buffer.WrittenMemory);

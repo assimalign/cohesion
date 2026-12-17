@@ -572,6 +572,10 @@ public sealed class OqlExecutionConformanceTests
     private static readonly IReadOnlyDictionary<string, FunctionCase> _functionCases =
         new Dictionary<string, FunctionCase>(StringComparer.OrdinalIgnoreCase)
         {
+            ["PLANAR_WITHIN_BOX"] = ScalarCase("PLANAR_WITHIN_BOX([1,2],[0,0],[1,3])", true),
+            ["PLANAR_WITHIN_CIRCLE"] = ScalarCase("PLANAR_WITHIN_CIRCLE([3,4],[0,0],5)", true),
+            ["PLANAR_WITHIN_POLYGON"] = ScalarCase("PLANAR_WITHIN_POLYGON([1,2],[[0,0],[4,0],[0,4]])", true),
+            ["PLANAR_DISTANCE"] = ScalarCase("PLANAR_DISTANCE([1,2],[4,6])", 5m),
             ["VECTOR_DISTANCE"] = ScalarCase("VECTOR_DISTANCE([1,2],[4,6],'L2')", 5m),
             ["APPROX_VECTOR_DISTANCE"] = ScalarCase("APPROX_VECTOR_DISTANCE([1,2],[4,6],'euclidean_squared')", 25m),
             ["KNN_DISTANCE"] = ScalarCase("KNN_DISTANCE([1,2],[4,6],'DOT')", -16m),

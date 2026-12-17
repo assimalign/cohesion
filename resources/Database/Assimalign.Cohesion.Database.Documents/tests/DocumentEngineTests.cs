@@ -299,6 +299,8 @@ public sealed class DocumentEngineTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Documents] - Format: earlier index records refuse the constructor recheck without writes and dispose the coordinator (#1530)")]
+    [InlineData((byte)4, (byte)6)]
+    [InlineData((byte)5, (byte)6)]
     [InlineData((byte)4, (byte)5)]
     [InlineData((byte)5, (byte)5)]
     [InlineData((byte)4, (byte)4)]
@@ -361,7 +363,7 @@ public sealed class DocumentEngineTests
             var failure = Should.Throw<DatabaseException>(() => new DocumentDatabase("legacy", engine, openedStorage, recover: true));
 
             // Assert: the manager's disposed guard must fire, even though storage has also closed.
-            failure.Message.ShouldStartWith($"Database 'legacy' cannot be opened. Document catalog kind {kind} format: found {version}, supported 6.", Case.Sensitive);
+            failure.Message.ShouldStartWith($"Database 'legacy' cannot be opened. Document catalog kind {kind} format: found {version}, supported 7.", Case.Sensitive);
             failure.Message.ShouldContain("Recreate the database", Case.Sensitive);
             failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
             var refused = failure.InnerException.ShouldBeOfType<DocumentCatalogException>();

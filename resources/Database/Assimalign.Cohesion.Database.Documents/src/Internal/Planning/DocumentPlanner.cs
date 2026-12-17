@@ -109,7 +109,10 @@ internal sealed partial class DocumentPlanner
         var indexes = _catalog.GetIndexes(collection.Id, _snapshot);
         var nonSourceNames = NonSourceNames(logical.UnnestVariables, outerNames);
         var access = ChooseAccess(query.Predicate, DocumentSourceName.Of(query), indexes, out var accessCandidates, nonSourceNames, query.Unnest, outerNames);
-        if (!HasWindows(logical.Query) && logical.Query.OrderBy.Count > 0 && (_estimateSinglePath || indexes.Count > 0 &&
+        var fallback = access as DocumentExactPlanarPath;
+        access = fallback?.Input ?? access;
+        if (access is not DocumentPlanarRangePath &&
+            !HasWindows(logical.Query) && logical.Query.OrderBy.Count > 0 && (_estimateSinglePath || indexes.Count > 0 &&
             access is not DocumentIntersectionPath && !logical.IsGrouped && !query.IsDistinct && query.Bindings.Count == 0 &&
             logical.Query.OrderBy.All(order => order.Expression is OqlPathExpression)))
         {
@@ -123,13 +126,26 @@ internal sealed partial class DocumentPlanner
                     projection.Expression is OqlLiteralExpression { Value: null or JsonElement { ValueKind: JsonValueKind.Null } } or OqlMissingExpression) };
             }
         }
+        if (fallback is not null) { access = fallback with { Input = access }; }
         for (int position = 0; position < logical.Query.OrderBy.Count; position++)
         {
+            if (logical.Query.OrderBy[position].Expression is OqlCallExpression { Name: "PLANAR_DISTANCE" } distance)
+            {
+                access = PlanarNearest(logical, distance, position, indexes, access, outerNames is not null);
+                break;
+            }
             if (logical.Query.OrderBy[position].Expression is OqlCallExpression call && DocumentVectors.IsDistance(call.Name))
             {
                 access = VectorAccess(logical, call, position, indexes, access, outerNames is not null);
                 break;
             }
+        }
+        if (_estimateSinglePath && access is not (DocumentPlanarRangePath or DocumentPlanarNearestPath or DocumentExactPlanarPath))
+        {
+            if (logical.Query.OrderBy.Any(order => ContainsPlanar(order.Expression)))
+            { access = new DocumentExactPlanarPath(access, "distance_order_required"); }
+            else if (logical.Query.Projections.Any(projection => ContainsPlanar(projection.Expression)))
+            { access = new DocumentExactPlanarPath(access, "projection_only"); }
         }
         return new DocumentPlan(logical, collection, access);
     }
@@ -186,7 +202,8 @@ internal sealed partial class DocumentPlanner
         { throw new DocumentPlanningException("CD05001", ErrorMessages.IndexPathsDuplicate, create.Location); }
         return new DocumentCreateIndexPlan(ResolveCollection(create.Collection, create.Location), create.IndexName, keys, create.IsUnique, create.IfNotExists, create.IncludeMissing,
             DocumentTextAnalysis.AnalyzerId(create.FullTextAnalyzer), (ushort)(create.VectorDimension ?? 0),
-            create.VectorSimilarity is null ? default : DocumentVectors.Similarity(create.VectorSimilarity));
+            create.VectorSimilarity is null ? default : DocumentVectors.Similarity(create.VectorSimilarity),
+            create.PlanarBits is int bits ? new DocumentPlanarOptions(create.PlanarMin!.Value, create.PlanarMax!.Value, bits) : null);
     }
 
     private DocumentDropIndexPlan PlanDropIndex(OqlDropIndexExpression drop)
@@ -360,6 +377,22 @@ internal sealed partial class DocumentPlanner
         out List<(DocumentIndexPath Path, int Prefix, bool Range)> analyzed,
         IReadOnlySet<string>? variables = null, IReadOnlyList<OqlUnnestExpression>? unnest = null, IReadOnlySet<string>? outerNames = null)
     {
+        string? reason = null;
+        if (outerNames is null && unnest is not { Count: > 0 } &&
+            PlanarRange(predicate, alias, indexes, ref reason) is { } planar)
+        {
+            analyzed = [];
+            return planar;
+        }
+        var input = ChooseScalarAccess(predicate, alias, indexes, out analyzed, variables, unnest, outerNames);
+        return _estimateSinglePath && ContainsPlanar(predicate)
+            ? new DocumentExactPlanarPath(input, reason ?? "mandatory_conjunct_required") : input;
+    }
+
+    private DocumentAccessPath ChooseScalarAccess(OqlExpression? predicate, string? alias, IReadOnlyList<DocumentIndexMetadata> indexes,
+        out List<(DocumentIndexPath Path, int Prefix, bool Range)> analyzed, IReadOnlySet<string>? variables,
+        IReadOnlyList<OqlUnnestExpression>? unnest, IReadOnlySet<string>? outerNames)
+    {
         var predicates = new List<(string Path, string? LegacyPath, string Operator, object Value)>();
         if (predicate is not null) { Collect(predicate); }
         DocumentIndexPath? best = null;
@@ -372,7 +405,7 @@ internal sealed partial class DocumentPlanner
         foreach (var index in indexes.OrderBy(index => index.Name, StringComparer.Ordinal))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (index.AnalyzerId != 0 || index.Dimension != 0) { continue; }
+            if (index.AnalyzerId != 0 || index.Dimension != 0 || index.Planar.HasValue) { continue; }
             // Paths is empty for array indexes. Scalar-only queries never allocate
             // array scope state or enumerate keys merely to detect an array key.
             if (index.Paths.Count > 0) { AddCandidate(index, null); continue; }

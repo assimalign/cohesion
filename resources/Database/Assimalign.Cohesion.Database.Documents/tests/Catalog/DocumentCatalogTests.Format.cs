@@ -19,6 +19,8 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 public sealed partial class DocumentCatalogTests
 {
     [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Earlier index records are refused before recovery writes (#1530)")]
+    [InlineData((byte)4, (byte)6)]
+    [InlineData((byte)5, (byte)6)]
     [InlineData((byte)4, (byte)5)]
     [InlineData((byte)5, (byte)5)]
     [InlineData((byte)4, (byte)4)]
@@ -75,7 +77,7 @@ public sealed partial class DocumentCatalogTests
         var error = Should.Throw<DocumentCatalogException>(() => DocumentCatalog.EnsureIndexFormat(fixture.Storage));
 
         // Assert.
-        error.Message.ShouldContain($"found {version}, supported 6");
+        error.Message.ShouldContain($"found {version}, supported 7");
         error.Message.ShouldContain("Recreate");
         fixture.Data.ToArray().ShouldBe(before);
         fixture.Journal.ToArray().ShouldBe(journal);
@@ -136,7 +138,7 @@ public sealed partial class DocumentCatalogTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Composite UNIQUE records round trip on reopen (#1135)")]
-    public async Task Open_CompositeUniqueIndex_ShouldRoundTripV6RecordsAsync()
+    public async Task Open_CompositeUniqueIndex_ShouldRoundTripV7RecordsAsync()
     {
         // Arrange.
         await using var fixture = await Fixture.Create();
@@ -155,7 +157,7 @@ public sealed partial class DocumentCatalogTests
         actual.Paths.ShouldBe(["a", "b[0]", "['x.y']"]);
         using var registrations = fixture.Storage.GetUnitIterator(1);
         registrations.MoveNext().ShouldBeTrue();
-        registrations.Current.Data.Span[17].ShouldBe((byte)6);
+        registrations.Current.Data.Span[17].ShouldBe((byte)7);
         registrations.Current.Data.Span[^1].ShouldBe((byte)1);
         await fixture.Coordinator.CommitAsync(reader);
     }

@@ -21,11 +21,11 @@ internal static partial class DocumentPlanExecutor
     private static async ValueTask<DatabaseResult> ExecuteUpdateAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentUpdatePlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken, DocumentNestedExecutionContext? nested = null)
     {
-        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null ? null : operation, nested: nested);
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested).ConfigureAwait(false);
+        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && plan.Access is not DocumentPlanarRangePath ? null : operation, nested: nested);
+        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested, evaluator).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
-        if (plan.Access is DocumentSearchPath)
+        if (plan.Access is DocumentSearchPath or DocumentPlanarRangePath)
         {
             pendingMemory.Charge(128L + candidates.Count * 128L);
             foreach (var entry in candidates) { pendingMemory.Retain(entry.Id); }
@@ -77,11 +77,11 @@ internal static partial class DocumentPlanExecutor
     private static async ValueTask<DatabaseResult> ExecuteDeleteAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentDeletePlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken, DocumentNestedExecutionContext? nested = null)
     {
-        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null ? null : operation, nested: nested);
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested).ConfigureAwait(false);
+        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && plan.Access is not DocumentPlanarRangePath ? null : operation, nested: nested);
+        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested, evaluator).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
-        if (plan.Access is DocumentSearchPath)
+        if (plan.Access is DocumentSearchPath or DocumentPlanarRangePath)
         {
             pendingMemory.Charge(128L + candidates.Count * 128L);
             foreach (var entry in candidates) { pendingMemory.Retain(entry.Id); }

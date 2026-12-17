@@ -21,6 +21,7 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Transactions" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Indexing" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Types" />
+		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Types.Spatial" />
 	</ItemGroup>
 	<ItemGroup>
         <CohesionValueType Include="ValueObjects\DocumentFunctionName.cs" ObjectRuntimeType="String"

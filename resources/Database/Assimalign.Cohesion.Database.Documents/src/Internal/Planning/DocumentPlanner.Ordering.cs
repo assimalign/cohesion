@@ -19,7 +19,7 @@ internal sealed partial class DocumentPlanner
         for (int i = 0; i < indexes.Count; i++)
         {
             var index = indexes[i];
-            if (index.AnalyzerId != 0 || index.Dimension != 0) { continue; }
+            if (index.AnalyzerId != 0 || index.Dimension != 0 || index.Planar.HasValue) { continue; }
             _cancellationToken.ThrowIfCancellationRequested();
             DocumentIndexPath? path = null;
             for (int j = 0; j < accessCandidates.Count; j++)
