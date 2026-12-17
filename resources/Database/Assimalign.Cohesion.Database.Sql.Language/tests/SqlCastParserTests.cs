@@ -220,7 +220,7 @@ public class SqlCastParserTests
     [InlineData("geometry(GeometryCollection, 2147483647)", "GEOMETRY(GEOMETRYCOLLECTION, 2147483647)", DatabaseType.Geometry)]
     [InlineData("geography", "GEOGRAPHY", DatabaseType.Geography)]
     [InlineData("geography(multiPoint)", "GEOGRAPHY(MULTIPOINT)", DatabaseType.Geography)]
-    [InlineData("Geography(geometry, /* id */ 0)", "GEOGRAPHY(GEOMETRY, 0)", DatabaseType.Geography)]
+    [InlineData("Geography(geometry, /* id */ 0)", "GEOGRAPHY(GEOMETRY, 4326)", DatabaseType.Geography)]
     public void Parse_SpatialTargets_ShouldKeepModifiers(string type, string expected, DatabaseType family)
     {
         foreach (string sql in new[] { $"SELECT CAST('POINT EMPTY' AS {type})",
@@ -232,7 +232,7 @@ public class SqlCastParserTests
             cast.TargetTypeInfo.ShouldNotBeNull().Type.ShouldBe(family);
             cast.TargetTypeInfo.MaxLength.ShouldBeNull();
             cast.TargetTypeInfo.Precision.ShouldBeNull();
-            // Hand-normalized SQL, including an explicit zero rather than an omitted SRID.
+            // Hand-normalized SQL, including PostGIS geography SRID zero normalization.
             string text = SqlExpressionRenderer.Render(cast);
             text.ShouldBe($"CAST('POINT EMPTY' AS {expected})");
             GetCast(Parse("SELECT " + text)).TargetTypeInfo.ShouldNotBeNull().Type.ShouldBe(family);

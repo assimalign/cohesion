@@ -23,7 +23,7 @@ internal static class SqlSpatialModifierParser
         {
             if (!int.TryParse(arguments[(comma + 1)..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int id) ||
                 family == DatabaseType.Geography && id is not (0 or 4326)) { return null; }
-            srid = id;
+            srid = family == DatabaseType.Geography ? 4326 : id;
         }
         return new SqlSpatialModifier(kind, srid);
     }

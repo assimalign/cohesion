@@ -503,6 +503,14 @@ internal sealed class SqlBoundTableCache
         for (int ordinal = 0; ordinal < defaults.Length; ordinal++)
         {
             var column = table.Columns[ordinal];
+            // A format-49 column can have just the domain name. Recover the
+            // base modifier before binding defaults and historical values.
+            if (SqlSpatialModifier.IsSpatial(column.Type.Type) && column.Spatial is null &&
+                column.DomainName is { } name && functions.Types.TryGetDomain(name, out var domain) &&
+                domain.Storage.Type == column.Type.Type)
+            {
+                column.BindSpatial(domain.Spatial);
+            }
             if (column.Generation is not null)
             {
                 (generated ??= []).Add(SqlPlanExecutor.BindGeneration(table, ordinal, _catalog.DefaultCollation,
@@ -523,7 +531,7 @@ internal sealed class SqlBoundTableCache
                 // Character assignment retains its established trimming/padding.
                 var storageType = column.Type.ElementType is not null ? column.Type : new DatabaseTypeInfo(column.Type.Type,
                     column.Type.Type is DatabaseType.String or DatabaseType.Character ? column.Type.MaxLength : null, scale: column.Type.Scale);
-                var frozen = new SqlCatalogColumn(column.Name, storageType, true, text, column.Collation) { Enum = column.Enum };
+                var frozen = new SqlCatalogColumn(column.Name, storageType, true, text, column.Collation) { Enum = column.Enum, Spatial = column.Spatial };
                 if (!SqlPersistedExpression.IsDefaultLiteral(SqlPersistedExpression.Load(text, "Missing value")))
                 {
                     throw new SqlExecutionException(SqlExecutionException.DamagedDefinitionCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MissingValueNotLiteral, column.Name));

@@ -466,8 +466,12 @@ public sealed partial class SqlQueryParser
             if (valid && lexer.Current.Type == TokenType.Comma)
             {
                 Advance(ref lexer);
-                valid = TryReadCastArgument(ref lexer, out srid) &&
-                    (!typeName.Equals("GEOGRAPHY", StringComparison.OrdinalIgnoreCase) || srid is 0 or 4326);
+                valid = TryReadCastArgument(ref lexer, out srid);
+                if (valid && typeName.Equals("GEOGRAPHY", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (srid == 0) { srid = 4326; }
+                    valid = srid == 4326;
+                }
             }
             if (valid && lexer.Current.Type == TokenType.RightParen)
             {

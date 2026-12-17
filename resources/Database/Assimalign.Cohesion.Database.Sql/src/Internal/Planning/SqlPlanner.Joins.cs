@@ -399,7 +399,7 @@ internal sealed partial class SqlPlanner
 
         static SqlCatalogColumn Nullable(SqlCatalogColumn column) => column.IsNullable ? column
             : new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral,
-                column.Collation, column.DomainName, column.DefaultFunctionCalls) { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation };
+                column.Collation, column.DomainName, column.DefaultFunctionCalls) { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation, Spatial = column.Spatial };
 
         void Add(SqlRelationReference reference, bool nullable, HashSet<int>? inaccessible)
         {
@@ -420,7 +420,7 @@ internal sealed partial class SqlPlanner
             bindings.Add(new SqlRelationBinding(source, reference, allColumns.Count));
             allColumns.AddRange(source.Columns.Select(column => nullable && !column.IsNullable
                 ? new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls)
-                    { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation }
+                    { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation, Spatial = column.Spatial }
                 : column));
         }
     }

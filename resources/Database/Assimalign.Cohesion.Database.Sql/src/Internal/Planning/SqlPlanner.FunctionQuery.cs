@@ -174,7 +174,7 @@ internal sealed partial class SqlPlanner
     {
         var columns = query.Names.Select((name, i) => new SqlCatalogColumn(name, query.Types[i].Storage,
             collation: (query.Types[i].Storage.ElementType ?? query.Types[i].Storage).Type is DatabaseType.String or DatabaseType.Character ? collation : null,
-            domainName: query.Types[i].IsDomain ? query.Types[i].Name : null)).ToArray();
+            domainName: query.Types[i].IsDomain ? query.Types[i].Name : null) { Spatial = query.Types[i].Spatial }).ToArray();
         var planner = new SqlPlanner(catalog, null, image.Functions.Get(token).WithViewCalls(query.Pins), token);
         planner.ViewImageState = image;
         return planner.BindQueryBody(query.Body, query.Body.Select, query.Parameters, columns, binding, returnsSet);

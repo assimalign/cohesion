@@ -1845,6 +1845,8 @@ public sealed partial class SqlCatalog
         {
             throw new SqlCatalogException("CS06059", ErrorMessages.InvalidSpatialDeclaration);
         }
+        // Earlier format-49 declarations can spell the default geography SRID as zero.
+        if (family == DatabaseType.Geography) { srid = 4326; }
         return new SqlSpatialModifier((DatabaseGeometryKind)kind, srid == -1 ? null : srid);
     }
 

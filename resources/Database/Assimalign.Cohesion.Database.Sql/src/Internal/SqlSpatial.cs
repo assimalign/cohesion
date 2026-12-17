@@ -92,13 +92,17 @@ internal static class SqlSpatial
                 string text => DatabaseGeometry.Parse(text, srid),
                 byte[] bytes => DatabaseGeometry.FromWkb(bytes, srid),
                 DatabaseGeography geography => geography.Geometry,
-                DatabaseGeometry geometry when geographic && geometry.Srid == 0 => SetSrid(geometry, 4326),
                 DatabaseGeometry geometry => geometry,
                 _ => throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode, ErrorMessages.SpatialInputRequired),
             };
+            if (geographic)
+            {
+                var earth = NormalizeGeography(value as DatabaseGeography ?? DatabaseGeography.Create(shape));
+                Check(earth.Geometry, type, modifier, column);
+                return earth;
+            }
             Check(shape, type, modifier, column);
-            if (!geographic) { return shape; }
-            return value as DatabaseGeography ?? DatabaseGeography.Create(shape);
+            return shape;
         }
         catch (DatabaseTypeException error) { throw Invalid(error); }
     }
@@ -117,6 +121,11 @@ internal static class SqlSpatial
     private static SqlExecutionException Invalid(DatabaseTypeException error)
         => new(SqlEvaluationException.InvalidTextRepresentationCode,
             string.Format(CultureInfo.CurrentCulture, ErrorMessages.SpatialInvalid, error.Message), error);
+
+    // The shared model also accepts SRID zero. SQL has one geography SRID,
+    // including for values received from a client or an existing store.
+    internal static DatabaseGeography NormalizeGeography(DatabaseGeography value)
+        => value.Geometry.Srid == 0 ? DatabaseGeography.Create(SetSrid(value.Geometry, 4326)) : value;
 
     private static DatabaseGeometry SetSrid(DatabaseGeometry shape, int srid)
     {
@@ -138,7 +147,7 @@ internal static class SqlSpatial
                 case "ST_GEOMFROMEWKT":
                     var parsed = DatabaseGeometry.Parse(args.GetString(0));
                     return args.Count == 1 ? parsed : SetSrid(parsed, args.GetInt32(1));
-                case "ST_GEOGFROMTEXT": return DatabaseGeography.Parse(args.GetString(0));
+                case "ST_GEOGFROMTEXT": return Input(args.GetString(0), DatabaseType.Geography);
                 case "ST_GEOMFROMWKB":
                 case "ST_GEOMFROMEWKB":
                     var decoded = DatabaseGeometry.FromWkb(args.GetBinary(0).Span);
@@ -165,8 +174,9 @@ internal static class SqlSpatial
             switch (name)
             {
                 case "ST_SETSRID":
-                    var relabeled = SetSrid(a, args.GetInt32(1));
-                    return geo is null ? relabeled : DatabaseGeography.Create(relabeled);
+                    int target = args.GetInt32(1);
+                    if (geo is null) { return SetSrid(a, target); }
+                    return target is 0 or 4326 ? geo : DatabaseGeography.Create(SetSrid(a, target));
                 case "ST_ASTEXT": return a.ToWkt();
                 case "ST_ASEWKT": return a.ToWkt(true);
                 case "ST_ASBINARY": return a.ToWkb();

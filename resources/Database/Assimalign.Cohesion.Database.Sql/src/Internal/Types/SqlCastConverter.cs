@@ -105,6 +105,10 @@ internal static class SqlCastConverter
 
                 if (converted is not null)
                 {
+                    if (converted is DatabaseGeography geography)
+                    {
+                        converted = SqlSpatial.NormalizeGeography(geography);
+                    }
                     if (cast.Target.Spatial is { } modifier)
                     {
                         SqlSpatial.Check(SqlSpatial.Shape(converted), cast.Target.Storage.Type, modifier, null);

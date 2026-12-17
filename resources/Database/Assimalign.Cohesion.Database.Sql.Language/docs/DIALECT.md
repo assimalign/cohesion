@@ -5,14 +5,30 @@
 | Declaration | Meaning |
 |---|---|
 | `GEOMETRY`, `GEOMETRY(subtype)`, `GEOMETRY(subtype,srid)` | Planar coordinates. SRID is metadata, from 0 through 2147483647. Plain input defaults to 0. A subtype alone leaves the SRID open. |
-| `GEOGRAPHY`, `GEOGRAPHY(subtype)`, `GEOGRAPHY(subtype,srid)` | Longitude then latitude in degrees. SRID 4326 by default. Explicit 0 is also supported. Bare geography accepts either identifier. A subtype alone implies 4326. |
+| `GEOGRAPHY`, `GEOGRAPHY(subtype)`, `GEOGRAPHY(subtype,srid)` | Longitude then latitude in degrees. The only stored SRID is 4326. An omitted SRID or an explicit 0 means 4326. Other identifiers are refused. |
 
 The subtype is `POINT`, `LINESTRING`, `POLYGON`, `MULTIPOINT`, `MULTILINESTRING`,
 `MULTIPOLYGON`, `GEOMETRYCOLLECTION` or `GEOMETRY` for any kind. Names ignore case.
 All coordinates must be finite. Longitude must be in [-180,180] and latitude in
 [-90,90]. The two axes are never exchanged. An explicit modifier applies to casts,
 inserts and updates, including empty values. Plain WKT input to a constrained
-column takes its declared SRID. An explicitly different SRID fails.
+column takes its declared SRID. An explicitly different SRID fails after
+geography normalization.
+
+SQL treats SRID 0 as 4326 for geography declarations, text, binary input,
+geometry casts, parameters, defaults and `ST_SetSRID`. For example,
+`GEOGRAPHY(POINT,0)` renders as `GEOGRAPHY(POINT,4326)`. This relabels
+coordinates without transforming them. Planar SRID 0 remains distinct.
+
+A domain such as `CREATE DOMAIN pt AS GEOMETRY(POINT,4326)` keeps both
+constraints. A SQL domain over that domain inherits them too. Assignments,
+defaults, casts and SQL function arguments and results apply the spatial
+constraints before domain checks. Parent checks run before child checks.
+
+`CREATE TABLE AS` preserves the subtype and SRID of a direct column reference
+or a cast to a constrained type. An expression without a declared modifier
+such as `ST_Point(1,2,4326)` produces a plain column. Its first value does
+not determine the column's constraints.
 
 Use a typed literal such as `GEOGRAPHY 'POINT(1 2)'`, an assignment, `CAST` or
 `::`. Text input is WKT or EWKT, for example `'SRID=4326;POINT(1 2)'::geometry`.
@@ -43,7 +59,7 @@ for geometry objects. The spatial functions, operators and casts propagate NULL.
 
 Use valid shapes for predicates and measures. An empty operand makes predicates
 false except for disjoint. Both operands must have the same family and SRID,
-including empty shapes and SRID 0. Geometry uses coordinate units and squared
+including empty shapes and planar SRID 0. Geometry uses coordinate units and squared
 coordinate units, even at SRID 4326. Geography uses WGS84 metres and square
 metres. Only geography accepts `use_spheroid`. It defaults to true. False
 selects the PostGIS mean-radius sphere. Geography edges are minor great-circle
@@ -51,7 +67,8 @@ arcs and rings enclose the smaller region.
 
 Spatial values have no SQL comparison or ordering. This includes `=`, `<>`,
 ordered comparisons, `DISTINCT`, `GROUP BY`, set operations including `UNION ALL`,
-`ORDER BY`, `MIN`, `MAX`, B-tree keys, primary keys and unique keys. Order by
+`ORDER BY`, window `PARTITION BY`, `MIN`, `MAX`, B-tree keys, primary keys and unique keys.
+A spatial window partition key fails at planning with `CS05057` even on an empty table. Order by
 a numeric measure such as `position <-> ST_Point(0,0)` instead.
 
 | Diagnostic | Meaning |
@@ -64,10 +81,12 @@ a numeric measure such as `position <-> ST_Point(0,0)` instead.
 
 ### Differences from PostGIS
 
+Cohesion matches PostGIS in assigning SRID 4326 to geography with SRID 0.
+
 - PostGIS supports additional shapes and Z/M coordinates. Cohesion stores only the seven two-dimensional kinds above.
-- PostGIS uses a spatial reference catalog. Cohesion accepts nonnegative signed 32-bit planar identifiers and only 4326 or 0 for geography.
+- PostGIS uses a spatial reference catalog. Cohesion accepts nonnegative signed 32-bit planar identifiers and only 4326 for geography after normalization.
 - PostGIS can normalize out-of-range longitude or latitude. Cohesion refuses it.
-- PostGIS can assign a constrained column's SRID to an already constructed geometry with unknown SRID. Cohesion checks a constructed value's identifier including 0.
+- PostGIS can assign a constrained column's SRID to an already constructed geometry with unknown SRID. Cohesion checks a constructed planar value's identifier including 0.
 - PostGIS text casts print hex EWKB. Cohesion prints EWKT and includes the identifier even for SRID 0 in extended output.
 - PostGIS supports output precision and binary byte-order options. Cohesion uses the shared round-trip number format and little-endian binary output.
 - PostGIS supports additional JSON input types and CRS options. Cohesion accepts a geometry object in text and uses the shared GeoJSON codec with SRID 4326 on input.

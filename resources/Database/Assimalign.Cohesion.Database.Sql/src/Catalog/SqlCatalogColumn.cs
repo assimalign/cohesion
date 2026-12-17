@@ -161,14 +161,24 @@ public sealed class SqlCatalogColumn
     /// the opening engine resolves either through its merged type environment. <see cref="Type"/>
     /// holds the base type the rows are stored as.
     /// </summary>
-    public string? DomainName => _domain is EnumColumn column ? column.Name : _domain as string;
+    public string? DomainName => _domain switch
+    {
+        EnumColumn column => column.Name,
+        SpatialDomain spatial => spatial.Name,
+        _ => _domain as string,
+    };
 
     internal SqlSpatialModifier? Spatial
     {
-        get => _domain as SqlSpatialModifier;
-        init
+        get => _domain is SpatialDomain domain ? domain.Modifier : _domain as SqlSpatialModifier;
+        init => BindSpatial(value);
+    }
+
+    internal void BindSpatial(SqlSpatialModifier? modifier)
+    {
+        if (modifier is not null)
         {
-            if (value is not null) { _domain = value; }
+            _domain = DomainName is { } name ? new SpatialDomain(name, modifier) : modifier;
         }
     }
 
@@ -196,6 +206,18 @@ public sealed class SqlCatalogColumn
         var copy = (SqlCatalogColumn)MemberwiseClone();
         copy._domain = new EnumColumn(DomainName!, definition);
         return copy;
+    }
+
+    private sealed class SpatialDomain
+    {
+        internal SpatialDomain(string name, SqlSpatialModifier modifier)
+        {
+            Name = name;
+            Modifier = modifier;
+        }
+
+        internal string Name { get; }
+        internal SqlSpatialModifier Modifier { get; }
     }
 
     private sealed record EnumColumn(string Name, SqlEnumDefinition Definition);

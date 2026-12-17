@@ -56,7 +56,11 @@ internal sealed partial class SqlQueryExecutor
         {
             foreach (var pair in snapshot)
             {
-                if (pair.Value is Array array && (array is not byte[] bytes || !ArrayElements.IsBinaryScalar(bytes)))
+                if (pair.Value is DatabaseGeography geography)
+                {
+                    snapshot[pair.Key] = SqlSpatial.NormalizeGeography(geography);
+                }
+                else if (pair.Value is Array array && (array is not byte[] bytes || !ArrayElements.IsBinaryScalar(bytes)))
                 {
                     snapshot[pair.Key] = SqlArray.FromParameter(array);
                 }
