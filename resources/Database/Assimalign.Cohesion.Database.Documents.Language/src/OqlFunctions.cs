@@ -11,6 +11,10 @@ public static class OqlFunctions
 {
     private static readonly OqlFunction[] _functions =
     [
+        new("VECTOR_DISTANCE", 3, 3, DatabaseType.Decimal),
+        new("KNN_DISTANCE", 3, 3, DatabaseType.Decimal),
+        new("APPROX_VECTOR_DISTANCE", 3, 3, DatabaseType.Decimal),
+        new("ANN_DISTANCE", 3, 3, DatabaseType.Decimal),
         new("SEARCH", 2, 3, DatabaseType.Boolean),
         new("SEARCH_SCORE", 0, 1, DatabaseType.Decimal),
         new("META", 0, 1, DatabaseType.Json),

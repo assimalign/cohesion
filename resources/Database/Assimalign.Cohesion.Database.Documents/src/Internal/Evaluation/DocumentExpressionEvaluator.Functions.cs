@@ -27,8 +27,41 @@ internal sealed partial class DocumentExpressionEvaluator
         {
             return Aggregate(call, aggregate, group ?? throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing));
         }
+        if (DocumentVectors.IsDistance(call.Name))
+        {
+            return InvokeScalar((DocumentScalarFunction)function, [
+                VectorOperand(call.Arguments[0], document, group), VectorOperand(call.Arguments[1], document, group),
+                Evaluate(call.Arguments[2], document, group)]);
+        }
         var values = call.Arguments.Select(argument => Evaluate(argument, document, group)).ToArray();
         return InvokeScalar((DocumentScalarFunction)function, values);
+    }
+
+    internal object? VectorOperand(OqlExpression operand, DocumentEvaluationContext document,
+        IReadOnlyList<DocumentEvaluationContext>? group)
+        => TryVectorInput(operand, out var value) ? value : Evaluate(operand, document, group);
+
+    // Validate array parameters in the float reader. Normalizing the entire
+    // JSON value first would turn an invalid coordinate into a statement error.
+    private bool TryVectorInput(OqlExpression operand, out object? value)
+    {
+        value = null;
+        if (operand is OqlParameterExpression parameter &&
+            ParameterValue(parameter.Name) is JsonElement { ValueKind: JsonValueKind.Array } array)
+        {
+            value = array;
+            return true;
+        }
+        if (operand is OqlArrayExpression literal)
+        {
+            foreach (var item in literal.Elements)
+            {
+                var number = item is OqlUnaryExpression { Operator: "+" or "-" } sign ? sign.Operand : item;
+                if (number is OqlLiteralExpression { Value: JsonElement { ValueKind: JsonValueKind.Number } json } &&
+                    !json.TryGetDecimal(out _)) { return true; }
+            }
+        }
+        return false;
     }
 
     private static bool SkipConditional(string name, object? value) => name switch
