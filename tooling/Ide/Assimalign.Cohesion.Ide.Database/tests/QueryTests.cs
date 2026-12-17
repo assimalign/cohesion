@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Documents;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Sql;
+using Assimalign.Cohesion.Ide.Database.Internal;
 
 namespace Assimalign.Cohesion.Ide.Database.Tests;
 
@@ -18,6 +19,23 @@ namespace Assimalign.Cohesion.Ide.Database.Tests;
 /// </summary>
 public sealed class QueryTests
 {
+    /// <summary>
+    /// Checks the editor caret convention across statement boundaries.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Split: A caret should execute the full script")]
+    public void Split_EmptySelection_ShouldMatchOmittedSelection()
+    {
+        // Arrange
+        var request = new QueryRequest("sql", "SELECT 1; SELECT 2;", "db");
+
+        // Act
+        var statements = ScriptSplitter.Split(request with { SelectionStart = 12, SelectionEnd = 12 });
+
+        // Assert
+        statements.Count.ShouldBe(2);
+        statements.ShouldBe(ScriptSplitter.Split(request));
+    }
+
     /// <summary>
     /// Checks typed SQL rows, transaction state and both catalog folders.
     /// </summary>

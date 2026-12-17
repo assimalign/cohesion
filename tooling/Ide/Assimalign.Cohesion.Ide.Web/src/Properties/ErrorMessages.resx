@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="NodeUnknown" xml:space="preserve"><value>This Web API is unavailable. Refresh Running locally and select a current node.</value></data>
+  <data name="ActionInvalid" xml:space="preserve"><value>This action is unavailable on the selected Web API node.</value></data>
+  <data name="RequestInvalid" xml:space="preserve"><value>Supply a bound HTTP request and valid selection offsets.</value></data>
+</root>

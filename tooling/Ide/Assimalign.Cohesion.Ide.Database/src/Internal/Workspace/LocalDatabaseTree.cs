@@ -6,7 +6,7 @@ using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.Hosting.Internal;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
@@ -163,7 +163,7 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                if (!ConnectionFile.TryRead(path, out var file, requirePrivateWrite: true))
+                if (!ConnectionFile.TryRead(path, out var file, requirePrivateWrite: true, resourceKind: "database"))
                 {
                     continue;
                 }
@@ -198,7 +198,7 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
         List<ToolNode> engines = [];
         var children = new Dictionary<ToolNodeId, List<ToolNode>> { [id] = engines };
         var workspaces = new Dictionary<string, DatabaseWorkspace>(StringComparer.Ordinal);
-        foreach (ConnectionResource resource in file.Resources)
+        foreach (DatabaseResource resource in file.Resources)
         {
             DnsEndPoint? server = resource.Endpoints.Select(WireSession.ParseLocalEndPoint).FirstOrDefault(item => item is not null);
             string engineId = $"{id}:{Uri.EscapeDataString(resource.Engine)}";
