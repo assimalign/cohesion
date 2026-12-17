@@ -58,6 +58,17 @@ public sealed class DatabaseArrayTests
     [Fact(DisplayName = "Cohesion Test [Types] - Damaged array payloads can only decode or fail with the codec exception")]
     public void DecodeComponent_MutatedArrays_ShouldFailSafely()
     {
+        // A zero separates two UTF-8 runs. The escape must not hide a truncated scalar.
+        byte[] text = [(byte)DatabaseType.String, 0, 0xC2, 0, 255, 0x80, 0, 0];
+        byte[] array = [(byte)DatabaseType.Array, (byte)DatabaseType.String, 0, 0, 0, 1, 0, .. text[1..]];
+        foreach (byte[] payload in new[] { text, array })
+        {
+            Should.Throw<DatabaseTypeException>(() => new DatabaseKeyReader(payload).Skip())
+                .Message.ShouldStartWith("CK02016:", Case.Sensitive);
+            Should.Throw<DatabaseTypeException>(() => DatabaseValueCodec.DecodeComponent(payload))
+                .Message.ShouldStartWith("CK02016:", Case.Sensitive);
+        }
+
         foreach (var value in new Array[] { new string?[] { "abc", null, "\0" }, new decimal?[] { -333.1m, 1, null },
             new DateTimeOffset?[] { DateTimeOffset.MinValue, null }, new DateOnly[] { DateOnly.MaxValue },
             new TimeOnly[] { TimeOnly.MinValue }, new DateTime[] { DateTime.MaxValue }, new int?[] { 1, null, 3 } })

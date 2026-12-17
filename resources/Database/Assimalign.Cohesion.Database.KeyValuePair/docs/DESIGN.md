@@ -1774,6 +1774,10 @@ DatabaseTypeException as its location-bearing corruption cause. Catalog Load rep
 invalid record kinds and key-reader failures with the physical page and slot, preserving
 KeyValueCatalogException. Iterator I/O stays outside the decoding catch.
 
+Invalid UTF-8 in a stored index registration name follows this path. The catalog
+reports `CV06105`, with the page and slot on `CK06003` and the original `CK02016`
+as its cause. User keys and values are binary and accept arbitrary bytes.
+
 Reference consulted, without copying code: Neo4j
 community/record-storage-engine/src/main/java/org/neo4j/kernel/impl/store/CommonAbstractStore.java:785–792
 retries the page cursor before checking decoding errors; :861–865 checks bounds and cursor errors.

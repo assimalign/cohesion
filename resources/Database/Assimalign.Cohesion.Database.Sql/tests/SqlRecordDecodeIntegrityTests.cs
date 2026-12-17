@@ -177,8 +177,8 @@ public sealed class SqlRecordDecodeIntegrityTests
         await using var engine = CreateEngine();
         var database = await engine.CreateDatabaseAsync("write-db");
         await using var session = await database.CreateSessionAsync();
-        await session.ExecuteAsync("CREATE TABLE t (id INT NOT NULL, val INT NOT NULL)");
-        await session.ExecuteAsync("INSERT INTO t (id, val) VALUES (1, 10), (2, 20), (3, 30)");
+        await session.ExecuteAsync("CREATE TABLE t (id INT NOT NULL, val INT NOT NULL, label TEXT)");
+        await session.ExecuteAsync("INSERT INTO t VALUES (1, 10, 'a'), (2, 20, 'café'), (3, 30, 'c')");
         var damaged = RowLocation(database, id: 2);
         byte[] original = Damage(database, damaged, RecordDamage.OtherObject);
 
@@ -197,6 +197,18 @@ public sealed class SqlRecordDecodeIntegrityTests
         values.Order().ShouldBe([10, 20, 30]);
         session.LastStatementMetrics.ShouldNotBeNull().AccessPath.ShouldBe("scan");
         database.Catalog.TryGetIndex(Table(database).ObjectId, "ix_val", out _).ShouldBeFalse();
+
+        // Keep the type tag, collation and terminator intact in a committed row.
+        int offset = original.AsSpan().IndexOf("café"u8);
+        offset.ShouldBeGreaterThanOrEqualTo(0);
+        Rewrite(database, damaged, Patched(original, offset, 0x80));
+        var failure = await Should.ThrowAsync<DatabaseCorruptionException>(
+            () => SqlPartialIndexTests.Rows(session, "SELECT label FROM t"));
+        failure.Code.ShouldBe("CK06003");
+        failure.PageId.ShouldBe(damaged.PageId);
+        var corruption = failure.InnerException.ShouldBeOfType<StorageCorruptionException>();
+        corruption.SlotIndex.ShouldBe(damaged.SlotIndex);
+        corruption.InnerException.ShouldBeOfType<DatabaseTypeException>().Message.ShouldStartWith("CK02016:", Case.Sensitive);
     }
 
     /// <summary>
