@@ -8,6 +8,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Hosting.Internal;
+using Assimalign.Cohesion.Web.Hosting.Internal;
 
 namespace Assimalign.Cohesion.Ide.Web.Internal;
 
@@ -69,16 +70,23 @@ internal sealed class LocalWebTree : IAsyncDisposable
         lock (_gate)
         {
             if (_disposed || _directory is null) { return; }
-            var files = new List<(string Path, ConnectionFile File)>();
+            var files = new List<(string Path, DevelopmentManifest Manifest, WebDevelopmentFile File)>();
             try
             {
-                var folder = new DirectoryInfo(_directory);
-                if (folder.Exists && folder.LinkTarget is null)
+                foreach (string folder in DevelopmentDirectory.EnumerateFolders(_directory))
                 {
-                    foreach (string path in Directory.GetFiles(_directory, "*.json"))
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        if (ReadProgram(path) is { } file) { files.Add((path, file)); }
+                        if (DevelopmentDirectory.TryReadFile(folder, WebDevelopmentFile.FileName, requireLive: true,
+                            out var manifest, out var bytes) && WebDevelopmentFile.TryParse(bytes, out var file))
+                        {
+                            files.Add((folder, manifest, file));
+                        }
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+                    {
+                        // Losing one folder must not hide the other running programs.
                     }
                 }
             }
@@ -89,10 +97,11 @@ internal sealed class LocalWebTree : IAsyncDisposable
             }
 
             var next = new Dictionary<string, WebProgram>(StringComparer.Ordinal);
-            foreach (var (id, file) in AssignIds(files))
+            foreach (var (id, manifest, file) in AssignIds(files))
             {
-                next[id] = _programs.TryGetValue(id, out var previous) && previous.File.HasSameContent(file)
-                    ? previous : new WebProgram(id, file, (WebResource)file.Resources[0]);
+                next[id] = _programs.TryGetValue(id, out var previous)
+                    && previous.Manifest.HasSameContent(manifest) && previous.File.HasSameContent(file)
+                    ? previous : new WebProgram(id, manifest, file);
             }
             if (_programs.Count == next.Count && next.All(pair => _programs.GetValueOrDefault(pair.Key) == pair.Value))
             {
@@ -103,36 +112,18 @@ internal sealed class LocalWebTree : IAsyncDisposable
         }
     }
 
-    private static ConnectionFile? ReadProgram(string path)
-    {
-        try
-        {
-            if (!ConnectionFile.TryRead(path, out var file, requirePrivateWrite: true, resourceKind: "web")
-                || file.Resources is not [WebResource])
-            {
-                return null;
-            }
-            if (ConnectionFile.IsLive(file.ProcessId, file.ProcessStartTime)) { return file; }
-            File.Delete(path);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            // Losing one file must not hide the other running programs.
-        }
-        return null;
-    }
-
-    // The publisher truncates and sanitizes the file name. Only its sequence belongs
-    // in the binding. Use the complete application name from the validated contents.
-    internal static IEnumerable<(string Id, ConnectionFile File)> AssignIds(IEnumerable<(string Path, ConnectionFile File)> files)
+    // Only the folder sequence belongs in the binding. Use the full application name
+    // from the manifest, since the folder name is sanitized and truncated.
+    internal static IEnumerable<(string Id, DevelopmentManifest Manifest, WebDevelopmentFile File)> AssignIds(
+        IEnumerable<(string Path, DevelopmentManifest Manifest, WebDevelopmentFile File)> files)
     {
         const string marker = ".web.";
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var (path, file) in files.OrderBy(item => item.File.ProcessStartTime)
-            .ThenBy(item => item.File.ProcessId).ThenBy(item => item.Path, StringComparer.Ordinal))
+        foreach (var (path, manifest, file) in files.OrderBy(item => item.Manifest.ProcessStartTime)
+            .ThenBy(item => item.Manifest.ProcessId).ThenBy(item => item.Path, StringComparer.Ordinal))
         {
-            string id = $"web:{Uri.EscapeDataString(file.Application)}";
-            string stem = Path.GetFileNameWithoutExtension(path);
+            string id = $"web:{Uri.EscapeDataString(manifest.Application)}";
+            string stem = Path.GetFileName(path);
             int index = stem.LastIndexOf(marker, StringComparison.Ordinal);
             if (index >= 0 && long.TryParse(stem.AsSpan(index + marker.Length), NumberStyles.None,
                 CultureInfo.InvariantCulture, out long sequence) && sequence > 0)
@@ -142,7 +133,7 @@ internal sealed class LocalWebTree : IAsyncDisposable
             }
             int instance = counts.GetValueOrDefault(id) + 1;
             counts[id] = instance;
-            yield return (instance == 1 ? id : FormattableString.Invariant($"{id}:instance:{instance}"), file);
+            yield return (instance == 1 ? id : FormattableString.Invariant($"{id}:instance:{instance}"), manifest, file);
         }
     }
 

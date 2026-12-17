@@ -19,7 +19,7 @@ public sealed class WebTool : ILanguageTool
     /// <summary>
     /// Creates a tool that scans the current user's run directory when Running locally is expanded.
     /// </summary>
-    public WebTool() : this(ConnectionFile.DefaultDirectory, TimeSpan.FromSeconds(2))
+    public WebTool() : this(DevelopmentDirectory.DefaultRoot, TimeSpan.FromSeconds(2))
     {
     }
 
@@ -93,7 +93,7 @@ public sealed class WebTool : ILanguageTool
         {
             throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.RequestInvalid);
         }
-        return RequestRunner.RunAsync(request, program.Resource.Endpoints, cancellationToken);
+        return RequestRunner.RunAsync(request, program.File.Endpoints, cancellationToken);
     }
 
     /// <inheritdoc />

@@ -3,8 +3,8 @@ using System.Linq;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.Ide.Web.Internal;
+using Assimalign.Cohesion.Web.Hosting.Internal;
 
 namespace Assimalign.Cohesion.Ide.Web.Tests;
 
@@ -17,7 +17,7 @@ public sealed class ApiCatalogTests
     public void Routes_ConstrainedAndCatchAllPaths_ShouldPrepareEditableRequests()
     {
         // Arrange
-        var web = new WebResource([], [
+        var web = new WebDevelopmentFile([], [
             new([], "/"),
             new(["POST", "PUT"], "/orders", "create"),
             new(["GET"], "/orders/{id:int}/{**rest?}"),

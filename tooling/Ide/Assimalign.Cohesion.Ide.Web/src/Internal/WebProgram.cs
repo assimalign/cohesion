@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Hosting.Internal;
+using Assimalign.Cohesion.Web.Hosting.Internal;
 
 namespace Assimalign.Cohesion.Ide.Web.Internal;
 
@@ -18,23 +19,23 @@ internal sealed class WebProgram
     private readonly Dictionary<ToolNodeId, OpenApiRoute> _documents = [];
     private readonly List<ToolNode> _documentNodes = [];
 
-    internal WebProgram(string id, ConnectionFile file, WebResource resource)
+    internal WebProgram(string id, DevelopmentManifest manifest, WebDevelopmentFile file)
     {
+        Manifest = manifest;
         File = file;
-        Resource = resource;
-        Node = new(id, file.Application, "running", true, "application",
+        Node = new(id, manifest.Application, "running", true, "application",
             [new("web.request.new", "New request", "connection", InvokesCommand: true)],
-            resource.Endpoints.FirstOrDefault(),
+            file.Endpoints.FirstOrDefault(),
             [
-                new("PID", file.ProcessId.ToString(CultureInfo.InvariantCulture)),
-                new("Environment", file.Environment ?? ""),
-                new("Cohesion version", file.CohesionVersion ?? ""),
-                new("Endpoints", string.Join("\n", resource.Endpoints))
-            ], ReloadOnExpand: resource.OpenApi.Length == 1);
-        foreach (var document in resource.OpenApi)
+                new("PID", manifest.ProcessId.ToString(CultureInfo.InvariantCulture)),
+                new("Environment", manifest.Environment ?? ""),
+                new("Cohesion version", manifest.CohesionVersion ?? ""),
+                new("Endpoints", string.Join("\n", file.Endpoints))
+            ], ReloadOnExpand: file.OpenApi.Length == 1);
+        foreach (var document in file.OpenApi)
         {
             string key = id;
-            if (resource.OpenApi.Length > 1)
+            if (file.OpenApi.Length > 1)
             {
                 key = $"{id}/document/{_documents.Count}";
                 _documentNodes.Add(new(key, document.Document, "collection", true, "document", [], document.Format,
@@ -44,26 +45,26 @@ internal sealed class WebProgram
         }
     }
 
-    internal ConnectionFile File { get; }
-    internal WebResource Resource { get; }
+    internal DevelopmentManifest Manifest { get; }
+    internal WebDevelopmentFile File { get; }
     internal ToolNode Node { get; }
 
     internal IEnumerable<string> Paths => _catalogs.IsEmpty
-        ? Resource.Routes.Select(route => route.Pattern)
+        ? File.Routes.Select(route => route.Pattern)
         : _catalogs.Values.SelectMany(catalog => catalog.Paths);
 
     internal async ValueTask<IReadOnlyList<ToolNode>> ChildrenAsync(ToolNodeId parent, CancellationToken cancellationToken = default)
     {
         if (_documents.TryGetValue(parent, out var document))
         {
-            var catalog = await ApiCatalog.LoadAsync(parent.Value, Resource, document, cancellationToken).ConfigureAwait(false);
+            var catalog = await ApiCatalog.LoadAsync(parent.Value, File, document, cancellationToken).ConfigureAwait(false);
             _catalogs[parent] = catalog;
             return catalog.Children(parent)!;
         }
         if (parent == Node.Id)
         {
             if (_documentNodes.Count > 0) { return _documentNodes; }
-            return _catalogs.GetOrAdd(parent, id => ApiCatalog.Routes(id.Value, Resource)).Children(parent)!;
+            return _catalogs.GetOrAdd(parent, id => ApiCatalog.Routes(id.Value, File)).Children(parent)!;
         }
         foreach (var catalog in _catalogs.Values)
         {

@@ -6,6 +6,9 @@ using System.Threading.Tasks;
 
 using Shouldly;
 
+using Assimalign.Cohesion.Hosting.Internal;
+using Assimalign.Cohesion.Web.Hosting.Internal;
+
 namespace Assimalign.Cohesion.Ide.Web.Tests.TestObjects;
 
 internal sealed class WebFixture : IAsyncDisposable
@@ -43,12 +46,16 @@ internal sealed class WebFixture : IAsyncDisposable
 
         // Windows resolves SpecialFolder.UserProfile through the known-folder API.
         // Isolate just this child's snapshot for the reader on that platform too.
-        string file = $"{_process.Id}-{Name}.web.json";
-        if (OperatingSystem.IsWindows() && !File.Exists(Path.Combine(RunDirectory, file)))
+        string name = DevelopmentDirectory.GetFolderName(_process.Id, Name, "web", 0);
+        string folder = Path.Combine(RunDirectory, name);
+        if (OperatingSystem.IsWindows() && !Directory.Exists(folder))
         {
-            Directory.CreateDirectory(RunDirectory);
-            File.Copy(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cohesion", "run", file),
-                Path.Combine(RunDirectory, file));
+            Directory.CreateDirectory(folder);
+            string source = Path.Combine(DevelopmentDirectory.DefaultRoot!, name);
+            foreach (string file in new[] { WebDevelopmentFile.FileName, DevelopmentManifest.FileName })
+            {
+                File.Copy(Path.Combine(source, file), Path.Combine(folder, file));
+            }
         }
     }
 

@@ -10,7 +10,8 @@
 		<Compile Include="$(CohesionRepositoryDirectory)resources\Database\Assimalign.Cohesion.Database.Storage\tests\TestObjects\DedicatedTestTask.cs" Link="TestObjects\DedicatedTestTask.cs" />
 	</ItemGroup>
 	<ItemGroup>
-		<None Include="$(CohesionRepositoryDirectory)assets\schemas\cohesion.run.json" Link="cohesion.run.json" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="$(CohesionRepositoryDirectory)assets\schemas\development.database.schema.json" Link="development.database.schema.json" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="$(CohesionRepositoryDirectory)assets\schemas\development.manifest.schema.json" Link="development.manifest.schema.json" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 	<ItemGroup>
 		<CohesionPackageReference Include="Microsoft.NET.Test.Sdk" />

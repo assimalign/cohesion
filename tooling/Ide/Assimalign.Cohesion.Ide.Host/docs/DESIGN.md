@@ -185,7 +185,7 @@ failures go to stderr so the remaining tools can still finish. Notifications hav
 no response.
 
 The Database tool supplies **Running locally** and **Connections** through the same
-tree requests. It owns [connection file discovery](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+tree requests. It owns [development file discovery](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
 and sends changes for `local` through the window's existing subscription.
 The [Visual Studio shell](../../../../extensions/VisualStudio/Assimalign.Cohesion.VisualStudio/docs/DESIGN.md)
 selects a native host by OS architecture and forwards settings once per session.

@@ -25,7 +25,7 @@ internal sealed class LocalWebProgram : IDisposable
     internal WebApplicationBuilder CreateBuilder(params string[] args)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
-        builder.ConnectionFileDirectory = RunDirectory;
+        builder.DevelopmentFilesDirectory = RunDirectory;
         builder.DevelopmentEndPoint = new IPEndPoint(IPAddress.Loopback, 0);
         return builder;
     }

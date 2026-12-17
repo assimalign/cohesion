@@ -31,7 +31,7 @@ namespace Assimalign.Cohesion.Web.Hosting.Tests;
 /// The schema is stricter than the binder, so the agreement cases run in one
 /// direction (a document the schema accepts binds): it names each endpoint protocol once (the binder
 /// also accepts aliases such as <c>h2</c>), it spells enum values as documented (the binder ignores
-/// case), it refuses unknown HTTP keys, and it expects a Boolean for the Local run file setting
+/// case), it refuses unknown HTTP keys, and it expects a Boolean for the Local development files setting
 /// (the host only opts out for Boolean false).
 /// </remarks>
 public class AppConfigSchemaTests
@@ -87,7 +87,7 @@ public class AppConfigSchemaTests
 
     [Theory(DisplayName = "Cohesion Test [Web.Hosting] - AppConfig schema: Should accept a document the HTTP binder accepts")]
     [InlineData("""{}""")]
-    [InlineData("""{ "Cohesion": { "ConnectionFile": false, "OtherFeature": {} } }""")]
+    [InlineData("""{ "Cohesion": { "DevelopmentFiles": false, "OtherFeature": {} } }""")]
     [InlineData("""{ "$schema": "https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json", "Logging": { "Anything": true }, "Catalog": { "Name": "books" } }""")]
     [InlineData("""{ "Http": { "AllowAlternateSchemes": true, "AddDateHeader": false } }""")]
     [InlineData("""
@@ -215,7 +215,7 @@ public class AppConfigSchemaTests
         using CertificateFiles files = CertificateFiles.Create();
         RecordingConfiguration configuration = new(SeededConfiguration.Build(new Dictionary<string, string?>
         {
-            ["Cohesion:ConnectionFile"] = "false",
+            ["Cohesion:DevelopmentFiles"] = "false",
             ["Http:AllowAlternateSchemes"] = "false",
             ["Http:AddDateHeader"] = "true",
             ["Http:Endpoints:Plain:Protocol"] = "Http1",
@@ -264,7 +264,7 @@ public class AppConfigSchemaTests
 
         try
         {
-            HttpServerConfiguration.IsConnectionFileEnabled(configuration).ShouldBeFalse();
+            HttpServerConfiguration.IsDevelopmentFilesEnabled(configuration).ShouldBeFalse();
             HttpServerConfiguration.BindOrDefault(
                 configuration,
                 HttpServerConfiguration.DefaultSectionKey,
@@ -294,7 +294,7 @@ public class AppConfigSchemaTests
 
         try
         {
-            _ = HttpServerConfiguration.IsConnectionFileEnabled(configuration);
+            _ = HttpServerConfiguration.IsDevelopmentFilesEnabled(configuration);
             HttpServerConfiguration.BindOrDefault(
                 configuration,
                 HttpServerConfiguration.DefaultSectionKey,

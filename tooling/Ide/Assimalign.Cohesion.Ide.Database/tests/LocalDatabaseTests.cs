@@ -11,6 +11,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Blob;
 using Assimalign.Cohesion.Database.Graph;
+using Assimalign.Cohesion.Database.Hosting.Internal;
 using Assimalign.Cohesion.Database.KeyValuePair;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Hosting.Internal;
@@ -19,7 +20,7 @@ using Assimalign.Cohesion.Ide.Database.Internal;
 namespace Assimalign.Cohesion.Ide.Database.Tests;
 
 /// <summary>
-/// Exercises local discovery with isolated connection directories and real process identities.
+/// Exercises local discovery with isolated development folders and real process identities.
 /// </summary>
 public sealed class LocalDatabaseTests
 {
@@ -38,7 +39,7 @@ public sealed class LocalDatabaseTests
         builder.Options.RootPath = program.RootPath;
         await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
         string endpoint = await program.StartAsync(engine, token);
-        var resource = new DatabaseResource("orders", "Sql",
+        var resource = new DatabaseEngineEntry("orders", "Sql",
             ["cohesion-db://invalid.example:5740", $"cohesion-db://{endpoint}", "cohesion-db://localhost:1"], ["smoke"]);
         var file = LocalFile(resource);
         string directory = Path.Combine(program.RootPath, "run");
@@ -59,7 +60,7 @@ public sealed class LocalDatabaseTests
         var query = new QueryRequest("sql", "SELECT 42;", opened.OpenDocument.ShouldNotBeNull().TargetNodeId);
         var first = await tool.ExecuteAsync(query, token);
         var session = engine.Servers.Single().Sessions.Single();
-        Publish(directory, file with { Resources = [resource with { Databases = ["smoke", "sibling"] }] });
+        Publish(directory, file with { Engines = [resource with { Databases = ["smoke", "sibling"] }] });
         (await changes.MoveNextAsync()).ShouldBeTrue();
         changes.Current.ShouldBe(local.Id);
         var updated = await tool.GetChildrenAsync(server.Id, token);
@@ -96,7 +97,7 @@ public sealed class LocalDatabaseTests
         // Arrange
         using var program = new DatabaseProgram();
         var token = CancellationToken.None;
-        var file = LocalFile(new DatabaseResource("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        var file = LocalFile(new DatabaseEngineEntry("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
         string first = Publish(program.RootPath, file);
         string second = Publish(program.RootPath, file, sequence: 1);
         await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
@@ -110,9 +111,11 @@ public sealed class LocalDatabaseTests
         // Assert
         programs.Count.ShouldBe(2);
         refreshed.Select(node => node.Id).ShouldBe(programs.Select(node => node.Id));
-        foreach (string path in new[] { first, second })
+        Path.GetFileName(Path.GetDirectoryName(first)).ShouldEndWith(".database", Case.Sensitive);
+        Path.GetFileName(Path.GetDirectoryName(second)).ShouldEndWith(".database.1", Case.Sensitive);
+        foreach (string suffix in new[] { "", ".1" })
         {
-            string stem = Uri.EscapeDataString(Path.GetFileNameWithoutExtension(path));
+            string stem = Uri.EscapeDataString($"{file.ProcessId}-Local_program{suffix}");
             string id = FormattableString.Invariant($"local:{stem}:{file.ProcessStartTime.Ticks}");
             var application = refreshed.Single(node => node.Id.Value == id);
             var engine = (await tool.GetChildrenAsync(application.Id, token)).ShouldHaveSingleItem();
@@ -132,7 +135,7 @@ public sealed class LocalDatabaseTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
         using var program = new DatabaseProgram();
-        var file = LocalFile(new DatabaseResource("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        var file = LocalFile(new DatabaseEngineEntry("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
         var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var tree = new LocalDatabaseTree(program.RootPath, TimeSpan.FromMilliseconds(20),
@@ -176,7 +179,7 @@ public sealed class LocalDatabaseTests
             await session.ExecuteAsync("ALTER CURRENT GRAPH TYPE SET {} OPEN;", cancellationToken: token);
         }
 
-        Publish(program.RootPath, LocalFile(new DatabaseResource("local-graph", "Graph",
+        Publish(program.RootPath, LocalFile(new DatabaseEngineEntry("local-graph", "Graph",
             [$"cohesion-db://{endpoint}"], ["smoke"])));
         await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
         var local = (await tool.GetChildrenAsync(null, token))[0];
@@ -202,7 +205,7 @@ public sealed class LocalDatabaseTests
     }
 
     /// <summary>
-    /// Local KeyValueStore discovery gives the database its key spaces and System catalog.
+    /// Local KeyValuePair discovery gives the database its key spaces and System catalog.
     /// </summary>
     /// <returns>The local Key-Value tree check.</returns>
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should browse a local Key-Value database and its functions")]
@@ -217,7 +220,7 @@ public sealed class LocalDatabaseTests
         builder.Functions.Add(KeyValueFunction.Create<string, int>("Length", text => text.Length));
         await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
         string endpoint = await program.StartAsync(engine, token);
-        Publish(program.RootPath, LocalFile(new DatabaseResource("local-keys", "KeyValueStore",
+        Publish(program.RootPath, LocalFile(new DatabaseEngineEntry("local-keys", "KeyValuePair",
             [$"cohesion-db://{endpoint}"], ["smoke"])));
         await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
         var local = (await tool.GetChildrenAsync(null, token))[0];
@@ -258,7 +261,7 @@ public sealed class LocalDatabaseTests
         await using var engine = await builder.AddDatabase("smoke", database => database.AddContainer("files"))
             .AddServer(program.Configure).BuildAsync(token);
         string endpoint = await program.StartAsync(engine, token);
-        Publish(program.RootPath, LocalFile(new DatabaseResource("local-blob", "Blob",
+        Publish(program.RootPath, LocalFile(new DatabaseEngineEntry("local-blob", "Blob",
             [$"cohesion-db://{endpoint}"], ["smoke"])));
         await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
         var local = (await tool.GetChildrenAsync(null, token))[0];
@@ -283,28 +286,29 @@ public sealed class LocalDatabaseTests
     }
 
     /// <summary>
-    /// Only a well-formed version 1 document for a dead or reused PID can be swept.
+    /// A stale or incomplete development folder must not appear in the tree.
     /// </summary>
     /// <returns>The stale and malformed file check.</returns>
-    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should delete stale files but leave unreadable and future files alone")]
-    public async Task GetChildren_InvalidAndStaleFiles_ShouldRemoveOnlyVerifiedStaleFilesAsync()
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should ignore stale, unlisted, unreadable and future files")]
+    public async Task GetChildren_InvalidAndStaleFiles_ShouldSkipWithoutDeletingAsync()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = timeout.Token;
         using var program = new DatabaseProgram();
-        var file = LocalFile(new DatabaseResource("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        var file = LocalFile(new DatabaseEngineEntry("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
         using var child = Process.Start(OperatingSystem.IsWindows()
             ? new ProcessStartInfo("cmd.exe", "/d /c exit 0")
             : new ProcessStartInfo("/bin/sh", "-c \"exit 0\"")).ShouldNotBeNull();
         await child.WaitForExitAsync(token);
         string dead = Publish(program.RootPath, file with { ProcessId = child.Id });
         string mismatch = Publish(program.RootPath, file with { ProcessStartTime = file.ProcessStartTime.AddMinutes(-1) });
-        string malformed = Path.Combine(program.RootPath, "broken.json");
-        string future = Path.Combine(program.RootPath, "future.json");
-        string large = Path.Combine(program.RootPath, "large.json");
+        string malformed = Publish(program.RootPath, file, sequence: 1);
+        string future = Publish(program.RootPath, file, sequence: 2);
+        string large = Publish(program.RootPath, file, sequence: 3);
+        string unlisted = Publish(program.RootPath, file, sequence: 4, listed: false);
         File.WriteAllText(malformed, "{");
-        string json = JsonElement.Parse(file.Serialize()).GetRawText();
+        string json = File.ReadAllText(future);
         File.WriteAllText(future, json.Replace("\"schema\":1", "\"schema\":2", StringComparison.Ordinal));
         File.WriteAllText(large, json.PadRight(1024 * 1024 + 1));
         await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMilliseconds(50));
@@ -315,22 +319,26 @@ public sealed class LocalDatabaseTests
 
         // Assert
         applications.ShouldBeEmpty();
-        File.Exists(dead).ShouldBeFalse();
-        File.Exists(mismatch).ShouldBeFalse();
+        File.Exists(dead).ShouldBeTrue();
+        File.Exists(mismatch).ShouldBeTrue();
+        File.Exists(unlisted).ShouldBeTrue();
         File.Exists(malformed).ShouldBeTrue();
         File.Exists(future).ShouldBeTrue();
         File.Exists(large).ShouldBeTrue();
     }
 
     /// <summary>
-    /// Unix discovery must ignore connection files that other users can change.
+    /// Unix discovery must ignore development files that other users can change.
     /// </summary>
     /// <param name="access">A write permission outside the owner.</param>
+    /// <param name="manifest">Whether to grant write access to the manifest.</param>
     /// <returns>The file mode check.</returns>
     [Theory(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should ignore files writable by the group or others on Unix")]
-    [InlineData(UnixFileMode.GroupWrite)]
-    [InlineData(UnixFileMode.OtherWrite)]
-    public async Task GetChildren_WritableByOthers_ShouldSkipFileAsync(UnixFileMode access)
+    [InlineData(UnixFileMode.GroupWrite, false)]
+    [InlineData(UnixFileMode.OtherWrite, false)]
+    [InlineData(UnixFileMode.GroupWrite, true)]
+    [InlineData(UnixFileMode.OtherWrite, true)]
+    public async Task GetChildren_WritableByOthers_ShouldSkipFileAsync(UnixFileMode access, bool manifest)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -339,8 +347,9 @@ public sealed class LocalDatabaseTests
 
         // Arrange
         using var program = new DatabaseProgram();
-        var file = LocalFile(new DatabaseResource("orders", "Sql", ["cohesion-db://127.0.0.1:5740"], ["smoke"]));
+        var file = LocalFile(new DatabaseEngineEntry("orders", "Sql", ["cohesion-db://127.0.0.1:5740"], ["smoke"]));
         string path = Publish(program.RootPath, file);
+        if (manifest) { path = Path.Combine(Path.GetDirectoryName(path)!, DevelopmentManifest.FileName); }
         File.SetUnixFileMode(path, File.GetUnixFileMode(path) | access);
         await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMilliseconds(50));
 
@@ -369,7 +378,7 @@ public sealed class LocalDatabaseTests
         using var program = new DatabaseProgram();
         string directory = Directory.CreateDirectory(Path.Combine(program.RootPath, "target")).FullName;
         var link = Directory.CreateSymbolicLink(Path.Combine(program.RootPath, "run"), directory);
-        var file = LocalFile(new DatabaseResource("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        var file = LocalFile(new DatabaseEngineEntry("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
         Publish(directory, file);
         string stale = Publish(directory, file with { Application = "stale", ProcessStartTime = file.ProcessStartTime.AddMinutes(-1) });
         await using var tool = new DatabaseTool(link.FullName, TimeSpan.FromMilliseconds(50));
@@ -394,7 +403,7 @@ public sealed class LocalDatabaseTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
         using var program = new DatabaseProgram();
-        var file = LocalFile(new DatabaseResource("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
+        var file = LocalFile(new DatabaseEngineEntry("orders", "Sql", ["cohesion-db://localhost:5740"], ["smoke"]));
         Publish(program.RootPath, file);
         var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMilliseconds(10));
         await using var changes = tool.WatchChangesAsync(token).GetAsyncEnumerator();
@@ -423,18 +432,16 @@ public sealed class LocalDatabaseTests
         // Arrange
         using var program = new DatabaseProgram();
         const string endpoint = "cohesion-db://[::1]:5740";
-        var foreign = new WebResource(["https://[::1]:5001"], [new WebRoute(["GET"], "/orders")], []);
-        string other = Publish(program.RootPath, LocalFile(foreign) with { Application = "Other program" });
+        string other = Publish(program.RootPath, LocalFile() with { Application = "Other program" });
         var file = LocalFile(
-            foreign,
-            new DatabaseResource("docs", "Document", [endpoint], ["a"]),
-            new DatabaseResource("graph", "Graph", [endpoint], ["b"]),
-            new DatabaseResource("keys", "KeyValueStore", [endpoint], ["c"]),
-            new DatabaseResource("blobs", "Blob", [endpoint], ["d"]),
-            new DatabaseResource("custom", "Custom", [endpoint], ["e"]),
-            new DatabaseResource("empty", "Sql", ["cohesion-db://localhost:5740"], []),
-            new DatabaseResource("metrics", "TimeSeries", [endpoint], ["samples"]),
-            new DatabaseResource("invalid", "Sql",
+            new DatabaseEngineEntry("docs", "Document", [endpoint], ["a"]),
+            new DatabaseEngineEntry("graph", "Graph", [endpoint], ["b"]),
+            new DatabaseEngineEntry("keys", "KeyValuePair", [endpoint], ["c"]),
+            new DatabaseEngineEntry("blobs", "Blob", [endpoint], ["d"]),
+            new DatabaseEngineEntry("custom", "Custom", [endpoint], ["e"]),
+            new DatabaseEngineEntry("empty", "Sql", ["cohesion-db://localhost:5740"], []),
+            new DatabaseEngineEntry("metrics", "TimeSeries", [endpoint], ["samples"]),
+            new DatabaseEngineEntry("invalid", "Sql",
                 ["cohesion-db://example.org:5740", "cohesion-db://localhost", "cohesion-db://127.0.0.1:0",
                  "cohesion-db://user@localhost:5740", "https://localhost:5740", "localhost:5740",
                  "cohesion-db://localhost:5740/path", "cohesion-db://localhost:5740?query"], ["x"]));
@@ -474,13 +481,13 @@ public sealed class LocalDatabaseTests
     [InlineData("Sql", "Sql", "model.sql")]
     [InlineData("Document", "Documents", "model.documents")]
     [InlineData("Graph", "Graph", "model.graph")]
-    [InlineData("KeyValueStore", "KeyValue", "model.keyvalue")]
+    [InlineData("KeyValuePair", "KeyValue", "model.keyvalue")]
     [InlineData("Blob", "Blob", "model.blob")]
     public async Task GetChildren_SupportedModel_ShouldUseModelIconAsync(string engineModel, string connectionModel, string icon)
     {
         // Arrange
         using var program = new DatabaseProgram();
-        var resource = new DatabaseResource("engine", engineModel, ["cohesion-db://localhost:5740"], ["sample"]);
+        var resource = new DatabaseEngineEntry("engine", engineModel, ["cohesion-db://localhost:5740"], ["sample"]);
         Publish(program.RootPath, LocalFile(resource));
         await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
         tool.Configure(JsonElement.Parse($$"""
@@ -509,7 +516,7 @@ public sealed class LocalDatabaseTests
         // Arrange
         using var program = new DatabaseProgram();
         var token = CancellationToken.None;
-        var file = LocalFile(new DatabaseResource("a:b", "Sql", ["cohesion-db://localhost:5740"], ["c/d"]));
+        var file = LocalFile(new DatabaseEngineEntry("a:b", "Sql", ["cohesion-db://localhost:5740"], ["c/d"]));
         await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
         var roots = await tool.GetChildrenAsync(null, token);
         var local = roots[0];
@@ -548,22 +555,34 @@ public sealed class LocalDatabaseTests
     private static ToolCommand Command(ToolNode node)
         => new("cohesion.database", node.Actions.Single().Id, JsonElement.Parse("{}"), node.Id);
 
-    private static ConnectionFile LocalFile(params ConnectionResource[] resources)
+    private sealed record LocalSnapshot(int ProcessId, DateTime ProcessStartTime, string Application, DatabaseEngineEntry[] Engines);
+
+    private static LocalSnapshot LocalFile(params DatabaseEngineEntry[] engines)
     {
         using var current = Process.GetCurrentProcess();
-        return new ConnectionFile(current.Id, current.StartTime.ToUniversalTime(), "Local program", resources);
+        return new LocalSnapshot(current.Id, current.StartTime.ToUniversalTime(), "Local program", engines);
     }
 
-    private static string Publish(string directory, ConnectionFile file, long sequence = 0)
+    private static string Publish(string directory, LocalSnapshot file, long sequence = 0, bool listed = true)
     {
-        string path = Path.Combine(directory, sequence == 0 ? file.FileName : ConnectionFile.GetFileName(file.ProcessId, file.Application, sequence));
+        string folder = Path.Combine(directory, DevelopmentDirectory.GetFolderName(file.ProcessId, file.Application, "database", sequence));
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, DatabaseDevelopmentFile.FileName);
+        var manifest = new DevelopmentManifest(file.ProcessId, file.ProcessStartTime, file.Application, "database",
+            listed ? [DatabaseDevelopmentFile.FileName] : ["other.json"]);
+        Write(path, new DatabaseDevelopmentFile(file.Engines).Serialize());
+        Write(Path.Combine(folder, DevelopmentManifest.FileName), manifest.Serialize());
+        return path;
+    }
+
+    private static void Write(string path, byte[] content)
+    {
         string temporary = path + ".tmp";
-        File.WriteAllBytes(temporary, file.Serialize());
+        File.WriteAllBytes(temporary, content);
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
         File.Move(temporary, path, overwrite: true);
-        return path;
     }
 }

@@ -15,6 +15,9 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Hosting" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Hosting.StartFailureFixture" ReferenceOutputAssembly="false" />
 	</ItemGroup>
+	<ItemGroup>
+		<CohesionSharedSource Include="Assimalign.Cohesion.Hosting" Module="DevelopmentFiles" />
+	</ItemGroup>
 	<Target Name="CopyStartFailureFixture" AfterTargets="Build">
 		<ItemGroup>
 			<StartFailureFixtureOutput Include="$(MSBuildThisFileDirectory)..\fixtures\Assimalign.Cohesion.Hosting.StartFailureFixture\bin\$(Configuration)\$(TargetFramework)\**\*" />

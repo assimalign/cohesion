@@ -18,7 +18,7 @@ rather than from runtime reflection, so the same document is produced under Nati
   compilation receives (#1380, #1395); this package takes no dependency-injection reference.
 - **`MapOpenApi(pattern)`** serves the document from a `GET` route as JSON, or YAML for a `.yaml`/`.yml`
   pattern. The default path is `/openapi/v1.json`. Each route carries `OpenApiDocumentMetadata`
-  so Web.Hosting can discover its pattern and format for the [Local run file](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file).
+  so Web.Hosting can discover its pattern and format for [web.json](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#development-files).
   The document is built on the first request, cached, and revalidated with a strong `ETag`.
 - **`GetOpenApiDescriptionProvider()`** returns the same document as a model, for tools and tests.
 

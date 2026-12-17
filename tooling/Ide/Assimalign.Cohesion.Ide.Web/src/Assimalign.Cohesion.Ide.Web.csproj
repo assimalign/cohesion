@@ -8,6 +8,7 @@
         <CohesionProjectReference Include="Assimalign.Cohesion.OpenApi.Serialization" />
     </ItemGroup>
     <ItemGroup>
-        <CohesionSharedSource Include="Assimalign.Cohesion.Hosting" Module="RunFiles" />
+        <CohesionSharedSource Include="Assimalign.Cohesion.Hosting" Module="DevelopmentFiles" />
+        <CohesionSharedSource Include="Assimalign.Cohesion.Web.Hosting" Module="WebDevelopmentFiles" />
     </ItemGroup>
 </Project>

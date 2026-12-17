@@ -13,10 +13,10 @@ namespace Assimalign.Cohesion.Database.Hosting.Internal;
 /// <param name="Context">The application context.</param>
 /// <param name="Ownership">The products the application disposes.</param>
 /// <param name="Services">The lifecycle services, started before the servers.</param>
-/// <param name="ConnectionFile">The optional local publisher, invoked after the servers bind.</param>
+/// <param name="DevelopmentFiles">The optional local publisher, invoked after the servers bind.</param>
 internal sealed record DatabaseApplicationComposition(
     DatabaseApplicationOptions Options,
     DatabaseApplicationContext Context,
     DatabaseApplicationOwnership Ownership,
     IReadOnlyList<IHostService> Services,
-    ConnectionFilePublisher? ConnectionFile);
+    DatabaseDevelopmentFilePublisher? DevelopmentFiles);
