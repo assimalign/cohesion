@@ -95,12 +95,12 @@ public sealed class DocumentTargetsTests
         // Act
         QueryTarget target = targets.Find(query).ShouldNotBeNull();
         QueryRequest selected = target.CreateRequest(text, 7, text.Length);
-        QueryRequest whole = target.CreateRequest(text, 7, 7);
+        QueryRequest caret = target.CreateRequest(text, 7, 7);
         targets.Clear();
 
         // Assert
         selected.ShouldBe(new QueryRequest("sql", text, "db:original", 7, 16));
-        whole.ShouldBe(new QueryRequest("sql", text, "db:original"));
+        caret.ShouldBe(new QueryRequest("sql", text, "db:original", 7, 7));
         targets.Find(query).ShouldBeNull();
     }
 
@@ -120,16 +120,18 @@ public sealed class DocumentTargetsTests
             string sql = targets.NewPath("sql", "sample");
             string oql = targets.NewPath("oql", "sample");
             string gql = targets.NewPath("gql", "sample");
+            string http = targets.NewPath("http", "orders");
             string unknown = targets.NewPath("../outside", "../outside");
 
             // Assert
             Path.GetFileName(sql).ShouldBe("sample 1.csql");
             Path.GetFileName(oql).ShouldBe("sample 2.coql");
+            Path.GetFileName(http).ShouldBe("orders 4.chttp");
             Path.GetFileName(gql).ShouldBe("sample 3.cgql");
             Directory.GetParent(sql)!.Parent!.FullName.ShouldBe(root.FullName);
             Path.GetDirectoryName(unknown).ShouldBe(Path.GetDirectoryName(sql));
             Path.GetExtension(unknown).ShouldBe(".txt");
-            foreach (string path in new[] { sql, oql, gql, "SAMPLE.CSQL" })
+            foreach (string path in new[] { sql, oql, gql, http, "SAMPLE.CSQL" })
             {
                 Regex.IsMatch(path, QueryDocumentTypes.FileNamePattern).ShouldBeTrue();
             }

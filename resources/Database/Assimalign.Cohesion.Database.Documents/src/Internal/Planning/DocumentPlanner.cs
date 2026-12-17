@@ -123,6 +123,14 @@ internal sealed partial class DocumentPlanner
                     projection.Expression is OqlLiteralExpression { Value: null or JsonElement { ValueKind: JsonValueKind.Null } } or OqlMissingExpression) };
             }
         }
+        for (int position = 0; position < logical.Query.OrderBy.Count; position++)
+        {
+            if (logical.Query.OrderBy[position].Expression is OqlCallExpression call && DocumentVectors.IsDistance(call.Name))
+            {
+                access = VectorAccess(logical, call, position, indexes, access, outerNames is not null);
+                break;
+            }
+        }
         return new DocumentPlan(logical, collection, access);
     }
 
@@ -177,7 +185,8 @@ internal sealed partial class DocumentPlanner
         if (keys.Distinct().Count() != keys.Length)
         { throw new DocumentPlanningException("CD05001", ErrorMessages.IndexPathsDuplicate, create.Location); }
         return new DocumentCreateIndexPlan(ResolveCollection(create.Collection, create.Location), create.IndexName, keys, create.IsUnique, create.IfNotExists, create.IncludeMissing,
-            DocumentTextAnalysis.AnalyzerId(create.FullTextAnalyzer));
+            DocumentTextAnalysis.AnalyzerId(create.FullTextAnalyzer), (ushort)(create.VectorDimension ?? 0),
+            create.VectorSimilarity is null ? default : DocumentVectors.Similarity(create.VectorSimilarity));
     }
 
     private DocumentDropIndexPlan PlanDropIndex(OqlDropIndexExpression drop)
@@ -363,7 +372,7 @@ internal sealed partial class DocumentPlanner
         foreach (var index in indexes.OrderBy(index => index.Name, StringComparer.Ordinal))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (index.AnalyzerId != 0) { continue; }
+            if (index.AnalyzerId != 0 || index.Dimension != 0) { continue; }
             // Paths is empty for array indexes. Scalar-only queries never allocate
             // array scope state or enumerate keys merely to detect an array key.
             if (index.Paths.Count > 0) { AddCandidate(index, null); continue; }

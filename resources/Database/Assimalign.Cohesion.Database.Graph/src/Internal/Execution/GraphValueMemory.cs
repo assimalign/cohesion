@@ -26,7 +26,7 @@ internal static class GraphValueMemory
         {
             // Small reference leaves and boxed scalars can be shared by retained rows too.
             // Count their storage once, just like containers, rather than per reference.
-            string or byte[] => true,
+            string or byte[] or Types.DatabaseVector or GraphPoint => true,
             GraphNode or GraphRelationship => false, // Entity structs retain inline data per occurrence.
             _ => value is ValueType or IList or IReadOnlyList<GraphNode> or IReadOnlyList<GraphRelationship> or IReadOnlyDictionary<string, object?> or GraphPath or GraphOrderComparer.PreparedMap,
         };
@@ -35,6 +35,8 @@ internal static class GraphValueMemory
     {
         string text => 32L + 2L * text.Length,
         byte[] bytes => 32L + bytes.Length,
+        Types.DatabaseVector vector => 64L + 4L * vector.Dimension,
+        GraphPoint => 64,
         GraphNode => 64,
         GraphRelationship => 80,
         GraphPath => 64,

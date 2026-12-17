@@ -53,6 +53,8 @@ internal static partial class GraphExpressionEvaluator
             {
                 GqlScalarFunction.ElementId => first is GraphNode node ? node.Id.Value.ToString(CultureInfo.InvariantCulture) : ((GraphRelationship)first).Id.Value.ToString(CultureInfo.InvariantCulture),
                 GqlScalarFunction.Labels => ((GraphNode)first).Labels.Order(StringComparer.Ordinal).Cast<object?>().ToArray(),
+                GqlScalarFunction.Point => Point((IReadOnlyDictionary<string, object?>)first),
+                GqlScalarFunction.Vector => Vector((object?[])first, context),
                 GqlScalarFunction.Type => ((GraphRelationship)first).Type,
                 GqlScalarFunction.Properties => new ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>(Properties(first), StringComparer.Ordinal)),
                 GqlScalarFunction.Keys => Properties(first).Keys.Order(StringComparer.Ordinal).Cast<object?>().ToArray(),

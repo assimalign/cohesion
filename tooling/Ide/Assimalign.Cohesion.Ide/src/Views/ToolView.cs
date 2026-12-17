@@ -9,6 +9,7 @@ namespace Assimalign.Cohesion.Ide;
 [JsonDerivedType(typeof(ToolNode), "node")]
 [JsonDerivedType(typeof(TableView), "table")]
 [JsonDerivedType(typeof(PropertiesView), "properties")]
+[JsonDerivedType(typeof(TextView), "text")]
 [JsonDerivedType(typeof(FormView), "form")]
 [JsonDerivedType(typeof(MessagesView), "messages")]
 [JsonDerivedType(typeof(FileTransferView), "fileTransfer")]

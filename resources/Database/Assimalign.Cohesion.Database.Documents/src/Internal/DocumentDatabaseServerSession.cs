@@ -490,16 +490,6 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             ProtocolErrorCode code = exception is DatabaseParseException ? ProtocolErrorCode.ParseFailure :
                 exception is DatabaseOfflineException ? ProtocolErrorCode.Unavailable : ProtocolErrorCode.ExecutionFailure;
             IReadOnlyList<Diagnostic> diagnostics = exception is DatabaseException databaseException ? databaseException.Diagnostics : [];
-            // Preserve the existing offline evidence for root exceptions that predate the carrier.
-            // A supplied carrier always wins, including its source locations and ordering.
-            if (diagnostics.Count == 0 && exception is DatabaseOfflineException offline)
-            {
-                diagnostics = [new Diagnostic { Code = offline.Code, Message = offline.Message, Severity = DiagnosticSeverity.Error }];
-            }
-            else if (diagnostics.Count == 0 && exception is DatabaseTransactionCommitUnconfirmedException)
-            {
-                diagnostics = [new Diagnostic { Code = DocumentDatabase.OfflineCode, Message = exception.Message, Severity = DiagnosticSeverity.Error }];
-            }
             await WriteFrameAsync((ProtocolMessageType)DocumentProtocolMessageType.Failure,
                 CreateFailure(code, exception.Message, diagnostics).Encode(), cancellationToken).ConfigureAwait(false);
             return;

@@ -16,7 +16,7 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 
 public sealed class GraphFunctionReviewTests
 {
-    [Theory(DisplayName = "Cohesion Test [Graph] - Callback entity properties preserve cyclic, deep and large values and refuse a nested vector")]
+    [Theory(DisplayName = "Cohesion Test [Graph] - Callback entity properties preserve cyclic, deep and large values and refuse a nested geometry")]
     [InlineData("node")]
     [InlineData("relationship")]
     [InlineData("path")]
@@ -43,8 +43,8 @@ public sealed class GraphFunctionReviewTests
         properties["alias"] = children;
 
         function.Invoke(new GraphArguments([])).ShouldBeSameAs(entity);
-        var vector = DatabaseVector.Create([1f]);
-        leaf["value"] = vector;
+        var geometry = DatabaseGeometry.Parse("POINT EMPTY");
+        leaf["value"] = geometry;
         Should.Throw<DatabaseException>(() => function.Invoke(new GraphArguments([])))
             .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG05021");
 
@@ -54,7 +54,7 @@ public sealed class GraphFunctionReviewTests
         children[0].ShouldBeSameAs(properties);
         children[1].ShouldBeSameAs(deep);
         wide[^1].ShouldBeSameAs(leaf);
-        leaf["value"].ShouldBeSameAs(vector);
+        leaf["value"].ShouldBeSameAs(geometry);
         var array = new int?[] { 1, null };
         leaf["value"] = array;
         function.Invoke(new GraphArguments([])).ShouldBeSameAs(entity);

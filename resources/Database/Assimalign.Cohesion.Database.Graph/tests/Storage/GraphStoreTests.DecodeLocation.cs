@@ -69,12 +69,14 @@ public sealed partial class GraphStoreTests
     [InlineData("open")]
     [InlineData("label")]
     [InlineData("format")]
+    [InlineData("utf8")]
     public async Task Read_MalformedGraphPayload_ShouldReportItsPhysicalLocation(string operation)
     {
         await using var fixture = new Fixture();
         var writer = await fixture.Begin();
         var node = await fixture.Store.CreateNodeAsync(new StoredGraphNode(
-            (ulong)fixture.Storage.ReserveTransactionSequence(), ["Person"], Properties("rank", 7)),
+            (ulong)fixture.Storage.ReserveTransactionSequence(), ["Person"],
+            operation == "utf8" ? Properties("title", "café") : Properties("rank", 7)),
             TestLabelIds.All, writer);
         await fixture.Coordinator.CommitAsync(writer);
         var reader = await fixture.Begin();
@@ -86,8 +88,13 @@ public sealed partial class GraphStoreTests
         }
         byte[] original = unit.Data.ToArray();
         byte[] malformed = original.AsSpan().ToArray();
-        // Graph format 5's node label count follows the fixed 34-byte header.
+        // Graph format 6's node label count follows the fixed 34-byte header.
         if (operation == "format") { malformed[17] = byte.MaxValue; }
+        else if (operation == "utf8")
+        {
+            malformed.AsSpan().EndsWith("café"u8).ShouldBeTrue();
+            malformed[^1] = 0xFF;
+        }
         else { BinaryPrimitives.WriteInt32LittleEndian(malformed.AsSpan(34, 4), -1); }
         using (var bracket = fixture.Storage.BeginTransaction())
         {
@@ -98,7 +105,7 @@ public sealed partial class GraphStoreTests
         {
             var failure = Should.Throw<StorageCorruptionException>(() =>
             {
-                if (operation == "find") { fixture.Store.FindNode(node.Id, reader.Snapshot); }
+                if (operation is "find" or "utf8") { fixture.Store.FindNode(node.Id, reader.Snapshot); }
                 else if (operation == "open") { GraphStore.Open(fixture.Storage, fixture.Coordinator); }
                 else if (operation == "format") { GraphStore.EnsureIndexFormat(fixture.Storage); }
                 else { fixture.Store.GetNodes("Person", reader.Snapshot).ToArray(); }
@@ -106,6 +113,7 @@ public sealed partial class GraphStoreTests
             failure.PageId.ShouldBe(unit.PageId);
             failure.SlotIndex.ShouldBe(unit.SlotIndex);
             failure.Code.ShouldBe("CK06003");
+            if (operation == "utf8") { failure.InnerException.ShouldBeOfType<System.Text.DecoderFallbackException>(); }
             failure.Message.ShouldContain($"slot {unit.SlotIndex}", Case.Sensitive);
         }
         finally

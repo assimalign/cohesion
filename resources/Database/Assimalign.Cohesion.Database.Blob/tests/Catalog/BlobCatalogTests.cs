@@ -135,6 +135,11 @@ public sealed partial class BlobCatalogTests
     [Fact(DisplayName = "Cohesion Test [Database.Blob.Catalog] - Read: Should surface malformed live metadata rather than report it absent")]
     public async Task Read_ShouldRejectMalformedLiveMetadata()
     {
+        foreach (string field in new[] { "files", "item", "text/plain" })
+        {
+            await Read_InvalidUtf8_ShouldReportCatalogCorruptionAsync(field);
+        }
+
         await using var database = new TestDatabase();
         var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         await database.Catalog.SaveContainerAsync(new BlobContainerMetadata(Guid.NewGuid(), "files"), writer);
@@ -152,6 +157,50 @@ public sealed partial class BlobCatalogTests
         var reader = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
         Should.Throw<BlobCatalogException>(() => database.Catalog.FindContainer("files", reader.Snapshot));
         await database.Coordinator.RollbackAsync(reader);
+    }
+
+    private static async Task Read_InvalidUtf8_ShouldReportCatalogCorruptionAsync(string field)
+    {
+        // Arrange
+        await using var database = new TestDatabase();
+        var container = new BlobContainerMetadata(Guid.NewGuid(), "files");
+        var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+        await database.Catalog.SaveContainerAsync(container, writer);
+        await database.Catalog.SaveBlobAsync(Entry(container.Id, "item"), writer);
+        await database.Coordinator.CommitAsync(writer);
+        StorageUnit unit;
+        using (var iterator = database.Storage.GetUnitIterator(0))
+        {
+            do
+            {
+                iterator.MoveNext().ShouldBeTrue();
+                unit = iterator.Current;
+            }
+            while (unit.Data.Span[16] != (field == "files" ? 1 : 2));
+        }
+
+        byte[] record = unit.Data.ToArray();
+        // Both names start at byte 38. Content type follows the blob name and length.
+        int offset = field == "text/plain" ? 38 + "item".Length + sizeof(long) + sizeof(int) : 38;
+        record.AsSpan(offset).StartsWith(System.Text.Encoding.UTF8.GetBytes(field)).ShouldBeTrue();
+        record[offset] = 0x80;
+        using (var bracket = database.Storage.BeginTransaction())
+        {
+            database.Storage.UpdateEntry(bracket, unit.PageId, unit.SlotIndex, record);
+            bracket.Commit();
+        }
+
+        // Act
+        var failure = Should.Throw<BlobCatalogException>(() => BlobCatalog.Open(database.Storage, database.Coordinator));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB06006");
+        var corruption = StorageCorruptionException.Find(failure).ShouldNotBeNull();
+        corruption.Code.ShouldBe("CK06003");
+        corruption.PageId.ShouldBe(unit.PageId);
+        corruption.SlotIndex.ShouldBe(unit.SlotIndex);
+        corruption.InnerException.ShouldBeOfType<BlobCatalogException>()
+            .InnerException.ShouldBeOfType<System.Text.DecoderFallbackException>();
     }
 
     /// <summary>

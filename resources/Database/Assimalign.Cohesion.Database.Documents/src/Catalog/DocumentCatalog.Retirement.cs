@@ -30,7 +30,7 @@ public sealed partial class DocumentCatalog
         bool detached = false;
         foreach (var pair in _registrations.ToArray())
         {
-            if (pair.Value.Root < 0 || pair.Key >= _coordinator.PruneBound.Value || _indexOwners.ContainsKey(pair.Key)) { continue; }
+            if (pair.Value.Root < 0 || Generation(pair.Key) >= _coordinator.PruneBound.Value || _indexOwners.ContainsKey(pair.Key)) { continue; }
             var bytes = _storage.ReadEntry(pair.Value.Page, pair.Value.Slot).ToArray();
             BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(26), -pair.Value.Root);
             using var bracket = _storage.BeginTransaction();
@@ -83,17 +83,21 @@ public sealed partial class DocumentCatalog
         }
     }
 
+    // The companion's upper bit identifies a page owner. It does not
+    // participate in sequence comparisons against a reader horizon.
+    private static ulong Generation(ulong owner) => owner & long.MaxValue;
+
     // 0 live, 1 pinned, 2 unreachable. A receipt cannot override recovered liveness.
     private int IndexRetirementStatus(ulong owner, TransactionSequence bound, bool receipt)
     {
         lock (_sync)
         {
-            if (owner >= bound.Value) { return 1; }
+            if (Generation(owner) >= bound.Value) { return 1; }
             if (!_indexOwners.TryGetValue(owner, out var versions)) { return 2; }
             int status = 2;
             for (var reference = versions.First; reference is not null; reference = reference.Next)
             {
-                if (Read(reference, versions.Matches) is not { } found || found.Record.Index?.ObjectId != owner) { continue; }
+                if (Read(reference, versions.Matches) is not { } found || found.Record.Index?.ObjectId != Generation(owner)) { continue; }
                 if (receipt && found.Deleter == TransactionSequence.None) { return 0; }
                 if (reference.Writer >= bound || found.Deleter >= bound) { status = Math.Min(status, 1); }
                 else if (found.Deleter == TransactionSequence.None) { return 0; }

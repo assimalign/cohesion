@@ -165,8 +165,14 @@ public class CompiledSchemaTests
         SqlSchemaValidationException exception = Should.Throw<SqlSchemaValidationException>(
             () => SqlSchemaCompiler.Compile(declaration));
 
+        exception.Diagnostics.Count.ShouldBe(exception.Errors.Count);
+        exception.Diagnostics.ShouldAllBe(diagnostic => diagnostic.Code == "CS03101");
+        exception.Diagnostics[0].Message.ShouldBe(exception.Message);
         exception.Errors.ShouldContain(error =>
             error.Code == SqlSchemaValidationErrorCode.DuplicateDeclaration && error.Declaration == "orders");
+        exception.Diagnostics.Count.ShouldBe(exception.Errors.Count);
+        exception.Diagnostics.ShouldAllBe(diagnostic => diagnostic.Code == "CS03101");
+        exception.Diagnostics[0].Message.ShouldBe(exception.Message);
         exception.Errors.ShouldContain(error =>
             error.Code == SqlSchemaValidationErrorCode.UnknownReference && error.Declaration == "reader.missing");
     }
@@ -243,6 +249,7 @@ public class CompiledSchemaTests
 
         SqlSchemaMigrationException exception = Should.Throw<SqlSchemaMigrationException>(
             () => SqlSchemaMigrationPlanner.Plan(current, refused));
+        exception.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
         exception.Message.ShouldContain("People.Age");
 
         SqlSchemaMigrationOperation operation = SqlSchemaMigrationPlanner.Plan(current, allowed).Operations.ShouldHaveSingleItem();
@@ -280,6 +287,7 @@ public class CompiledSchemaTests
         SqlSchemaMigrationException exception = Should.Throw<SqlSchemaMigrationException>(
             () => SqlSchemaMigrationPlanner.Plan(current, desired));
 
+        exception.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
         exception.Message.ShouldContain("changes principals");
     }
 

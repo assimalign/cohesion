@@ -563,6 +563,8 @@ public sealed class GqlProfileExecutionTests
             ["toString"] = new("RETURN toString(42)", [["42"]]),
             ["toInteger"] = new("RETURN toInteger(2.5)", [[2L]]),
             ["toFloat"] = new("RETURN toFloat('2.5')", [[2.5d]]),
+            ["point"] = new("RETURN point({x:1,y:2}).srid", [[7203L]]),
+            ["vector"] = new("RETURN vector([1,2])=vector([1,2])", [[true]]),
             ["toBoolean"] = new("RETURN toBoolean('true')", [[true]]),
             ["current_date"] = new("RETURN CURRENT_DATE=CURRENT_DATE", [[true]]),
             ["current_timestamp"] = new("RETURN CURRENT_TIMESTAMP=CURRENT_TIMESTAMP", [[true]]),

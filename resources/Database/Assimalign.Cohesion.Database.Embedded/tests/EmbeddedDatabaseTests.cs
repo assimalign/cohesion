@@ -40,7 +40,19 @@ public class EmbeddedDatabaseTests
     public void Create_WithoutEngines_ShouldThrow()
     {
         // Act & Assert
-        Should.Throw<DatabaseException>(() => EmbeddedDatabase.Create(_ => { }));
+        Should.Throw<DatabaseException>(() => EmbeddedDatabase.Create(_ => { }))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK08004");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Embedded registration rejects a null engine")]
+    public void Create_NullEngine_ShouldReportInvalidRegistration()
+    {
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => EmbeddedDatabase.Create(options => options.Engines.Add(null!)));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK08004");
+        failure.Diagnostics[0].Message.ShouldBe(failure.Message);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Embedded: Rejects colliding engine names")]
@@ -51,7 +63,7 @@ public class EmbeddedDatabaseTests
         {
             options.Engines.Add(new TestDatabaseEngine("kv", EngineModel.KeyValuePair));
             options.Engines.Add(new TestDatabaseEngine("kv", EngineModel.Document));
-        }));
+        })).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK08004");
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - Embedded: Disposal stops engines in reverse order")]

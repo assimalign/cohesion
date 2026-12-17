@@ -11,39 +11,25 @@ namespace Assimalign.Cohesion.Database;
 /// </summary>
 public class DatabaseException : Exception
 {
-    /// <summary>Gets the complete diagnostics, ordered by source offset; empty when none were supplied.</summary>
-    public IReadOnlyList<Diagnostic> Diagnostics { get; } = Array.Empty<Diagnostic>();
-
-    /// <summary>
-    /// Initializes a new instance of <see cref="DatabaseException"/>.
-    /// </summary>
-    public DatabaseException() { }
-
-    /// <summary>
-    /// Initializes a new instance of <see cref="DatabaseException"/> with a message.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    public DatabaseException(string message)
-        : base(message) { }
-
-    /// <summary>
-    /// Initializes a new instance of <see cref="DatabaseException"/> with a message and inner exception.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    /// <param name="innerException">The underlying cause.</param>
-    public DatabaseException(string message, Exception? innerException)
-        : base(message, innerException) { }
+    /// <summary>Gets the nonempty list of coded diagnostics, ordered by source offset.</summary>
+    public IReadOnlyList<Diagnostic> Diagnostics { get; }
 
     /// <summary>Initializes a database failure with its complete structured diagnostics.</summary>
     /// <param name="message">The error message, without a diagnostic code prefix.</param>
     /// <param name="diagnostics">The diagnostics, copied and ordered by start offset; unlocated diagnostics follow located ones.</param>
     /// <param name="innerException">The underlying cause, or null.</param>
     /// <exception cref="ArgumentNullException"><paramref name="diagnostics"/> is null.</exception>
+    /// <exception cref="ArgumentException">The collection is empty or contains a diagnostic without a code.</exception>
     public DatabaseException(string message, IEnumerable<Diagnostic> diagnostics, Exception? innerException = null)
         : base(message, innerException)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);
-        Diagnostics = Array.AsReadOnly(diagnostics.OrderBy(diagnostic => diagnostic.Start is null).ThenBy(diagnostic => diagnostic.Start).ToArray());
+        var ordered = diagnostics.OrderBy(diagnostic => diagnostic?.Start is null).ThenBy(diagnostic => diagnostic?.Start).ToArray();
+        if (ordered.Length == 0 || Array.Exists(ordered, diagnostic => string.IsNullOrWhiteSpace(diagnostic?.Code)))
+        {
+            throw new ArgumentException(ErrorMessages.CodedDiagnosticsRequired, nameof(diagnostics));
+        }
+        Diagnostics = Array.AsReadOnly(ordered);
     }
 
     internal static DatabaseException CreateRootFailure(string code, string message)

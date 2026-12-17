@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -486,7 +487,7 @@ public sealed partial class BTreeIndex
         _latch.EnterWrite();
         try
         {
-            InsertCore(transaction, key.Encoded.Span, entryReference, writer.Value, deleter.Value, payload.Span);
+            InsertCore(transaction, key.Encoded.Span, entryReference, writer.Value, deleter.Value, payload.Span, cancellationToken: cancellationToken);
         }
         finally
         {
@@ -501,10 +502,9 @@ public sealed partial class BTreeIndex
     /// A physical (writer-zero) entry is unversioned: replacement is visible at latch release,
     /// rollback reverts it, and a snapshot does not pin its payload. Equal-length payloads are overwritten in place.
     /// Identical bytes still take the page write lock without changing the entry body.
-    /// Growth splits with the old entry still present, then replaces it only once the leaf has room.
-    /// Cancellation is honored before changing the entry's page and between splits. A failed split
-    /// can leave structural changes that misroute seeks until rollback; the caller owns the physical
-    /// bracket and must roll it back on failure.
+    /// Growth stages the replacement in the split before publishing either half.
+    /// Cancellation is honored before changing the live page.
+    /// The caller owns the physical bracket and must roll it back on failure.
     /// </remarks>
     /// <param name="transaction">The physical write bracket.</param>
     /// <param name="key">The entry key.</param>
@@ -538,47 +538,34 @@ public sealed partial class BTreeIndex
             if (leaf.GetWriter(at) != 0 || leaf.GetDeleter(at) != 0)
             { throw new IndexException(ErrorMessages.PayloadReplacementRequiresPhysical); }
         }
-        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, entryReference, 0);
-        List<PathEntry>? path = null;
-        int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
-        while (true)
+        cancellationToken.ThrowIfCancellationRequested();
+        using var writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
+        var node = OpenNode(writable.Page.AsBodySpan(), leafId);
+        var oldPayload = node.GetPayload(at);
+        if (oldPayload.SequenceEqual(payload.Span)) { return true; }
+        if (oldPayload.Length == payload.Length)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using (var handle = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch))
-            {
-                var leaf = OpenNode(handle.Page.AsBodySpan(), leafId);
-                var oldPayload = leaf.GetPayload(at);
-                if (oldPayload.SequenceEqual(payload.Span)) { return true; }
-                if (oldPayload.Length == payload.Length)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    payload.Span.CopyTo(oldPayload);
-                    handle.MarkDirty();
-                    return true;
-                }
-
-                int old = BTreeNode.LeafEntrySize(key.Length, oldPayload.Length) + BTreeNode.DirectorySlotSize;
-                if (needed <= leaf.FreeSpace + leaf.OrphanedLeafBytes + old)
-                {
-                    ReplaceLeafPayload(leaf, at, key.Encoded.Span, entryReference, payload.Span, cancellationToken);
-                    handle.MarkDirty();
-                    return true;
-                }
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            if (path is null)
-            {
-                path = new List<PathEntry>();
-                leafId = Descend(position, path);
-            }
-            leafId = SplitLeaf(transaction, path, leafId, at, position, needed, replacing: true);
-            using var read = _storage.PageManager.GetPage((PageId)leafId);
-            at = OpenNode(read.Page.AsBodySpan(), leafId).FindLowerBound(position);
-            // Both halves are nonempty, so the target leaf loses at least one entry.
-            // A leaf holding only the old entry always fits its bounded replacement:
-            // even its maximum key and payload occupy only 2,078 of 8,064 bytes.
+            payload.Span.CopyTo(oldPayload);
+            writable.MarkDirty();
+            return true;
         }
+
+        int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
+        int old = BTreeNode.LeafEntrySize(key.Length, oldPayload.Length) + BTreeNode.DirectorySlotSize;
+        if (needed <= node.FreeSpace + node.OrphanedLeafBytes + old)
+        {
+            ReplaceLeafPayload(node, at, key.Encoded.Span, entryReference, payload.Span, cancellationToken);
+            writable.MarkDirty();
+            return true;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var position = BTreeSearchKey.AtEntry(key.Encoded.Span, entryReference, 0);
+        var path = new List<PathEntry>();
+        Descend(position, path);
+        SplitLeaf(transaction, path, writable, at, position, 0, payload.Span, cancellationToken, replacing: true);
+        return true;
     }
 
     private static void ReplaceLeafPayload(BTreeNode leaf, int at, ReadOnlySpan<byte> key,
@@ -1256,58 +1243,52 @@ public sealed partial class BTreeIndex
         long leafId = Descend(position, path);
         int? cachedAt = unique ? CheckUniqueAndPrune(transaction, position, leafId, pruneBound, cancellationToken) : null;
 
-        while (true)
+        cancellationToken.ThrowIfCancellationRequested();
+        bool fits;
+        bool fitsAfterCompaction;
+        int at;
+
+        using (var handle = _storage.PageManager.GetPage((PageId)leafId))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            bool fits;
-            bool fitsAfterCompaction;
-            int at;
+            var node = OpenNode(handle.Page.AsBodySpan(), leafId);
 
-            using (var handle = _storage.PageManager.GetPage((PageId)leafId))
+            // An entry's identity is unique — the order is total only because it
+            // is, and a separator can only fall between two different entries.
+            // An equal entry would be in this leaf, at the insert position.
+            // PostgreSQL treats a duplicate heap TID the same way, as corruption
+            // (nbtsearch.c, _bt_binsrch_insert).
+            at = cachedAt ?? node.FindLowerBound(position);
+            if (at < node.EntryCount && node.CompareToEntry(position, at) == 0)
             {
-                var node = OpenNode(handle.Page.AsBodySpan(), leafId);
-
-                // An entry's identity is unique — the order is total only because it
-                // is, and a separator can only fall between two different entries.
-                // An equal entry would be in this leaf, at the insert position.
-                // PostgreSQL treats a duplicate heap TID the same way, as corruption
-                // (nbtsearch.c, _bt_binsrch_insert).
-                at = cachedAt ?? node.FindLowerBound(position);
-                cachedAt = null;
-                if (at < node.EntryCount && node.CompareToEntry(position, at) == 0)
-                {
-                    throw new IndexException(
-                        string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexInsertCoreIndex, Name, entryReference, writer));
-                }
-
-                int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
-                fits = needed <= node.FreeSpace;
-
-                // Undo removals (erase, purge) orphan entry bytes. A leaf they fill is
-                // compacted rather than split: a split there would divide too few
-                // entries — none at all, when an undo emptied the leaf.
-                fitsAfterCompaction = !fits && needed <= node.FreeSpace + node.OrphanedLeafBytes;
+                throw new IndexException(
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexInsertCoreIndex, Name, entryReference, writer));
             }
 
-            if (fits || fitsAfterCompaction)
-            {
-                using var writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
-                var writableNode = OpenNode(writable.Page.AsBodySpan(), leafId);
+            int needed = BTreeNode.LeafEntrySize(key.Length, payload.Length);
+            fits = needed <= node.FreeSpace;
 
-                // The position the read pass found still holds: the write latch kept
-                // the leaf unchanged, and compaction keeps its entries and their order.
-                if (fitsAfterCompaction)
-                {
-                    RebuildLeaf(ref writableNode, writableNode.EntryCount, writableNode.PrevLeaf, writableNode.NextLeaf);
-                }
-
-                writableNode.InsertLeafEntry(at, key, entryReference, writer, deleter, payload);
-                writable.MarkDirty();
-                return;
-            }
-
-            leafId = SplitLeaf(transaction, path, leafId, at, position, BTreeNode.LeafEntrySize(key.Length, payload.Length));
+            // Undo removals (erase, purge) orphan entry bytes. A leaf they fill is
+            // compacted rather than split: a split there would divide too few
+            // entries — none at all, when an undo emptied the leaf.
+            fitsAfterCompaction = !fits && needed <= node.FreeSpace + node.OrphanedLeafBytes;
         }
+
+        using var writable = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch);
+        if (!fits && !fitsAfterCompaction)
+        {
+            SplitLeaf(transaction, path, writable, at, position, deleter, payload, cancellationToken);
+            return;
+        }
+
+        // The write latch preserves the insertion slot through compaction.
+        var writableNode = OpenNode(writable.Page.AsBodySpan(), leafId);
+        if (fitsAfterCompaction)
+        {
+            RebuildLeaf(ref writableNode, writableNode.EntryCount, writableNode.PrevLeaf, writableNode.NextLeaf);
+        }
+
+        writableNode.InsertLeafEntry(at, key, entryReference, writer, deleter, payload);
+        writable.MarkDirty();
     }
 
     private long DescendToLeftmostLeaf()
@@ -1357,69 +1338,124 @@ public sealed partial class BTreeIndex
         }
     }
 
-    private long SplitLeaf(StorageTransaction transaction, List<PathEntry> parentPath, long leafId, int at,
-        in BTreeSearchKey position, int incomingSize, bool replacing = false)
+    private void SplitLeaf(StorageTransaction transaction, List<PathEntry> parentPath, StoragePageHandle leafHandle,
+        int at, in BTreeSearchKey position, ulong deleter, ReadOnlySpan<byte> payload,
+        CancellationToken cancellationToken, bool replacing = false)
     {
-        Separator separator;
-        long siblingId;
-        int count;
-
-        using (var leafHandle = _storage.OpenPageForWrite(transaction, (PageId)leafId, _latch))
-        using (var siblingHandle = _storage.AllocatePageForWrite(transaction, PageType.Index, _latch, _objectId))
+        long leafId = (long)leafHandle.Id;
+        int incomingSize = BTreeNode.LeafEntrySize(position.Key.Length, payload.Length);
+        var leaf = OpenNode(leafHandle.Page.AsBodySpan(), leafId);
+        int count = leaf.EntryCount;
+        if (count < 2)
         {
-            var leaf = OpenNode(leafHandle.Page.AsBodySpan(), leafId);
-            count = leaf.EntryCount;
-
-            if (count < 2)
-            {
-                // Unreachable while inserts compact orphaned bytes first: a compacted
-                // leaf with fewer than two entries always has room for one more.
-                throw InvariantViolated(leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitLeafIndex, Name, leafId, count));
-            }
-
-            bool endOfRun = at == count && leaf.GetKey(0).SequenceEqual(position.Key)
-                && (leaf.NextLeaf < 0 || IsEndOfRun(parentPath, position.Key));
-            int mid = ChooseLeafSplit(leaf, at, endOfRun, position, incomingSize, replacing);
-            separator = BTreeEntryOrder.BuildSeparator(leaf, mid - 1, mid);
-            EnsureLeafSeparator(leaf, leafId, mid, separator);
-
-            var sibling = BTreeNode.Initialize(siblingHandle.Page.AsBodySpan(), BTreeNode.LeafKind);
-            siblingId = (long)siblingHandle.Id;
-
-            // Move the entries after the split point to the sibling.
-            for (int i = mid; i < count; i++)
-            {
-                sibling.InsertLeafEntry(
-                    i - mid, leaf.GetKey(i), leaf.GetEntryReference(i), leaf.GetWriter(i), leaf.GetDeleter(i), leaf.GetPayload(i));
-            }
-
-            // Fix the sibling chain.
-            long oldNext = leaf.NextLeaf;
-            sibling.NextLeaf = oldNext;
-            sibling.PrevLeaf = leafId;
-
-            if (oldNext >= 0)
-            {
-                using var oldNextHandle = _storage.OpenPageForWrite(transaction, (PageId)oldNext, _latch);
-                var oldNextNode = OpenNode(oldNextHandle.Page.AsBodySpan(), oldNext);
-                oldNextNode.PrevLeaf = siblingId;
-                oldNextHandle.MarkDirty();
-            }
-
-            // Rebuild the source with the lower half (reclaims the moved bytes).
-            RebuildLeaf(ref leaf, mid, leaf.PrevLeaf, siblingId);
-
-            leafHandle.MarkDirty();
-            siblingHandle.MarkDirty();
+            // A compacted leaf with fewer than two entries always has room for one more.
+            throw InvariantViolated(leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitLeafIndex, Name, leafId, count));
         }
 
-        IndexEventSource.Log.PageSplit(_storage, Name, leafId, leaf: true, count);
+        bool endOfRun = at == count && leaf.GetKey(0).SequenceEqual(position.Key)
+            && (leaf.NextLeaf < 0 || IsEndOfRun(parentPath, position.Key));
+        int mid = ChooseLeafSplit(leaf, at, endOfRun, position, incomingSize, replacing);
+        var separator = BTreeEntryOrder.BuildSeparator(leaf, mid - 1, mid);
+        EnsureLeafSeparator(leaf, leafId, mid, separator);
+        bool goesLeft = IsBeforeSeparator(position, separator.AsSearchKey());
 
-        long leftId = InsertIntoParent(transaction, parentPath, leafId, separator, siblingId);
-        if (IsBeforeSeparator(position, separator.AsSearchKey())) { return leftId; }
-        var parent = parentPath[^1];
-        parentPath[^1] = new PathEntry(parent.PageId, parent.Slot + 1);
-        return siblingId;
+        // Under the existing tree write latch, take only fail-fast page locks. Keep
+        // the pins too: re-pinning after publication could fail under pool pressure.
+        long oldNext = leaf.NextLeaf;
+        using var nextHandle = oldNext < 0 ? null : _storage.OpenPageForWrite(transaction, (PageId)oldNext, _latch);
+        var next = nextHandle is null ? default : OpenNode(nextHandle.Page.AsBodySpan(), oldNext);
+        var parents = new BTreeSplitParent[parentPath.Count];
+        StoragePageHandle[] pages = [];
+        try
+        {
+            int needed = ClaimParents(transaction, parentPath, parents, separator, cancellationToken);
+            pages = new StoragePageHandle[needed];
+            for (int i = 0; i < needed; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                pages[i] = _storage.AllocatePageForWrite(transaction, PageType.Index, _latch, _objectId);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var siblingHandle = pages[0];
+            long siblingId = (long)siblingHandle.Id;
+            var sibling = BTreeNode.Initialize(siblingHandle.Page.AsBodySpan(), BTreeNode.LeafKind);
+            sibling.NextLeaf = oldNext;
+            sibling.PrevLeaf = leafId;
+            Span<byte> staged = stackalloc byte[leaf.Body.Length];
+            var left = BTreeNode.Initialize(staged, BTreeNode.LeafKind);
+            left.PrevLeaf = leaf.PrevLeaf;
+            left.NextLeaf = siblingId;
+            for (int i = 0; i < count; i++)
+            {
+                if (replacing && i == at) { continue; }
+                var half = i < mid ? left : sibling;
+                half.InsertLeafEntry(half.EntryCount, leaf.GetKey(i), leaf.GetEntryReference(i),
+                    leaf.GetWriter(i), leaf.GetDeleter(i), leaf.GetPayload(i));
+            }
+
+            // Include the incoming entry before publication. A retry on the live
+            // tree would introduce another fallible pin and cancellation point.
+            var target = goesLeft ? left : sibling;
+            if (incomingSize > target.FreeSpace)
+            {
+                throw InvariantViolated(leafId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitLeafIndex, Name, leafId, count));
+            }
+            target.InsertLeafEntry(goesLeft ? at : at - mid, position.Key, position.EntryReference, position.Writer, deleter, payload);
+
+            InsertIntoParent(parents, pages.AsSpan(1), left, separator, siblingId, sibling, cancellationToken);
+            staged.CopyTo(leaf.Body);
+            if (nextHandle is not null)
+            {
+                next.PrevLeaf = siblingId;
+                nextHandle.MarkDirty();
+            }
+            leafHandle.MarkDirty();
+            siblingHandle.MarkDirty();
+            IndexEventSource.Log.PageSplit(_storage, Name, leafId, leaf: true, count);
+
+            for (int i = parents.Length - 1; i >= 0 && parents[i].Promoted is not null; i--)
+            {
+                IndexEventSource.Log.PageSplit(_storage, Name, (long)parents[i].Handle.Id, leaf: false, parents[i].EntryCount);
+            }
+            if (pages.Length == parents.Length + 2) { IndexEventSource.Log.RootGrown(_storage, Name, RootPageId); }
+        }
+        finally
+        {
+            for (int i = pages.Length - 1; i >= 0; i--) { pages[i]?.Dispose(); }
+            foreach (var parent in parents) { parent.Handle?.Dispose(); }
+        }
+    }
+
+    // Return one page per split, plus the relocated lower half if the root grows.
+    private int ClaimParents(StorageTransaction transaction, List<PathEntry> path,
+        Span<BTreeSplitParent> parents, Separator separator, CancellationToken cancellationToken)
+    {
+        for (int depth = path.Count - 1; depth >= 0; depth--)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (id, slot) = path[depth];
+            ref var step = ref parents[depth];
+            step.Handle = _storage.OpenPageForWrite(transaction, (PageId)id, _latch);
+            var parent = OpenNode(step.Handle.Page.AsBodySpan(), id);
+            step.Position = slot + 1;
+            step.EntryCount = parent.EntryCount;
+            EnsureSeparatorOrder(parent, id, step.Position, separator);
+            if (BTreeNode.InternalEntrySize(separator.Key.Length, separator.Tiebreaker) <= parent.FreeSpace)
+            {
+                return path.Count - depth;
+            }
+
+            if (parent.EntryCount < 2)
+            {
+                throw InvariantViolated(id, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitIndex, Name, id, parent.EntryCount));
+            }
+            step.Mid = ChooseInternalSplit(parent);
+            separator = Separator.FromNode(parent, step.Mid);
+            step.Promoted = separator;
+        }
+
+        return path.Count + 2;
     }
 
     /// <summary>
@@ -1435,7 +1471,7 @@ public sealed partial class BTreeIndex
     /// single-value strategies (<c>nbtsplitloc.c:287-292,971,987-1033</c>): its
     /// single-value strategy also requires the whole page, including the new item,
     /// to contain duplicates. Both existing halves must be nonempty; the incoming
-    /// entry follows on re-descent.
+    /// entry is staged on the selected side.
     /// </summary>
     private static int ChooseLeafSplit(in BTreeNode leaf, int at, bool endOfRun,
         in BTreeSearchKey position, int incomingSize, bool replacing)
@@ -1471,7 +1507,11 @@ public sealed partial class BTreeIndex
                 distance = candidateDistance;
             }
         }
-        return best; // InsertCore's retry remains the safety net.
+        // A fitting cut exists. If the cut at the incoming slot sends it
+        // to an overfull side, move one entry to the other side and send it
+        // there instead. That side held less than one incoming footprint and
+        // now needs at most three maximum footprints (3 * 2,078 < 8,064).
+        return best;
     }
 
     private static bool FitsLeafHalf(in BTreeNode leaf, int mid, int at, in BTreeSearchKey position,
@@ -1546,185 +1586,83 @@ public sealed partial class BTreeIndex
     }
 
     /// <summary>
-    /// Attaches <paramref name="childId"/> — the new right half of
-    /// <paramref name="splitId"/>, the child the last path entry descended into —
-    /// directly after that child in its parent, at the slot the descent recorded.
-    /// Separators are unique under the entry order, so the slot always agrees with
-    /// the separator's value; <see cref="EnsureSeparatorOrder"/> checks that it does.
+    /// Stages a split parent before promoting its separator. The first parent with room
+    /// (or the fixed root) publishes first. As the recursion unwinds each caller installs
+    /// its staged body without opening another page or checking cancellation again.
     /// </summary>
-    /// <returns>
-    /// The page now holding the split node's lower half: <paramref name="splitId"/>,
-    /// unless that node was the root, whose contents move to a new page.
-    /// </returns>
-    private long InsertIntoParent(StorageTransaction transaction, List<PathEntry> parentPath, long splitId, Separator separator, long childId)
+    private void InsertIntoParent(ReadOnlySpan<BTreeSplitParent> parents, ReadOnlySpan<StoragePageHandle> pages,
+        BTreeNode left, Separator separator, long siblingId, BTreeNode sibling, CancellationToken cancellationToken)
     {
-        if (parentPath.Count == 0)
+        if (parents.IsEmpty)
         {
-            long leftId = GrowRoot(transaction, separator, childId);
-            parentPath.Add(new PathEntry(RootPageId, -1));
-            return leftId;
+            GrowRoot(pages[0], left, separator, siblingId, sibling, cancellationToken);
+            return;
         }
 
-        var (parentId, splitSlot) = parentPath[^1];
-
-        // Child c(p) sits in slot p - 1 (c(0) is the leftmost child), so the new
-        // separator goes to directory index p and its child becomes c(p + 1).
-        int position = splitSlot + 1;
-
-        using (var parentHandle = _storage.OpenPageForWrite(transaction, (PageId)parentId, _latch))
+        ref readonly var step = ref parents[^1];
+        long parentId = (long)step.Handle.Id;
+        var parent = OpenNode(step.Handle.Page.AsBodySpan(), parentId);
+        if (step.Promoted is null)
         {
-            var parent = OpenNode(parentHandle.Page.AsBodySpan(), parentId);
+            cancellationToken.ThrowIfCancellationRequested();
+            parent.InsertInternalEntry(step.Position, separator.AsSearchKey(), siblingId);
+            step.Handle.MarkDirty();
+            return;
+        }
 
-            // Checked before the parent changes at all — a full parent would
-            // otherwise split around a separator it cannot accept.
-            EnsureSeparatorOrder(parent, parentId, position, separator);
-
-            if (BTreeNode.InternalEntrySize(separator.Key.Length, separator.Tiebreaker) <= parent.FreeSpace)
+        // The promoted separator's child becomes the right half's leftmost child.
+        // Both byte-balanced halves have room for the incoming separator.
+        cancellationToken.ThrowIfCancellationRequested();
+        var rightHandle = pages[0];
+        long rightId = (long)rightHandle.Id;
+        int mid = step.Mid;
+        int position = step.Position;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(parent.Body.Length);
+        try
+        {
+            var lower = BTreeNode.Initialize(buffer.AsSpan(0, parent.Body.Length), BTreeNode.InternalKind);
+            var upper = BTreeNode.Initialize(rightHandle.Page.AsBodySpan(), BTreeNode.InternalKind);
+            lower.LeftmostChild = parent.LeftmostChild;
+            upper.LeftmostChild = parent.GetChild(mid);
+            for (int i = 0; i < step.EntryCount; i++)
             {
-                parent.InsertInternalEntry(position, separator.AsSearchKey(), childId);
-                parentHandle.MarkDirty();
-                return splitId;
+                if (i == mid) { continue; }
+                var half = i < mid ? lower : upper;
+                half.InsertInternalEntry(half.EntryCount, parent.GetSeparator(i), parent.GetChild(i));
             }
+
+            bool goesLeft = position <= mid;
+            int targetPosition = goesLeft ? position : position - mid - 1;
+            var target = goesLeft ? lower : upper;
+            EnsureSeparatorOrder(target, goesLeft ? parentId : rightId, targetPosition, separator);
+            target.InsertInternalEntry(targetPosition, separator.AsSearchKey(), siblingId);
+
+            InsertIntoParent(parents[..^1], pages[1..], lower, step.Promoted, rightId, upper, cancellationToken);
+            lower.Body.CopyTo(parent.Body);
+            step.Handle.MarkDirty();
+            rightHandle.MarkDirty();
         }
-
-        // The parent is full: split it, then attach the child to whichever half now
-        // holds the child that split. Children c(0)..c(mid) stay left; c(mid + 1)
-        // became the sibling's leftmost child.
-        var (mid, parentLeftId, parentSiblingId) = SplitInternal(transaction, parentPath);
-
-        long target = position <= mid ? parentLeftId : parentSiblingId;
-        int targetPosition = position <= mid ? position : position - mid - 1;
-
-        // SplitInternal leaves the repaired ancestry of the parent's lower half. Moving
-        // right changes only its last child slot; append the relocated parent/child slot.
-        if (position > mid)
+        finally
         {
-            var ancestor = parentPath[^1];
-            parentPath[^1] = new PathEntry(ancestor.PageId, ancestor.Slot + 1);
+            ArrayPool<byte>.Shared.Return(buffer);
         }
-        parentPath.Add(new PathEntry(target, targetPosition - 1));
-
-        using var targetHandle = _storage.OpenPageForWrite(transaction, (PageId)target, _latch);
-        var targetNode = OpenNode(targetHandle.Page.AsBodySpan(), target);
-        EnsureSeparatorOrder(targetNode, target, targetPosition, separator);
-        targetNode.InsertInternalEntry(targetPosition, separator.AsSearchKey(), childId);
-        targetHandle.MarkDirty();
-        return splitId;
     }
 
     /// <summary>
-    /// Completes a root split without moving the root: the root's contents (its
-    /// lower half, after the split) move to a new page, and the root page becomes an
-    /// internal node over that page and <paramref name="childId"/>. The root id never
-    /// changes, so nothing outside the tree's own pages has to change with it — a
-    /// rollback or a crash reverts the root page like any other.
+    /// The caller already owns the fixed root. Relocate its staged lower half to a
+    /// new child, then reuse the scratch body for the new root over the two children.
     /// </summary>
-    /// <returns>The new page holding the old root's contents.</returns>
-    private long GrowRoot(StorageTransaction transaction, Separator separator, long childId)
+    private static void GrowRoot(StoragePageHandle leftHandle, BTreeNode left, Separator separator,
+        long siblingId, BTreeNode sibling, CancellationToken cancellationToken)
     {
-        long leftId;
-
-        using (var rootHandle = _storage.OpenPageForWrite(transaction, (PageId)RootPageId, _latch))
-        using (var leftHandle = _storage.AllocatePageForWrite(transaction, PageType.Index, _latch, _objectId))
-        {
-            var rootBody = rootHandle.Page.AsBodySpan();
-            var leftBody = leftHandle.Page.AsBodySpan();
-            leftId = (long)leftHandle.Id;
-
-            rootBody.CopyTo(leftBody);
-            var left = OpenNode(leftBody, leftId);
-
-            if (left.IsLeaf)
-            {
-                // A root leaf has no left neighbour; its right neighbour is the new
-                // sibling, which must now point back at the relocated half.
-                if (left.PrevLeaf >= 0)
-                {
-                    using var previousHandle = _storage.OpenPageForWrite(transaction, (PageId)left.PrevLeaf, _latch);
-                    OpenNode(previousHandle.Page.AsBodySpan(), left.PrevLeaf).NextLeaf = leftId;
-                    previousHandle.MarkDirty();
-                }
-
-                if (left.NextLeaf >= 0)
-                {
-                    using var nextHandle = _storage.OpenPageForWrite(transaction, (PageId)left.NextLeaf, _latch);
-                    OpenNode(nextHandle.Page.AsBodySpan(), left.NextLeaf).PrevLeaf = leftId;
-                    nextHandle.MarkDirty();
-                }
-            }
-
-            var root = BTreeNode.Initialize(rootBody, BTreeNode.InternalKind);
-            root.LeftmostChild = leftId;
-            root.InsertInternalEntry(0, separator.AsSearchKey(), childId);
-
-            leftHandle.MarkDirty();
-            rootHandle.MarkDirty();
-        }
-
-        IndexEventSource.Log.RootGrown(_storage, Name, RootPageId);
-        return leftId;
-    }
-
-    /// <summary>
-    /// Splits the internal node the last path entry names and attaches the new right
-    /// half to the parent. The split point balances bytes, not entry counts:
-    /// separators range from one byte to a maximum-length key with both tiebreaker
-    /// attributes, and a count-balanced split can leave a half too full to take the
-    /// one separator it must accept next. With each half holding at most half the
-    /// node's bytes, both keep room for a maximum-size separator.
-    /// </summary>
-    /// <returns>
-    /// The directory index that was promoted (and the count kept on the left), the
-    /// page holding the left half (a new page when the root split), and the new
-    /// sibling's page.
-    /// </returns>
-    private (int Mid, long LeftId, long SiblingId) SplitInternal(StorageTransaction transaction, List<PathEntry> path)
-    {
-        long nodeId = path[^1].PageId;
-        Separator promoted;
-        int mid;
-        long siblingId;
-        int count;
-
-        using (var nodeHandle = _storage.OpenPageForWrite(transaction, (PageId)nodeId, _latch))
-        using (var siblingHandle = _storage.AllocatePageForWrite(transaction, PageType.Index, _latch, _objectId))
-        {
-            var node = OpenNode(nodeHandle.Page.AsBodySpan(), nodeId);
-            count = node.EntryCount;
-
-            if (count < 2)
-            {
-                // Unreachable: a full internal node holds several maximum-size separators.
-                throw InvariantViolated(nodeId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BTreeIndexSplitIndex, Name, nodeId, count));
-            }
-
-            var sibling = BTreeNode.Initialize(siblingHandle.Page.AsBodySpan(), BTreeNode.InternalKind);
-            siblingId = (long)siblingHandle.Id;
-
-            mid = ChooseInternalSplit(node);
-
-            // The separator at mid is promoted; its child becomes the sibling's leftmost.
-            promoted = Separator.FromNode(node, mid);
-            sibling.LeftmostChild = node.GetChild(mid);
-
-            for (int i = mid + 1; i < count; i++)
-            {
-                sibling.InsertInternalEntry(i - mid - 1, node.GetSeparator(i), node.GetChild(i));
-            }
-
-            RebuildInternal(ref node, mid);
-
-            nodeHandle.MarkDirty();
-            siblingHandle.MarkDirty();
-        }
-
-        IndexEventSource.Log.PageSplit(_storage, Name, nodeId, leaf: false, count);
-
-        var ancestors = path.GetRange(0, path.Count - 1);
-        long leftId = InsertIntoParent(transaction, ancestors, nodeId, promoted, siblingId);
-        path.Clear();
-        path.AddRange(ancestors);
-        return (mid, leftId, siblingId);
+        long leftId = (long)leftHandle.Id;
+        left.Body.CopyTo(leftHandle.Page.AsBodySpan());
+        if (left.IsLeaf) { sibling.PrevLeaf = leftId; }
+        var root = BTreeNode.Initialize(left.Body, BTreeNode.InternalKind);
+        root.LeftmostChild = leftId;
+        root.InsertInternalEntry(0, separator.AsSearchKey(), siblingId);
+        cancellationToken.ThrowIfCancellationRequested();
+        leftHandle.MarkDirty();
     }
 
     /// <summary>
@@ -1787,9 +1725,8 @@ public sealed partial class BTreeIndex
     /// are unique under the entry order, so each must be strictly greater than its
     /// left neighbour and strictly less than its right one. A misordered separator
     /// would be committed with the split and misroute lookups from then on, and there
-    /// is no repair path for a persisted tree (#1152). Throwing instead leaves the
-    /// caller's storage bracket to roll the half-done split back. The cost is two
-    /// comparisons per split.
+    /// is no repair path for a persisted tree (#1152). The check runs on the original
+    /// parent and, when that parent splits, again on its staged destination half.
     /// </summary>
     /// <exception cref="IndexException">The separator or its position would break the directory's order.</exception>
     private void EnsureSeparatorOrder(in BTreeNode node, long pageId, int position, Separator separator)
@@ -1818,27 +1755,6 @@ public sealed partial class BTreeIndex
     {
         IndexEventSource.Log.IndexInvariantViolated(_storage, Name, pageId, message);
         return new IndexException(message);
-    }
-
-    private static void RebuildInternal(ref BTreeNode node, int keepCount)
-    {
-        long leftmost = node.LeftmostChild;
-        var separators = new Separator[keepCount];
-        var children = new long[keepCount];
-
-        for (int i = 0; i < keepCount; i++)
-        {
-            separators[i] = Separator.FromNode(node, i);
-            children[i] = node.GetChild(i);
-        }
-
-        node = BTreeNode.Initialize(node.Body, BTreeNode.InternalKind);
-        node.LeftmostChild = leftmost;
-
-        for (int i = 0; i < keepCount; i++)
-        {
-            node.InsertInternalEntry(i, separators[i].AsSearchKey(), children[i]);
-        }
     }
 
     /// <summary>

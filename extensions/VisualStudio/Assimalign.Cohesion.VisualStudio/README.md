@@ -35,4 +35,7 @@ both solutions turn on for this project (`<Deploy />` in its `.slnx` entry). Do 
 with VSSDK1031. If the Deploy step reports "Skipped Deploy", tick Deploy for this project in
 Configuration Manager.
 In the experimental instance, follow the [query walkthrough](docs/OVERVIEW.md).
+To check **Web APIs**, start a Local Web program, switch tools, expand **Running locally**
+and double-click a route or operation. Run its `.chttp` request and check the status,
+header grid and scrollable, read-only monospace body in **Cohesion Results**.
 See [Design](docs/DESIGN.md) for packaging, lifetime and known limitations.
