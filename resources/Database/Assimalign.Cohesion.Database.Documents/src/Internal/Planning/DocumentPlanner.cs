@@ -205,10 +205,11 @@ internal sealed partial class DocumentPlanner
         if (keys.Distinct().Count() != keys.Length)
         { throw new DocumentPlanningException("CD05001", ErrorMessages.IndexPathsDuplicate, create.Location); }
         return new DocumentCreateIndexPlan(ResolveCollection(create.Collection, create.Location), create.IndexName, keys, create.IsUnique, create.IfNotExists, create.IncludeMissing,
-            DocumentTextAnalysis.AnalyzerId(create.FullTextAnalyzer), (ushort)(create.VectorDimension ?? 0),
-            create.VectorSimilarity is null ? default : DocumentVectors.Similarity(create.VectorSimilarity),
-            create.IsGeo ? DocumentSpatialIndexOptions.Geo : create.PlanarBits is int bits
-                ? new DocumentSpatialIndexOptions(new DocumentPlanarOptions(create.PlanarMin!.Value, create.PlanarMax!.Value, bits)) : null);
+            create.Method == OqlIndexMethod.FullText ? DocumentTextAnalysis.AnalyzerId(create.FullTextAnalyzer) : default,
+            create.Method == OqlIndexMethod.Vector ? (ushort)create.VectorDimension!.Value : default,
+            create.Method == OqlIndexMethod.Vector ? DocumentVectors.Similarity(create.VectorSimilarity!) : default,
+            create.Method == OqlIndexMethod.Geo ? DocumentSpatialIndexOptions.Geo : create.Method == OqlIndexMethod.Planar
+                ? new DocumentSpatialIndexOptions(new DocumentPlanarOptions(create.PlanarMin!.Value, create.PlanarMax!.Value, create.PlanarBits!.Value)) : null);
     }
 
     private DocumentDropIndexPlan PlanDropIndex(OqlDropIndexExpression drop)

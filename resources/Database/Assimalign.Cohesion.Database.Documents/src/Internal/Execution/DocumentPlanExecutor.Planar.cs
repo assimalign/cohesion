@@ -23,7 +23,7 @@ internal static partial class DocumentPlanExecutor
         DocumentOperation operation, DocumentSpatialRangePath path, DocumentExpressionEvaluator evaluator, CancellationToken token)
     {
         using var workspace = evaluator.Memory.Reserve();
-        // Covering queue, up to 16 * 31 ranges with ancestors, cursor batch
+        // Covering queue, up to 31 ranges per cell with ancestors, cursor batch
         // and one catalog lookup. The caller adopts the staged list on return.
         workspace.Charge(64 * 1024);
         SpatialKeyRange[] ranges;

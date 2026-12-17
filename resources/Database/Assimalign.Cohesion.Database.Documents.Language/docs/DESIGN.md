@@ -1179,8 +1179,13 @@ The engine design records atomicity, serialization and duplicate/conflict behavi
 
 ## Index DDL (#1135)
 
-`CREATE VECTOR INDEX` extends `OqlCreateIndexExpression` with nullable
-`VectorDimension` and `VectorSimilarity`. A vector definition always has both,
+`OqlCreateIndexExpression.Method` identifies the method using `OqlIndexMethod`.
+Ordinary `CREATE INDEX` statements, including UNIQUE and DISTINCT ARRAY forms,
+and expressions built through public constructors use `BTree`. The parser sets
+`FullText` for USING FTS, `Vector` for CREATE VECTOR INDEX, `Planar` for USING
+PLANAR and `Geo` for USING GEO. The nullable properties carry method settings.
+
+A vector definition always has both `VectorDimension` and `VectorSimilarity`,
 with the metric canonicalized and its default resolved. The parser checks one
 document path followed by contextual VECTOR, the 1–2,000 dimension and the two
 literal WITH options. Other options use CD02029 and incompatible key or clause
@@ -1205,8 +1210,7 @@ parameters. The profile fixes arity and Boolean or decimal result type.
 The engine checks the shapes, chooses spatial access and rechecks candidates.
 See [Planar indexes and queries](DIALECT.md#planar-indexes-and-queries).
 
-The same contextual method parser sets `OqlCreateIndexExpression.IsGeo` for
-`USING GEO`. It requires one document path, admits no WITH object and leaves
+`USING GEO` requires one document path, admits no WITH object and leaves
 the planar, vector and analyzer settings absent. Conflicting keys, options and
 clauses receive CD03029. GEO stays outside the keyword set. GEO_DISTANCE,
 GEO_WITHIN and GEO_INTERSECTS take two arguments, GEO_WITHIN_DISTANCE three.

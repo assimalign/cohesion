@@ -151,11 +151,14 @@ public sealed partial class OqlQueryParser
         {
             var (dimension, similarity) = ParseVectorOptions();
             return new OqlCreateIndexExpression(indexName, collection, paths, false, ifNotExists, Span(start, Previous))
-            { VectorDimension = dimension, VectorSimilarity = similarity };
+            { Method = OqlIndexMethod.Vector, VectorDimension = dimension, VectorSimilarity = similarity };
         }
 
         if (Failed || !Take("USING"))
-        { return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing); }
+        {
+            return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing)
+            { Method = OqlIndexMethod.BTree };
+        }
 
         var method = Current;
         if (!IsIndexMethod(method)) { Error("CD00002", ErrorMessages.IndexMethod, method); }
@@ -178,7 +181,7 @@ public sealed partial class OqlQueryParser
         if (!Failed && Is("WHERE")) { Error("CD03029", definition, Current); }
         return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing)
         {
-            IsGeo = geo,
+            Method = geo ? OqlIndexMethod.Geo : planar ? OqlIndexMethod.Planar : OqlIndexMethod.FullText,
             FullTextAnalyzer = planar || geo ? null : analyzer ?? "simple",
             PlanarMin = planar ? min ?? -180 : null,
             PlanarMax = planar ? max ?? 180 : null,

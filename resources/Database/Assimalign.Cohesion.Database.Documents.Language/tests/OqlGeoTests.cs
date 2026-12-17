@@ -16,7 +16,7 @@ public sealed class OqlGeoTests
         var create = parser.Parse(statement.OqlExpression.Text!).ShouldBeOfType<OqlQueryStatement>()
             .OqlExpression.ShouldBeOfType<OqlCreateIndexExpression>();
         create.Paths.ShouldHaveSingleItem().Segments.Count.ShouldBe(3);
-        create.IsGeo.ShouldBeTrue();
+        create.Method.ShouldBe(OqlIndexMethod.Geo);
         create.IfNotExists.ShouldBeTrue();
         create.PlanarBits.ShouldBeNull();
         create.PlanarMin.ShouldBeNull();

@@ -14,7 +14,7 @@ internal sealed record DocumentSpatialIndexOptions(DocumentPlanarOptions? Planar
 
     // Part of the v7 posting format. Changes require a rebuild, including
     // changes to the shared covering algorithm at this same limit.
-    internal const int GeoCoveringLimit = 16;
+    internal const int GeoCoveringLimit = 6;
 }
 
 internal readonly record struct DocumentPlanarOptions(double Min, double Max, int Bits)

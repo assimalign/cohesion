@@ -1991,8 +1991,7 @@ big-endian cell ID returned by `Cover(shape)`.
 
 The immutable geography grid uses SRID 4326 and `SphericalGeography.MongoDbRadius`
 (6,378,100 metres). Documents pins `DocumentSpatialIndexOptions.GeoCoveringLimit`
-at **16**. This allows refinement beyond the six face roots while bounding
-write amplification and undo at 16 postings per version. No definition reads
+at **6**, bounding writes and undo at six postings per version. No definition reads
 a changing library default or stores a per-index limit. An update reconstructs
 the old keys by covering the old value again. **Changing the limit or the
 shared covering algorithm changes the stored postings and requires an index
@@ -2005,6 +2004,73 @@ Maintenance reserves both sets and undo receipts, tombstones every old
 posting and inserts the new version even for retained cells. Per-posting
 undo, snapshot visibility, crash cleanup, DROP and generation retirement
 therefore follow the same rules as the other B-trees.
+
+#### Covering limit measurements
+
+The minimum geography limit is **6**, one cell for each possible cube face.
+`CreateGeography` rejects 4 with `InvalidCoveringLimit` before it can build
+an index, so 4 has no posting or query counts.
+
+Each limit used a fresh index on the same 2,048 valid, nonempty shapes
+generated with `Random(1642)`. The table gives **mean / maximum postings per
+shape** for 256 shapes in each class. Document IDs sorted by class during
+the build. The sum of the per-document key counts matched the number of
+postings inserted.
+
+| Stored shape | 6 | 8 | 16 | 32 | 64 |
+|---|---:|---:|---:|---:|---:|
+| Points | 1.04 / 2 | 1.04 / 2 | 1.04 / 2 | 1.04 / 2 | 1.04 / 2 |
+| Polygons, 100 m | 5.91 / 6 | 7.93 / 8 | 15.96 / 16 | 31.97 / 32 | 63.98 / 64 |
+| Polygons, 10 km | 5.90 / 6 | 7.96 / 8 | 15.97 / 16 | 31.95 / 32 | 63.98 / 64 |
+| Polygons, 1,000 km | 5.91 / 6 | 7.97 / 8 | 15.99 / 16 | 31.97 / 32 | 63.98 / 64 |
+| Lines, 1 km | 5.92 / 6 | 7.96 / 8 | 15.97 / 16 | 31.94 / 32 | 63.98 / 64 |
+| Lines, 2,000 km | 5.90 / 6 | 7.93 / 8 | 15.94 / 16 | 31.96 / 32 | 63.99 / 64 |
+| Antimeridian polygons | 5.54 / 6 | 7.91 / 8 | 15.95 / 16 | 31.90 / 32 | 63.95 / 64 |
+| Polar polygons | 4.00 / 4 | 7.52 / 8 | 16.00 / 16 | 31.58 / 32 | 63.89 / 64 |
+| Overall | 5.01 / 6 | 7.03 / 8 | 14.10 / 16 | 28.04 / 32 | 56.10 / 64 |
+
+The first six classes split evenly between widely distributed centers and
+centers clustered around four query sites. Cluster distances ranged from
+10 m to 1,000 km on a logarithmic scale. Squares and lines used random
+bearings and sizes within 20% of the nominal side or length. The last two
+classes used rotated squares 1–1,000 km across, centered on longitude 180°
+or split evenly between the poles.
+
+The eight query centers in longitude and latitude were (−122.42, 37.77),
+(2.35, 48.86), (36.82, −1.29), (151.21, −33.87), (180, 15), (180, −45)
+and both poles. Each center supplied three squares with sides of 100 m,
+10 km and 1,000 km for GEO_WITHIN and GEO_INTERSECTS. GEO_WITHIN_DISTANCE
+used the center point and half each side as the radius. Each nearest query
+ordered by ascending GEO_DISTANCE to the center with LIMIT 10, projecting
+only the document ID.
+
+Each cell gives **candidate document reads / rows returned / index entries
+read**, summed over 24 queries per predicate or eight per nearest ordering.
+All limits returned the same ordered IDs for each query.
+
+| Limit | GEO_WITHIN | GEO_INTERSECTS | GEO_WITHIN_DISTANCE | Nearest | Nearest NULLS LAST |
+|---:|---:|---:|---:|---:|---:|
+| 6 | 2,962 / 1,192 / 10,603 | 2,962 / 2,639 / 10,603 | 3,019 / 2,619 / 11,140 | 18,167 / 80 / 1,953 | 1,783 / 80 / 1,953 |
+| 8 | 2,957 / 1,192 / 13,857 | 2,957 / 2,639 / 13,857 | 3,016 / 2,619 / 14,868 | 18,207 / 80 / 2,019 | 1,823 / 80 / 2,019 |
+| 16 | 2,910 / 1,192 / 24,380 | 2,910 / 2,639 / 24,380 | 2,975 / 2,619 / 26,890 | 18,374 / 80 / 2,300 | 1,990 / 80 / 2,300 |
+| 32 | 2,882 / 1,192 / 44,043 | 2,882 / 2,639 / 44,043 | 2,954 / 2,619 / 49,865 | 18,688 / 80 / 2,838 | 2,304 / 80 / 2,838 |
+| 64 | 2,857 / 1,192 / 82,125 | 2,857 / 2,639 / 82,125 | 2,932 / 2,619 / 95,382 | 19,371 / 80 / 3,969 | 2,987 / 80 / 3,969 |
+
+Range scans count document reads after deduplication. Nearest counts repeated
+candidate reads but excludes the final reread of each winner for projection
+(80 reads per column). Default NULL placement checks the entire collection
+for unindexed values here, adding 8 × 2,048 reads. With NULLS LAST the
+indexed candidates fill every page without that extra pass.
+
+Six cells minimized postings, index entries read and nearest candidate reads
+on this workload. Compared with 16, six reduced postings from 28,880 to
+10,269 and range entries read from 75,650 to 32,346. The tradeoff was 148
+more range candidate reads across 72 queries (8,795 to 8,943). Raising the
+limit from six to eight saved only 13 of those reads and added 4,123 postings.
+Build and maintenance reserve 8,192 bytes plus 256 per possible cell for
+key extraction (9,728 bytes at six cells). Maintenance also reserves 2,048
+bytes per possible cell for both key sets and undo, or 12,288 bytes per
+GEO definition at six cells.
 
 #### Exact queries and memory
 
