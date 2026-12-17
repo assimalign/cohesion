@@ -57,15 +57,17 @@ public sealed class GraphEncodingMessagesTests
         GraphValueCodec.Decode(encoded).ShouldBeOfType<byte[]>().ShouldBe(binary);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Protocol] - A vector parameter uses the existing scalar envelope and cannot become a result")]
-    public void Decode_VectorInComposite_ShouldRefuseResultAndMeasureParameterExactly()
+    [Fact(DisplayName = "Cohesion Test [Graph.Protocol] - A nested vector uses its own value tag")]
+    public void Decode_VectorInComposite_ShouldRoundTripAndMeasureExactly()
     {
         object?[] parameter = [new Dictionary<string, object?> { ["v"] = DatabaseVector.Create([1f, 2f]) }];
         byte[] encoded = GraphValueCodec.Encode(parameter);
         GraphValueEncoding.Measure<CountingGraphEncodingMessages>(parameter).ShouldBe(encoded.Length);
         var decoded = GraphValueEncoding.Decode<CountingGraphEncodingMessages>(encoded);
-        decoded.ContainsVector.ShouldBeTrue();
-        Should.Throw<ProtocolException>(() => GraphValueCodec.Decode(encoded));
+        decoded.ContainsVector.ShouldBeFalse();
+        var list = GraphValueCodec.Decode(encoded).ShouldBeOfType<object?[]>();
+        var map = list[0].ShouldBeAssignableTo<IReadOnlyDictionary<string, object?>>();
+        map!["v"].ShouldBe(DatabaseVector.Create([1f, 2f]));
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph.Protocol] - Successful size and codec operations perform zero message lookups")]

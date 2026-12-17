@@ -9,5 +9,6 @@ internal enum GraphFunctionKind
     Boolean = 32, List = 64, Map = 128, Date = 256, Timestamp = 512,
     NonIntegral = 1024, Number = Integral | NonIntegral,
     Null = 2048, // Reduction closure only; stripped before reporting a known non-NULL kind.
-    Scalar = String | Number | Boolean | Date | Timestamp,
+    Vector = 4096, Point = 8192,
+    Scalar = String | Number | Boolean | Date | Timestamp | Vector | Point,
 }
