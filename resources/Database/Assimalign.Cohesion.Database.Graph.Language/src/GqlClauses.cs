@@ -35,6 +35,16 @@ public static class GqlClauses
     /// <summary>Standalone create Unicode trigram text index DDL.</summary>
     public const string CreateTextIndex = "CREATE TEXT INDEX";
 
+    /// <summary>
+    /// Creates a full-text index.
+    /// </summary>
+    public const string CreateFullTextIndex = "CREATE FULLTEXT INDEX";
+
+    /// <summary>
+    /// Searches a named index in MATCH.
+    /// </summary>
+    public const string Search = "SEARCH";
+
     /// <summary>Standalone drop index schema DDL.</summary>
     public const string DropIndex = "DROP INDEX";
 

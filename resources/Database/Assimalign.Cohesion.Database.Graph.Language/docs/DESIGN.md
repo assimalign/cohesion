@@ -109,6 +109,16 @@ colons with label-expression operators or a wildcard (`:A:B|C`, `:A|B:C`, `:%:A`
 `<>`. Database, graph, schema, and session selection statements are outside the profile: all
 evaluation stays inside the already-bound logical database.
 
+## Full-text syntax
+
+`GqlSchemaCommand.FullText` carries ordered owners, properties and the optional analyzer.
+`GqlMatchClause.Search` holds the variable, index kind and identifier, input expression,
+optional limit and score alias before the ordinary filter. The existing filter slot holds
+both values only for a search. Plain MATCH clauses retain their layout. The renderer
+quotes identifiers and preserves field order. FULLTEXT and SEARCH are contextual.
+The profile advertises CREATE FULLTEXT INDEX and SEARCH. VECTOR parses as an unsupported
+search family. [DIALECT](DIALECT.md#full-text-indexes-and-search) defines the supported forms.
+
 ## Text index grammar (#1644)
 
 CREATE TEXT INDEX uses a contextual TEXT modifier and the existing standalone schema AST,
@@ -119,7 +129,7 @@ node-only, single-property grammar, name and conditional rules; unsupported comp
 relationship forms keep CK00001. CreateTextIndex is advertised beside CreateIndex and has
 parser, profile execution, Unicode differential and InMemory/TCP conformance cases. No
 ordinary query-expression layout, lexer keyword or wire encoding changes. Graph DESIGN owns
-posting maintenance, runtime parameter selection and the v6 catalog fence. Text access preserves
+posting maintenance, runtime parameter selection and the v7 catalog fence. Text access preserves
 the anchor node and label selected without text indexes, substituting only an eligible
 label scan after exact and relationship candidates compete. DIALECT records the tie rule.
 
@@ -148,8 +158,8 @@ the typed model contract, deliberately broader than Neo4j's nonempty-node semant
 GraphTypeDdlTests, GqlGraphTypeParserTests and the InMemory/TCP GraphTypeWireTests pin execution,
 canonical reparse, refusal and availability. SHOW renders the complete SET definition with a
 CLOSED suffix for a closed type. DIALECT defines the three SHOW columns, write rules and defaults.
-Catalog format 6 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
-with CG06019 before writing. Graph entities use format 5 and SHOW uses existing wire row framing.
+Catalog format 7 carries the mode in the kind-6 CURRENT marker and refuses other catalog versions
+with CG06019 before writing. Graph entities use format 6 and SHOW uses existing wire row framing.
 
 Reference grammar: local Neo4j Cypher25Parser.g4:1280-1410 under
 C:/Source/repos/neo4j/neo4j/community/cypher/front-end/parser/v25/parser/src/main/antlr4/org/neo4j/cypher/internal/parser/.

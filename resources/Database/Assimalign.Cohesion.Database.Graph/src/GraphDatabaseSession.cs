@@ -362,6 +362,15 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
 
     private static bool ValidSchemaCommand(GqlSchemaCommand command)
     {
+        if (command.FullText is { } target)
+        {
+            return command.Kind == GqlSchemaObjectKind.Index && !command.Drop && !command.IsText && command.GraphType is null &&
+                command.Definition is null && command.Property is null && command.Type is null && !string.IsNullOrWhiteSpace(command.Variable) &&
+                (command.Name is null || !string.IsNullOrWhiteSpace(command.Name)) && ValidNames(target.LabelsOrTypes) && ValidNames(target.Properties);
+
+            static bool ValidNames(IReadOnlyList<string> names) => names is { Count: > 0 } && !names.Any(string.IsNullOrWhiteSpace)
+                && names.Distinct(StringComparer.Ordinal).Count() == names.Count;
+        }
         if (command.GraphType is { } graphType)
         {
             return command.Kind == GqlSchemaObjectKind.GraphType && Enum.IsDefined(graphType.Operation) && graphType.Nodes is not null && graphType.Edges is not null &&

@@ -287,7 +287,7 @@ public sealed partial class GraphStore
         foreach (ulong id in Ids(3))
         {
             OnIndexDefinitionRead?.Invoke();
-            if (Find(3, id, snapshot) is { } found) { definitions.Add(found.Record); }
+            if (Find(3, id, snapshot) is { } found && found.Record.Revision != 2) { definitions.Add(found.Record); }
         }
         return definitions.ToArray();
     }
@@ -386,6 +386,7 @@ public sealed partial class GraphStore
             _registrations.Clear();
             AfterIndexRegistrationsCleared?.Invoke();
             var registrations = new List<BTreeIndexRegistration>();
+            var postings = new List<PostingIndexRegistration>();
             foreach (var (registration, page, slot) in ReadRegistrations(_storage))
             {
                 // Open runs after logical scrub. Recheck recovered liveness before attaching
@@ -394,7 +395,9 @@ public sealed partial class GraphStore
                 { throw new StorageCorruptionException(page, slot, ErrorMessages.RegistrationIdentityInvalid); }
                 if (registration.RootPageId > 0)
                 {
-                    registrations.Add(registration);
+                    if (registration.Definition.Kind == IndexKind.Posting)
+                    { postings.Add(PostingRegistration(registration)); }
+                    else { registrations.Add(registration); }
                 }
                 _registrations.Add(registration.ObjectId, (page, slot, registration.RootPageId));
                 if (scheduleReclamation) { ScheduleIndexReclamation(registration.ObjectId); }
@@ -406,6 +409,8 @@ public sealed partial class GraphStore
                 PruneBound = () => _coordinator.PruneBound,
                 ExistingIndexes = registrations
             });
+            _postings = PostingIndexManager.Create(_indexes, postings);
+            _hasFullTextIndexes = postings.Count != 0;
             // Labeled nodes and relationships require their persisted token trees; never reopen a graph
             // whose tree registration was lost, or treat a pre-index development file as empty.
             if (_labelTokens.Count != 0) { _ = ResolveIndex(labelsId); }
@@ -424,7 +429,9 @@ public sealed partial class GraphStore
             if (unit.Data.Length != 34) { throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.RegistrationLengthInvalid); }
             using var stream = new MemoryStream(unit.Data.ToArray(), false);
             using var reader = new BinaryReader(stream);
-            if (reader.ReadUInt64() != 0 || reader.ReadUInt64() != 0 || reader.ReadByte() != 4)
+            ulong writer = reader.ReadUInt64(), deleter = reader.ReadUInt64();
+            byte kind = reader.ReadByte();
+            if (writer != 0 || deleter != 0 || kind is not (4 or 5))
             {
                 throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.RegistrationHeaderInvalid);
             }
@@ -438,7 +445,7 @@ public sealed partial class GraphStore
                 using var page = storage.PageManager.GetPage((PageId)root);
                 if (page.Page.OwnerId != id) { throw new StorageCorruptionException(unit.PageId, unit.SlotIndex, ErrorMessages.RegistrationIdentityInvalid); }
             }
-            registrations.Add((new BTreeIndexRegistration(id, new IndexDefinition(treeName), root), unit.PageId, unit.SlotIndex));
+            registrations.Add((new BTreeIndexRegistration(id, new IndexDefinition(treeName, kind == 5 ? IndexKind.Posting : IndexKind.BTree), root), unit.PageId, unit.SlotIndex));
         }
         return registrations;
     }

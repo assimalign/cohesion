@@ -44,6 +44,16 @@ Path payloads still repeat entities; no entity deduplication, capability or vers
 introduced (#1539 owner default).
 GraphValueCodec is the sole public facade. The stateless internal GraphValueEncoding algorithm is compiled through explicit CohesionSharedSource items in Graph and Graph.Protocol. Each local wrapper supplies an internal struct implementing static abstract message getters. The generic algorithm reads a getter only on a throw path, preserving the culture active at failure and local resource ownership with zero resource lookups on successful encoding, decoding or size measurement. No strings are cached. Only CompositeLimit, CompositeMalformed and CompositeRequired are shared resource text; engine-only keys stay in Graph. No family singleton, EventSource, lock or mutable static state is linked.
 
+## Full-text results
+
+The client sends CREATE FULLTEXT INDEX, SEARCH and DROP INDEX as ordinary GQL.
+The query string can use a string parameter. SCORE AS returns a Float64 column
+through the existing result encoding on InMemory and TCP. SHOW INDEXES appends
+INDEX_KIND, ELEMENT_KIND and ANALYZER to DATABASE_NAME, LABEL_ID, LABEL_NAME,
+INDEX_NAME, PROPERTY_KEY and IS_UNIQUE. Each label or type and property pair
+occupies one row. The label columns identify the type for RELATIONSHIP rows.
+ANALYZER is null for EXACT and TEXT. These columns use the existing framing and tags.
+
 ## Execution budgets (#1533)
 
 The engine streams internal read bindings and applies deterministic retained-memory and physical-work
