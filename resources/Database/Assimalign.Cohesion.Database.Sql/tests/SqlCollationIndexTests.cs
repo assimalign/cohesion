@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,6 +8,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -52,6 +54,56 @@ public sealed class SqlCollationIndexTests
         (await Names(session, "SELECT name FROM exact WHERE 'alice' COLLATE binary = name COLLATE case_insensitive"))
             .ShouldBe(new[] { "alice" });
         Metrics(session).AccessPath.ShouldBe("seek:ix_exact");
+
+        foreach (var collation in new[] { Collation.Binary, Collation.CaseInsensitive, Collation.CaseAccentInsensitive })
+        {
+            await CheckSplitKeysAsync(database, session, collation);
+        }
+    }
+
+    private static async Task CheckSplitKeysAsync(SqlDatabase database, SqlDatabaseSession session, Collation collation)
+    {
+        // Adjacent CJK scalars differ before their final UTF-8 byte. The common
+        // suffix forces leaf splits whose shortest separators end inside a scalar.
+        string table = $"words{collation.Id}";
+        string index = $"ix{collation.Id}";
+        string suffix = new string('界', 180) + "\0É😀";
+        string[] words = ["", "\0", "A\u0301", "\uFFFD", "😀",
+            .. Enumerable.Range(0, 48).Select(i => (char)(0x4E00 + 64 * i) + suffix)];
+        await Execute(session, $"CREATE TABLE {table} (name TEXT COLLATE {collation.Name}, id INT)");
+        for (int i = 0; i < words.Length; i++)
+        {
+            await session.ExecuteAsync($"INSERT INTO {table} VALUES (@name, @id)",
+                new Dictionary<string, object?> { ["name"] = words[i], ["id"] = i }, CancellationToken.None);
+        }
+        string query = $"SELECT name FROM {table} ORDER BY name";
+        var expected = await Names(session, query);
+        expected.ShouldBe(words.OrderBy(word => word, Comparer<string>.Create(collation.Compare)).ToArray());
+        await Execute(session, $"CREATE INDEX {index} ON {table}(name)");
+        var registration = database.IndexManager.ExportRegistrations().Single(item => item.Definition.Name == index);
+        using (var page = database.DataStorage.PageManager.GetPage((PageId)registration.RootPageId))
+        {
+            // Format 3. The root's first separator contains a tag and collation,
+            // followed by only the first one or two bytes of a three-byte scalar.
+            var body = page.Page.AsBodySpan();
+            body[3].ShouldNotBe((byte)1);
+            int offset = BinaryPrimitives.ReadUInt16LittleEndian(body[32..]);
+            int length = BinaryPrimitives.ReadUInt16LittleEndian(body[offset..]) & 0x3FFF;
+            var separator = body.Slice(offset + 2, length);
+            separator[0].ShouldBe((byte)DatabaseType.String);
+            separator[1].ShouldBe(collation.Id);
+            System.Text.Unicode.Utf8.IsValid(separator[2..]).ShouldBeFalse();
+        }
+
+        (await Names(session, query)).ShouldBe(expected);
+        (await Names(session, query + " DESC")).ShouldBe(expected.Reverse().ToArray());
+        (await Names(session, $"SELECT name FROM {table} WHERE name >= '一' AND name < '怀' ORDER BY id"))
+            .ShouldBe(words[5..]);
+        string range = $"SELECT name FROM {table} WHERE name >= '一' AND name < '怀' ORDER BY name";
+        (await Names(session, range + " LIMIT 4")).ShouldBe(words[5..9]);
+        Metrics(session).AccessPath.ShouldBe($"ordered:{index}:forward");
+        (await Names(session, range + " DESC LIMIT 4")).ShouldBe(words[^4..].Reverse().ToArray());
+        Metrics(session).AccessPath.ShouldBe($"ordered:{index}:backward");
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Collation: UNIQUE index rejects folded duplicates on insert and update")]

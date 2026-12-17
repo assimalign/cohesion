@@ -189,7 +189,7 @@ internal static class StorageHeaderPage
             length = nameCapacity;
         }
 
-        var name = length > 0 ? (Name)Encoding.UTF8.GetString(nameBytes[..length]) : (Name)"";
+        Name name = StorageNameEncoding.Decode(nameBytes[..length], (PageId)0L);
         return (id, name);
     }
 

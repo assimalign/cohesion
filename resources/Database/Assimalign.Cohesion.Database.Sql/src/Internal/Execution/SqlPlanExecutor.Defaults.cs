@@ -50,18 +50,8 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlyList<SqlBoundExpression?> defaults, out TransactionSequence writer, out TransactionSequence deleter)
     {
         _metrics?.RecordRowRead();
-        object?[] values;
-        int storedColumnCount;
-
-        try
-        {
-            values = SqlRowCodec.Decode(record.Span, table, out writer, out deleter, out storedColumnCount);
-        }
-        catch (DatabaseTypeException defect)
-        {
-            throw new StorageCorruptionException(pageId, slotIndex, string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.StoredRowDecodeFailed, table.Schema, table.Name, table.ObjectId, defect.Message), defect);
-        }
+        var values = SqlRowCodec.DecodeStored(record.Span, pageId, slotIndex, table,
+            out writer, out deleter, out int storedColumnCount);
 
         for (int ordinal = storedColumnCount; ordinal < values.Length; ordinal++)
         {

@@ -245,7 +245,7 @@ public sealed class StorageFormatTests
         StorageHeaderPage.VerifyIdentity(StorageHeaderPage.IdentityBlock(afterSlotZero)).ShouldBeTrue();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: a damaged identity block with neither slot valid is corruption")]
+    [Fact(DisplayName = "Cohesion Test [Storage] - Header slots: invalid identity checksums or malformed UTF-8 in a verified name are corruption")]
     public void Open_DamagedIdentityBlockAndBothSlots_ShouldBeCorruption()
     {
         // Arrange
@@ -259,6 +259,21 @@ public sealed class StorageFormatTests
 
         // Assert
         refusal.Message.ShouldContain("identity block");
+
+        var verified = CleanImages();
+        var block = verified.Data.AsSpan(StorageHeaderPage.IdentityOffset, StorageFileHeader.ByteSize);
+        string full = new string('a', 124) + "😀";
+        System.Text.Encoding.UTF8.GetBytes(full, block.Slice(40, 128));
+        ((string)StorageHeaderPage.ReadIdentity(block).Name).ShouldBe(full);
+        block[40] = 0x80; // StorageFileHeader.Name
+        block.Slice(168, sizeof(uint)).Clear();
+        BinaryPrimitives.WriteUInt32LittleEndian(block[168..], Crc32C.Compute(block));
+        StorageHeaderPage.VerifyIdentity(block).ShouldBeTrue();
+
+        var invalidName = Should.Throw<StorageCorruptionException>(() => TornStorage.Open(verified));
+        invalidName.Code.ShouldBe("CK06003");
+        invalidName.PageId.ShouldBe((PageId)0L);
+        invalidName.InnerException.ShouldBeOfType<System.Text.DecoderFallbackException>();
     }
 
     /// <summary>

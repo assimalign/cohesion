@@ -45,6 +45,14 @@ public class StorageTupleTests
 		byte[] malformed = { 1, 0, 0, 0, 2, 0, 0, 0, (byte)'i' };
 
 		Should.Throw<ArgumentException>(() => StorageTuple.FromBytes(malformed)).GetType().ShouldBe(typeof(ArgumentException));
+
+		var tuple = new StorageTuple(new StorageTupleField("é😀", new byte[] { 0x80 }));
+		byte[] bytes = tuple.ToBytes();
+		StorageTuple.FromBytes(bytes)[0].Name.ShouldBe("é😀");
+		bytes[2 * sizeof(int)] = 0x80;
+		var failure = Should.Throw<StorageCorruptionException>(() => StorageTuple.FromBytes(bytes));
+		failure.Code.ShouldBe("CK06003");
+		failure.InnerException.ShouldBeOfType<DecoderFallbackException>();
 	}
 
 	[Fact(DisplayName = "Cohesion Test [StorageTupleField] - Ctor: Should reject empty names")]
