@@ -141,10 +141,8 @@ For a hub's private database, the SDK generates a program that calls the framewo
 entry. See [`CohesionTierEntry`](build-system.md#program-tier-entries) in the build rules. A database
 declared for a hub runs the consumer's own Database project, which calls the hub's database package.
 
-The App kernel includes `Assimalign.Cohesion.Hosting.Agent`. The agent detects a managed program
-through `COHESION_CONTROL_PLANE_ENDPOINT`; an unset endpoint means the program runs plain.
-The shared host composes the agent automatically, so programs have no `AddResource` registration
-or platform-specific activation verb.
+A program has no `AddResource` registration or platform-specific activation verb. The platform
+passes what a program needs through the runtime contract (`docs/RUNTIME_CONTRACT.md`).
 
 An SDK consumer is the composition root and may reference `<Area>.Hosting`; it is not a shipped
 resource-area library governed as an exemption holder.
