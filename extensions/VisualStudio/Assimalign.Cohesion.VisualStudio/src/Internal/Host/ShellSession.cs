@@ -442,6 +442,7 @@ internal sealed class ShellSession : IDisposable
             ".csql" => "sql",
             ".coql" => "oql",
             ".cgql" => "gql",
+            ".chttp" => "http",
             _ => null
         };
         if (_disposed || Tree.CanRestart || language is null || _client is not { } client)

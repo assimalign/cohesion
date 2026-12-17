@@ -1210,7 +1210,7 @@ public sealed class BlobTransactionFailureTests
         // Assert
         unspent.ShouldBe(0);
         StorageOfflineException.Find(error).ShouldNotBeNull();
-        error.Code.ShouldBe("CB06002");
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB06002");
         stateAfterCommit.ShouldBe(TransactionState.Faulted);
         session.CurrentTransaction.ShouldBeNull();
         (await NamesAsync(await AutocommitContainer.GetAsync(recovered, "files"))).ShouldBeEmpty();

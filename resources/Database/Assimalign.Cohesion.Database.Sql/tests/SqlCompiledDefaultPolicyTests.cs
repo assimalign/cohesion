@@ -46,7 +46,7 @@ public sealed class SqlCompiledDefaultPolicyTests
         var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
             await database.ApplySchemaAsync(declaration, CancellationToken.None));
 
-        // Assert: an uncoded planning refusal is re-coded and reported.
+        // Assert: the planning refusal and its progress report carry the same code.
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
         database.Provisioning.ShouldNotBeNull().FailureCode.ShouldBe("CS03105");
         database.Catalog.Tables.ShouldBeEmpty();

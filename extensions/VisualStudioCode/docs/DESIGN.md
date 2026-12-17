@@ -17,6 +17,8 @@ flowchart LR
     Host --> Contract
     Host --> Tool["Assimalign.Cohesion.Ide.Database"]
     Tool --> Contract
+    Host --> Web["Assimalign.Cohesion.Ide.Web"]
+    Web --> Contract
 ```
 
 | Component | Responsibility |
@@ -25,6 +27,7 @@ flowchart LR
 | `Assimalign.Cohesion.Ide` | [Version 1 protocol](../../../tooling/Ide/Assimalign.Cohesion.Ide/docs/DESIGN.md), with framing in `src/host/framing.ts` and view shapes in `src/host/protocol.ts`. |
 | `Assimalign.Cohesion.Ide.Host` | Tool composition, routing, cancellation and retained rows. |
 | `Assimalign.Cohesion.Ide.Database` | [Database discovery, sessions and queries](../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md). |
+| `Assimalign.Cohesion.Ide.Web` | [Local API discovery, OpenAPI operations and HTTP requests](../../../tooling/Ide/Assimalign.Cohesion.Ide.Web/docs/DESIGN.md). |
 
 Register a tool using the existing views in the host. Title, actions, form submissions,
 node IDs and language routing all come from the session. Adding a view kind requires
@@ -83,16 +86,18 @@ session or model before applying a response.
 
 When initialization returns `languageServer`, the bundled `vscode-languageclient`
 opens that path with Node's `net.connect`. The socket supplies both streams. The
-client selects Cohesion SQL, OQL and GQL on file and untitled documents and logs
+client selects Cohesion SQL, OQL, GQL and HTTP on file and untitled documents and logs
 to the Cohesion output channel. Stop and restart dispose the old client. A new host
 provides a fresh endpoint. The editor map sends tool-channel bind and unbind
 notifications with the exact `Uri.toString()` value, including moves and clears.
 
-The TextMate grammars provide initial colors for literals, comments, parameters,
+The three database TextMate grammars provide initial colors for literals, comments, parameters,
 operators, functions and keywords. Database tool tests compare the keyword and
 function patterns with the lexer profiles and contextual vocabulary. Once the
-client connects, VS Code requests full or range semantic tokens for the same
-three languages. The standard ten token types let the active theme choose colors
+client connects, VS Code requests full or range semantic tokens for all four
+languages. Web APIs opens `cohesion-http` (`.chttp`) editors with `#` line comments.
+The host provides HTTP completion and classification. HTTP diagnostics arrive on Run.
+The standard ten token types let the active theme choose colors
 for aliases, catalog names and lexical spans. Language-specific TextMate fallbacks
 distinguish query bindings and input parameters from properties when a theme
 has no explicit semantic rule. The extension does not override
@@ -127,13 +132,17 @@ All Run Query messages remain available in Results.
   Save As destination cannot be reliably paired through VS Code's document events.
   Unbound files prompt the user to open a query from the tree. Closing a document
   removes its association.
-- Run Query sends the complete text and optional half-open primary selection.
+- Run Query sends the complete text and both half-open primary selection offsets.
+  Equal offsets pass the caret to Web APIs and execute the entire script in Database.
   UTF-16 line starts from the submitted snapshot translate positions for result
   links and Problems. Clicking a position uses the original binding. Positioned
   errors and warnings belong to the latest run for that document. Problems omits
   ranges that strictly contain a more precise diagnostic in the same result.
   Results still shows every message. The next run clears its execution diagnostics before
   sending its request.
+- A `text` view (`TextView`) renders literal `textContent` in a scrollable, read-only
+  monospace `pre` element. Web APIs uses this view for response bodies after the
+  status properties and header grid. The optional `language` needs no renderer.
 - A new panel ID creates a tab. Repeated titles get a session counter. Reusing
   an ID replaces the content and invalidates outstanding page callbacks. Loading
   more starts at the displayed count and requests at most 200 rows, stopping at
@@ -194,8 +203,9 @@ both Windows and macOS architectures. Each leg prepares the SDK fixture feed and
 packages once. The Electron launcher runs the compiled tests inside an unpacked copy
 so the picker mocks share the bundle's VS Code API. The unchanged VSIX is uploaded
 for seven days after the tests pass. The Electron suite
-starts a loopback Blob fixture alongside the SQL SampleHost to exercise multi-file
-pickers, conflict decisions, panel refresh and file drops. The workflow and
+starts loopback Blob and Web fixtures alongside the SQL SampleHost. It exercises
+multi-file pickers, conflict decisions, panel refresh and file drops, then switches
+to Web APIs and runs a request opened from a route. The workflow and
 test launcher read the default `VSCODE_TEST_VERSION` from
 [`tests/vscode-test.env`](../tests/vscode-test.env). CI caches `.vscode-test` by
 runner OS, architecture and VS Code version. A matching stable install skips

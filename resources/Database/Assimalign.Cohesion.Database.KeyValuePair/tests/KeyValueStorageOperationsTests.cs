@@ -149,7 +149,7 @@ public sealed class KeyValueStorageOperationsTests
         unconfirmed.Diagnostics.ShouldContain(d => d.Code == "CV06102");
         unconfirmed.Message.ShouldStartWith("Database 'kv' went offline while a transaction was committing", Case.Sensitive);
         StorageOfflineException.Find(unconfirmed).ShouldNotBeNull();
-        refusals.ShouldAllBe(refusal => refusal.Code == "CV06102" && refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CV06102" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
+        refusals.ShouldAllBe(refusal => refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CV06102" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
         activeBegin.Message.ShouldBe("A transaction or operation is already active on this session.");
         canceledCalls.ShouldAllBe(refusal => refusal.CancellationToken == canceled.Token);
         closedState.ShouldBe(TransactionState.Faulted);
@@ -269,7 +269,7 @@ public sealed class KeyValueStorageOperationsTests
         dataOfflineAtOnce.ShouldBeTrue();
         dataAfterTheWorkers.Data.ShouldBe(dataAtTheFailure.Data);
         dataAfterTheWorkers.Journal.ShouldBe(dataAtTheFailure.Journal);
-        commit.Code.ShouldBe("CV06102");
+        commit.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06102");
         engine.OfflineDatabases.ShouldBe([(DatabaseName)name]);
     }
 

@@ -23,21 +23,6 @@ namespace Assimalign.Cohesion.Database;
 /// </remarks>
 public sealed class DatabaseParseException : DatabaseException
 {
-    /// <summary>
-    /// Initializes a new instance of <see cref="DatabaseParseException"/> with a message.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    public DatabaseParseException(string message)
-        : base(message) { }
-
-    /// <summary>
-    /// Initializes a new instance of <see cref="DatabaseParseException"/> with a message and inner exception.
-    /// </summary>
-    /// <param name="message">The error message.</param>
-    /// <param name="innerException">The underlying cause.</param>
-    public DatabaseParseException(string message, Exception? innerException)
-        : base(message, innerException) { }
-
     /// <summary>Initializes a parse failure carrying every diagnostic from the rejected statement.</summary>
     /// <param name="message">The existing first-error text.</param>
     /// <param name="diagnostics">The statement's complete diagnostics.</param>

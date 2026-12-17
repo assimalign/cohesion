@@ -38,6 +38,7 @@ exists. Each owner reports its own events rather than forwarding another package
 | How much dispatched work is active, and how long does it take? | `Meter` named `Assimalign.Cohesion.Web.Server` | Web.Server | `http.server.active_requests` and `http.server.request.duration`, including Web middleware's rejection statuses. |
 | Did HTTP reject a request or fail a protocol operation? | `Meter` and `EventSource` named `Assimalign.Cohesion.Http.Connections` (#1300) | HTTP transport | Pre-dispatch rejection statuses, HTTP/2 and HTTP/3 protocol errors, request-rate enforcement and slow-reader response aborts. These are not Web application faults. |
 | Which addresses did the HTTP transports bind? | `EventSource` named `Assimalign.Cohesion.Http.Connections` | HTTP transport | One Informational `EndPointBound` per bound transport, with scheme, local address and served HTTP versions. |
+| Was a Local run file published or removed? | `EventSource` named `Assimalign.Cohesion.Web.Hosting` | Web.Hosting | Filename and resource count on publication, filename on removal, and a warning if an operation fails. |
 | Did a listener bind, drain or stop, and did server machinery fail? | `EventSource` named `Assimalign.Cohesion.Web.Server` | Web.Server | Lifecycle, bind/accept/connection failures, completion-callback failures, refused response heads, capacity waits and drain timeouts, correlated by process-unique `serverId`. Peer-ended connections are Verbose and do not increment `connection-faults`. |
 | Which routes did the application map? | `EventSource` named `Assimalign.Cohesion.Web.Routing` | Web.Routing | One Verbose `RouteMapped` per route when the router is built, with the declared methods and normalized template. |
 | Which application fault reached the exception boundary? | `EventSource` named `Assimalign.Cohesion.Web.ErrorHandling` | Web exception boundary | Pipeline and handler failures, expected faults and abandoned responses; client-caused and cancelled exchanges do not become application-fault counts. |
@@ -46,7 +47,7 @@ exists. Each owner reports its own events rather than forwarding another package
 | Did the underlying connection or TLS handshake fail? | Connections driver event sources; runtime `System.Net.Security` | Connection transport and TLS runtime | Listener, connection and stream lifecycle, driver counters and TLS handshake diagnostics. These sources are outside default Web forwarding. |
 | What should the application's HTTP access log contain? | `ILogger` entries, default category `Assimalign.Cohesion.Web.Diagnostics.HttpLogging` | Web.Diagnostics middleware | Explicitly composed access logging at Information with its own redaction options. The `Web.Diagnostics` EventSource reports failures of logging itself, rather than duplicating access entries. |
 
-The [event-source catalog](../../EVENT_SOURCES.md#cohesion-event-sources) lists all 23 instrumented Web
+The [event-source catalog](../../EVENT_SOURCES.md#cohesion-event-sources) lists all 24 instrumented Web
 assemblies and links their event schemas, counters and payload policies. The
 [deliberately uninstrumented list](../../EVENT_SOURCES.md#web-assemblies-deliberately-left-uninstrumented)
 records where visible status codes, thrown failures or contract-only packages need no extra source.

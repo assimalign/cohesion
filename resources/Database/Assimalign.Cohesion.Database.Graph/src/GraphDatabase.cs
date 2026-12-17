@@ -147,7 +147,11 @@ public sealed partial class GraphDatabase : DatabaseInstance
                 throw new DatabaseException(message, [new Diagnostic
                 { Code = formatCode, Message = message, Severity = DiagnosticSeverity.Error }], exception);
             }
-            throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenRefused, name, exception.Message), exception);
+            string code = exception is Indexing.IndexFormatException
+                ? Indexing.IndexFormatException.ErrorCode
+                : Assimalign.Cohesion.Database.Storage.StorageCorruptionException.ErrorCode;
+            throw DatabaseException.CreateEngineFailure(code,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenRefused, name, exception.Message), exception);
         }
 
     }
@@ -454,7 +458,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         RequireOwnSession(session);
         if (traversal.MaxDepth < 0 || !Enum.IsDefined(traversal.Direction))
         {
-            throw new DatabaseException(ErrorMessages.GraphDatabaseTraverseAsyncDatabase);
+            throw DatabaseException.CreateEngineFailure("CG05001", ErrorMessages.GraphDatabaseTraverseAsyncDatabase);
         }
         // Materialize in one statement snapshot, then release the transaction.
         // Each node is visited once; the start is seeded as visited and never emitted.
@@ -528,7 +532,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         ArgumentNullException.ThrowIfNull(session);
         if (!ReferenceEquals(session.Database, this))
         {
-            throw new DatabaseException(ErrorMessages.DatabaseRequireOwnSessionDatabase);
+            throw DatabaseException.CreateEngineFailure("CG07005", ErrorMessages.DatabaseRequireOwnSessionDatabase);
         }
         session.ThrowIfNotOpen();
         return session;
@@ -765,7 +769,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         string => DatabaseType.String,
         DatabaseVector => DatabaseType.Vector, GraphPoint => DatabaseType.Geometry,
         DatabaseGeometry or DatabaseGeography or Array => throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.PropertyKindUnsupported),
-        _ => throw new DatabaseException(ErrorMessages.GraphDatabaseTypeOfDatabase),
+        _ => throw DatabaseException.CreateEngineFailure("CG03003", ErrorMessages.GraphDatabaseTypeOfDatabase),
     };
 
     internal static bool SupportsPropertyType(DatabaseType type) => GraphPropertyType.Supports(type);

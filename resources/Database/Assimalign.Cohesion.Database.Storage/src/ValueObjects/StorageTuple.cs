@@ -3,6 +3,8 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
 
+using Assimalign.Cohesion.Database.Storage.Internal;
+
 namespace Assimalign.Cohesion.Database.Storage;
 
 /// <summary>
@@ -117,7 +119,8 @@ public readonly struct StorageTuple
     /// </summary>
     /// <param name="data">Tuple bytes.</param>
     /// <returns>The deserialized tuple.</returns>
-    /// <exception cref="ArgumentException">Thrown when data is malformed.</exception>
+    /// <exception cref="ArgumentException">The tuple framing is malformed.</exception>
+    /// <exception cref="StorageCorruptionException">A field name contains invalid UTF-8.</exception>
     public static StorageTuple FromBytes(ReadOnlySpan<byte> data)
     {
         if (data.Length < sizeof(int))
@@ -151,7 +154,7 @@ public readonly struct StorageTuple
                 throw new ArgumentException(ErrorMessages.StorageTupleFromBytesArgument4, nameof(data));
             }
 
-            string name = Encoding.UTF8.GetString(data.Slice(offset, nameLen));
+            string name = StorageNameEncoding.Decode(data.Slice(offset, nameLen));
             offset += nameLen;
 
             if (offset + sizeof(int) > data.Length)

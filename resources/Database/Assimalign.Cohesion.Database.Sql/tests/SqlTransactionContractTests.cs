@@ -91,6 +91,7 @@ public sealed class SqlTransactionContractTests
         serializable.ShouldHaveMessage(alreadyActive);
         text.Status.ShouldBe(DatabaseResultStatus.Error);
         text.Diagnostics.ShouldNotBeNull().ShouldHaveSingleItem().Code.ShouldBe("CS04001");
+        unsupported.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK04001");
         unsupported.Message.ShouldStartWith("IsolationLevel.Serializable is not supported by the SQL engine yet", Case.Sensitive);
         session.CurrentTransaction.ShouldBeNull();
     }
@@ -371,7 +372,7 @@ public sealed class SqlTransactionContractTests
         canceledSchema.CancellationToken.ShouldBe(canceled.Token);
         foreach (var refusal in new[] { begin, statement, provisioning, commit })
         {
-            refusal.Code.ShouldBe("CS04004");
+            refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         }
     }
 

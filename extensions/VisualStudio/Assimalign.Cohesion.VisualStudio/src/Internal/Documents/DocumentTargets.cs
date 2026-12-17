@@ -197,5 +197,5 @@ internal sealed class DocumentTargets : IDocumentEventsListener
 internal sealed record QueryTarget(string ToolId, string Language, ToolNodeId Node)
 {
     internal QueryRequest CreateRequest(string text, int start, int end)
-        => start == end ? new(Language, text, Node) : new(Language, text, Node, start, end);
+        => new(Language, text, Node, start, end);
 }

@@ -28,11 +28,11 @@ public sealed class SqlErrorCodeConventionTests
         result.Status.ShouldBe(Assimalign.Cohesion.Database.Execution.DatabaseResultStatus.Success);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Diagnostic fixtures reject short-code prefixes without a structured carrier")]
-    public void DiagnosticAssertion_MissingCarrier_ShouldRejectPrefixOnlyFailure()
+    [Fact(DisplayName = "Cohesion Test [Sql] - Diagnostic fixtures reject short-code prefixes that disagree with the diagnostic")]
+    public void DiagnosticAssertion_MismatchedCode_ShouldRejectMessagePrefix()
     {
         // Arrange
-        var failure = new DatabaseException("CS02001: detail");
+        var failure = DatabaseException.CreateEngineFailure("CS05060", "CS02001: detail");
 
         // Act / Assert
         Should.Throw<ShouldAssertException>(() => failure.ShouldHaveMessage("CS02001: detail"));
