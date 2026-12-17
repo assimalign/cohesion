@@ -42,8 +42,6 @@ public sealed class SqlCollationIndexTests
         Metrics(session).AccessPath.ShouldBe("scan");
         (await Names(session, "SELECT name FROM t WHERE name COLLATE binary = 'alice'")).ShouldBe(new[] { "alice" });
         Metrics(session).AccessPath.ShouldBe("scan");
-        (await Names(session, "SELECT name FROM t WHERE name = 'alice' COLLATE invariant")).ShouldBe(new[] { "alice" });
-        Metrics(session).AccessPath.ShouldBe("scan");
         await Execute(session, "CREATE TABLE exact (name TEXT COLLATE binary)");
         await Execute(session, "INSERT INTO exact VALUES ('Alice'), ('alice')");
         await Execute(session, "CREATE INDEX ix_exact ON exact(name)");
@@ -144,18 +142,17 @@ public sealed class SqlCollationIndexTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Collation: linguistic indexes and non-string column overrides reject clearly")]
-    public async Task Index_NonByteCollation_ShouldRejectBeforePublishingEmptyIndex()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Collation: unknown collations and non-string column overrides reject clearly")]
+    public async Task Execute_UnknownCollation_ShouldRejectBeforePublication()
     {
         await using var engine = SqlDatabaseEngine.Create("sql-engine", new SqlDatabaseEngineOptions());
         var database = await engine.CreateDatabaseAsync("unsupported", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        await Execute(session, "CREATE TABLE t (name TEXT COLLATE invariant)");
-        (await Should.ThrowAsync<DatabaseException>(() => Execute(session, "CREATE INDEX ix ON t(name)"))).Message.ShouldContain("not index-backed");
-        (await Should.ThrowAsync<DatabaseException>(() => Execute(session, "CREATE INDEX ix ON t(name DESC NULLS LAST)"))).Message.ShouldContain("not index-backed");
-        (await Should.ThrowAsync<DatabaseException>(() => Execute(session, "CREATE TABLE bad (name TEXT COLLATE invariant UNIQUE)"))).Message.ShouldContain("not index-backed");
+        (await Should.ThrowAsync<DatabaseException>(() => Execute(session, "CREATE TABLE bad (name TEXT COLLATE invariant UNIQUE)"))).Message.ShouldContain("Unknown or unsupported collation");
+        (await Should.ThrowAsync<DatabaseException>(() => Execute(session, "SELECT 'x' COLLATE invariant"))).Message.ShouldContain("Unknown or unsupported collation");
         await Should.ThrowAsync<DatabaseException>(() => Execute(session, "CREATE TABLE bad_number (id INT COLLATE binary)"));
         database.Catalog.TryGetTable("dbo", "bad", out _).ShouldBeFalse();
+        await Execute(session, "CREATE TABLE t (name TEXT)");
         await Execute(session, "INSERT INTO t VALUES ('Alice')");
         (await Names(session, "SELECT name FROM t WHERE name = 'Alice'")).ShouldBe(new[] { "Alice" });
     }

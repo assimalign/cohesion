@@ -20,14 +20,14 @@ namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
 public sealed class StandaloneAdminControlPlaneTests
 {
-    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Admin: standalone remote health aliases cannot bypass the loopback rule")]
+    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Admin: namespaced probes return 404 for remote callers")]
     [InlineData("/cohesion/v1/healthz", "GET")]
     [InlineData("/cohesion/v1/healthz", "HEAD")]
     [InlineData("/cohesion/v1/readyz", "GET")]
     [InlineData("/cohesion/v1/readyz", "HEAD")]
     [InlineData("/cohesion/v1/livez", "GET")]
     [InlineData("/cohesion/v1/livez", "HEAD")]
-    public async Task ExecuteAsync_StandaloneRemoteProbeWithForwardedLoopback_ShouldForbid(string path, string method)
+    public async Task ExecuteAsync_StandaloneRemoteProbeWithForwardedLoopback_ShouldReturnNotFound(string path, string method)
     {
         // Arrange
         await using DatabaseApplication application = DatabaseApplication.CreateBuilder().Build();
@@ -42,7 +42,7 @@ public sealed class StandaloneAdminControlPlaneTests
         await pipeline.ExecuteAsync(exchange, CancellationToken.None);
 
         // Assert
-        exchange.Response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        exchange.Response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         exchange.Response.Body.Length.ShouldBe(0);
     }
 
@@ -59,7 +59,7 @@ public sealed class StandaloneAdminControlPlaneTests
         foreach (string probe in new[] { "healthz", "readyz", "livez" })
         {
             await using var exchange = new DatabaseControlPlaneExchange(
-                "/cohesion/v1/" + probe, HttpMethod.Get, new IPEndPoint(IPAddress.Parse(peer), 41000));
+                "/" + probe, HttpMethod.Get, new IPEndPoint(IPAddress.Parse(peer), 41000));
 
             // Act
             await pipeline.ExecuteAsync(exchange, CancellationToken.None);
@@ -92,19 +92,17 @@ public sealed class StandaloneAdminControlPlaneTests
         exchange.Response.Body.Length.ShouldBeGreaterThan(0);
     }
 
-    /// <summary>
-    /// The resource control plane answered the rest of <c>/cohesion/v1</c> and authenticated its
-    /// callers only with the resource bootstrap credential, both retired with the application-model
-    /// restart (#1759). A loopback caller, with a credential or without one, is refused.
-    /// </summary>
-    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Admin: retired control-plane routes fail closed for loopback callers")]
+    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Admin routes outside the three probes return 404")]
+    [InlineData("/cohesion/v1/healthz", "GET")]
+    [InlineData("/cohesion/v1/readyz", "GET")]
+    [InlineData("/cohesion/v1/livez", "GET")]
     [InlineData("/cohesion/v1", "GET")]
     [InlineData("/cohesion/v1/endpoints", "GET")]
     [InlineData("/cohesion/v1/commands", "GET")]
     [InlineData("/cohesion/v1/commands", "POST")]
     [InlineData("/cohesion/v1/stop", "POST")]
     [InlineData("/cohesion/v1/unknown", "GET")]
-    public async Task ExecuteAsync_RetiredControlPlaneRoute_ShouldFailClosed(string path, string method)
+    public async Task ExecuteAsync_RetiredControlPlaneRoute_ShouldReturnNotFound(string path, string method)
     {
         // Arrange
         await using DatabaseApplication application = DatabaseApplication.CreateBuilder().Build();
@@ -121,9 +119,9 @@ public sealed class StandaloneAdminControlPlaneTests
         await pipeline.ExecuteAsync(credentialed, CancellationToken.None);
 
         // Assert
-        anonymous.Response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        anonymous.Response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         anonymous.Response.Body.Length.ShouldBe(0);
-        credentialed.Response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        credentialed.Response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         credentialed.Response.Body.Length.ShouldBe(0);
         application.Context.State.ShouldBe(HostState.Idle);
     }

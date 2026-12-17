@@ -48,7 +48,7 @@ public partial class SqlCatalogTests
 
         /// <summary>
         /// Reads the raw catalog records the way a catalog's load does and returns
-        /// the kinds of the record-space format marker records found (4 or 8).
+        /// the kinds of the record-space format marker records found.
         /// </summary>
         public List<int> MarkerKinds()
         {
@@ -61,7 +61,7 @@ public partial class SqlCatalogTests
                 var reader = new DatabaseKeyReader(iterator.Current.Data.Span);
                 int kind = reader.ReadInt32();
 
-                if (kind is 4 or 8)
+                if (kind == 8)
                 {
                     kinds.Add(kind);
                 }
@@ -120,8 +120,10 @@ public partial class SqlCatalogTests
         scratch.OwningSchema.ShouldBeNull();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Ownership: legacy records are refused without format 10 function identities")]
-    public void Open_LegacyRecordsWithoutOwnershipSuffix_ShouldRefuseMissingFunctionIdentities()
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Tables and indexes require ownership fields")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Open_RecordWithoutOwnership_ShouldRefuse(bool isTable)
     {
         // Arrange
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "legacy-catalog");
@@ -136,13 +138,12 @@ public partial class SqlCatalogTests
             .AppendBoolean(false).AppendInt32(1).AppendString("id", Collation.Binary);
         using (var transaction = storage.BeginTransaction())
         {
-            storage.InsertRow(transaction, table.ToArray());
-            storage.InsertRow(transaction, index.ToArray());
+            storage.InsertRow(transaction, isTable ? table.ToArray() : index.ToArray());
             transaction.Commit();
         }
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("missing format 10 function-call identities");
+        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("ownership metadata is invalid");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Ownership: inconsistent metadata is rejected")]
@@ -369,7 +370,7 @@ public partial class SqlCatalogTests
             {
                 var unit = iterator.Current;
                 var reader = new DatabaseKeyReader(unit.Data.Span);
-                if (reader.ReadInt32() == 22) { records.Add((unit.PageId, unit.SlotIndex, unit.Data.ToArray())); }
+                if (reader.ReadInt32() == 16) { records.Add((unit.PageId, unit.SlotIndex, unit.Data.ToArray())); }
             }
         }
         records.Count.ShouldBe(2);
@@ -410,34 +411,29 @@ public partial class SqlCatalogTests
         last.Columns.Count.ShouldBe(20);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Format marker: version 4 and later persist under a record kind earlier catalogs refuse (#1099)")]
-    public async Task SetRecordSpaceFormatVersion_FromVersionFour_ShouldUseFencedRecordKind()
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Every format version uses one kind 8 marker")]
+    public async Task SetRecordSpaceFormatVersion_ChangingVersion_ShouldKeepOneMarker()
     {
-        // Arrange
         var (catalog, harness) = OpenFresh();
         harness.MarkerKinds().ShouldBeEmpty();
 
-        // Act + Assert: versions 1-3 keep the kind-4 record every catalog reads...
-        await catalog.SetRecordSpaceFormatVersionAsync(3);
-        harness.MarkerKinds().ShouldBe([4]);
-        Reopen(harness).RecordSpaceFormatVersion.ShouldBe(3);
+        foreach (int version in new[] { 3, 48, 1 })
+        {
+            await catalog.SetRecordSpaceFormatVersionAsync(version);
+            harness.MarkerKinds().ShouldBe([8]);
+            Reopen(harness).RecordSpaceFormatVersion.ShouldBe(version);
+        }
+    }
 
-        // ...version 4 rewrites it as a kind-8 record. Catalogs before format 4
-        // (through 10.0.0-preview.1) load kinds 1-7 only and refuse any other,
-        // so an engine that would write format-3 index keys cannot open it...
-        await catalog.SetRecordSpaceFormatVersionAsync(4);
-        harness.MarkerKinds().ShouldBe([8]);
-        Reopen(harness).RecordSpaceFormatVersion.ShouldBe(4);
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - A database primary key requires a registered primary index")]
+    public async Task Open_StampedTableWithoutPrimaryIndex_ShouldRefuseInconsistentMetadata()
+    {
+        var (catalog, harness) = OpenFresh();
+        await catalog.SetRecordSpaceFormatVersionAsync(48);
+        await catalog.CreateTableAsync("dbo", "t", [Column("id", DatabaseType.Int64, nullable: false)], ["id"]);
 
-        // ...later versions stay behind the same fence...
-        await catalog.SetRecordSpaceFormatVersionAsync(5);
-        harness.MarkerKinds().ShouldBe([8]);
-        Reopen(harness).RecordSpaceFormatVersion.ShouldBe(5);
-
-        // ...and lowering the marker below 4 restores the single kind-4 record.
-        await catalog.SetRecordSpaceFormatVersionAsync(3);
-        harness.MarkerKinds().ShouldBe([4]);
-        Reopen(harness).RecordSpaceFormatVersion.ShouldBe(3);
+        var failure = Should.Throw<SqlCatalogException>(() => Reopen(harness));
+        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06059");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Record size: a column addition past one catalog record is refused and the table is kept")]

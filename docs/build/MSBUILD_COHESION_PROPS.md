@@ -127,14 +127,17 @@ JSON converter are attached through attributes. The one converter is declared as
 XML documentation on the type and its members. A source-generated `JsonSerializerContext` in
 another assembly can construct a public value object's converter without a custom converter or
 reflection-based serialization. The public constructor is required for System.Text.Json to
-instantiate the attributed converter. Implicit conversions are emitted only when requested. A
+instantiate the attributed converter. A handwritten converter partial must use public or
+implicit accessibility to avoid conflicting declarations (CS0262).
+
+Implicit conversions are emitted only when requested. A
 string class maps null to null in either conversion,
 with `NotNullIfNotNull` annotations, but its constructor rejects null. Converting a null numeric/Guid/Ulid class to its
 runtime value throws `ArgumentNullException`. Class equality and comparison operators accept null;
 null sorts first and an instance's `Equals(null)` is false.
 
 Strings use the selected ordinal comparer consistently for equality, hashing and ordering;
-`OrdinalIgnoreCase` does not alter the stored spelling. String wrappers have no formatted
+`OrdinalIgnoreCase` preserves spelling (see `HttpCookieDomain`). String wrappers have no formatted
 `ToString` overload. Non-string wrappers implement `ISpanParsable<T>` (including `IParsable<T>`)
 and `ISpanFormattable` (including `IFormattable`). They expose string and character-span `Parse`
 and `TryParse` overloads with or without a nullable provider. Parsing honors the provider;
@@ -197,7 +200,11 @@ decoding so it cannot alias a valid identifier or silently overwrite a dictionar
 String defaults write JSON null. Dictionary property-name conversion is supported for every
 runtime type; numbers use invariant culture. A default string wrapper has no valid JSON property
 name and cannot be used as a serialized dictionary key. Consumers using source-generated
-`JsonSerializerContext` remain NativeAOT-safe.
+`JsonSerializerContext` remain NativeAOT-safe. Core and Http.Cookies test converter access
+across assemblies. Http.Cookies treats SYSLIB1220 and SYSLIB1030 as errors.
+
+`Ulid.Parse` throws `FormatException` for invalid length, alphabet or overflow. `Ulid.TryParse`
+returns false. The same rules apply to string, character-span, UTF-8 and provider overloads.
 
 **Build lifecycle.** `CohesionCreateValueType` runs before `CoreCompile` on every build containing
 `CohesionValueType` items. It has no timestamp-based `Inputs`/`Outputs` gate: changes in the task
@@ -220,30 +227,6 @@ the item, metadata and allowed values; error text lives in the build task.
 | `COHVT004` | Invalid `ObjectAccessModifier`; allowed: `Public`, `Internal`, `None`, or omitted (None and omitted emit no modifier) |
 | `COHVT005` | Invalid boolean metadata, including `ObjectHasCustomToString` |
 | `COHVT006` | Invalid `ObjectComparison`, or comparison metadata on a non-string type |
-
-**Compatibility with 10.0.0-preview.1.** Regeneration changes `IsValid` from instance to static,
-removes string `ToString(format, provider)`, and changes string ordering from current-culture to
-ordinal. `HttpCookieDomain` (introduced after preview.1) now compares and hashes ignoring case.
-Validated `Parse` now throws `FormatException` on rejection, while `TryParse` returns false.
-JSON null now means default, invalid values surface as `JsonException`, and dictionary keys are
-supported. Malformed and overflowing ULID JSON strings that preview.1 accepted now throw
-`JsonException`. Core's `Ulid.Parse` and `Ulid.TryParse` now reject that malformed and overflowing
-text directly too, with `FormatException` and false respectively; every string, character-span,
-UTF-8 and provider overload shares the rule. Valid bytes and canonical encoding are unchanged.
-Wrong-length `Ulid.Parse` input now throws `FormatException` instead of `ArgumentException`.
-Each generated `X.XJsonConverter` is now public, an additive public surface change from
-preview.1's non-public nested converter. Public value objects work in source-generated contexts in
-other assemblies without consumer-supplied converters. Regeneration conflicts with handwritten
-nested converter partials that explicitly declare `internal` or `private` (CS0262); remove a
-redundant declaration, or omit its accessibility modifier when it supplies additional members.
-The public converter keeps the existing null, invalid-input and dictionary-key behavior. Core's
-conformance suite and Http.Cookies' separate test assembly use source-generated contexts without
-reflection; the latter treats SYSLIB1220 and SYSLIB1030 as errors to guard converter accessibility
-and generated metadata.
-`ToString()` on a default string wrapper now returns empty instead of null. These are
-intentional source, binary or behavioral changes under the preview compatibility policy.
-`ObjectHasCustomToString` is an additive, opt-in metadata option; existing generated types retain
-their display behavior unless they select it.
 
 ---
 ## Related Docs

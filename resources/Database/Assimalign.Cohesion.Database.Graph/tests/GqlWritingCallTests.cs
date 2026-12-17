@@ -28,7 +28,7 @@ public sealed class GqlWritingCallTests
     {
         foreach (var item in new (string Body, string Projection)[] {
             ("INSERT (n:P {k:x,t:'aaa'})", "n.k"),
-            ("CREATE (a:P {k:x})-[:R {v:1}]->(:P {k:1})", "a.k"),
+            ("INSERT (a:P {k:x})-[:R {v:1}]->(:P {k:1})", "a.k"),
             ("MERGE (n:P {k:x}) ON CREATE SET n.v=1 ON MATCH SET n.v=COALESCE(n.v,0)+1", "n.v"),
             ("MATCH (n:P {k:x}) SET n.v=COALESCE(n.v,0)+1,n.t='bbb'", "n.v"),
             ("MATCH (n:P {k:x}) REMOVE n.v,n.t", "n.k"),

@@ -247,9 +247,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 return false;
             }
 
-            ProtocolStartupMessage startup = ProtocolStartupMessage.Decode(frame.Value.Payload.Span);
-
-            if (!ProtocolVersion.TryNegotiate(startup.Version, out var negotiated))
+            if (!DatabaseWire.TryReadStartup(frame.Value.Payload.Span, out var startup, out var negotiated))
             {
                 await RefuseHandshakeAsync(ProtocolErrorCode.UnsupportedVersion, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProtocolVersionUnsupported, startup.Version.Major, ProtocolVersion.Current), startup.Database, startup.Principal).ConfigureAwait(false);
                 return false;
@@ -316,7 +314,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
             if (database.GetWorkerFailureRefusal() is { } failing)
             {
                 BlobDatabaseEventSource.Log.DatabaseRefused(this, database.Name, BlobDatabaseEventSource.RefusalPhase.Handshake, failing);
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, failing, startup.Database, startup.Principal).ConfigureAwait(false);
+                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, failing, startup.Database, startup.Principal,
+                    DatabaseWire.ErrorDiagnostic(BlobDatabase.WorkerFailureCode, failing)).ConfigureAwait(false);
                 return false;
             }
 
@@ -328,7 +327,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
             {
                 // The database went offline after a failed durable flush (#1243): every session is
                 // refused, with the coded reason, until it is reopened.
-                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, exception.Code, exception.Message), startup.Database, startup.Principal).ConfigureAwait(false);
+                await RefuseHandshakeAsync(ProtocolErrorCode.Unavailable, exception.Message, startup.Database, startup.Principal,
+                    DatabaseWire.PrepareDiagnostics(exception.Diagnostics)).ConfigureAwait(false);
                 return false;
             }
 
@@ -432,7 +432,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
         {
             _closeReason = BlobDatabaseEventSource.CloseReason.ExchangeRefused;
             BlobDatabaseEventSource.Log.DatabaseRefused(this, _databaseSession.Database.Name, BlobDatabaseEventSource.RefusalPhase.Exchange, failing);
-            await RefuseExchangeAsync(failing, cancellationToken).ConfigureAwait(false);
+            await RefuseExchangeAsync(failing, cancellationToken, BlobDatabase.WorkerFailureCode).ConfigureAwait(false);
             return false;
         }
 
@@ -525,10 +525,8 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
             }
 
             await AbortHostTransactionAsync(exception).ConfigureAwait(false);
-            var diagnostic = (exception as DatabaseException)?.Diagnostics.FirstOrDefault(item => item.Severity == Types.DiagnosticSeverity.Error);
-            string errorText = diagnostic?.Code is { } diagnosticCode && !exception.Message.StartsWith(diagnosticCode + ":", StringComparison.Ordinal)
-                ? string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ServerSessionExecuteAsyncValueTask, diagnosticCode, exception.Message) : exception.Message;
-            await TryWriteErrorAsync(code, errorText).ConfigureAwait(false);
+            var diagnostics = exception is DatabaseException failure ? DatabaseWire.PrepareDiagnostics(failure.Diagnostics) : null;
+            await TryWriteErrorAsync(code, exception.Message, diagnostics).ConfigureAwait(false);
             return false;
         }
     }
@@ -538,9 +536,15 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
     // transaction too: aborted with the refusal before the error is written, so the host's commit
     // names the refusal whichever of the commit and the teardown runs first (#1225; owner decision
     // 42 review).
-    private async Task RefuseExchangeAsync(string message, CancellationToken cancellationToken)
+    private async Task RefuseExchangeAsync(string message, CancellationToken cancellationToken, string? diagnosticCode = null)
     {
-        await AbortHostTransactionAsync(new DatabaseException(message)).ConfigureAwait(false);
+        var failure = diagnosticCode is null ? new DatabaseException(message) : new DatabaseException(message,
+            [new Types.Diagnostic { Code = diagnosticCode, Message = message, Severity = Types.DiagnosticSeverity.Error }]);
+        await AbortHostTransactionAsync(failure).ConfigureAwait(false);
+        if (diagnosticCode is not null)
+        {
+            await WriteFrameAsync(ProtocolMessageType.Diagnostics, DatabaseWire.ErrorDiagnostic(diagnosticCode, message), cancellationToken).ConfigureAwait(false);
+        }
         await WriteErrorAsync(ProtocolErrorCode.Unavailable, message, cancellationToken).ConfigureAwait(false);
     }
 
@@ -751,7 +755,7 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
     /// <summary>
     /// Best-effort error write for teardown paths where the peer may already be gone.
     /// </summary>
-    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message)
+    private async ValueTask TryWriteErrorAsync(ProtocolErrorCode code, string message, byte[]? diagnostics = null)
     {
         try
         {
@@ -763,6 +767,10 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                 _terminalDrainSource = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeSource.Token, _terminalDeadlineSource.Token);
                 _terminalDrainRegistration = _terminalDeadlineSource.Token.Register(static state => ((BlobDatabaseServerSession)state!).OnTerminalDrainDeadline(), this);
                 _terminalDeadlineSource.CancelAfter(_options.ShutdownDrainTimeout);
+            }
+            if (diagnostics is not null)
+            {
+                await WriteFrameAsync(ProtocolMessageType.Diagnostics, diagnostics, _terminalDrainSource.Token).ConfigureAwait(false);
             }
             await WriteErrorAsync(code, message, _terminalDrainSource.Token).ConfigureAwait(false);
             _terminalResponseWritten = true;
@@ -776,11 +784,11 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
     /// Refuses the handshake: records why the session ends, writes the <c>HandshakeRefused</c>
     /// event, and sends the coded error frame (best effort).
     /// </summary>
-    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal)
+    private ValueTask RefuseHandshakeAsync(ProtocolErrorCode code, string detail, string database, string principal, byte[]? diagnostics = null)
     {
         _closeReason = BlobDatabaseEventSource.CloseReason.HandshakeRefused;
         BlobDatabaseEventSource.Log.HandshakeRefused(this, database, principal, code, detail);
-        return TryWriteErrorAsync(code, detail);
+        return TryWriteErrorAsync(code, detail, diagnostics);
     }
 
     /// <summary>

@@ -23,21 +23,21 @@ public sealed class SqlFunctionArityWireTests
     /// <param name="message">The complete failure message.</param>
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - Functions: a wrong-arity call is a coded failure on a usable connection")]
     [InlineData("SELECT ABS(1, 2), UPPER(), COALESCE() FROM empty_rows",
-        "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(numeric).")]
+        "Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(TINYINT) or ABS(SMALLINT) or ABS(INTEGER) or ABS(BIGINT) or ABS(REAL) or ABS(DOUBLE) or ABS(NUMERIC).")]
     [InlineData("SELECT id FROM users WHERE UPPER() IS NULL",
-        "CS01006: Function 'UPPER' takes exactly 1 argument but was called with none. Accepted: UPPER(TEXT).")]
+        "Function 'UPPER' takes exactly 1 argument but was called with none. Accepted: UPPER(TEXT).")]
     [InlineData("UPDATE users SET score = COALESCE()",
-        "CS01006: Function 'COALESCE' takes 1 or more arguments but was called with none. Accepted: COALESCE(value [, value ...]).")]
+        "Function 'COALESCE' takes 1 or more arguments but was called with none. Accepted: COALESCE(value [, value ...]).")]
     [InlineData("UPDATE empty_rows SET id = SUM()",
-        "CS01006: Function 'SUM' takes exactly 1 argument but was called with none. Accepted: SUM(numeric).")]
+        "Function 'SUM' takes exactly 1 argument but was called with none. Accepted: SUM(numeric).")]
     [InlineData("INSERT INTO users (id, name, score) VALUES (3, LOWER('A', 'B'), 1)",
-        "CS01006: Function 'LOWER' takes exactly 1 argument but was called with 2. Accepted: LOWER(TEXT).")]
+        "Function 'LOWER' takes exactly 1 argument but was called with 2. Accepted: LOWER(TEXT).")]
     [InlineData("SELECT COUNT(id, name) FROM users",
-        "CS01006: Function 'COUNT' takes exactly 1 argument or '*' but was called with 2. Accepted: COUNT(*) or COUNT(value).")]
+        "Function 'COUNT' takes exactly 1 argument or '*' but was called with 2. Accepted: COUNT(*) or COUNT(value).")]
     [InlineData("CREATE TABLE ck1 (c INT CHECK (ABS(c, 1) > 0))",
-        "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(numeric).")]
+        "Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(TINYINT) or ABS(SMALLINT) or ABS(INTEGER) or ABS(BIGINT) or ABS(REAL) or ABS(DOUBLE) or ABS(NUMERIC).")]
     [InlineData("ALTER TABLE users ADD CONSTRAINT ck CHECK (LENGTH(name, 1) > 0)",
-        "CS01006: Function 'LENGTH' takes exactly 1 argument but was called with 2. Accepted: LENGTH(TEXT).")]
+        "Function 'LENGTH' takes exactly 1 argument but was called with 2. Accepted: LENGTH(TEXT).")]
     public async Task ExecuteAsync_WrongArity_ShouldFailWithCodeAndKeepTheConnection(string statement, string message)
     {
         // Arrange
@@ -54,7 +54,7 @@ public sealed class SqlFunctionArityWireTests
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
         failure.Message.ShouldBe(message);
-        failure.Message.ShouldStartWith(functionSignatureMismatch, Case.Sensitive);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(functionSignatureMismatch);
         SqlResultSet users = await connection.QueryAsync("SELECT id, name, score FROM users ORDER BY id",
             cancellationToken: SqlClientTestHarness.Timeout());
         users.Select(row => (row["id"], row["name"], row["score"])).ShouldBe([(1, "ada", 100L), (2, "grace", 200L)]);
@@ -84,6 +84,6 @@ public sealed class SqlFunctionArityWireTests
 
         // Assert
         rows.Select(row => (row["one"], row["two"], row["up"], row["len"], row["magnitude"])).ShouldBe(
-            [("ada", "ada", "ADA", 3L, 100L), ("grace", "grace", "GRACE", 5L, 200L)]);
+            [("ada", "ada", "ADA", 3, 100L), ("grace", "grace", "GRACE", 5, 200L)]);
     }
 }

@@ -88,9 +88,7 @@ The consent name and value accept string assignments through their value types' 
 An out-of-grammar string throws `ArgumentException` at assignment. `AddCookiePolicy` refuses a
 `default` name or value, and an empty consent value, with `ParamName = "Options"`; an empty string
 is valid cookie-value grammar but cannot record consent. The policy captures the typed values once
-at registration. These property types change the current PR's API; recompile consumers, retaining
-string literals for valid assignments or supplying the cookie value types. The consent properties
-did not exist in 10.0.0-preview.1, whose options type was a stub.
+at registration.
 
 ## Dependencies
 

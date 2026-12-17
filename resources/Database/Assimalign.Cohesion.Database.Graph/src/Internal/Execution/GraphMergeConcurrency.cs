@@ -57,7 +57,7 @@ internal static class GraphMergeConcurrency
         // read-only index/directory/page latches. No latch spans a lock wait or probe callback.
         // Later mutations use their existing mutation gate -> (reentrant) writer -> apply ->
         // B+Tree -> page order. Never weaken the writer lock: differently expressed overlapping
-        // patterns need it, and ordinary CREATE/SET/DELETE must also serialize with this check.
+        // patterns need it, and ordinary INSERT/SET/DELETE must also serialize with this check.
         try
         {
             if (!writerLockHeld) { await database.LockWriterAsync(operation.Context, cancellationToken).ConfigureAwait(false); }

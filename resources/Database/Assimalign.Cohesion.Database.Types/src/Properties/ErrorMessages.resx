@@ -6,10 +6,7 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="CollationFromIdDatabaseType" xml:space="preserve"><value>Unknown collation identifier {0}.</value></data>
   <data name="CollationFromNameDatabaseType" xml:space="preserve"><value>Unknown or unsupported collation '{0}'. Culture-aware and user-defined collations are not supported.</value></data>
-  <data name="CollationNormalizeDatabaseType" xml:space="preserve"><value>Collation '{0}' is not index-backed and has no deterministic byte transform.</value></data>
   <data name="CollationNormalizeDatabaseType2" xml:space="preserve"><value>Collated strings must contain valid UTF-16 Unicode scalar values.</value></data>
-  <data name="LinguisticGlobalizationDatabaseType" xml:space="preserve"><value>The legacy invariant linguistic collation is unavailable under invariant globalization; use an index-backed collation.</value></data>
-  <data name="DatabaseKeyReaderSkipDatabaseType" xml:space="preserve"><value>Malformed key: invalid string payload length.</value></data>
   <data name="DatabaseKeyReaderSkipDatabaseType2" xml:space="preserve"><value>Malformed key: unexpected component type {0}.</value></data>
   <data name="DatabaseKeyReaderPeekTypeDatabaseType" xml:space="preserve"><value>The key has no further components.</value></data>
   <data name="DatabaseKeyReaderExpectDatabaseType" xml:space="preserve"><value>Expected a {0} component but found {1}.</value></data>

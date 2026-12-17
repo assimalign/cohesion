@@ -89,7 +89,8 @@ public sealed class GraphHygieneTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CG02009:", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG02009");
+        error.Message.ShouldNotContain("CG02009:", Case.Sensitive);
         error.Message.ShouldContain("Graph catalog metadata encodes to", Case.Sensitive);
         await client.SendAsync(ProtocolMessageType.Ping);
         await client.ExpectAsync(ProtocolMessageType.Pong);

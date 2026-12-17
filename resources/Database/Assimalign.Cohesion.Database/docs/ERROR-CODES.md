@@ -32,8 +32,8 @@ Before the first public release, a retired code may be removed. `00000` is unass
 | 09000–09999 | Hosting, pooling and lifecycle |
 | 10000–99999 | Reserved |
 
-A diagnostic carries its code separately from its unprefixed message. Message-only failures
-carry one prefix. SQLSTATE values and numeric wire error kinds have separate definitions.
+A diagnostic carries its code separately from its unprefixed message. Wire errors carry plain detail.
+SQLSTATE values and numeric wire error kinds have separate definitions.
 Framework argument guards keep .NET exception contracts
 and do not gain synthetic database identities. Compiler/analyzer diagnostic identifiers such as
 `COHDBSDK` and `COHRES` are independent and remain unchanged.
@@ -112,7 +112,7 @@ action syntax retains CS00003; malformed catalog action metadata retains CS06059
 table extensions CS06060, and earlier SQL record-space formats CS06041. Compiled v8 is refused as the
 existing InvalidDocument schema.format condition.
 ILIKE and postfix casts (#1721, SQ-O1) allocate no diagnostic identity. ILIKE reuses
-CS02034 for malformed ESCAPE and CS05040 for the existing linguistic work budget.
+CS02034 for malformed ESCAPE.
 Postfix casts use the existing CAST CS02 conditions; malformed suffixes use CS00003.
 The PostgreSQL LIKE operator spellings `~~`, `~~*`, `!~~` and `!~~*` produce CK00001. Exponentiation uses the diagnostics of POWER.
 
@@ -370,7 +370,6 @@ structured-carrier messages remain unprefixed.
 | CS05017 | Execution/budgets |
 | CS05032 | Execution/budgets |
 | CS05036 | Repeated target modification by ON CONFLICT or MERGE |
-| CS05040 | Execution/budgets |
 | CS05042 | An execution limit is exceeded, including an 8,092-byte catalog definition or script receipt limit or a 1,024-byte encoded index payload limit per row version (54000) |
 | CS05043 | Execution/budgets |
 | CS05045 | Execution/budgets |
@@ -404,7 +403,7 @@ structured-carrier messages remain unprefixed.
 | CS05093 | SQL/JSON result cardinality or scalar-kind violation, invalid arithmetic or subscript operand, or item method operand that cannot be converted (22033/22034/22036/22038/2203B) |
 | CS05094 | SQL/JSON path size, statement work, transient result memory, JSONB operator work or memory, array operation work, or per-value JSONB normalization budget exceeded (54000) |
 | CS05095 | A streaming COPY consumer was given another statement kind |
-| CS05096 | COPY TO requires the `sql.outbound-window` capability and consumer API |
+| CS05096 | COPY TO requires the CopyTo consumer API |
 | CS05097 | Syntactic or expanded target list exceeds 1,664 entries (54011); reports limit and attempted count |
 | CS05098 | Deferred foreign-key checks and their rollback records exceed the transaction memory budget |
 | CS05099 | The deterministic work charge for one regular-expression evaluation exceeds its limit |
@@ -419,7 +418,7 @@ structured-carrier messages remain unprefixed.
 | CS05108 | Rank weight array has fewer than four entries (2202E) |
 | CS05109 | Rank weight array contains NULL (22004) |
 | CS05110 | Indexed term exceeds 1,024 UTF-8 bytes (54000) |
-| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 47. The marker check precedes any file write |
+| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 48. The marker check precedes any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
@@ -634,7 +633,6 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG06018 | Storage/durability |
 | CG06019 | Format — the graph catalog record version differs from 6. Recreate the database. The engine has no legacy reader |
 | CG07005 | Protocol/transport |
-| CG07016 | Protocol/transport |
 | CG08021 | Configuration |
 | CG09019 | Lifecycle |
 
@@ -652,7 +650,6 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 
 | Code | Condition | Client behavior |
 |---|---|---|
-| CB07001 | The Blob connection did not negotiate `blob.container-list` | `GetContainersAsync` raises `BlobClientException` with `ExecutionFailure` before sending the request. The connection remains usable. |
 
 ## KeyValuePair
 
@@ -747,7 +744,6 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CD05023 | Multiple MERGE INSERT actions select the same destination key (#1804) | — |
 | CD05024 | Replaying frames for registered aggregates or volatile aggregate arguments visits more than 1,000,000 members across the statement (#1805) | — |
 | CD07001 | Session belongs to another database | — |
-| CD07002 | Text transaction control requires the negotiated transaction-status capability (#1725) | — |
 | CD09001 | Collection handle is stale | — |
 | CB01001 | Container is absent | — |
 | CB01002 | Blob is absent | — |
@@ -785,7 +781,7 @@ failures use the binding category; return-type failures use the value category.
 
 ## Planar operations
 
-`Database.Spatial` owns `SpatialException.Code`. Models can translate its
+`Database.Types.Spatial` owns `SpatialException.Code`. Models can translate its
 `SpatialErrorCode` independently. `IsValid` reports a `SpatialValidity`
 reason for invalid topology without throwing.
 

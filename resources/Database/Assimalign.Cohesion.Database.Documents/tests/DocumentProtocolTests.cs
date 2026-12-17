@@ -61,11 +61,12 @@ public sealed class DocumentProtocolTests
         await WriteAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute,
             DocumentProtocolExecuteMessage.Create("INSERT INTO items (KEY, VALUE) VALUES ('e', {'name':'epsilon'}), ('f', {'name':'phi'})").Encode(), token);
         var frame = await ReadAsync(channel, token);
-        // Assert: Complete is the first and only frame for a successful write.
+        // Assert: Complete precedes Ready for a successful write.
         frame.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
         var complete = DocumentProtocolCompleteMessage.Decode(frame.Payload.Span);
         complete.ResultCount.ShouldBe(0);
         complete.AffectedCount.ShouldBe(2);
+        await ExpectIdleAsync(channel, token);
         (await collection.GetAsync(setup, "e", token)).ShouldNotBeNull();
         (await collection.GetAsync(setup, "f", token)).ShouldNotBeNull();
         await WriteAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute,
@@ -73,11 +74,13 @@ public sealed class DocumentProtocolTests
         frame = await ReadAsync(channel, token);
         frame.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Failure);
         DocumentProtocolFailureMessage.Decode(frame.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        await ExpectIdleAsync(channel, token);
         await WriteAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute,
             DocumentProtocolExecuteMessage.Create("INSERT INTO items (KEY, VALUE) VALUES ('g', NULL)").Encode(), token);
         frame = await ReadAsync(channel, token);
         frame.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
         DocumentProtocolCompleteMessage.Decode(frame.Payload.Span).AffectedCount.ShouldBe(1);
+        await ExpectIdleAsync(channel, token);
         await WriteAsync(channel, ProtocolMessageType.Terminate, [], token);
         await server.StopAsync(token);
     }
@@ -123,11 +126,13 @@ public sealed class DocumentProtocolTests
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         ((int)failure.Code).ShouldBe(6);
         failure.Message.ShouldContain("DROP COLLECTION", Case.Sensitive);
+        await ExpectIdleAsync(channel, token);
         await WriteAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute,
             DocumentProtocolExecuteMessage.Create("CREATE COLLECTION IF NOT EXISTS owned").Encode(), token);
         var complete = await ReadAsync(channel, token);
         complete.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
         DocumentProtocolCompleteMessage.Decode(complete.Payload.Span).AffectedCount.ShouldBe(0);
+        await ExpectIdleAsync(channel, token);
         await WriteAsync(channel, ProtocolMessageType.Terminate, [], token);
         await server.StopAsync(token);
     }
@@ -167,6 +172,7 @@ public sealed class DocumentProtocolTests
         var complete = await ReadAsync(client, token);
         complete.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
         DocumentProtocolCompleteMessage.Decode(complete.Payload.Span).ResultCount.ShouldBe(1);
+        await ExpectIdleAsync(client, token);
         await WriteAsync(client, ProtocolMessageType.Terminate, [], token);
         await serverTask;
 
@@ -177,7 +183,7 @@ public sealed class DocumentProtocolTests
             ProtocolStartupMessage.Decode(startup.Payload.Span).Database.ShouldBe("documents");
             await WriteAsync(server, ProtocolMessageType.Authenticate, [], token);
             (await ReadAsync(server, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-            await WriteAsync(server, ProtocolMessageType.Ready, [], token);
+            await WriteAsync(server, ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), token);
             var request = await ReadAsync(server, token);
             request.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Execute);
             var message = DocumentProtocolExecuteMessage.Decode(request.Payload.Span);
@@ -193,6 +199,7 @@ public sealed class DocumentProtocolTests
             }
             await WriteAsync(server, (ProtocolMessageType)DocumentProtocolMessageType.Complete,
                 new DocumentProtocolCompleteMessage(count, -1).Encode(), token);
+            await WriteAsync(server, ProtocolMessageType.Ready, new ProtocolTransactionStatusMessage(ProtocolTransactionStatus.Idle, false).Encode(), token);
             (await ReadAsync(server, token)).Type.ShouldBe(ProtocolMessageType.Terminate);
         }
     }
@@ -221,6 +228,13 @@ public sealed class DocumentProtocolTests
         Should.Throw<ProtocolException>(() => DocumentProtocolExecuteMessage.Decode([0, 0, 0, 0, 127, 255, 255, 255]));
         Should.Throw<ProtocolException>(() => DocumentProtocolCompleteMessage.Decode([255, 255, 255, 255, 255, 255, 255, 255]));
         Should.Throw<ProtocolException>(() => DocumentProtocolCompleteMessage.Decode(new byte[9]));
+    }
+
+    private static async Task ExpectIdleAsync(ProtocolChannel channel, CancellationToken token)
+    {
+        var ready = await ReadAsync(channel, token);
+        ready.Type.ShouldBe(ProtocolMessageType.Ready);
+        ProtocolTransactionStatusMessage.Decode(ready.Payload.Span).ShouldBe(new ProtocolTransactionStatusMessage(ProtocolTransactionStatus.Idle, false));
     }
 
     private static async Task WriteAsync(ProtocolChannel channel, ProtocolMessageType type, byte[] payload, CancellationToken token)

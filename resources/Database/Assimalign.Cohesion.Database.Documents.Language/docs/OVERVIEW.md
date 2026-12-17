@@ -16,7 +16,7 @@ ANSI MERGE, with canonical rendering, action WHERE clauses and RETURNING. The la
 advertises both executable forms. EXPLAIN shows their source, key access and actions.
 MERGE remains contextual, including as an unquoted FROM alias.
 BEGIN/START, COMMIT, ROLLBACK and named SAVEPOINT/RELEASE/ROLLBACK TO execute on in-process and wire sessions. Snapshot is the default;
-explicit SNAPSHOT and READ COMMITTED are supported. Wire sessions negotiate transaction status;
+explicit SNAPSHOT and READ COMMITTED are supported. Wire sessions report transaction status;
 pool return rolls back open or failed work and discards peers that cannot certify a clean session.
 OQL collection/index DDL is refused in an explicit transaction (CD04105). See DIALECT.md for
 exact spellings, fault recovery and named savepoint scope semantics.

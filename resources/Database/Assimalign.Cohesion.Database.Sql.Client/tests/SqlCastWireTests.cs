@@ -205,7 +205,8 @@ public sealed class SqlCastWireTests
         // Assert: pass-through leaves text that neither unary arithmetic nor LIMIT accepts.
         SqlRow row = result.ShouldHaveSingleItem();
         row["negative"].ShouldBeOfType<long>().ShouldBe(-7L);
-        row["magnitude"].ShouldBeOfType<long>().ShouldBe(8L);
+        // ABS returns its argument's type.
+        row["magnitude"].ShouldBe(typeName == "TINYINT" ? (object)(sbyte)8 : (short)8);
     }
 
     /// <summary>SQL exponent literals are parsed exactly before conversion to text.</summary>
@@ -311,7 +312,8 @@ public sealed class SqlCastWireTests
         row[3].ShouldBe("12");
         row[4].ShouldBe("ab");
         error.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-        error.Message.ShouldStartWith("CS02002:", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CS02002");
+        error.Message.ShouldNotContain("CS02002:", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
     }
 
@@ -424,7 +426,8 @@ public sealed class SqlCastWireTests
         foreach (SqlClientException failure in failures)
         {
             failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-            failure.Message.ShouldStartWith("CS02002:", Case.Sensitive);
+            failure.Diagnostics.ShouldContain(item => item.Code == "CS02002");
+            failure.Message.ShouldNotContain("CS02002:", Case.Sensitive);
             failure.ConnectionUsable.ShouldBeTrue();
         }
         SqlResultSet rows = await connection.QueryAsync("SELECT * FROM numeric_rejected",
@@ -499,7 +502,8 @@ public sealed class SqlCastWireTests
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
-        failure.Message.ShouldStartWith("CS02010: CAST target: type 'NOTATYPE' does not exist", Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == "CS02010");
+        failure.Message.ShouldStartWith("CAST target: type 'NOTATYPE' does not exist", Case.Sensitive);
     }
 
     /// <summary>
@@ -554,7 +558,8 @@ public sealed class SqlCastWireTests
             await connection.QueryAsync($"SELECT CAST(name AS {typeName}) AS converted FROM users WHERE id = 0",
                 cancellationToken: SqlClientTestHarness.Timeout()));
         failure.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        failure.Message.ShouldContain(diagnostic, Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == diagnostic);
+        failure.Message.ShouldNotContain(diagnostic + ":", Case.Sensitive);
     }
 
     /// <summary>New source families produce canonical text over the wire.</summary>

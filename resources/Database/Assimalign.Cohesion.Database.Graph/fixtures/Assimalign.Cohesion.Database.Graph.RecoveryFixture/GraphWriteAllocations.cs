@@ -33,8 +33,8 @@ internal static class GraphWriteAllocations
                 session.ExecuteAsync("CREATE INDEX temporary_id FOR (n:Temporary) ON (n.id)", cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
             }
             if (textIndexed) { session.ExecuteAsync("CREATE TEXT INDEX other_body FOR (n:Other) ON (n.body)", cancellationToken: CancellationToken.None).GetAwaiter().GetResult(); }
-            session.ExecuteAsync("CREATE (:Counter {c:0})", cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
-            string[] queries = removeLabels ? ["MATCH (a:U) REMOVE a:Extra"] : ["CREATE (:Temporary {id:1})", "MATCH (n:Counter) SET n.c=n.c+1", "MATCH (n:Temporary) DELETE n"];
+            session.ExecuteAsync("INSERT (:Counter {c:0})", cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
+            string[] queries = removeLabels ? ["MATCH (a:U) REMOVE a:Extra"] : ["INSERT (:Temporary {id:1})", "MATCH (n:Counter) SET n.c=n.c+1", "MATCH (n:Temporary) DELETE n"];
             if (removeLabels)
             {
                 schema.SaveLabelAsync(new(new Guid("00000000-0000-0000-0000-000000000003"), "U"), CancellationToken.None).GetAwaiter().GetResult();
@@ -42,7 +42,7 @@ internal static class GraphWriteAllocations
                 session.ExecuteAsync("INSERT (:U:Extra)", cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
             }
             var minima = removeLabels ? new[] { long.MaxValue } : new[] { long.MaxValue, long.MaxValue, long.MaxValue };
-            // Label REMOVE, typed CREATE and indexed DELETE minima can occur at just one statement in
+            // Label REMOVE, typed INSERT and indexed DELETE minima can occur at just one statement in
             // this window. Keep the warmed pools through that sample, including under GC
             // pressure, by reserving before warming and draining startup finalizers.
             // EndNoGCRegion verifies that the reservation held; byte ceilings, sampling

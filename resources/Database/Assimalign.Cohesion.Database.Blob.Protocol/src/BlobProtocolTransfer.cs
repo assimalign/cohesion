@@ -220,6 +220,15 @@ public static class BlobProtocolTransfer
         {
             throw new ProtocolException(ErrorMessages.BlobProtocolTransferReadAsyncProtocol);
         }
+        if (frame.Value.Type == ProtocolMessageType.Diagnostics)
+        {
+            _ = ProtocolDiagnosticsMessage.Decode(frame.Value.Payload.Span);
+            frame = await reader.ReadFrameAsync(cancellationToken).ConfigureAwait(false);
+            if (frame is not { Type: ProtocolMessageType.Error })
+            {
+                throw new ProtocolException(ErrorMessages.DiagnosticErrorExpected);
+            }
+        }
         if (frame.Value.Type == ProtocolMessageType.Error)
         {
             ProtocolErrorMessage error = ProtocolErrorMessage.Decode(frame.Value.Payload.Span);

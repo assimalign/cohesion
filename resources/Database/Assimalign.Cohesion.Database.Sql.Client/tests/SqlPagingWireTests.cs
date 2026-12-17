@@ -80,7 +80,8 @@ public sealed class SqlPagingWireTests
 
         // Assert
         error.Code.ShouldBe(code is "CS02018" or "CS02046" ? ProtocolErrorCode.ExecutionFailure : ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldContain(code, Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
         if (sql.StartsWith("DELETE TOP") || sql.StartsWith("UPDATE TOP") || sql.StartsWith("INSERT TOP"))
         {
             error.Message.ShouldContain("DML TOP", Case.Sensitive);

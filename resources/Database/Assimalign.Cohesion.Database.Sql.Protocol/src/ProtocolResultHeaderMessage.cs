@@ -25,8 +25,6 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
         if (type is 22 or 23) { throw new ProtocolException(ErrorMessages.SpatialColumnUnsupported); }
     }
 
-    private const int formatMarker = -2;
-
     /// <summary>
     /// Encodes the message payload.
     /// </summary>
@@ -34,7 +32,6 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
     public byte[] Encode()
     {
         var buffer = new List<byte>(64);
-        ProtocolPayload.WriteInt32(buffer, formatMarker); // SQL result-header format 2; no legacy reader.
         ProtocolPayload.WriteInt32(buffer, Columns.Count);
 
         foreach (var (name, type, maxLength, elementType) in Columns)
@@ -63,10 +60,6 @@ public sealed record ProtocolResultHeaderMessage(IReadOnlyList<(string Name, byt
     public static ProtocolResultHeaderMessage Decode(ReadOnlySpan<byte> payload)
     {
         int position = 0;
-        if (ProtocolPayload.ReadInt32(payload, ref position) != formatMarker)
-        {
-            throw new ProtocolException(ErrorMessages.ResultHeaderMessageDecodeProtocol);
-        }
         int count = ProtocolPayload.ReadInt32(payload, ref position);
 
         if (count < 0 || count > (payload.Length - position) / 9)

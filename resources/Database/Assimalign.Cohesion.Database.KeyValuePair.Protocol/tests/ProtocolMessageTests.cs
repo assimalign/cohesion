@@ -19,14 +19,14 @@ public class ProtocolMessageTests
         Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(bytes));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Protocol: model payloads preserve legacy encoding")]
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Protocol: model payloads use the declared encoding")]
     public void Messages_EncodeDecode_ShouldRoundTrip()
     {
-        ((byte)KeyValueProtocolMessageType.Execute).ShouldBe((byte)5);
-        ((byte)KeyValueProtocolMessageType.ResultHeader).ShouldBe((byte)6);
-        ((byte)KeyValueProtocolMessageType.ResultRow).ShouldBe((byte)7);
-        ((byte)KeyValueProtocolMessageType.ResultComplete).ShouldBe((byte)8);
-        ((byte)KeyValueProtocolMessageType.Transaction).ShouldBe((byte)9);
+        ((byte)KeyValueProtocolMessageType.Execute).ShouldBe((byte)64);
+        ((byte)KeyValueProtocolMessageType.ResultHeader).ShouldBe((byte)65);
+        ((byte)KeyValueProtocolMessageType.ResultRow).ShouldBe((byte)66);
+        ((byte)KeyValueProtocolMessageType.ResultComplete).ShouldBe((byte)67);
+        KeyValueProtocol.Family.Supports((ProtocolMessageType)9).ShouldBeFalse();
 
         var execute = new ProtocolExecuteMessage("SELECT * FROM users WHERE id = @id;", new Dictionary<string, byte[]>
         {

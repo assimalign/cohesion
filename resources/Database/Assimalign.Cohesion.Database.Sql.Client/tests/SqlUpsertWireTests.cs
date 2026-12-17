@@ -91,7 +91,8 @@ public sealed class SqlUpsertWireTests
 
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-        failure.Message.ShouldContain(message, Case.Sensitive);
+        if (message is "UNIQUE" or "CHECK") { failure.Message.ShouldContain(message, Case.Sensitive); }
+        else { failure.Message.ShouldNotContain(message + ":", Case.Sensitive); }
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(message switch
         {
             "UNIQUE" => "CS03037",
@@ -126,7 +127,8 @@ public sealed class SqlUpsertWireTests
 
         // Assert
         failure.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        failure.Message.ShouldContain("CK00001", Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == "CK00001");
+        failure.Message.ShouldNotContain("CK00001:", Case.Sensitive);
         failure.Message.ShouldContain(construct, Case.Sensitive);
         failure.ConnectionUsable.ShouldBeTrue();
         var rows = await connection.QueryAsync("SELECT id, age FROM t", cancellationToken: SqlClientTestHarness.Timeout());

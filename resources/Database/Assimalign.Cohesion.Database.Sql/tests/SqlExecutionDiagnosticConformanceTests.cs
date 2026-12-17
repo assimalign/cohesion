@@ -186,7 +186,7 @@ public sealed class SqlExecutionDiagnosticConformanceTests
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
         var detail = failure.Diagnostics.ShouldHaveSingleItem().Message!;
-        failure.Message.ShouldStartWith(code + ": ", Case.Sensitive);
+        failure.Message.ShouldNotContain(code + ": ", Case.Sensitive);
         failure.Message.ShouldContain(detail, Case.Sensitive);
         CheckDiagnostic(failure.Diagnostics, detail, sql, code);
         (await connection.QueryAsync("SELECT id FROM t", cancellationToken: TestTimeout.Token())).Count.ShouldBe(2);

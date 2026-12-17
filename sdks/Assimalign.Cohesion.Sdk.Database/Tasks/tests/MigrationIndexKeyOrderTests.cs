@@ -16,7 +16,7 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 public sealed class MigrationIndexKeyOrderTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Schema v12: migration defaults match live keys and repeat with zero operations (#1787)")]
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Schema v13: migration defaults match live keys and repeat with zero operations (#1787)")]
     public async Task Execute_DefaultOrders_ShouldMatchDatabaseAndPlanNoRebuild()
     {
         // Arrange
@@ -54,7 +54,7 @@ public sealed class MigrationIndexKeyOrderTests
         statements.ShouldContain(statement => statement.Contains("(a DESC NULLS FIRST)", StringComparison.Ordinal));
         var metadata = new System.Collections.Generic.List<object?[]>();
         await using (var result = (await session.ExecuteAsync(
-            "SELECT INDEX_NAME,COLUMN_NAME,IS_UNIQUE,IS_PRIMARY_KEY,DIRECTION,NULL_PLACEMENT FROM INFORMATION_SCHEMA.INDEXES WHERE TABLE_NAME='t' ORDER BY INDEX_NAME,ORDINAL_POSITION",
+            "SELECT INDEX_NAME,COLUMN_NAME,IS_UNIQUE,IS_PRIMARY_KEY,DIRECTION,NULL_PLACEMENT FROM COHESION_SCHEMA.INDEXES WHERE TABLE_NAME='t' ORDER BY INDEX_NAME,ORDINAL_POSITION",
             cancellationToken: CancellationToken.None)).ShouldBeAssignableTo<Assimalign.Cohesion.Database.Execution.DatabaseResultSet>())
         {
             await foreach (var row in result.GetRowsAsync(CancellationToken.None))
@@ -137,10 +137,10 @@ public sealed class MigrationIndexKeyOrderTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Directed migrations: v11 artifacts and baselines are refused (#1787)")]
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Directed migrations: v12 artifacts and baselines are refused (#1787)")]
     [InlineData(false)]
     [InlineData(true)]
-    public void Execute_V11Document_ShouldRefuseBeforeWritingMigration(bool baseline)
+    public void Execute_V12Document_ShouldRefuseBeforeWritingMigration(bool baseline)
     {
         // Arrange
         using var directory = new TemporaryDirectory();
@@ -154,7 +154,7 @@ public sealed class MigrationIndexKeyOrderTests
             Directory.CreateDirectory(directory.File("migrations/orders"));
             path = directory.File("migrations/orders/0001_initial.schema.json");
         }
-        string document = schema.CanonicalDocument.Replace("database-schema/v12", "database-schema/v11", StringComparison.Ordinal);
+        string document = schema.CanonicalDocument.Replace("database-schema/v13", "database-schema/v12", StringComparison.Ordinal);
         File.WriteAllText(path, document);
         var build = new RecordingBuildEngine();
         var task = new CreateDatabaseMigrationTask

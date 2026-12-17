@@ -146,14 +146,17 @@ public sealed partial class SqlSortSpillConformanceTests
             await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)SqlProtocolMessageType.Execute,
                 ProtocolExecuteMessage.Create("SELECT id,k FROM t ORDER BY k").Encode()),ceiling.Token); await writer.FlushAsync(ceiling.Token);
             int rows=0; bool complete=false,failed=false;
+            string? diagnosticCode = null;
             while (true)
             {
                 var frame = (await reader.ReadFrameAsync(ceiling.Token)).ShouldNotBeNull();
                 if (frame.Type == (ProtocolMessageType)SqlProtocolMessageType.ResultRow) { rows++; received.Set(); }
                 else if (frame.Type == (ProtocolMessageType)SqlProtocolMessageType.ResultComplete) { complete=true; break; }
+                else if (frame.Type == ProtocolMessageType.Diagnostics)
+                { diagnosticCode = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries.ShouldHaveSingleItem().Code; }
                 else if (frame.Type == ProtocolMessageType.Error)
                 {
-                    ProtocolErrorMessage.Decode(frame.Payload.Span).Message.ShouldContain("CK05004"); failed=true; break;
+                    diagnosticCode.ShouldBe("CK05004"); ProtocolErrorMessage.Decode(frame.Payload.Span).Message.ShouldNotContain("CK05004"); failed=true; break;
                 }
                 else if (frame.Type == ProtocolMessageType.Ready) { break; }
             }

@@ -26,7 +26,7 @@ public sealed class GqlCatalogParserTests
     [Theory]
     [InlineData("SHOW LABELS DELETE n")]
     [InlineData("SHOW PROPERTY KEYS SET key.name = 'x'")]
-    [InlineData("SHOW RELATIONSHIP TYPES CREATE (:Injected)")]
+    [InlineData("SHOW RELATIONSHIP TYPES INSERT (:Injected)")]
     [InlineData("SHOW INDEXES DROP INDEX by_name")]
     [InlineData("SHOW OBJECT OWNERSHIP REMOVE owner")]
     public void MutationCompositionHasStableReadOnlyDiagnostic(string command)

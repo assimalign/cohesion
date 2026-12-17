@@ -22,10 +22,6 @@ public sealed class DocumentTransactionResetTests
     [InlineData(true, "active")]
     [InlineData(false, "failed")]
     [InlineData(true, "failed")]
-    [InlineData(false, "legacy")]
-    [InlineData(true, "legacy")]
-    [InlineData(false, "unnegotiated")]
-    [InlineData(true, "unnegotiated")]
     [InlineData(false, "invalid-status")]
     [InlineData(true, "invalid-status")]
     [InlineData(false, "missing-status")]
@@ -110,20 +106,17 @@ public sealed class DocumentTransactionResetTests
                     accepted++;
                     await using var channel = new ProtocolChannel(transport.AsStream(), DocumentProtocol.Family, leaveOpen: true);
                     var startup = ProtocolStartupMessage.Decode((await ReadAsync(channel, token)).Payload.Span);
-                    startup.Capabilities.ShouldContain(ProtocolCapability.TransactionStatus.Name);
+                    startup.Capabilities.ShouldBeEmpty();
                     await WriteAsync(channel, ProtocolMessageType.Authenticate, [], token);
                     (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-                    bool legacy = index == 0 && scenario is "legacy" or "unnegotiated";
-                    byte[] agreement = legacy ? scenario == "legacy" ? [] : new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode()
-                        : channel.Negotiate(startup.Version, startup.Capabilities).Encode();
+                    byte[] agreement = channel.Negotiate(startup.Version, startup.Capabilities).Encode();
                     await WriteAsync(channel, ProtocolMessageType.Ready, agreement, token);
                     if (index == 0)
                     {
                         (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)64);
                         await CompleteAsync(channel, 0, 0);
                         if (scenario == "missing-status") { continue; }
-                        if (!legacy)
-                        { await WriteAsync(channel, ProtocolMessageType.Ready, [scenario is "invalid-status" or "primary-error" ? (byte)0 : scenario == "failed" ? (byte)'E' : (byte)'T', 0], token); }
+                        await WriteAsync(channel, ProtocolMessageType.Ready, [scenario is "invalid-status" or "primary-error" ? (byte)0 : scenario == "failed" ? (byte)'E' : (byte)'T', 0], token);
                         if (reuse || scenario.StartsWith("rollback-", StringComparison.Ordinal))
                         {
                             var rollback = await ReadAsync(channel, token);
@@ -134,7 +127,7 @@ public sealed class DocumentTransactionResetTests
                             rollbacks++;
                             if (scenario == "rollback-close") { continue; }
                             if (scenario == "rollback-error")
-                            { await WriteAsync(channel, (ProtocolMessageType)72, new DocumentProtocolFailureMessage(ProtocolErrorCode.ExecutionFailure, "Reset refused.", []).Encode(), token); }
+                            { await WriteAsync(channel, (ProtocolMessageType)71, new DocumentProtocolFailureMessage(ProtocolErrorCode.ExecutionFailure, "Reset refused.", []).Encode(), token); }
                             else if (scenario == "rollback-width")
                             { await WriteAsync(channel, (ProtocolMessageType)66, new byte[8], token); }
                             else
@@ -147,7 +140,7 @@ public sealed class DocumentTransactionResetTests
                     }
                     if (reuse || index == 1)
                     {
-                        (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)69);
+                        (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)68);
                         await CompleteAsync(channel, 0, 0);
                         await WriteAsync(channel, ProtocolMessageType.Ready, [(byte)'I', 0], token);
                     }
@@ -217,7 +210,7 @@ public sealed class DocumentTransactionResetTests
                 await WriteAsync(channel, (ProtocolMessageType)66, new DocumentProtocolCompleteMessage(0, 0).Encode(), timeout.Token);
                 await decoded.Task.WaitAsync(timeout.Token);
                 await WriteAsync(channel, ProtocolMessageType.Ready, [(byte)'I', 0], timeout.Token);
-                (await ReadAsync(channel, timeout.Token)).Type.ShouldBe((ProtocolMessageType)69);
+                (await ReadAsync(channel, timeout.Token)).Type.ShouldBe((ProtocolMessageType)68);
                 await WriteAsync(channel, (ProtocolMessageType)66, new DocumentProtocolCompleteMessage(0, 0).Encode(), timeout.Token);
                 await WriteAsync(channel, ProtocolMessageType.Ready, [(byte)'I', 0], timeout.Token);
                 while (await channel.Reader.ReadFrameAsync(timeout.Token) is { } terminal && terminal.Type != ProtocolMessageType.Terminate) { }
@@ -248,7 +241,7 @@ public sealed class DocumentTransactionResetTests
         {
             byte[] payload = _command ? new DocumentProtocolCommandMessage(DocumentProtocolOperation.DropCollection, "items", "", null, default).Encode()
                 : DocumentProtocolExecuteMessage.Create(_completed is null ? "BEGIN" : "COMMIT").Encode();
-            await writer.WriteFrameAsync(new((ProtocolMessageType)(_command ? 69 : 64), payload), token);
+            await writer.WriteFrameAsync(new((ProtocolMessageType)(_command ? 68 : 64), payload), token);
             await writer.FlushAsync(token);
             var frame = await reader.ReadFrameAsync(token) ?? throw new IOException("No completion.");
             frame.Type.ShouldBe((ProtocolMessageType)66);

@@ -32,7 +32,7 @@ public sealed class GraphLabelChainWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:" + string.Join("&", _labels) + " {name: 'all'}), (:L0 {name: 'one'}), (:X {name: 'x'})",
+        await connection.ExecuteAsync("INSERT (:" + string.Join("&", _labels) + " {name: 'all'}), (:L0 {name: 'one'}), (:X {name: 'x'})",
             cancellationToken: harness.Token);
         await connection.ExecuteAsync("MATCH (a), (b) WHERE a.name = 'all' AND b.name = 'one' INSERT " +
             string.Join(", ", _types.Select(type => "(a)-[:" + type + " {name: '" + type.ToLowerInvariant() + "'}]->(b)")),
@@ -81,7 +81,7 @@ public sealed class GraphLabelChainWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:L0 {name: 'one'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:L0 {name: 'one'})", cancellationToken: harness.Token);
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
         // Act
@@ -90,7 +90,8 @@ public sealed class GraphLabelChainWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG02009", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG02009");
+        error.Message.ShouldNotContain("CG02009:", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (n) RETURN n.name", cancellationToken: harness.Token))
             .ShouldHaveSingleItem()[0].ShouldBe("one");
@@ -114,7 +115,7 @@ public sealed class GraphLabelChainWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:L0 {name: 'one'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:L0 {name: 'one'})", cancellationToken: harness.Token);
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
         // Act
@@ -123,7 +124,8 @@ public sealed class GraphLabelChainWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG05001", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG05001");
+        error.Message.ShouldNotContain("CG05001:", Case.Sensitive);
         error.Message.Length.ShouldBeLessThan(1_000);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (n) RETURN n.name", cancellationToken: harness.Token))
@@ -156,7 +158,7 @@ public sealed class GraphLabelChainWireTests
         const int depth = 500_000;
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:L0 {name: 'one'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:L0 {name: 'one'})", cancellationToken: harness.Token);
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
         string gql = string.Format(CultureInfo.InvariantCulture, template,
             string.Concat(Enumerable.Repeat(open, depth)) + leaf + new string(')', depth));
@@ -167,7 +169,8 @@ public sealed class GraphLabelChainWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG05008", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG05008");
+        error.Message.ShouldNotContain("CG05008:", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (n:L0|%) RETURN n.name", cancellationToken: harness.Token))
             .ShouldHaveSingleItem()[0].ShouldBe("one");

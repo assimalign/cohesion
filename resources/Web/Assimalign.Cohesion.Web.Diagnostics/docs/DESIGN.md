@@ -42,12 +42,7 @@ on `Activity.Current` would not establish exchange ownership: with no listener t
 retain an ambient activity, and several exchanges can share a trace. The server's feature
 provides the association directly.
 
-**Behavior break from 10.0.0-preview.1 (decision 15).** That release copied the inbound
-`traceparent`'s parent span id into `span.id` and omitted both ids without a valid header.
-Logging now records the server span id when one exists, omits `span.id` without one, and records
-the server's request id even without an inbound header. Consumers that interpreted `span.id`
-as the caller's span must migrate. A custom server that supplies neither feature no longer gets
-header-derived ids.
+The server supplies a request id even when the request lacks an inbound trace header.
 
 Optionally (`LogRequestStart`), a start entry seeds an `IScopedLogger` scope so the completion
 entry correlates via `ILoggerEntry.ParentId` — the Logging library's own correlation mechanism.
@@ -176,11 +171,7 @@ One entry per completed exchange, emitted in the middleware's `finally`:
   The logged status is the response value visible during unwinding: a peer that abandons a body
   before the response starts can therefore leave a staged `200` in the entry while the transport
   sends no response. It is not evidence that a 200 reached the peer.
-  **Behavior change from 10.0.0-preview.1:** request-cancellation exceptions now stay at the
-  configured level instead of Error. Following #1439, peer-truncated HTTP/1.1 bodies cancel the
-  exchange without a response or client-fault marker; this replaces the sent-400 behavior
-  introduced during the HTTP/Web program. The temporary Error classification introduced by
-  #1439's new cancellation path is corrected here.
+  A truncated HTTP/1.1 body cancels the exchange without a response or client-fault marker.
 - **Attributes** — per the `HttpLoggingAttributes` contract, only for enabled fields.
 - **Never throws.** Attribute building is guarded; a logging failure cannot fail an exchange or
   mask an application exception mid-unwind. Sink failures are already isolated by the logging
@@ -311,14 +302,10 @@ they need no position relative to `UseRouting`. Two consequences to be aware of:
 - Captured bodies are whatever crosses the wire at its position: place it after a
   decompression middleware to capture decoded payloads, before it to capture the raw ones.
 
-**Behavior break from 10.0.0-preview.1 (#1325, decision 15).** The former `HttpRequest`
-downcast silently omitted request-body capture and byte counts behind request views. Those
-configured fields are now emitted there too. Capture stays opt-in, content-type gated and
-bounded, and only bytes consumed downstream are counted. After decompression the captured
-prefix and count describe decoded bytes; applications relying on the old omission should
-adjust their logging fields or limits explicitly. When capture or counting is armed, downstream
-code receives an `IHttpRequest` view instead of the concrete transport request and must use the
-interface contract.
+Request views support opt-in, bounded, content-type-gated body capture and byte counting
+(#1325). Only bytes consumed downstream count. After decompression the prefix and count describe
+decoded bytes. When capture or counting is enabled, downstream code receives an `IHttpRequest`
+view.
 
 ## AOT posture
 
@@ -374,9 +361,8 @@ forwarded Web.Diagnostics events never enter its file and cannot recursively fai
 prefix of the HTTP log's default `Assimalign.Cohesion.Web.Diagnostics.HttpLogging`. A filter rule
 on the source category also tunes the HTTP log. No default category filter is added.
 
-**Behavior change from 10.0.0-preview.1 (#1407, decision 15).** Previously silent file, retention,
-entry-construction and resolver failures are now visible to enabled listeners and configured
-forwarding sinks, with the payload rules above. No public API or HTTP access-log format changes.
+Enabled listeners and configured forwarding sinks receive file, retention, entry-construction
+and resolver failures under these payload rules (#1407).
 
 ## Non-goals
 
@@ -407,5 +393,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

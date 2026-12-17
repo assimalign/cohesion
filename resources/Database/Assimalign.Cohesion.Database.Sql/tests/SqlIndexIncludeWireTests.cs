@@ -41,16 +41,16 @@ public sealed class SqlIndexIncludeWireTests
         await connection.ExecuteAsync("INSERT INTO t VALUES(1,'one')", cancellationToken: token);
         await connection.ExecuteAsync("CREATE UNIQUE INDEX ix ON t(k DESC) INCLUDE(v)", cancellationToken: token);
 
-        foreach (string schema in new[] { "COHESION_SCHEMA", "INFORMATION_SCHEMA" })
-        {
-            var rows = await connection.QueryAsync($"SELECT COLUMN_NAME, DIRECTION, NULL_PLACEMENT FROM {schema}.INDEXES WHERE INDEX_NAME='ix' ORDER BY ORDINAL_POSITION", cancellationToken: token);
-            rows.Count.ShouldBe(2);
-            rows[0][0].ShouldBe("k");
-            rows[0][1].ShouldBe("DESC");
-            rows[1][0].ShouldBe("v");
-            rows[1][1].ShouldBe("INCLUDE");
-            rows[1][2].ShouldBeNull();
-        }
+        var rows = await connection.QueryAsync(
+            "SELECT COLUMN_NAME, DIRECTION, NULL_PLACEMENT FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME='ix' ORDER BY ORDINAL_POSITION",
+            cancellationToken: token);
+        rows.Count.ShouldBe(2);
+        rows[0][0].ShouldBe("k");
+        rows[0][1].ShouldBe("DESC");
+        rows[0][2].ShouldBeNull();
+        rows[1][0].ShouldBe("v");
+        rows[1][1].ShouldBe("INCLUDE");
+        rows[1][2].ShouldBeNull();
 
         const string query = "SELECT k, v FROM t WHERE k=1";
         var result = await connection.QueryAsync(query, cancellationToken: token);

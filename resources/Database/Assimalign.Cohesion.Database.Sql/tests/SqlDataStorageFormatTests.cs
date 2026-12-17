@@ -2,9 +2,7 @@ using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -27,21 +25,8 @@ using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 /// <summary>
-/// The data-storage format gate (#1099, owner decisions of 2026-10-01 and
-/// 2026-10-02): a new database is created on format 47, and an existing database on
-/// any other format is refused at open — an older one must be dropped and recreated
-/// (there is no upgrade path; upgrades are #1152), and a newer one belongs to the
-/// engine that wrote it. The gate reads only the catalog, before the data file set is
-/// opened: a cleanly closed database is left byte-identical, and a crashed one keeps
-/// its data files and its journals, so the engine that wrote it can still recover and
-/// open it. Format 4 differs from 5 only in its index trees (#1194: B-tree page
-/// format 1, entries ordered by key alone), and the index manager checks every tree's
-/// own page format behind the gate. Format 5 differs from 6 only in its catalog: format
-/// 6 table records carry the dropped columns' physical ordinals (#1241), and rows are
-/// decoded through them. Format 6 differs from 7 only in its catalog too: format 7 table
-/// records carry each column's domain name (phase E3). Format 8 adds a mandatory
-/// DDL generation to counter and applied-schema records (phase B2); a real older
-/// counter must still reach the same actionable format refusal.
+/// SQL format 48 requires a single catalog marker. Refused opens preserve both
+/// clean and unclean files. Each index tree carries an independent page version.
 /// </summary>
 public sealed class SqlDataStorageFormatTests : IDisposable
 {
@@ -66,7 +51,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Data-storage format: a new database is created on format 47 and reopens (#1099, #1194, #1241, E3)")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Data-storage format: a new database is created on format 48 and reopens (#1099, #1194, #1241, E3)")]
     public async Task Create_NewDatabase_ShouldUseCurrentFormatAndReopen()
     {
         // Arrange + Act: create, write temporal keys, close.
@@ -76,8 +61,8 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         // Default primary-key ordering is independently covered by the ordered-access tests.
         await using var engine = CreateEngine();
         var database = await engine.OpenDatabaseAsync(testDatabase);
-        database.Catalog.RecordSpaceFormatVersion.ShouldBe(47);
-        SqlRowCodec.RecordSpaceFormatVersion.ShouldBe(47);
+        database.Catalog.RecordSpaceFormatVersion.ShouldBe(48);
+        SqlRowCodec.RecordSpaceFormatVersion.ShouldBe(48);
 
         await using var session = await database.CreateSessionAsync();
         (await IdsAsync(session, "SELECT id FROM events WHERE at = @p ORDER BY id+0", _instant.ToOffset(TimeSpan.FromHours(9)))).ShouldBe([1, 2]);
@@ -122,6 +107,8 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     [InlineData(35)]
     [InlineData(36)]
     [InlineData(37)]
+    [InlineData(38)]
+    [InlineData(39)]
     [InlineData(40)]
     [InlineData(41)]
     [InlineData(42)]
@@ -129,23 +116,10 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     [InlineData(44)]
     [InlineData(45)]
     [InlineData(46)]
+    [InlineData(47)]
     public async Task Open_OlderFormat_ShouldBeRefusedWithoutTouchingFiles(int version)
     {
-        // Arrange: a closed database whose catalog marker says an older format —
-        // 3 is what 10.0.0-preview.1 wrote (temporal keys with kind and offset),
-        // 4 what engines before #1194 wrote (index entries ordered by key alone), 5
-        // what engines before #1241 wrote (no dropped-column layout in the catalog), 6
-        // what engines before E3 wrote (no domain names in the catalog).
-        if (version is 45 or 46)
-        {
-            // The original engine wrote an enum column, a primary key and a
-            // secondary index together with the old kind-21 directory.
-            // Format 46 was captured from the temporal keys database above.
-            string Fixture([CallerFilePath] string file = "")
-                => Path.Combine(Path.GetDirectoryName(file)!, "TestObjects", $"IndexFormat{version}.zip");
-            ZipFile.ExtractToDirectory(Fixture(), _rootPath);
-        }
-        else { await CreateDatabaseAsync(formatVersion: version); }
+        await CreateDatabaseAsync(formatVersion: version);
         var before = Snapshot();
 
         // Act
@@ -154,14 +128,14 @@ public sealed class SqlDataStorageFormatTests : IDisposable
 
         // Assert: the message names the database, both formats and the remedy —
         // drop and create again, since create refuses a name whose storage
-        // exists; version 1 (no marker) also covers an interrupted creation...
+        // exists.
         refusal.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06041");
         engine.FailedOpens.ShouldHaveSingleItem().FailureCode.ShouldBe("CS06041");
         engine.FailedOpens[0].ExceptionType.ShouldBe(refusal.GetType().Name);
         refusal.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format {version}");
-        refusal.Message.ShouldContain("this engine supports only format 47");
+        refusal.Message.ShouldContain("this engine supports only format 48");
         refusal.Message.ShouldContain("drop the database (DropDatabaseAsync) and create it again");
-        refusal.Message.ShouldContain(version == 1 ? "its creation was interrupted" : "export its data with the engine that wrote it");
+        refusal.Message.ShouldContain("export its data with the engine that wrote it");
         refusal.Message.ShouldContain("#1152");
 
         // ...no file was written, so nothing was upgraded or stamped: the next
@@ -205,7 +179,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         var refusal = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await engine.OpenDatabaseAsync(testDatabase));
 
         // Assert: this is the refusal the server forwards as Unavailable.
-        refusal.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format 7, but this engine supports only format 47");
+        refusal.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format 7, but this engine supports only format 48");
         refusal.Message.ShouldContain("export its data with the engine that wrote it");
         refusal.Message.ShouldContain("#1152");
         engine.TryGetDatabase(testDatabase, out _).ShouldBeFalse();
@@ -215,62 +189,31 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         AssertUnchanged(before);
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Data-storage format: a marker-free legacy counter reaches the actionable format refusal")]
-    public async Task Open_MarkerFreeLegacyCounter_ShouldRefuseFormatOneWithoutTouchingFiles()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - An existing database requires its format marker")]
+    public async Task Open_MissingMarker_ShouldRefuseWithoutTouchingFiles()
     {
-        // Arrange: format 1 genuinely predates the marker and generation suffix.
-        await CreateDatabaseAsync(formatVersion: 1);
-        RemoveCounterGeneration(removeFormatMarker: true);
-        var before = Snapshot();
-
-        // Act
-        await using var engine = CreateEngine();
-        var refusal = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await engine.OpenDatabaseAsync(testDatabase));
-
-        // Assert
-        refusal.Message.ShouldContain("uses data-storage format 1, but this engine supports only format 47");
-        refusal.Message.ShouldContain("drop the database (DropDatabaseAsync) and create it again");
-        engine.TryGetDatabase(testDatabase, out _).ShouldBeFalse();
-        AssertUnchanged(before);
-    }
-
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Data-storage format: a damaged marker-free legacy catalog remains corruption")]
-    [InlineData(2, 2)]
-    [InlineData(4, -1)]
-    [InlineData(9, 1)]
-    [InlineData(21, 0)]
-    public async Task Open_DamagedMarkerFreeLegacyCatalog_ShouldPreserveCatalogRefusal(int kind, int value)
-    {
-        // Arrange: one genuine old counter, plus corruption that must not become a format refusal.
-        await CreateDatabaseAsync(formatVersion: 1);
-        RemoveCounterGeneration(removeFormatMarker: true);
+        await CreateDatabaseAsync(formatVersion: null);
         using (var storage = new FileSystemSqlStorageStrategy(_rootPath).OpenStorage(testDatabase, catalog: true))
         {
-            var record = new DatabaseKeyWriter();
-            record.AppendInt32(kind);
-            if (kind == 2)
+            using var iterator = storage.GetUnitIterator();
+            while (iterator.MoveNext())
             {
-                record.AppendInt64(value);
+                var unit = iterator.Current;
+                var reader = new DatabaseKeyReader(unit.Data.Span);
+                if (reader.ReadInt32() != 8) { continue; }
+                using var transaction = storage.BeginTransaction();
+                storage.DeleteRow(transaction, unit.PageId, unit.SlotIndex);
+                transaction.Commit();
+                break;
             }
-            else
-            {
-                record.AppendInt32(value);
-            }
-            using var transaction = storage.BeginTransaction();
-            storage.InsertRow(transaction, record.ToArray());
-            transaction.Commit();
         }
         var before = Snapshot();
 
-        // Act / Assert
         await using var engine = CreateEngine();
-        var refusal = await Should.ThrowAsync<DatabaseCorruptionException>(async () => await engine.OpenDatabaseAsync(testDatabase));
-        refusal.Code.ShouldBe("CK06003");
-        refusal.PageId.ShouldNotBeNull();
-        var corruption = StorageCorruptionException.Find(refusal).ShouldNotBeNull();
-        corruption.PageId.ShouldBe(refusal.PageId);
-        corruption.SlotIndex.ShouldNotBeNull();
-        corruption.InnerException.ShouldBeOfType<SqlCatalogException>();
+        var refusal = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await engine.OpenDatabaseAsync(testDatabase));
+
+        refusal.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06041");
+        refusal.Message.ShouldContain("format marker is missing");
         AssertUnchanged(before);
     }
 
@@ -287,7 +230,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         var refusal = await Should.ThrowAsync<DatabaseCorruptionException>(async () => await engine.OpenDatabaseAsync(testDatabase));
 
         // Assert: catalog corruption is not reported as another engine's format.
-        refusal.Message.ShouldContain("Unsupported catalog counter format");
+        refusal.Message.ShouldContain("Malformed catalog counter record");
         refusal.Code.ShouldBe("CK06003");
         refusal.PageId.ShouldNotBeNull();
         var corruption = StorageCorruptionException.Find(refusal).ShouldNotBeNull();
@@ -320,7 +263,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
 
         // Assert
         refusal.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format {SqlRowCodec.RecordSpaceFormatVersion + 1}");
-        refusal.Message.ShouldContain("this engine supports only format 47");
+        refusal.Message.ShouldContain("this engine supports only format 48");
         refusal.Message.ShouldContain("written by a newer engine");
         AssertUnchanged(before);
     }
@@ -416,7 +359,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         var refusal = await Should.ThrowAsync<DatabaseException>(async () => await engine.OpenDatabaseAsync(testDatabase));
 
         // Assert: refused on the catalog alone, before any index page is read.
-        refusal.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format 4, but this engine supports only format 47", Case.Sensitive);
+        refusal.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format 4, but this engine supports only format 48", Case.Sensitive);
         refusal.Message.ShouldContain("export its data with the engine that wrote it");
         AssertUnchanged(before);
     }
@@ -424,7 +367,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Data-storage format: index pages in another B-tree page format are refused at open with CK06101 (#1194)")]
     public async Task Open_IndexPagesInFormatOne_ShouldBeRefusedByTheIndexManager()
     {
-        // Arrange: the current format-8 marker over index trees in B-tree page format 1 — a
+        // Arrange: the current format-48 marker over index trees in B-tree page format 1 — a
         // marker that does not describe its trees (damage, or a forged marker). The
         // gate passes; the index manager's own check must not.
         await CreateDatabaseAsync(formatVersion: null);
@@ -438,7 +381,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         // Assert: the coded refusal, carried through the engine's own format error
         // with the index manager's as its cause.
         refusal.ShouldBeOfType<SqlDataStorageFormatException>();
-        refusal.Message.ShouldStartWith($"Database '{testDatabase}' uses data-storage format 47, but one of its index trees does not: ", Case.Sensitive);
+        refusal.Message.ShouldStartWith($"Database '{testDatabase}' uses data-storage format 48, but one of its index trees does not: ", Case.Sensitive);
         refusal.Message.ShouldContain(IndexFormatException.ErrorCode + ": Index '", Case.Sensitive);
         refusal.Message.ShouldContain("uses B-tree page format 1, but this engine supports only format 3", Case.Sensitive);
         var cause = refusal.InnerException.ShouldBeOfType<IndexFormatException>();
@@ -458,16 +401,16 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     /// database and the one that was refused, and forwards the refusal like its own format
     /// errors.
     /// </summary>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Storage format: a file set in storage format 2 (the format before #1253) is refused with CK06001 naming the database and the file set, its files untouched (#1251, #1253)")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Storage format: a file set in storage format 4 is refused with CK06001 naming the database and the file set, its files untouched (#1251, #1253)")]
     [InlineData("catalog")]
     [InlineData("data")]
-    public async Task Open_FileSetInStorageFormatTwo_ShouldBeRefusedNamingTheDatabaseAndTheFileSet(string role)
+    public async Task Open_FileSetInPreviousStorageFormat_ShouldBeRefusedNamingTheDatabaseAndTheFileSet(string role)
     {
-        // Arrange: a closed database whose page 0 in one file set names storage format 2, the format before #1253.
+        // Arrange: a closed database whose page 0 in one file set names storage format 4.
         await CreateDatabaseAsync(formatVersion: null);
         bool catalog = role == "catalog";
         string storageName = catalog ? testDatabase + "/catalog" : testDatabase;
-        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, testDatabase, catalog ? "catalog.dat" : "sql.dat"), version: 2);
+        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, testDatabase, catalog ? "catalog.dat" : "sql.dat"), version: 4);
         var before = Snapshot();
 
         // Act
@@ -479,8 +422,8 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         refusal.Message.ShouldStartWith(
             $"Database '{testDatabase}' cannot be opened: its {role} file set '{storageName}' was refused. {StorageFormatException.ErrorCode}: ",
             Case.Sensitive);
-        refusal.Message.ShouldContain("uses storage format 2, but this engine supports only storage format 4", Case.Sensitive);
-        refusal.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(2);
+        refusal.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
+        refusal.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
         engine.TryGetDatabase(testDatabase, out _).ShouldBeFalse();
         AssertUnchanged(before);
     }
@@ -513,12 +456,16 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     [InlineData(34)]
     [InlineData(35)]
     [InlineData(37)]
+    [InlineData(38)]
+    [InlineData(39)]
     [InlineData(40)]
     [InlineData(41)]
     [InlineData(42)]
     [InlineData(43)]
     [InlineData(44)]
     [InlineData(45)]
+    [InlineData(46)]
+    [InlineData(47)]
     public async Task Open_CrashedOlderFormat_ShouldBeRefusedAndStayRecoverable(int version)
     {
         // Arrange: an older-format database (the marker forged before the workload)
@@ -608,7 +555,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
 
             // Assert: the format-3 catalog was not declared current...
             refusal.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format 3");
-            refusal.Message.ShouldContain("this engine supports only format 47");
+            refusal.Message.ShouldContain("this engine supports only format 48");
         }
 
         // ...so its files are as they were, and a real open still refuses it.
@@ -633,14 +580,14 @@ public sealed class SqlDataStorageFormatTests : IDisposable
     [InlineData(37, false)]
     [InlineData(45, false)]
     [InlineData(7, true)]
-    [InlineData(1, true)]
+    [InlineData(47, true)]
     public async Task Handshake_OlderFormatDatabase_ShouldSendRefusalToClient(int version, bool removeCounterGeneration)
     {
         // Arrange
         await CreateDatabaseAsync(formatVersion: version);
         if (removeCounterGeneration)
         {
-            RemoveCounterGeneration(removeFormatMarker: version == 1);
+            RemoveCounterGeneration();
         }
         await using var engine = CreateEngine();
         await using var listener = new InMemoryConnectionListener();
@@ -656,7 +603,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         // and the session closes.
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.Unavailable);
-        error.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format {version}, but this engine supports only format 47");
+        error.Message.ShouldContain($"Database '{testDatabase}' uses data-storage format {version}, but this engine supports only format 48");
         error.Message.ShouldContain("#1152");
         (await client.ReadAsync()).ShouldBeNull();
     }
@@ -742,14 +689,12 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         }
     }
 
-    private void RemoveCounterGeneration(bool removeFormatMarker = false)
+    private void RemoveCounterGeneration()
     {
         var strategy = new FileSystemSqlStorageStrategy(_rootPath);
         using var storage = strategy.OpenStorage(testDatabase, catalog: true);
         (PageId PageId, int SlotIndex)? location = null;
         long nextObjectId = 0;
-        (PageId PageId, int SlotIndex)? formatLocation = null;
-        var registrations = new List<(PageId PageId, int SlotIndex, byte[] Record)>();
         using (var iterator = storage.GetUnitIterator())
         {
             while (iterator.MoveNext())
@@ -757,14 +702,6 @@ public sealed class SqlDataStorageFormatTests : IDisposable
                 var unit = iterator.Current;
                 var reader = new DatabaseKeyReader(unit.Data.Span);
                 int kind = reader.ReadInt32();
-                if (removeFormatMarker && kind == 22)
-                {
-                    registrations.Add((unit.PageId, unit.SlotIndex, unit.Data.ToArray()));
-                }
-                if (kind is 4 or 8)
-                {
-                    formatLocation = (unit.PageId, unit.SlotIndex);
-                }
                 if (kind == 2)
                 {
                     location.ShouldBeNull();
@@ -780,24 +717,6 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         using var transaction = storage.BeginTransaction();
         var persisted = location.GetValueOrDefault();
         storage.UpdateRow(transaction, persisted.PageId, persisted.SlotIndex, counter.ToArray());
-        if (removeFormatMarker)
-        {
-            // Format 1 stored a kind-3 vector without publication order or physical owners.
-            registrations.Count.ShouldBe(2);
-            var legacy = new DatabaseKeyWriter().AppendInt32(3).AppendInt32(registrations.Count);
-            foreach (var entry in registrations)
-            {
-                var reader = new DatabaseKeyReader(entry.Record);
-                reader.ReadInt32().ShouldBe(22);
-                _ = reader.ReadInt64();
-                legacy.AppendInt64(reader.ReadInt64()).AppendString(reader.ReadString(out _)!, Collation.Binary)
-                    .AppendInt8(reader.ReadInt8()).AppendBoolean(reader.ReadBoolean()).AppendInt64(reader.ReadInt64());
-                storage.DeleteRow(transaction, entry.PageId, entry.SlotIndex);
-            }
-            storage.InsertRow(transaction, legacy.ToArray());
-            var format = formatLocation.ShouldNotBeNull();
-            storage.DeleteRow(transaction, format.PageId, format.SlotIndex);
-        }
         transaction.Commit();
     }
 

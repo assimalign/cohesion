@@ -711,7 +711,6 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Nesting: both LIKE collations match long patterns on a small thread")]
     [InlineData("binary", "%a")]
-    [InlineData("invariant", "%a")]
     public void LikeMatches_DeepPattern_ShouldCompleteWithoutRecursion(string collation, string step)
     {
         // Arrange
@@ -985,12 +984,12 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
         if (statement == "chain" || error.Code == ProtocolErrorCode.ParseFailure)
         {
             error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-            error.Message.ShouldContain("CS00006", Case.Sensitive);
+            client.Diagnostics.ShouldContain(item => item.Code == "CS00006");
         }
         else
         {
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.ShouldStartWithMessage(statementTooComplex + ":", Case.Sensitive);
+            client.Diagnostics.ShouldContain(item => item.Code == statementTooComplex);
         }
         harness.Server.Sessions.Count.ShouldBe(1);
         (await ScalarAsync(client, "SELECT 1 FROM users WHERE id = 1")).ShouldBe(1L);
@@ -1044,7 +1043,8 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
         {
             var error = ProtocolErrorMessage.Decode(reply.Payload.Span);
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.ShouldStartWithMessage(statementTooComplex + ": Statement too complex", Case.Sensitive);
+            client.Diagnostics.ShouldContain(item => item.Code == statementTooComplex);
+            error.Message.ShouldStartWith("Statement too complex", Case.Sensitive);
         }
         else
         {

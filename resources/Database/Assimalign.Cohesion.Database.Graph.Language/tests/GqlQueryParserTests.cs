@@ -10,6 +10,96 @@ namespace Assimalign.Cohesion.Database.Graph.Language.Tests;
 /// <summary>Executable-subset corpus mapped to ISO/IEC 39075:2024 in docs/DESIGN.md.</summary>
 public class GqlQueryParserTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Graph insertion requires INSERT at every stage")]
+    [InlineData("CREATE (n:N)")]
+    [InlineData("EXPLAIN create(:N)")]
+    [InlineData("MATCH (n) CREATE (n)-[:R]->(:N)")]
+    [InlineData("MATCH (n) WHERE n.k = 1 CREATE (:N)")]
+    [InlineData("WITH 1 AS x\nCrEaTe /* pattern */ (:N {k:x})")]
+    [InlineData("RETURN 1 AS x NEXT CREATE (:N {k:x})")]
+    [InlineData("INSERT (:N) NEXT CREATE (:N)")]
+    [InlineData("LET x = 1 FILTER x > 0 CREATE (:N {k:x})")]
+    [InlineData("FOR x IN [1] CREATE (:N {k:x})")]
+    [InlineData("UNWIND [1] AS x CREATE (:N {k:x})")]
+    [InlineData("INSERT (:N) CREATE (:N)")]
+    [InlineData("MERGE (n:N) ON CREATE SET n.k = 1 CREATE (:N)")]
+    [InlineData("RETURN 1 UNION (CREATE (:N) RETURN 2)")]
+    [InlineData("CALL { CREATE (:N) }")]
+    [InlineData("CALL () { MATCH (n) CREATE (n)-[:R]->(:N) }")]
+    [InlineData("CALL { CALL () { WITH 1 AS x CREATE (:N {k:x}) } }")]
+    [InlineData("RETURN EXISTS { CREATE (:N) }")]
+    [InlineData("RETURN EXISTS { MATCH (n) CREATE (:N) }")]
+    [InlineData("SHOW LABELS CREATE (:N)")]
+    public void Parse_CreatePattern_ShouldReportSyntaxAtCreate(string source)
+    {
+        // Arrange
+        int start = source.LastIndexOf("CREATE", StringComparison.OrdinalIgnoreCase);
+
+        // Act
+        var statement = Parse(source);
+
+        // Assert
+        var error = statement.Diagnostics.ShouldHaveSingleItem();
+        error.Code.ShouldBe("CG00002");
+        error.Message.ShouldBe("Use INSERT to add nodes and relationships.");
+        error.Start.ShouldBe(start);
+        error.End.ShouldBe(start + "CREATE".Length);
+        error.Line.ShouldBe(source.Contains('\n') ? 2 : 1);
+        statement.GqlExpression.Stages.ShouldBeEmpty();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Schema creation preserves the object kind")]
+    [InlineData("CREATE INDEX ix FOR (n:N) ON (n.k)", GqlSchemaObjectKind.Index, false)]
+    [InlineData("CREATE TEXT INDEX ix FOR (n:N) ON (n.k)", GqlSchemaObjectKind.Index, true)]
+    [InlineData("CREATE CONSTRAINT c FOR (n:N) REQUIRE n.k IS NOT NULL", GqlSchemaObjectKind.Constraint, false)]
+    [InlineData("CREATE LABEL N", GqlSchemaObjectKind.Label, false)]
+    [InlineData("CREATE RELATIONSHIP TYPE R", GqlSchemaObjectKind.RelationshipType, false)]
+    public void Parse_CreateSchemaObject_ShouldPreserveOperation(string source, GqlSchemaObjectKind kind, bool text)
+    {
+        // Act
+        var statement = Parse(source);
+
+        // Assert
+        statement.Diagnostics.ShouldBeEmpty();
+        statement.GqlExpression.Stages.ShouldBeEmpty();
+        var command = statement.GqlExpression.SchemaCommand.ShouldNotBeNull();
+        command.Drop.ShouldBeFalse();
+        command.Kind.ShouldBe(kind);
+        command.IsText.ShouldBe(text);
+        Parse("SHOW LABELS " + source).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG00007");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Graph.Language] - MERGE keeps its ON CREATE action")]
+    public void Parse_MergeOnCreate_ShouldKeepTheSetItem()
+    {
+        // Act
+        var statement = Parse("MERGE (n:N) ON CREATE SET n.k = 1");
+
+        // Assert
+        statement.Diagnostics.ShouldBeEmpty();
+        var merge = statement.GqlExpression.Stages.ShouldHaveSingleItem().ShouldBeOfType<GqlMergeStage>();
+        merge.OnCreate.ShouldHaveSingleItem().ShouldBeOfType<GqlSetPropertyItem>().Property.ShouldBe("k");
+        merge.OnMatch.ShouldBeEmpty();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Insertions render with the INSERT keyword")]
+    [InlineData("insert ()", "INSERT ()")]
+    [InlineData("CALL { insert () }", "CALL { INSERT () }")]
+    [InlineData("EXPLAIN insert ()", "EXPLAIN INSERT ()")]
+    public void ToString_InsertStage_ShouldRenderCanonicalKeyword(string source, string expected)
+    {
+        // Arrange
+        var statement = Parse(source);
+        statement.Diagnostics.ShouldBeEmpty();
+
+        // Act
+        string rendered = statement.GqlExpression.ToString();
+
+        // Assert
+        rendered.ShouldBe(expected);
+        Parse(rendered).Diagnostics.ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData("MATCH (a) SET a.age = 5")]
     [InlineData("CREATE CONSTRAINT c FOR ()-[r:T]->() REQUIRE r.p IS NOT NULL")]
@@ -54,7 +144,7 @@ public class GqlQueryParserTests
     [InlineData("MATCH (n:Person) WHERE n.never_seen IS NULL RETURN n[$key], properties(n).never_seen")]
     [InlineData("INSERT (a:Person {name: 'Alice', age: -42, active: TRUE, optional: NULL})")]
     [InlineData("INSERT (a:Person), (b:Person), (a)-[r:KNOWS {weight: .5}]->(b) RETURN a, r, b")]
-    [InlineData("CREATE (a:Person {name: 'Alice'}) RETURN a")]
+    [InlineData("INSERT (a:Person {name: 'Alice'}) RETURN a")]
     [InlineData("MATCH (a:Person) DELETE a")]
     [InlineData("MATCH (a:Person) DETACH DELETE a")]
     [InlineData("MATCH (a)-[r]->(b) DELETE r, a")]
@@ -65,7 +155,7 @@ public class GqlQueryParserTests
     // that closes a predicate is not a pattern element (#1139).
     [InlineData("MATCH (a)-[r]->(b) -- note\nRETURN a")]
     [InlineData("MATCH (a) WHERE (a.age > 1)-- note\nRETURN a")]
-    [InlineData("CREATE (a:Person {limit: 2, count: 3, value: 'OPTIONAL MATCH'}) RETURN a.limit")]
+    [InlineData("INSERT (a:Person {limit: 2, count: 3, value: 'OPTIONAL MATCH'}) RETURN a.limit")]
     public void SupportedCorpus_ParsesWithoutDiagnostics(string source)
     {
         var statement = Parse(source);
@@ -95,11 +185,11 @@ public class GqlQueryParserTests
     [InlineData("MATCH (a) WHERE a.age = RETURN a", "CG00002")]
     [InlineData("MATCH (a) WHERE a.age = 2 = 3 RETURN a", "CG00002")]
     [InlineData("MATCH (a) RETURN a; MATCH (b) RETURN b", "CG00002")]
-    [InlineData("CREATE (:Person {age: 1, age: 2})", "CG00006")]
-    [InlineData("CREATE (:Person {age: 9223372036854775808})", "CG00004")]
-    [InlineData("CREATE (:Person {age: 1e999})", "CG00004")]
-    [InlineData("CREATE (:Person {age: 1e})", "CG00004")]
-    [InlineData("CREATE (:Person {name: 'unterminated})", "CG00003")]
+    [InlineData("INSERT (:Person {age: 1, age: 2})", "CG00006")]
+    [InlineData("INSERT (:Person {age: 9223372036854775808})", "CG00004")]
+    [InlineData("INSERT (:Person {age: 1e999})", "CG00004")]
+    [InlineData("INSERT (:Person {age: 1e})", "CG00004")]
+    [InlineData("INSERT (:Person {name: 'unterminated})", "CG00003")]
     [InlineData("MATCH (\"unterminated) RETURN a", "CG00003")]
     [InlineData("/* unterminated", "CG00003")]
     [InlineData("MATCH (\"\") RETURN a", "CG00002")]
@@ -199,7 +289,7 @@ public class GqlQueryParserTests
     [Fact]
     public void MutationAst_PreservesMatchingCreationAndDetachDeletion()
     {
-        var create = Parse("MATCH (a:Person), (b:Person) WHERE a.name = 'Alice' CREATE (a)-[r:KNOWS]->(b) RETURN r").GqlExpression;
+        var create = Parse("MATCH (a:Person), (b:Person) WHERE a.name = 'Alice' INSERT (a)-[r:KNOWS]->(b) RETURN r").GqlExpression;
         create.Matches.Count.ShouldBe(2);
         create.Creates.Single().Relationships.Single().Type.ShouldBe("KNOWS");
         create.DeleteVariables.ShouldBeEmpty();

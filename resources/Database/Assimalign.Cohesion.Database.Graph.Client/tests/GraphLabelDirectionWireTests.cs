@@ -27,7 +27,7 @@ public sealed class GraphLabelDirectionWireTests
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         await connection.ExecuteAsync(
-            "CREATE (:A {name: 'a'})-[:T]->(:B {name: 'b'})-[:T]->(:C {name: 'c'}), (:A:B {name: 'ab'})",
+            "INSERT (:A {name: 'a'})-[:T]->(:B {name: 'b'})-[:T]->(:C {name: 'c'}), (:A:B {name: 'ab'})",
             cancellationToken: harness.Token);
 
         // Act
@@ -91,7 +91,7 @@ public sealed class GraphLabelDirectionWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Person {name: 'Alice'})-[:KNOWS]->(:Person {name: 'Bob'})",
+        await connection.ExecuteAsync("INSERT (:Person {name: 'Alice'})-[:KNOWS]->(:Person {name: 'Bob'})",
             cancellationToken: harness.Token);
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
@@ -101,7 +101,8 @@ public sealed class GraphLabelDirectionWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldContain("CG00008", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG00008");
+        error.Message.ShouldNotContain("CG00008:", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (a:Person)->(b) RETURN b.name", cancellationToken: harness.Token))
             .ShouldHaveSingleItem()[0].ShouldBe("Bob");
@@ -119,7 +120,7 @@ public sealed class GraphLabelDirectionWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Person {name: 'Alice'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:Person {name: 'Alice'})", cancellationToken: harness.Token);
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
         // Act
@@ -128,7 +129,8 @@ public sealed class GraphLabelDirectionWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG05001", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG05001");
+        error.Message.ShouldNotContain("CG05001:", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (n:Person) RETURN n.name", cancellationToken: harness.Token))
             .ShouldHaveSingleItem()[0].ShouldBe("Alice");
@@ -145,7 +147,7 @@ public sealed class GraphLabelDirectionWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Person {name: 'Alice'})-[:KNOWS]->(:Person {name: 'Bob'})",
+        await connection.ExecuteAsync("INSERT (:Person {name: 'Alice'})-[:KNOWS]->(:Person {name: 'Bob'})",
             cancellationToken: harness.Token);
 
         // Act
@@ -159,7 +161,8 @@ public sealed class GraphLabelDirectionWireTests
 
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldContain("CG00008", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG00008");
+        error.Message.ShouldNotContain("CG00008:", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (a:Person)<-(b) RETURN b.name", cancellationToken: harness.Token))
             .ShouldHaveSingleItem()[0].ShouldBe("Alice");

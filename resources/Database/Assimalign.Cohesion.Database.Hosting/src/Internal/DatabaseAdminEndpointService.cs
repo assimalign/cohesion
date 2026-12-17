@@ -8,12 +8,9 @@ using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Http;
-using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Health;
 using Assimalign.Cohesion.Web.Hosting;
-
-using HttpStatusCode = Assimalign.Cohesion.Http.HttpStatusCode;
 
 namespace Assimalign.Cohesion.Database.Hosting.Internal;
 
@@ -44,37 +41,6 @@ internal sealed class DatabaseAdminEndpointService : IHostService, IDisposable, 
             health);
         pipeline.MapReadinessCheck(health, new HttpPath("/readyz"));
         pipeline.MapLivenessCheck(health, new HttpPath("/livez"));
-        // Database health aliases run before the closing guard to retain the database-specific
-        // report and readiness gate. Apply locality before those aliases can short-circuit.
-        pipeline.Use(next => context =>
-        {
-            if (IsNamespaced(context) && !IsLoopbackPeer(context))
-            {
-                context.Response.StatusCode = HttpStatusCode.Forbidden;
-                return Task.CompletedTask;
-            }
-
-            return next(context);
-        });
-
-        pipeline.MapHealthChecks(
-            new HttpPath("/cohesion/v1/healthz"),
-            health);
-        pipeline.MapReadinessCheck(health, new HttpPath("/cohesion/v1/readyz"));
-        pipeline.MapLivenessCheck(health, new HttpPath("/cohesion/v1/livez"));
-        // The rest of /cohesion/v1 was the resource control plane, which authenticated its callers
-        // only with the retired resource bootstrap credential (#1759). Nothing can authorize those
-        // calls any more, so they fail closed.
-        pipeline.Use(next => context =>
-        {
-            if (IsNamespaced(context))
-            {
-                context.Response.StatusCode = HttpStatusCode.Forbidden;
-                return Task.CompletedTask;
-            }
-
-            return next(context);
-        });
     }
 
     internal IWebApplicationPipelineBuilder Pipeline => _application;
@@ -181,28 +147,6 @@ internal sealed class DatabaseAdminEndpointService : IHostService, IDisposable, 
             tags: [HealthTags.Ready]);
 
         return builder.Build();
-    }
-
-    private static bool IsNamespaced(IHttpContext context)
-    {
-        string path = context.Request.Path.Value;
-        return path == "/cohesion/v1" || path.StartsWith("/cohesion/v1/", StringComparison.Ordinal);
-    }
-
-    private static bool IsLoopbackPeer(IHttpContext context)
-    {
-        if (context.ConnectionInfo.RemoteEndPoint is not IPEndPoint remoteEndPoint)
-        {
-            return false;
-        }
-
-        IPAddress address = remoteEndPoint.Address;
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
-
-        return address.Equals(IPAddress.Loopback) || address.Equals(IPAddress.IPv6Loopback);
     }
 
     private static IPAddress ResolveBindAddress(string host)

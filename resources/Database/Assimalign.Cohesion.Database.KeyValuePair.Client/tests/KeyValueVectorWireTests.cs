@@ -28,7 +28,8 @@ public sealed class KeyValueVectorWireTests
                 await connection.InvokeFunctionAsync("f", [value], KeyValueClientTestHarness.Timeout()));
 
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.Message.ShouldStartWith("CV02017:");
+            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV02017");
+            error.Message.ShouldNotContain("CV02017:");
             error.ConnectionUsable.ShouldBeTrue();
         }
         (await connection.ExistsAsync(new byte[] { 42 }, KeyValueClientTestHarness.Timeout())).ShouldBeFalse();

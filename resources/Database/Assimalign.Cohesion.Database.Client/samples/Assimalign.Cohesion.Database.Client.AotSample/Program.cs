@@ -63,8 +63,8 @@ internal static class Program
         Check(sqlError.Diagnostics.Count == 1 && sqlError.ConnectionUsable);
         Check(graphError.Diagnostics[0].Location == DiagnosticLocation.Absolute);
         Check(documentError.Diagnostics[0].Severity == DiagnosticSeverity.Warning);
-        Check(new KeyValueClientException(KeyValueClientErrorKind.ExecutionFailure, shared.Code, "kv", shared).Diagnostics.Count == 0);
-        Check(new BlobClientException(shared.Code, "blob", shared).Diagnostics.Count == 0);
+        Check(new KeyValueClientException(KeyValueClientErrorKind.ExecutionFailure, shared.Code, "kv", shared).Diagnostics.Count == 1);
+        Check(new BlobClientException(shared.Code, "blob", shared).Diagnostics.Count == 1);
         using var pathTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await RunPathExchangeAsync(graph, listener, pathTimeout.Token);
         await RunFunctionExchangeAsync(keyValue, listener, pathTimeout.Token);

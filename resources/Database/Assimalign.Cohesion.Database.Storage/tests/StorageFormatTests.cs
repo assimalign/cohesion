@@ -14,7 +14,7 @@ using Assimalign.Cohesion.Database.Storage.Units;
 namespace Assimalign.Cohesion.Database.Storage.Tests;
 
 /// <summary>
-/// Storage format 2 (#1251): the exact format fence on page 0 and on journal frames, the LSN
+/// The exact format fence on page 0 and on journal frames, the LSN
 /// floor a checkpoint persists before it truncates the journal (#1242), and page 0's two
 /// alternating header slots, which a torn write cannot make unopenable.
 /// </summary>
@@ -31,6 +31,7 @@ public sealed class StorageFormatTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
+    [InlineData(4)]
     [InlineData(0)]
     [InlineData(int.MaxValue)]
     public void Open_OtherFormatVersion_ShouldBeRefusedBeforeAnyChecksum(int version)
@@ -54,40 +55,38 @@ public sealed class StorageFormatTests
         refusal.Message.ShouldContain(version < StorageFileHeader.CurrentFormatVersion ? "does not upgrade" : "newer engine");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Format fence: the current format is 4, and a header names it exactly")]
-    public void FileHeader_CurrentFormat_ShouldBeFourAndExact()
+    [Fact(DisplayName = "Cohesion Test [Storage] - Format fence: the current format is 5, and a header names it exactly")]
+    public void FileHeader_CurrentFormat_ShouldBeFiveAndExact()
     {
         // Arrange
-        var current = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 4 };
-        var older = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 2 };
-        var newer = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 5 };
+        var current = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 5 };
+        var older = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 4 };
+        var newer = new StorageFileHeader { Magic = StorageFileHeader.ExpectedMagic, FormatVersion = 6 };
 
         // Act
         bool[] valid = [current.IsValid(), older.IsValid(), newer.IsValid()];
 
         // Assert
-        StorageFileHeader.CurrentFormatVersion.ShouldBe(4);
+        StorageFileHeader.CurrentFormatVersion.ShouldBe(5);
         valid.ShouldBe([true, false, false]);
     }
 
     /// <summary>
-    /// Storage format 3 (#1253) changed what the journal's page records mean, so a file set of
-    /// format 2 — full before- and after-images, journal frame version 3 — is refused at open with
-    /// <c>CK06001</c> before anything reads its journal or writes either file: the data file and
-    /// the journal are left byte for byte as they were, so the engine that wrote them still opens
-    /// them.
+    /// The file header and a valid frame of a different version each report
+    /// <c>CK06001</c>. Refusing the file set leaves both images untouched.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Storage] - Format fence: a format-2 file set is refused with CK06001 and left byte-identical")]
-    public void Open_FormatTwoFileSet_ShouldBeRefusedAndLeftByteIdentical()
+    [Theory(DisplayName = "Cohesion Test [Storage] - Format fence: earlier file sets and journal frames fail with CK06001 and stay byte-identical")]
+    [InlineData(2, 3)]
+    [InlineData(4, 4)]
+    public void Open_EarlierFileSet_ShouldBeRefusedAndLeftByteIdentical(int fileVersion, byte frameVersion)
     {
-        // Arrange: a crashed file set (its journal holds records recovery would replay) whose page
-        // 0 names format 2, with a format-2 journal frame (version 3) appended to its journal.
+        // Arrange
         var storage = TornStorage.Create(); // abandoned: a crash
         storage.Insert("row");
         storage.Log.Flush();
         var images = storage.CaptureDurable();
-        BinaryPrimitives.WriteInt32LittleEndian(images.Data.AsSpan(StorageHeaderPage.FormatVersionOffset), 2);
-        byte[] journalBytes = [.. images.Journal, .. FrameOfVersion(3, lsn: 1000)];
+        BinaryPrimitives.WriteInt32LittleEndian(images.Data.AsSpan(StorageHeaderPage.FormatVersionOffset), fileVersion);
+        byte[] journalBytes = [.. images.Journal, .. FrameOfVersion(frameVersion, lsn: 1000)];
         var data = new CrashSimulationStream(images.Data, writeThrough: true);
         var journal = new CrashSimulationStream(journalBytes, writeThrough: true);
 
@@ -97,15 +96,15 @@ public sealed class StorageFormatTests
 
         // Assert
         refusal.Message.ShouldStartWith(StorageFormatException.ErrorCode + ":");
-        refusal.FoundVersion.ShouldBe(2);
-        refusal.SupportedVersion.ShouldBe(4);
+        refusal.FoundVersion.ShouldBe(fileVersion);
+        refusal.SupportedVersion.ShouldBe(5);
         data.CaptureLive().ShouldBe(images.Data);
         data.CaptureDurable().ShouldBe(images.Data);
         journal.CaptureLive().ShouldBe(journalBytes);
         journal.CaptureDurable().ShouldBe(journalBytes);
-        frameRefusal.FoundVersion.ShouldBe(3);
-        frameRefusal.SupportedVersion.ShouldBe(4);
-        frameRefusal.Message.ShouldContain("journal frame format 3");
+        frameRefusal.FoundVersion.ShouldBe(frameVersion);
+        frameRefusal.SupportedVersion.ShouldBe(5);
+        frameRefusal.Message.ShouldContain($"journal frame format {frameVersion}");
     }
 
     /// <summary>
@@ -269,7 +268,8 @@ public sealed class StorageFormatTests
     /// </summary>
     [Theory(DisplayName = "Cohesion Test [Storage] - Format fence: a verified journal frame of another version is a format error, not a torn tail")]
     [InlineData(3)]
-    [InlineData(5)]
+    [InlineData(4)]
+    [InlineData(6)]
     public void Open_JournalFrameOfAnotherVersion_ShouldBeAFormatError(byte version)
     {
         // Arrange: a crashed file set whose journal holds a transaction; its second frame is
@@ -289,7 +289,7 @@ public sealed class StorageFormatTests
 
         // Assert
         refusal.FoundVersion.ShouldBe(version);
-        refusal.SupportedVersion.ShouldBe(4);
+        refusal.SupportedVersion.ShouldBe(5);
         refusal.Message.ShouldContain("Journal frame 2");
         refusal.Message.ShouldContain("not a torn tail");
         refusal.Message.ShouldContain("#1152");
@@ -302,7 +302,7 @@ public sealed class StorageFormatTests
         // Arrange
         var images = CrashedImages();
         int second = FrameOffsets(images.Journal)[1];
-        images.Journal[second + 8] = 5; // a version byte changed without its CRC: torn, not foreign
+        images.Journal[second + 8] = 6; // a version byte changed without its CRC: torn, not foreign
 
         // Act
         using var reopened = TornStorage.Open(images);

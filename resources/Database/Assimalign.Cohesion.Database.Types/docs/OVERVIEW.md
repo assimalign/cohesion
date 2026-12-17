@@ -17,7 +17,7 @@ this project so ordering is consistent across every database model.
   `DatabaseTypeInfo` constraints (length/precision/scale). Character retains a distinct
   catalog/wire metadata identity; SQL stores padded strings and trims their index keys.
 - **Spatial values** — `DatabaseGeometry` and `DatabaseGeography` share two-dimensional
-  coordinates and WKT, EWKT, WKB, EWKB and GeoJSON codecs. [Spatial](../../Assimalign.Cohesion.Database.Spatial/docs/OVERVIEW.md)
+  coordinates and WKT, EWKT, WKB, EWKB and GeoJSON codecs. [Spatial](../../Assimalign.Cohesion.Database.Types.Spatial/docs/OVERVIEW.md)
   supplies the planar operations.
 - **Numeric vectors** — `DatabaseVector` owns 1 through 16,000 finite float32
   coordinates. Creation copies the input and converts negative zero to positive zero.
@@ -31,8 +31,6 @@ this project so ordering is consistent across every database model.
   `Collation.Binary` (code-point order), `CaseInsensitive` (Unicode simple case fold),
   and `CaseAccentInsensitive` (canonical decomposition, mark removal, case fold).
   Their Unicode 17.0 transforms are pinned and independent of runtime globalization.
-  Legacy `Collation.Invariant` retains linguistic scan comparison but is explicitly
-  **not index-backed** and rejects invariant-globalization operation.
 - **Key encodings** — `DatabaseKeyWriter` builds self-describing composite keys whose
   unsigned byte-wise comparison equals component-by-component value comparison;
   `DatabaseKeyReader` decodes them back (folding collations return canonical text;

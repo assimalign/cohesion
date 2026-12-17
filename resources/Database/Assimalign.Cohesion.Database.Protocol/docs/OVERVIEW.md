@@ -5,21 +5,28 @@ session lifecycle, errors, version negotiation, and immutable endpoint family bi
 Model packages own their message identifiers and payload codecs.
 
 - ProtocolFrameHeader / ProtocolFrame: five-byte envelope and payload.
-- ProtocolMessageType: core handshake, error, negotiated Diagnostics, liveness, and termination identifiers.
+- ProtocolMessageType: core handshake, error, Diagnostics, liveness, and termination identifiers.
 - ProtocolMessageFamily / ProtocolChannel: immutable endpoint family and validated I/O.
 - ProtocolFrameReader / ProtocolFrameWriter: the abstract frame reader and writer; their
   `Create` factories return the raw stream reader and writer for mechanism and diagnostics.
 - ProtocolPayload: big-endian integers and length-prefixed UTF-8 string primitives.
-- ProtocolVersion: version 2.1 startup and capability negotiation, rejecting incompatible majors before authentication.
+- ProtocolVersion: version 3.0 startup and capability negotiation, rejecting incompatible majors before authentication.
 - ProtocolErrorCode / ProtocolException: shared error taxonomy and framing failures.
 
 This child root has no dependencies on models, the area root, or transports. The
 area root references it. See [design and wire contract](DESIGN.md).
 
-SQL, Graph and Documents negotiate transaction-status: Execute, Graph ExecutePaths and Documents
-Command end with two-byte Ready I/T/E plus retained-session-state status, enabling rollback before pool reuse. Reset retains each
-family's existing envelope: SQL/Graph use 5/8 and Documents uses 64/66 with two completion counts.
-Existing identifiers and protocol 2.1 are retained (#1540, #1725).
+SQL Execute and CopyTo, Graph Execute and ExecutePaths, and Documents Execute and Command
+end with Ready (4) after completion or a statement failure. Its two bytes report
+transaction state (ASCII `I` idle, `T` active or `E` failed) and retained state (0 clean or
+1 requires reset). Invalid payloads are protocol violations (CK07002). Ping, Pong
+and terminal connection failures have no statement status.
+
+Pool return rolls back active or failed transactions. SQL and Graph use Execute (64)
+with ROLLBACK and an empty parameter list, then ResultComplete (67) with a zero
+Int64. Documents uses Execute (64) with ROLLBACK and an empty JSON object, then
+Complete (66) with two zero Int64 counts. The client checks Ready after cleanup
+and reuses a connector only when it reports idle with no retained state.
 
 ## Error and construction conventions (#1470)
 

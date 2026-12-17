@@ -366,7 +366,8 @@ public sealed class SqlSubqueryWireTests
         // Act / Assert
         var error = await Should.ThrowAsync<SqlClientException>(() => QueryAsync(connection, statement));
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain(code, Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == code);
+        error.Message.ShouldNotContain(code + ":", Case.Sensitive);
         (await QueryAsync(connection, "SELECT id FROM users ORDER BY id")).Select(row => row[0]).ShouldBe(new object?[] { 1, 2 });
     }
 

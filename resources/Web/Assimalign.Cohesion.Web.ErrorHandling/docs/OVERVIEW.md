@@ -98,7 +98,7 @@ routes expected faults from Error to Verbose and still suppresses `OnException`.
 Client-caused and cancelled exchanges are excluded from application-fault events and totals.
 Peer-abandoned responses are Verbose only. A boundary abort after the response starts increments
 only `aborted-responses`. If `OnException` logs and forwarding is also enabled, ordinary faults
-are logged twice. See [Diagnostics](DESIGN.md#diagnostics) for events, counters and compatibility.
+are logged twice. See [Diagnostics](DESIGN.md#diagnostics) for events and counters.
 
 ## Scope boundaries
 

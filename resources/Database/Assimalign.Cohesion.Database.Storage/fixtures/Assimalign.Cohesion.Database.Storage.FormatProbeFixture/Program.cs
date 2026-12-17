@@ -227,7 +227,7 @@ internal static class Program
                 await using (var engine = GraphDatabaseEngine.Create("seed", new() { RootPath = root }))
                 { var database = await engine.CreateDatabaseAsync("probe", CancellationToken.None);
                   await using var session = await database.CreateSessionAsync(CancellationToken.None);
-                  await session.ExecuteAsync("CREATE (:Seed {value:7})", cancellationToken: CancellationToken.None);
+                  await session.ExecuteAsync("INSERT (:Seed {value:7})", cancellationToken: CancellationToken.None);
                   await GraphSchema.Open(database, session).CreateIndexAsync("Seed", "by_value", "value", cancellationToken: CancellationToken.None); }
                 break;
             case "Documents":

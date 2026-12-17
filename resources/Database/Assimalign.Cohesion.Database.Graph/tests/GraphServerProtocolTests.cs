@@ -75,7 +75,7 @@ public sealed class GraphServerProtocolTests
 
             // Assert
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.Message.ShouldContain("CG05001", Case.Sensitive);
+            error.Diagnostics.ShouldContain(item => item.Code == "CG05001");
             await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.ExecutePaths,
                 GraphProtocolExecuteMessage.Create("MATCH (n) RETURN n").Encode(), token);
             var complete = await ReadAsync(channel, token);
@@ -84,12 +84,14 @@ public sealed class GraphServerProtocolTests
         });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Server: reserved transaction frame terminates the session")]
-    public async Task Transaction_ReservedFrame_ShouldRejectAndClose()
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Server: unknown frame terminates the session")]
+    public async Task Message_UnknownIdentifier_ShouldRejectAndClose()
     {
-        await WithServerAsync(async (channel, token) =>
+        await WithServerAsync(async (_, channel, connection, token) =>
         {
-            await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.Transaction, [], token);
+            var stream = connection.AsStream();
+            await stream.WriteAsync(new byte[] { 0, 0, 0, 0, 9 }, token);
+            await stream.FlushAsync(token);
             var error = await ReadErrorAsync(channel, token);
             error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
             (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull();
@@ -99,7 +101,7 @@ public sealed class GraphServerProtocolTests
     [Theory(DisplayName = "Cohesion Test [Database.Graph] - Server: invalid path requests fail without returning scalar frames")]
     [InlineData("MATCH (n) RETURN n.name")]
     [InlineData("MATCH (n) RETURN n,n")]
-    [InlineData("CREATE (n:Injected) RETURN n")]
+    [InlineData("INSERT (n:Injected) RETURN n")]
     [InlineData("MATCH (n) DETACH DELETE n")]
     [InlineData("SHOW LABELS")]
     [InlineData("EXPLAIN MATCH (n) RETURN n")]
@@ -136,7 +138,7 @@ public sealed class GraphServerProtocolTests
                 GraphProtocolExecuteMessage.Create(statement).Encode(), token);
             var error = await ReadErrorAsync(channel, token);
             error.Code.ShouldBe(expectedCode);
-            if (statement is "COMMIT" or "ROLLBACK") { error.Message.ShouldContain("CG04023"); }
+            if (statement is "COMMIT" or "ROLLBACK") { error.Diagnostics.ShouldContain(item => item.Code == "CG04023"); }
             await WriteAsync(channel, ProtocolMessageType.Ping, [], token);
             (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Pong);
         });
@@ -158,7 +160,8 @@ public sealed class GraphServerProtocolTests
                 GraphProtocolExecuteMessage.Create("MATCH (a)-->(b) RETURN a").Encode(), token);
             var error = await ReadErrorAsync(channel, token);
             error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-            error.Message.Split("CG00008", StringSplitOptions.None).Length.ShouldBe(2);
+            error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG00008");
+            error.Message.ShouldNotContain("CG00008:");
             await WriteAsync(channel, ProtocolMessageType.Ping, [], token);
             (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Pong);
         });
@@ -203,14 +206,15 @@ public sealed class GraphServerProtocolTests
 
             await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.Execute,
                 GraphProtocolExecuteMessage.Create("MATCH (n) RETURN m.name").Encode(), token);
-            (await ReadErrorAsync(channel, token)).Message.ShouldStartWith("CG05001", Case.Sensitive);
+            (await ReadErrorAsync(channel, token)).Diagnostics.ShouldContain(item => item.Code == "CG05001");
             foreach (var type in new[] { GraphProtocolMessageType.Execute, GraphProtocolMessageType.ExecutePaths })
             {
                 await WriteAsync(channel, (ProtocolMessageType)type, GraphProtocolExecuteMessage.Create("MATCH (n) RETURN n").Encode(), token);
                 var refused = await ReadErrorAsync(channel, token);
                 refused.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-                refused.Message.ShouldStartWith("CG04007", Case.Sensitive);
-                refused.Message.ShouldContain("CG05001", Case.Sensitive);
+                refused.Diagnostics[0].Code.ShouldBe("CG04007");
+                refused.Diagnostics.ShouldContain(item => item.Code == "CG05001");
+                refused.Message.ShouldNotContain("CG05001:");
             }
             await WriteAsync(channel, ProtocolMessageType.Ping, [], token);
             (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Pong);
@@ -278,7 +282,10 @@ public sealed class GraphServerProtocolTests
     private static Task WithServerAsync(Func<ProtocolChannel, CancellationToken, Task> action)
         => WithServerAsync((_, channel, token) => action(channel, token));
 
-    private static async Task WithServerAsync(Func<GraphDatabaseServer, ProtocolChannel, CancellationToken, Task> action)
+    private static Task WithServerAsync(Func<GraphDatabaseServer, ProtocolChannel, CancellationToken, Task> action)
+        => WithServerAsync((server, channel, _, token) => action(server, channel, token));
+
+    private static async Task WithServerAsync(Func<GraphDatabaseServer, ProtocolChannel, IDuplexConnection, CancellationToken, Task> action)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var token = timeout.Token;
@@ -294,7 +301,7 @@ public sealed class GraphServerProtocolTests
         (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await WriteAsync(channel, ProtocolMessageType.AuthenticateResponse, [], token);
         (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Ready);
-        await action(server, channel, token);
+        await action(server, channel, connection, token);
     }
 
     private static async Task WriteAsync(ProtocolChannel channel, ProtocolMessageType type, byte[] payload, CancellationToken token)
@@ -304,12 +311,44 @@ public sealed class GraphServerProtocolTests
     }
 
     private static async Task<ProtocolFrame> ReadAsync(ProtocolChannel channel, CancellationToken token)
-        => await channel.Reader.ReadFrameAsync(token) ?? throw new ProtocolException("Unexpected end of graph exchange.");
-
-    private static async Task<ProtocolErrorMessage> ReadErrorAsync(ProtocolChannel channel, CancellationToken token)
     {
-        var frame = await ReadAsync(channel, token);
+        var frame = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+        if (frame.Type == ProtocolMessageType.Diagnostics)
+        {
+            ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries.ShouldAllBe(item => item.Severity == ProtocolDiagnosticSeverity.Warning);
+            frame = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+            frame.Type.ShouldBeOneOf((ProtocolMessageType)GraphProtocolMessageType.ResultComplete, (ProtocolMessageType)GraphProtocolMessageType.PathsComplete);
+        }
+        if (frame.Type is (ProtocolMessageType)GraphProtocolMessageType.ResultComplete or (ProtocolMessageType)GraphProtocolMessageType.PathsComplete)
+        {
+            await ExpectStatusAsync(channel, token);
+        }
+        return frame;
+    }
+
+    private static async Task ExpectStatusAsync(ProtocolChannel channel, CancellationToken token)
+    {
+        var ready = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+        ready.Type.ShouldBe(ProtocolMessageType.Ready);
+        ProtocolTransactionStatusMessage.Decode(ready.Payload.Span);
+    }
+
+    private static async Task<(ProtocolErrorCode Code, string Message, IReadOnlyList<ProtocolDiagnostic> Diagnostics)> ReadErrorAsync(
+        ProtocolChannel channel, CancellationToken token)
+    {
+        var frame = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+        IReadOnlyList<ProtocolDiagnostic> diagnostics = [];
+        if (frame.Type == ProtocolMessageType.Diagnostics)
+        {
+            diagnostics = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries;
+            frame = (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull();
+        }
         frame.Type.ShouldBe(ProtocolMessageType.Error);
-        return ProtocolErrorMessage.Decode(frame.Payload.Span);
+        var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
+        if (error.Code is ProtocolErrorCode.ParseFailure or ProtocolErrorCode.ExecutionFailure)
+        {
+            await ExpectStatusAsync(channel, token);
+        }
+        return (error.Code, error.Message, diagnostics);
     }
 }

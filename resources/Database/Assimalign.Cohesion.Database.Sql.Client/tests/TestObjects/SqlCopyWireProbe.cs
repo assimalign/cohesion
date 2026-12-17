@@ -33,8 +33,7 @@ internal sealed class SqlCopyWireProbe : IAsyncDisposable
         var probe = new SqlCopyWireProbe(await factory.ConnectAsync(harness.Listener.EndPoint, cancellationToken));
         try
         {
-            await probe.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "app", "probe")
-                { Capabilities = [SqlProtocol.OutboundWindow.Name, ProtocolCapability.Diagnostics.Name] }.Encode(), cancellationToken);
+            await probe.SendAsync(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "app", "probe").Encode(), cancellationToken);
             (await probe.ReadAsync(cancellationToken)).Type.ShouldBe(ProtocolMessageType.Authenticate);
             await probe.SendAsync(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, cancellationToken);
             var ready = await probe.ReadAsync(cancellationToken);

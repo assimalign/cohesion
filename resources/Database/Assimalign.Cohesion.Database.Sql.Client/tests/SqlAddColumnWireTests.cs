@@ -143,7 +143,8 @@ public sealed class SqlAddColumnWireTests
 
         // Assert
         error.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-        error.Message.ShouldStartWith("CS02002:", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CS02002");
+        error.Message.ShouldNotContain("CS02002:", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         (await QueryAsync(connection, "SELECT extra FROM additions ORDER BY id"))
             .Select(row => row[0]).ShouldBe(new object?[] { 12.3m, 12.3m, 12.3m });
@@ -258,7 +259,8 @@ public sealed class SqlAddColumnWireTests
         var error = await Should.ThrowAsync<SqlClientException>(() => ExecuteAsync(connection,
             "ALTER TABLE additions ADD COLUMN extra INT DEFAULT 7"));
         error.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
-        error.Message.ShouldContain("CS04003", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CS04003");
+        error.Message.ShouldNotContain("CS04003:", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         await ExecuteAsync(connection, "ROLLBACK");
         await AssertUnchangedAsync(connection);

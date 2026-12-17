@@ -32,7 +32,7 @@ public sealed class SqlCatalogCollationTests
         await catalog.CreateTableAsync("dbo", "people",
             [new("name", new(DatabaseType.String)),
              new("exact", new(DatabaseType.String), collation: Collation.Binary),
-             new("legacy", new(DatabaseType.String), collation: Collation.Invariant)],
+             new("legacy", new(DatabaseType.String), collation: Collation.Binary)],
             cancellationToken: CancellationToken.None);
         await catalog.AddColumnAsync("dbo", "people",
             new("accent", new(DatabaseType.String), collation: Collation.CaseAccentInsensitive), CancellationToken.None);
@@ -77,11 +77,28 @@ public sealed class SqlCatalogCollationTests
         exception.Message.ShouldContain("existing index keys");
     }
 
-    /// <summary>Pre-collation catalog records cannot supply format 10 function identities.</summary>
-    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Collation: legacy table formats are refused without function identities")]
+    [Fact(DisplayName = "Cohesion Test [Sql.Catalog] - Collation identifier 1 is unknown")]
+    public void Open_UnknownDefaultCollation_ShouldRefuse()
+    {
+        // Arrange
+        using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "collation");
+        var writer = new DatabaseKeyWriter();
+        writer.AppendInt32(7).AppendInt8(1);
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.InsertRow(transaction, writer.ToArray());
+            transaction.Commit();
+        }
+
+        // Act / Assert
+        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain("Unknown collation identifier 1");
+    }
+
+    /// <summary>Table records require ownership and the full table extension.</summary>
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Collation: missing ownership or an invalid extension is refused")]
     [InlineData(false)]
     [InlineData(true)]
-    public void Open_LegacyTableFormats_ShouldRefuseMissingFunctionIdentities(bool hasConstraintExtension)
+    public void Open_MalformedTableMetadata_ShouldRefuse(bool hasConstraintExtension)
     {
         // Arrange
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "legacy");
@@ -102,7 +119,7 @@ public sealed class SqlCatalogCollationTests
         }
 
         // Act / Assert
-        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain(hasConstraintExtension ? "Unsupported table-constraint metadata version 1" : "missing format 10 function-call identities");
+        Should.Throw<SqlCatalogException>(() => SqlCatalog.Open(storage)).Message.ShouldContain(hasConstraintExtension ? "Unsupported table-constraint metadata version 1" : "ownership metadata is invalid");
     }
 
     /// <summary>A collation is meaningful only on a string column.</summary>

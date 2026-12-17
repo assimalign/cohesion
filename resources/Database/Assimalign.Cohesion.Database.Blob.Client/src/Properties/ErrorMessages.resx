@@ -20,8 +20,7 @@
   <data name="WriterFlushCoreAsyncDatabaseClient" xml:space="preserve"><value>The connection closed while flushing a Blob request.</value></data>
   <data name="DownloadExchangeOpenCoreAsyncProtocol" xml:space="preserve"><value>A Blob download must begin with TransferStart.</value></data>
   <data name="ExchangeCopyToCoreAsyncFailure" xml:space="preserve"><value>The download metadata has not been read.</value></data>
-  <data name="ContainerListingCapabilityRequired" xml:space="preserve"><value>CB07001: Container listing requires the blob.container-list capability.</value></data>
-  <data name="ContainerStatisticsCapabilityRequired" xml:space="preserve"><value>CB07001: Container statistics require the blob.container-statistics capability.</value></data>
   <data name="ContainerStatisticsExpected" xml:space="preserve"><value>Expected Blob container statistics.</value></data>
   <data name="ContainerStatisticsCountInvalid" xml:space="preserve"><value>Blob container statistics require a completion count of one.</value></data>
+  <data name="DiagnosticErrorExpected" xml:space="preserve"><value>Expected Error immediately after Diagnostics.</value></data>
 </root>

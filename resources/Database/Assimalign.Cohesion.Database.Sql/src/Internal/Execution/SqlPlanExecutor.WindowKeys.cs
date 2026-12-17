@@ -48,7 +48,7 @@ internal sealed partial class SqlPlanExecutor
             }
             else
             {
-                if (column.Collation is null || !column.Collation.IsIndexBacked) { compatible = false; return false; }
+                if (column.Collation is null) { compatible = false; return false; }
                 ReadOnlySpan<char> remaining = value is string text ? text : ((SqlCharacter)value).Text;
                 while (!remaining.IsEmpty)
                 {

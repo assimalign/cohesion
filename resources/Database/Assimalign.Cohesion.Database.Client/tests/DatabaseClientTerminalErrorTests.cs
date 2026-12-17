@@ -47,7 +47,7 @@ public sealed class DatabaseClientTerminalErrorTests
             (await channel.Reader.ReadFrameAsync(timeout.Token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Startup);
             await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty), timeout.Token);
             (await channel.Reader.ReadFrameAsync(timeout.Token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-            await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Ready, ReadOnlyMemory<byte>.Empty), timeout.Token);
+            await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode()), timeout.Token);
             if (response != 3)
             {
                 var type = response == 2 ? ProtocolMessageType.Ping : ProtocolMessageType.Error;

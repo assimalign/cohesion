@@ -19,6 +19,8 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 public sealed partial class DocumentCatalogTests
 {
     [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Earlier index records are refused before recovery writes (#1530)")]
+    [InlineData((byte)4, (byte)5)]
+    [InlineData((byte)5, (byte)5)]
     [InlineData((byte)4, (byte)4)]
     [InlineData((byte)5, (byte)4)]
     [InlineData((byte)4, (byte)1)]
@@ -29,7 +31,7 @@ public sealed partial class DocumentCatalogTests
     [InlineData((byte)5, (byte)3)]
     public async Task EnsureIndexFormat_EarlierIndexRecord_ShouldRefuseWithoutWritesAsync(byte kind, byte version)
     {
-        // Arrange: hand-build a v1 header on an otherwise current physical record.
+        // Arrange: encode the earlier definition or registration independently of the current codec.
         await using var fixture = await Fixture.Create();
         await fixture.CreateIndex("by_a", "a");
         using (var records = fixture.Storage.GetUnitIterator(kind == 5 ? 1UL : 0UL))
@@ -48,16 +50,17 @@ public sealed partial class DocumentCatalogTests
                 {
                     writer.Write(fixture.Collection.Id.ToByteArray());
                     writer.Write(4); writer.Write("by_a"u8);
-                    if (version == 2) { writer.Write(1); }
+                    if (version >= 2) { writer.Write(1); }
+                    if (version >= 3) { writer.Write((byte)0); }
                     writer.Write(1); writer.Write("a"u8);
-                    if (version == 2) { writer.Write(false); }
+                    if (version >= 2) { writer.Write(false); }
                     writer.Write(1UL);
                 }
                 else
                 {
                     writer.Write(1UL); writer.Write(1L);
                     writer.Write(4); writer.Write("by_a"u8);
-                    if (version == 2) { writer.Write(false); }
+                    if (version >= 2) { writer.Write(false); }
                 }
                 using var bracket = fixture.Storage.BeginTransaction();
                 fixture.Storage.UpdateEntry(bracket, unit.PageId, unit.SlotIndex, stream.ToArray());
@@ -72,7 +75,7 @@ public sealed partial class DocumentCatalogTests
         var error = Should.Throw<DocumentCatalogException>(() => DocumentCatalog.EnsureIndexFormat(fixture.Storage));
 
         // Assert.
-        error.Message.ShouldContain($"found {version}, supported 5");
+        error.Message.ShouldContain($"found {version}, supported 6");
         error.Message.ShouldContain("Recreate");
         fixture.Data.ToArray().ShouldBe(before);
         fixture.Journal.ToArray().ShouldBe(journal);
@@ -114,8 +117,26 @@ public sealed partial class DocumentCatalogTests
         metadata.GetHashCode().ShouldBe(default(DocumentIndexMetadata).GetHashCode());
     }
 
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - The catalog preserves an unquoted property name with punctuation")]
+    public async Task Open_UnquotedPropertyName_ShouldPreserveIndexPathAsync()
+    {
+        // Arrange
+        await using var fixture = await Fixture.Create();
+        await fixture.CreateIndex("by_code", "postal-code");
+
+        // Act
+        DocumentCatalog.EnsureIndexFormat(fixture.Storage);
+        var reopened = DocumentCatalog.Open(fixture.Storage, fixture.Coordinator);
+        var reader = await fixture.Coordinator.BeginAsync(IsolationLevel.Snapshot);
+
+        // Assert
+        var index = reopened.GetIndexes(fixture.Collection.Id, reader.Snapshot).ShouldHaveSingleItem();
+        index.Paths.ShouldBe(["postal-code"]);
+        await fixture.Coordinator.CommitAsync(reader);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Composite UNIQUE records round trip on reopen (#1135)")]
-    public async Task Open_CompositeUniqueIndex_ShouldRoundTripV5RecordsAsync()
+    public async Task Open_CompositeUniqueIndex_ShouldRoundTripV6RecordsAsync()
     {
         // Arrange.
         await using var fixture = await Fixture.Create();
@@ -134,7 +155,7 @@ public sealed partial class DocumentCatalogTests
         actual.Paths.ShouldBe(["a", "b[0]", "['x.y']"]);
         using var registrations = fixture.Storage.GetUnitIterator(1);
         registrations.MoveNext().ShouldBeTrue();
-        registrations.Current.Data.Span[17].ShouldBe((byte)5);
+        registrations.Current.Data.Span[17].ShouldBe((byte)6);
         registrations.Current.Data.Span[^1].ShouldBe((byte)1);
         await fixture.Coordinator.CommitAsync(reader);
     }

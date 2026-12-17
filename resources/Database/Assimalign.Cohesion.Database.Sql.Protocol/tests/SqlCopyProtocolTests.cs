@@ -81,32 +81,22 @@ public sealed class SqlCopyProtocolTests
         Should.Throw<ProtocolException>(() => ProtocolCopyCompleteMessage.Decode(payload));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Protocol] - COPY: every new frame requires the independent negotiated capability")]
-    [InlineData(80)] [InlineData(81)] [InlineData(82)] [InlineData(83)] [InlineData(84)]
-    public async Task WriteFrameAsync_Unnegotiated_ShouldRefuse(int identifier)
+    [Theory(DisplayName = "Cohesion Test [Sql.Protocol] - COPY frames require no capability")]
+    [InlineData(68)] [InlineData(69)] [InlineData(70)] [InlineData(71)] [InlineData(72)]
+    public async Task WriteFrameAsync_EmptyAgreement_ShouldSupportCopy(byte identifier)
     {
-        // Arrange
         using var bytes = new MemoryStream();
         await using var channel = new ProtocolChannel(bytes, SqlProtocol.Family, leaveOpen: true);
-        channel.Negotiate(ProtocolVersion.Current, [ProtocolCapability.Diagnostics.Name, ProtocolCapability.TransactionStatus.Name]);
-        // Act / Assert
-        await Should.ThrowAsync<ProtocolException>(async () => await channel.Writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)identifier, ReadOnlyMemory<byte>.Empty)));
-        bytes.Length.ShouldBe(0);
+        channel.Negotiate(ProtocolVersion.Current, []).Capabilities.ShouldBeEmpty();
+        await channel.Writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)identifier, ReadOnlyMemory<byte>.Empty));
+        bytes.ToArray().ShouldBe(new byte[] { 0, 0, 0, 0, identifier });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Protocol] - COPY: version 2.0 remains usable and cannot negotiate streaming")]
-    public async Task Negotiate_OlderVersion_ShouldPreserveLegacyFrames()
+    [Fact(DisplayName = "Cohesion Test [Sql.Protocol] - COPY rejects unknown identifiers")]
+    public async Task ReadFrameAsync_UnknownIdentifier_ShouldReject()
     {
-        // Arrange
-        using var bytes = new MemoryStream();
-        await using var channel = new ProtocolChannel(bytes, SqlProtocol.Family, leaveOpen: true);
-        // Act
-        var agreement = channel.Negotiate(new ProtocolVersion(2, 0), [SqlProtocol.OutboundWindow.Name]);
-        await channel.Writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)5, ProtocolExecuteMessage.Create("SELECT 1").Encode()));
-        // Assert
-        agreement.Capabilities.ShouldBeEmpty();
-        bytes.Length.ShouldBeGreaterThan(0);
-        SqlProtocol.OutboundWindow.Name.ShouldBe("sql.outbound-window");
-        SqlProtocol.OutboundWindow.MessageTypes.ShouldBe(new byte[] {80,81,82,83,84});
+        using var bytes = new MemoryStream([0, 0, 0, 0, 80]);
+        await using var channel = new ProtocolChannel(bytes, SqlProtocol.Family);
+        await Should.ThrowAsync<ProtocolException>(async () => await channel.Reader.ReadFrameAsync());
     }
 }

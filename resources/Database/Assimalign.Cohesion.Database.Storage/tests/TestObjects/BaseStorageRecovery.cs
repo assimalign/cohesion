@@ -10,7 +10,7 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Storage.Units;
 
 /// <summary>
-/// Startup recovery (storage format 3, #1253): ordered, redo-only replay of the journal from the
+/// Startup recovery (storage format 5): ordered, redo-only replay of the journal from the
 /// last checkpoint onto the data stream, so the file reflects exactly the committed transaction
 /// history.
 /// </summary>
@@ -280,7 +280,7 @@ internal static class BaseStorageRecovery
         long MaxSequence, long CheckpointLsn, HashSet<long> Committed, Dictionary<long, PagePlan> Pages);
 
     /// <summary>
-    /// Gets whether a record type describes a page (storage format 3).
+    /// Gets whether a record type describes a page (storage format 5).
     /// </summary>
     internal static bool IsPageRecord(JournalRecordType type)
         => type is JournalRecordType.FullPageImage or JournalRecordType.PageDelta or JournalRecordType.CommittedPageImage;

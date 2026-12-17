@@ -116,11 +116,6 @@ before the application starts: the router is built once, when the pipeline is bu
 an invalid route table (such as a duplicate route name) fails the start, and mapping a route
 afterwards throws `InvalidOperationException`.
 
-> **Migrating from terminal routing (#1054).** `UseRouting` used to run a matched route's handler
-> itself, so middleware registered after it ran only for unmatched requests. It now runs for every
-> request, and the handler runs at the terminal. See "Migration from terminal routing" in
-> [docs/DESIGN.md](docs/DESIGN.md).
-
 Outbound, a route named through its metadata generates URLs back out of the same table:
 
 ```csharp

@@ -48,14 +48,15 @@ public sealed class GraphClientWireTests
         var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.ExecuteAsync(
             "INSERT (:Unwritten {k: $missing})", cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG05001", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG05001");
+        error.Message.ShouldNotContain("CG05001:", Case.Sensitive);
         (await connection.QueryAsync("MATCH (n:Person) RETURN n.name", cancellationToken: harness.Token)).Count.ShouldBe(2);
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
     }
 
-    /// <summary>CREATE and MATCH preserve scalar values, columns, directions, and filtering over the wire.</summary>
-    [Fact(DisplayName = "Cohesion Test [Graph.Client] - CREATE and MATCH round-trip scalar projections")]
-    public async Task QueryAsync_CreateAndMatch_ShouldReturnScalarRows()
+    /// <summary>INSERT and MATCH preserve scalar values, columns, directions, and filtering over the wire.</summary>
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - INSERT and MATCH round-trip scalar projections")]
+    public async Task QueryAsync_InsertAndMatch_ShouldReturnScalarRows()
     {
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
@@ -63,7 +64,7 @@ public sealed class GraphClientWireTests
 
         // Act
         (await connection.ExecuteAsync(
-            "CREATE (a:Person {name: 'Alice', age: 42, active: TRUE, optional: NULL})-[r:KNOWS {weight: 2}]->(b:Person {name: 'Bob', age: 17})",
+            "INSERT (a:Person {name: 'Alice', age: 42, active: TRUE, optional: NULL})-[r:KNOWS {weight: 2}]->(b:Person {name: 'Bob', age: 17})",
             cancellationToken: harness.Token)).ShouldBe(3);
         var result = await connection.QueryAsync(
             "MATCH (b:Person {name: 'Bob'})<-[r:KNOWS]-(a) WHERE a.age >= 18 RETURN a.name AS person, a.age, a.active, a.optional, r.weight",
@@ -85,18 +86,18 @@ public sealed class GraphClientWireTests
     }
 
     /// <summary>Bound endpoint creation and explicit relationship deletion preserve engine entity counts.</summary>
-    [Fact(DisplayName = "Cohesion Test [Graph.Client] - MATCH CREATE and explicit DELETE preserve endpoint semantics")]
-    public async Task ExecuteAsync_BoundCreateAndDelete_ShouldPreserveEndpoints()
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - MATCH INSERT and explicit DELETE preserve endpoint semantics")]
+    public async Task ExecuteAsync_BoundInsertAndDelete_ShouldPreserveEndpoints()
     {
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Person {name: 'Alice'}), (:Person {name: 'Bob'}), (:Person {name: 'Isolated'})",
+        await connection.ExecuteAsync("INSERT (:Person {name: 'Alice'}), (:Person {name: 'Bob'}), (:Person {name: 'Isolated'})",
             cancellationToken: harness.Token);
 
         // Act / Assert
         (await connection.ExecuteAsync(
-            "MATCH (a:Person {name: 'Alice'}), (b:Person {name: 'Bob'}) CREATE (a)-[:KNOWS {since: 2026}]->(b)",
+            "MATCH (a:Person {name: 'Alice'}), (b:Person {name: 'Bob'}) INSERT (a)-[:KNOWS {since: 2026}]->(b)",
             cancellationToken: harness.Token)).ShouldBe(1);
         (await connection.QueryAsync("MATCH (n:Person) RETURN n.name", cancellationToken: harness.Token)).Count.ShouldBe(3);
         (await connection.ExecuteAsync("MATCH (n:Person {name: 'Isolated'}) DELETE n", cancellationToken: harness.Token)).ShouldBe(1);
@@ -114,7 +115,7 @@ public sealed class GraphClientWireTests
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         await connection.ExecuteAsync(
-            "CREATE (:Vertex {name: 'Isolated'}), (a:Vertex {name: 'A'})-[:LINK]->(b:Vertex {name: 'B'})-[:LINK]->(a), (b)-[:LINK]->(b)",
+            "INSERT (:Vertex {name: 'Isolated'}), (a:Vertex {name: 'A'})-[:LINK]->(b:Vertex {name: 'B'})-[:LINK]->(a), (b)-[:LINK]->(b)",
             cancellationToken: harness.Token);
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
@@ -122,7 +123,8 @@ public sealed class GraphClientWireTests
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.ExecuteAsync("MATCH (n:Vertex) DELETE n", cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldStartWith("CG03003: ", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG03003");
+        error.Message.ShouldNotContain("CG03003:", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("MATCH (n:Vertex) RETURN n.name", cancellationToken: harness.Token))
             .Select(row => (string)row[0]!).Order(StringComparer.Ordinal).ShouldBe(["A", "B", "Isolated"]);
@@ -152,11 +154,12 @@ public sealed class GraphClientWireTests
 
         // Act / Assert: data mutation obeys metadata constraints; ownership protects catalog definitions.
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
-            await connection.ExecuteAsync("CREATE (:Managed {name: 7})", cancellationToken: harness.Token));
+            await connection.ExecuteAsync("INSERT (:Managed {name: 7})", cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CG03003", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG03003");
+        error.Message.ShouldNotContain("CG03003:", Case.Sensitive);
         (await connection.QueryAsync("MATCH (n:Managed) RETURN n.name", cancellationToken: harness.Token)).ShouldBeEmpty();
-        await connection.ExecuteAsync("CREATE (:Managed {name: 'Allowed', extra: TRUE})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:Managed {name: 'Allowed', extra: TRUE})", cancellationToken: harness.Token);
         var keys = await connection.QueryAsync("SHOW PROPERTY KEYS", cancellationToken: harness.Token);
         keys.ShouldHaveSingleItem()["PROPERTY_KEY"].ShouldBe("name");
         var ownership = await connection.QueryAsync("SHOW OBJECT OWNERSHIP", cancellationToken: harness.Token);
@@ -222,7 +225,7 @@ public sealed class GraphClientWireTests
     [InlineData("SHOW RELATIONSHIP TYPES SET name = 'x'")]
     [InlineData("SHOW PROPERTY KEYS REMOVE name")]
     [InlineData("SHOW INDEXES DROP INDEX by_name")]
-    [InlineData("SHOW OBJECT OWNERSHIP CREATE (n)")]
+    [InlineData("SHOW OBJECT OWNERSHIP INSERT (n)")]
     public async Task QueryAsync_CatalogMutation_ShouldRejectWithoutBreakingSession(string statement)
     {
         // Arrange
@@ -233,7 +236,8 @@ public sealed class GraphClientWireTests
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.QueryAsync(statement, cancellationToken: harness.Token));
         error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        error.Message.ShouldContain("CG00007: Graph catalog introspection is read-only.", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CG00007");
+        error.Message.ShouldContain("Graph catalog introspection is read-only.", Case.Sensitive);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("SHOW LABELS", cancellationToken: harness.Token)).ShouldBeEmpty();
     }
@@ -279,7 +283,7 @@ public sealed class GraphClientWireTests
     [InlineData("INSERT (a:X) RETURN [a]")]
     [InlineData("INSERT (a:X) RETURN {n: a}")]
     [InlineData("INSERT (a:X) RETURN CASE WHEN a.age > 1 THEN a ELSE 1 END")]
-    [InlineData("CREATE (n:Injected) RETURN n")]
+    [InlineData("INSERT (n:Injected) RETURN n")]
     [InlineData("INSERT (a:Person {name: 'X'}) RETURN a")]
     [InlineData("INSERT (a:Person {name: 'X'}) RETURN *")]
     public async Task ExecuteAsync_EntityProjection_ShouldRejectBeforeMutating(string statement)
@@ -341,7 +345,8 @@ public sealed class GraphClientWireTests
 
             // Assert: only a failure before ResultHeader certifies completion and permits reuse.
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.Message.ShouldStartWith("CG02013: ", Case.Sensitive);
+            error.Diagnostics.ShouldContain(item => item.Code == "CG02013");
+            error.Message.ShouldNotContain("CG02013:", Case.Sensitive);
             connection.IsOpen.ShouldBeTrue();
         }
         await using var reused = await harness.Client.ConnectAsync(harness.Token);

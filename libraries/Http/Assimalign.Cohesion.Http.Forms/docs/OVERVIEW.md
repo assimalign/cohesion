@@ -16,10 +16,8 @@ Enumerate it or use its integer indexer and `Count` for every occurrence.
 Collection `Count` counts distinct scalar keys, and `Files` is separate.
 `HttpFormCollection.Add` appends all supplied values to the named field.
 
-Both encodings now follow the same first-scalar and multi-value rules
-(decision 31). This changes preview.1's multipart last-value and urlencoded
-comma-joined scalar behavior. See [DESIGN](DESIGN.md) for compatibility,
-consumer effects, parsing limits, uploaded file ownership, and AOT posture.
+See [DESIGN](DESIGN.md) for consumer behavior, parsing limits, uploaded file ownership and AOT
+support.
 
 ## Form limits
 

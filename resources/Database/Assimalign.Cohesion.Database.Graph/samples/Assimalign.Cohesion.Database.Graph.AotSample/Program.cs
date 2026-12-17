@@ -321,7 +321,7 @@ await Check("FOR x IN [1,2] CALL (x) { RETURN x+1 AS y UNION RETURN x+2 AS y } R
 await Check("FOR x IN [1,2] OPTIONAL CALL (x) { FILTER x=1 RETURN x+1 AS y } RETURN coalesce(y,0) ORDER BY x", [[2L],[0L]]);
 await Check("LET x=4 CALL (x) { WITH 1 AS z RETURN x+z AS y } RETURN y", [[5L]]);
 await Check("FOR k IN [3,3] CALL (k) { MERGE (n:CallSmoke {k:k}) ON CREATE SET n.seen=1 ON MATCH SET n.seen=n.seen+1 RETURN n.seen AS v } RETURN v", [[1L],[2L]]);
-await Check("FOR k IN [1,2] CALL (k) { CREATE (:UnitSmoke {k:k}) } RETURN k", [[1L],[2L]]);
+await Check("FOR k IN [1,2] CALL (k) { INSERT (:UnitSmoke {k:k}) } RETURN k", [[1L],[2L]]);
 await Check("MATCH (n:UnitSmoke) RETURN n.k ORDER BY n.k", [[1L],[2L]]);
 Console.WriteLine($"Graph NativeAOT: {checks}/{checks} checks passed.");
 
@@ -358,7 +358,7 @@ async Task CheckVectorSubstrate()
 
     (ulong EntryReference, DatabaseVector Vector)[] entries = [(9, candidate), (50, decoded), (2, candidate)];
     var nearest = await ExactVectorSearch.FindNearestAsync(VectorMetric.L1, query, 2, entries.ToAsyncEnumerable(), CancellationToken.None);
-    if (nearest.Length != 2 || nearest.Span[0] != (50UL, 0d) || nearest.Span[1] != (2UL, 3758096395d))
+    if (nearest.Length != 2 || nearest.Span[0] != new VectorMatch(50, 0d) || nearest.Span[1] != new VectorMatch(2, 3758096395d))
     {
         throw new InvalidOperationException("Exact vector neighbor mismatch.");
     }

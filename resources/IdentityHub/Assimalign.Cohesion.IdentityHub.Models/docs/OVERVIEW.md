@@ -1,8 +1,8 @@
 # Assimalign.Cohesion.IdentityHub.Models — Overview
 
-This project contains IdentityHub's legacy tenant-directory persistence DTOs and identifier
-value types. The DTOs retain their public shapes; generated value-type compatibility changes
-and migration guidance are recorded in [DESIGN.md](DESIGN.md#generated-string-value-type-compatibility-1472).
+This project contains IdentityHub's tenant-directory persistence DTOs and identifier value
+types. See [identifier formatting](DESIGN.md#identifier-formatting-1472) for the string
+representations of `Username` and `Domain`.
 
 Authenticated principals and application credentials now point to the canonical
 `Assimalign.Cohesion.IdentityModel`

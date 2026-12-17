@@ -40,7 +40,7 @@ public sealed class ClientFrameWriterTests
 
         // Act
         writer.BeginExchange();
-        await writer.WriteFrameAsync(new((ProtocolMessageType)69, new byte[] { 7 }), CancellationToken.None);
+        await writer.WriteFrameAsync(new((ProtocolMessageType)68, new byte[] { 7 }), CancellationToken.None);
 
         // Assert
         writer.RequiresTransactionStatus.ShouldBeTrue();

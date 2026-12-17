@@ -48,13 +48,6 @@ internal sealed partial class SqlPlanExecutor
             }
             if (index.PredicateColumns.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             { throw new SqlPlanningException("CS03083", string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateTypeChange, column.Name, index.Name)); }
-            if (index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase) &&
-                (column.Type.ElementType ?? column.Type).Type is DatabaseType.String or DatabaseType.Character &&
-                !(column.Collation ?? _catalog.DefaultCollation).IsIndexBacked)
-            {
-                throw new SqlExecutionException(SqlExecutionException.UnsupportedCode,
-                    string.Format(CultureInfo.CurrentCulture, ErrorMessages.ConstraintCollationUnsupported, column.Name));
-            }
         }
 
         // Lock/latch order for inline TYPE: session schema/metadata admission -> source

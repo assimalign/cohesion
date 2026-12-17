@@ -73,15 +73,9 @@ SAVEPOINT, RELEASE and ROLLBACK TO follow the named-scope contract above; SET TR
 remains CK00001. EXPLAIN accepts no
 transaction control. Unsupported isolation spellings are CD00002.
 
-On InMemory and TCP, controls require the negotiated transaction-status capability; every control
-from a 2.0 or unnegotiated 2.1 peer receives CD07002 before touching a transaction. The session
-remains usable for ordinary autocommit work. Controls run on the connection-owned session. Documents negotiates
-transaction-status and sends Ready after Execute and Command, including complete failures.
-Returning a pooled connection rolls back active or faulted work and requires Idle before reuse;
-legacy peers without negotiated status are discarded. Cancellation or disconnect before a terminal
-response discards the session and leaves an unacknowledged commit's outcome unknown. Once Complete
-has arrived, bounded status cleanup ignores caller cancellation. No request identifier, protocol
-version or persisted format changes. CD07002 remains live for this capability requirement.
+On InMemory and TCP, transaction controls run on the connection-owned session.
+Ready follows Execute and Command, including statement failures. Pool return rolls
+back active or faulted work and checks for idle status before reuse.
 
 ## Expression subqueries and EXISTS (#1731, OQ-Q1)
 
@@ -547,16 +541,9 @@ SELECT source and group staging share this counter; UPDATE, DELETE, INSERT and U
 An over-deep array/object constructor gives CD05015 naming RETURNING at its expression span;
 other serialization failures retain their own diagnostic identity.
 
-The existing Complete payload carries both result and affected counts, without negotiation,
-a capability flag, a frame-layout change or a disk-format change. With RETURNING the counts
-are equal and nonnegative; read-only results keep affected count -1. Updated clients accept
-this combination. Older clients that require -1 for every result header reject it, as accepted
-by owner decision 8 (2026-10-25).
-Their rejection is a client-side ProtocolViolation that closes the connection after an
-autocommit statement has already committed. Retrying a non-idempotent write can apply it
-again: `SET n = n + 10` can change 1 to 11 despite that client error, then 11 to 21 on retry.
-In an explicit transaction the disconnect rolls back the uncommitted work. Use an updated
-client for RETURNING; an old client's rejection does not prove an autocommit rollback.
+Complete carries the result and affected counts. RETURNING reports two equal nonnegative counts.
+Read-only queries report an affected count of -1. An autocommit write may have committed
+before a connection failure. A disconnect rolls back explicit uncommitted work.
 
 The image/projection basis follows Couchbase's [INSERT RETURNING](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/insert.html#returning-clause),
 [UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html#returning-clause)
@@ -1299,6 +1286,89 @@ carry structured diagnostics. OQL index DDL is autocommit-only; an explicit tran
 it with CD04105 before catalog access. After a failed autocommit statement the next can run immediately.
 PATHS in COHESION_SCHEMA.INDEXES is the ordered array, PATH is its first entry, and IS_UNIQUE is real.
 
+### Vector indexes and nearest neighbors
+
+```sql
+CREATE VECTOR INDEX [IF NOT EXISTS] name ON collection (path VECTOR)
+    WITH {"dimension": n, "similarity": "metric"}
+DROP VECTOR INDEX [IF EXISTS] name ON collection
+
+CREATE VECTOR INDEX articles_vector ON articles (embedding VECTOR)
+    WITH {"dimension": 3, "similarity": "COSINE"}
+
+SELECT META(a).id AS id, VECTOR_DISTANCE(a.embedding, @q, "COSINE") AS distance
+FROM articles a WHERE a.visible = TRUE
+ORDER BY APPROX_VECTOR_DISTANCE(a.embedding, @q, "COSINE") ASC LIMIT 10 OFFSET 5
+```
+
+The key is one document path. `dimension` is a required integer from 1 through 2,000.
+`similarity` defaults to `L2_SQUARED`, as specified by the WITH clause that
+[createvectorindex.adoc:166](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createvectorindex.adoc#L166) includes from [createindex.adoc:487-509](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createindex.adoc#L487-L509).
+`VECTOR` is contextual. The four function names remain available as identifiers outside calls.
+`DROP VECTOR INDEX` and `DROP INDEX` are synonyms for every kind of index
+([dropvectorindex.adoc:20-22](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/dropvectorindex.adoc#L20-L22)). The ordinary conditional DDL, ownership and
+autocommit rules apply. `COHESION_SCHEMA.INDEXES` reports `INDEX_KIND = 'VECTOR'`, the
+`DIMENSION` and canonical `SIMILARITY`, a NULL `ANALYZER` and two false flags.
+The two vector columns are NULL for other kinds.
+
+`VECTOR_DISTANCE(vec, queryvec, metric)` and its alias `KNN_DISTANCE` compare exactly.
+`APPROX_VECTOR_DISTANCE(vec, queryvec, metric)` and its alias `ANN_DISTANCE` can select
+approximate neighbors. Every projected distance is computed from the document and
+query coordinates, including after an approximate scan. See [vectorfun.adoc:18-45](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L18-L45),
+[vectorfun.adoc:539-572](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L539-L572) and [vectorfun.adoc:665-668](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L665-L668).
+
+| Metric (case-insensitive) | Distance, smaller first |
+| --- | --- |
+| `COSINE` | One minus cosine similarity |
+| `DOT` | Negative inner product |
+| `L2`, `EUCLIDEAN` | Euclidean distance |
+| `L2_SQUARED`, `EUCLIDEAN_SQUARED` | Square of the Euclidean distance, using L2 graph order |
+
+The spellings follow [distance-metric-list.adoc:4-7](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/partials/distance-metric-list.adoc#L4-L7) and the metrics in
+[vectors-and-indexes-overview.adoc:109-215](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/pages/vectors-and-indexes-overview.adoc#L109-L215).
+Use nonempty JSON arrays of numbers of equal length. Each OQL decimal converts to
+binary32 by the .NET decimal-to-Single conversion (nearest, ties to even at the final
+binary32 rounding). A coordinate outside the accepted decimal domain in a query
+array or nonfinite after narrowing invalidates the vector. Ordinary document writes
+still validate all JSON numbers against the OQL decimal domain. Scalar comparison
+supports up to 16,000 coordinates. A zero norm makes cosine undefined.
+For either function MISSING, NULL, an invalid operand or unequal dimensions give NULL,
+including a string stored on a document path. A string literal or parameter supplied
+as a vector is refused with CD02008. An unknown metric gives CD02029.
+
+The first ordering key must be an ascending approximate call on the collection
+alias and indexed path, with a literal array or JSON array parameter and a literal
+metric matching the index. Dimensions must agree. `EXPLAIN` reports `HnswScan` with
+the index, page demand and breadth, or `ExactVectorDistance` with the reason for
+ordinary evaluation, including DESC, an earlier sort key, no LIMIT, a different
+metric or dimension, or no matching index. Exact functions always compare exactly.
+The scan requests LIMIT plus OFFSET, at most 4,096 total. A larger page uses exact
+evaluation. Search breadth (`ef_search`) is the greater of that demand and 200
+without WHERE or 4,096 with WHERE. The scan checks the predicate on each visible
+candidate and continues until enough qualify. It can make 20,000 visits, including
+upper levels, invisible versions and repair revisits. If exploration ends short,
+the statement recomputes the page exactly at the same snapshot. Insufficient
+statement memory gives CD05018.
+
+A companion tree records documents without a usable vector for this index.
+These rows participate in filtering, ordinary NULL ordering (first for ascending
+order unless NULLS LAST), tie breaking and OFFSET. Use a secondary key to order ties.
+Only the choice among valid vectors can be approximate.
+
+#### Differences from Couchbase SQL++
+
+- Couchbase accepts qualified keyspaces, backtick names and conditional clauses on either side of the name; Cohesion uses OQL identifiers, a collection, prefix conditions and the `name ON collection` form ([ddl.ebnf:100-105](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/grammar/ddl.ebnf#L100-L105), [ddl.ebnf:209-221](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/grammar/ddl.ebnf#L209-L221)).
+- Couchbase supports Composite Vector indexes in CREATE INDEX; Cohesion requires CREATE VECTOR INDEX and rejects composite and UNIQUE forms with CD03029 ([ddl.ebnf:94-126](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/grammar/ddl.ebnf#L94-L126)).
+- Couchbase supports ALL ARRAY and vector decoding expressions; Cohesion requires a single document path with VECTOR ([createvectorindex.adoc:116-127](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createvectorindex.adoc#L116-L127)).
+- Couchbase supports INCLUDE, PARTITION BY, partial WHERE and USING; Cohesion refuses these clauses with CD03029 ([createvectorindex.adoc:68-79](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createvectorindex.adoc#L68-L79)).
+- Couchbase can filter using included scalars before distance evaluation; Cohesion evaluates WHERE on snapshot-visible documents during incremental exploration ([hyperscale-filter.adoc:14-24](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/pages/hyperscale-filter.adoc#L14-L24), [hyperscale-idx-examples.sqlpp:51-54](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/examples/hyperscale-idx-examples.sqlpp#L51-L54)).
+- Couchbase uses IVF and can quantize vectors; Cohesion uses HNSW over full float32 coordinates with a 2,000-dimension index limit ([vectors-and-indexes-overview.adoc:237-261](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/pages/vectors-and-indexes-overview.adoc#L237-L261), [index-algorithm-settings.adoc:2-15](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/partials/index-algorithm-settings.adoc#L2-L15)).
+- Couchbase accepts algorithm, storage and deployment options; Cohesion refuses every WITH key except `dimension` and `similarity` with CD02029, including `description`, `scan_nprobes`, `train_list` and `persist_full_vector` ([createindex.adoc:511-555](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createindex.adoc#L511-L555), [hyperscale-idx-examples.sqlpp:2-4](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/examples/hyperscale-idx-examples.sqlpp#L2-L4), [hyperscale-idx-examples.sqlpp:70-74](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/examples/hyperscale-idx-examples.sqlpp#L70-L74)).
+- Couchbase accepts base64 vectors; Cohesion accepts only numeric arrays and applies the NULL and explicit-string rules above ([vectorfun.adoc:42-45](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L42-L45)).
+- Couchbase accepts `nprobes`, `rerank` and `topNScan`; Cohesion requires exactly three arguments and reports CD00006 for additional ones ([vectorfun.adoc:56-75](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L56-L75)).
+- Couchbase describes index selection by field, metric and dimension; Cohesion additionally requires a bounded leading ascending order in a simple collection query, uses exact fallback and returns exact projected distances ([vectorfun.adoc:24-38](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L24-L38)).
+- Couchbase provides `ISVECTOR`, `NORMALIZE_VECTOR`, `ENCODE_VECTOR`, `DECODE_VECTOR` and aliases; Cohesion leaves them unknown (CD00008, [vectorfun.adoc:291-293](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L291-L293), [vectorfun.adoc:349-351](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L349-L351), [vectorfun.adoc:398](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L398), [vectorfun.adoc:478-480](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L478-L480)).
+
 ### Full-text indexes and search
 
 ```sql
@@ -1327,8 +1397,8 @@ adjacent phrase cannot bridge that gap. Each indexed path has its own term names
 The case-sensitive analyzer names are `simple` (default) and `english`. Both use the core's
 Unicode word analysis with accents preserved. English removes stop words and stems terms.
 The analyzer processes both indexed values and query terms, including prefixes.
-`COHESION_SCHEMA.INDEXES` adds `INDEX_KIND` (`FTS` or `BTREE`) and `ANALYZER` (the analyzer
-name or NULL for a B-tree). `PATH` is still the first rendered path, `PATHS` the ordered array.
+`COHESION_SCHEMA.INDEXES` reports `INDEX_KIND` (`FTS`, `BTREE` or `VECTOR`) and `ANALYZER` (the analyzer
+name or NULL for other kinds). `PATH` is still the first rendered path, `PATHS` the ordered array.
 Both flags are false for FTS. Normal ownership, conditional DDL, DROP and autocommit rules apply.
 
 `SEARCH(alias[.path], query [, {"index":"name"}])` is a boolean predicate in SELECT, UPDATE
@@ -1449,7 +1519,7 @@ per row, so key swaps may fail. A failed explicit transaction requires RollbackA
 The wire uses ExecutionFailure (6) without a protocol change and keeps the connection usable.
 The path-count cap reports CD00009 at the 33rd key (CD03022 for a directly constructed AST). Duplicate/empty keys, expressions, wildcards, ASC/DESC, partial
 WHERE receive CD00002. ALL array keys get one CK00001 at ALL.
-The catalog uses v5 index records and refuses v1/v2/v3/v4 indexes before recovery writes;
+The catalog uses v6 index records and refuses v1/v2/v3/v4/v5 indexes before recovery writes.
 there is no upgrade path or legacy reader. Composite seeks support a leading equality prefix
 and one range on the next path. Bounded snapshot-visible probes rank candidate cost first;
 ties use prefix length, range, UNIQUE, then ordinal name. Comparable complete inputs may
@@ -1623,7 +1693,7 @@ application functions. META and lazy COALESCE/IFMISSING/IFNULL/IFMISSINGORNULL r
 forms. NULL/MISSING truth rules, Unicode operations, size limits, transaction clocks, native
 arithmetic/domain codes, index selection and rollback semantics retain the existing contract.
 External callback/result/accumulator failures use CD05017; structured diagnostic messages remain
-unprefixed and wire formatting adds the code once. DatabaseException, out-of-memory, insufficient
+unprefixed and the wire carries structured diagnostics. DatabaseException, out-of-memory, insufficient
 stack and actual statement cancellation retain their identity; application I/O, storage and timeout
 exceptions use CD05017 and leave the wire session reusable. No SQLSTATE or format/version bump.
 

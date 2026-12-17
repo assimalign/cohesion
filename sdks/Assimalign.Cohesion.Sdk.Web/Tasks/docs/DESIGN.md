@@ -47,19 +47,16 @@ target and gets a generated project type for it. A project that backs another re
 <EventSourceSupport Condition="'$(EventSourceSupport)' == ''">true</EventSourceSupport>
 ```
 
-NativeAOT otherwise removes EventSource delivery. After Web.Hosting moves its server diagnostics
-to `WebServerEventSource`, the default keeps those events available to tools and to the entry-point
-host's forwarder. Event delivery adds no logging provider. The application's configured sinks and
+NativeAOT otherwise removes EventSource delivery. The Web default keeps `WebServerEventSource`
+events available to tools and to the entry-point host's forwarder. Event delivery adds no
+logging provider. The application's configured sinks and
 category filters still determine which forwarded entries they accept.
 
 An explicit `false` before the import remains false; a value in the project body overrides the default;
 a command-line global property wins over both. Disabling delivery does not change server behavior or
 the source's exact internal counters. Other Cohesion SDKs do not inherit this Web-specific default.
 
-**Compatibility with 10.0.0-preview.1 (#1399).** A NativeAOT Web application which left this property
-unset now retains EventSource support and can deliver operator events to its configured log sinks.
-This increases the native executable size. Explicitly set `EventSourceSupport=false` to retain the
-previous delivery choice.
+EventSource support increases native executable size. Set `EventSourceSupport=false` to disable it.
 
 ### Size measurement
 

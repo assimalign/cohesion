@@ -132,14 +132,9 @@ characters. Every control character or space is therefore refused before the
 helper changes the status or Location header. Absolute and
 relative references keep their case and escaped spelling; encode spaces as `%20`.
 
-Compared with 10.0.0-preview.1, `RedirectQuery(string, bool)` becomes
-`RedirectQuery(HttpFieldValue, bool)` and `RedirectQueryToGet(string)` becomes
-`RedirectQueryToGet(HttpFieldValue)`. Callers must rebuild; existing string calls
-use implicit conversion. Invalid values now throw `ArgumentException` before
-response mutation instead of reaching response encoding. Null strings now fail
-the value conversion with `ArgumentException`; they previously produced
-`ArgumentNullException`. These are deliberate preview compatibility changes under
-decision 15. Method-preserving and 303 redirect semantics are unchanged.
+Both `RedirectQuery(HttpFieldValue, bool)` and `RedirectQueryToGet(HttpFieldValue)` accept
+strings through implicit conversion. Invalid or null strings throw `ArgumentException` before
+the response changes.
 
 ## Conditional QUERY reuses the core evaluator (§ 2.6)
 
@@ -201,5 +196,4 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.

@@ -120,7 +120,7 @@ Incomplete undo is different: CK04009 fences every statement except ROLLBACK TO 
 outer retained scope and whole ROLLBACK; reads cannot observe partially undone own work. The
 root reports Faulted while the kernel remains Active and retryable. Pre-canceled controls change
 no scope; admitted undo ignores later cancellation. Root ends/disposal drain it. No disk or wire
-format changes are needed (storage 4); rollback-on-pool-return discards every named scope.
+format changes are needed (storage format 5). Rollback-on-pool-return discards every named scope.
 
 A direct transaction refusal or commit probes disposal/offline state outside root state before
 reporting a live partial-undo fence. Memory-only create/release allocation faults retain the
@@ -152,7 +152,7 @@ Replacement tombstones, newly created primary postings and uniqueness key locks 
 the same shared reverse ledger, leaving pre-marker mappings and CAS stamps intact. Key-space
 catalog DDL retains its existing independent transaction posture; no syntax is added here.
 
-Markers remain memory-only. Storage stays at format 4; no model record, catalog, index or wire
+Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
 exercise real writes before/after a marker, undo, write-again and copied live crash images with
 and without the root commit. The reader probe requires both pinned Snapshot and fresh READ COMMITTED
@@ -344,16 +344,12 @@ and explicit-transaction cases are regression guards, not proof of that session 
   key is stored in the record (not only in the index) so recovery scrubs and
   integrity checks are self-describing. The entry-space format version is
   catalog-persisted and gated at open (below); there is no upgrade machinery.
-- **Entry-space format 4, gated in both directions.** The catalog marker covers
-  entry records, the primary index and the [statistics record](#database-statistics).
-  The engine writes the marker before registering the primary tree and checks it
-  before opening the data set for writes. A registered primary index requires
-  exactly format 4. Refusal carries `CV06107` and the existing export, drop and
-  recreate remedy for an older file or the newer-engine remedy for a higher
-  marker. Earlier engines also reject format 4, so they cannot change entries
-  without updating the totals. An absent or earlier marker without a registered
-  tree indicates an interrupted creation. Since no user writes were possible,
-  open can finish bootstrap and stamp 4. There is no upgrade path.
+- **Entry-space format 5.** The catalog marker covers entry records, the
+  primary index and the [statistics record](#database-statistics).
+  The engine writes the marker before registering the primary tree and checks
+  it before opening the data set for writes. Only a new catalog with no marker
+  and no registered primary tree may be initialized. A different version or a
+  missing marker on a registered tree reports `CV06107`.
   **Behind the marker, the index manager checks the tree itself.** It reads
   the root page's B-tree page format when the instance attaches the
   registration, and a tree the marker does not describe is refused with
@@ -660,7 +656,7 @@ Registration order, parameter order, return type and the declared NULL behavior 
 preserved. Listing reads registration metadata and requires no function invocation or
 entry access. The builder rejects command names as registrations.
 
-The server dispatches the negotiated `ListFunctions` request to the same typed session
+The server dispatches the `ListFunctions` request to the same typed session
 entry and uses the existing query result frames. The catalog reflects the current
 engine's registrations. Reopening a database under the same registrations produces
 the same signatures.
@@ -668,7 +664,7 @@ the same signatures.
 ## Database statistics
 
 `KeyValueStatisticsRequest` uses the read-only `KeyValueOperation.KeySpaces`
-category. The typed executor and the negotiated `Statistics` message return
+category. The typed executor and the `Statistics` message return
 the same [one-row result](COMMANDS.md#database-statistics). The request reads
 a fresh committed snapshot plus the issuing transaction's net changes, including
 under Snapshot isolation. Like key-space discovery, this observation refreshes
@@ -1144,7 +1140,7 @@ cause and page id, naming the database and page, and advising restoration from a
 backup. Its structured diagnostic crosses the existing wire execution-failure path; a
 failed read never becomes an absent row, document, node, key or blob. Legitimate slot
 reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 4
+from the root lifecycle after the model has released its resources. Storage format 5
 reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
 
 Corruption translation searches coded inner exceptions and every aggregate branch with
@@ -1153,8 +1149,8 @@ This applies to read/statement and transaction failures as well as synchronous a
 create/open failures. A refused open retains any existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph abort messages prefix a cause's code only
-when the message does not already contain that prefix.
+the inner cause, preserving its page context. Graph sends the cause diagnostics after
+the transaction diagnostic. Source offsets belong only to the original failed statement.
 
 `DatabaseException` (area root) for misuse and model errors;
 `DatabaseNotFoundException` for an open request whose storage does not exist;
@@ -1254,28 +1250,25 @@ boxed scalars only at the result-row boundary (the Execution family's shape).
 KeyValuePair.Protocol owns the KeyValuePair request and tabular result codecs; the shared protocol
 contains only mechanism. [Wire format](WIRE-PROTOCOL.md) specifies every message and
 scalar component for independent clients. The server binds KeyValueProtocol.Family
-once on accept and retains its existing model payloads. The shared startup version advances
-to 2.1 for #1105 negotiation, retaining #1126's major-2 Documents projection contract, and rejects incompatible majors before
-authentication. Result materialization belongs to
+once on accept and retains its existing model payloads. Result materialization belongs to
 Database.KeyValuePair.Client. Transport listeners remain supplied through generic IDuplexConnectionListener.
 
-Payload offsets are zero-based and exclude the shared five-byte frame header. `Execute` (5)
+Payload offsets are zero-based and exclude the shared five-byte frame header. `Execute` (64)
 starts with a signed 32-bit big-endian statement byte length `S` at bytes 0–3, followed by
 `S` UTF-8 statement bytes at byte 4 and a nonnegative signed 32-bit big-endian parameter
 count at bytes `4 + S`–`7 + S`. Each parameter beginning at byte `Q` has a nonnegative
 signed 32-bit big-endian name length `N` at bytes `Q`–`Q + 3`, `N` UTF-8 name bytes at
 byte `Q + 4`, a nonnegative signed 32-bit big-endian encoded-value length `V` at bytes
 `Q + 4 + N`–`Q + 7 + N`, and `V` self-describing scalar-component bytes at byte
-`Q + 8 + N`. `ResultHeader` (6) starts with a nonnegative signed 32-bit big-endian column
+`Q + 8 + N`. `ResultHeader` (65) starts with a nonnegative signed 32-bit big-endian column
 count at bytes 0–3; each repeated column has the same four-byte name length and UTF-8 name,
-followed immediately by one unsigned `DatabaseType` byte. `ResultRow` (7) concatenates one
+followed immediately by one unsigned `DatabaseType` byte. `ResultRow` (66) concatenates one
 self-describing scalar component per result field from byte 0 through the payload end, with
-no count prefix. `ListFunctions` (64) has an empty payload and requires
-`keyvaluepair.function-list`. `Transaction` (9) is reserved and has no implemented payload; the command
+no count prefix. `ListFunctions` (68) and `Statistics` (69) have empty payloads. The command
 grammar has no transaction verbs, so an explicit transaction exists only in process
 (`KeyValueDatabaseSession.BeginTransactionAsync`); each wire command auto-commits.
 
-`ResultComplete` (8) is the implemented family's one fixed-width payload. Its encoder emits
+`ResultComplete` (67) is the implemented family's one fixed-width payload. Its encoder emits
 exactly eight bytes: bytes 0–7 (bits 0–63) are the signed 64-bit affected count in big-endian
 order. Key-value query sets use `-1`; outcome sets preserve their affected count of `1` or
 `0`. The packet view below shows that complete fixed-width payload.
@@ -1533,31 +1526,19 @@ performs its I/O, and drains, aborts or disposes it during shutdown. Disposing t
 alone does not close accepted connections. `ConnectionClosed` signals local close, abort,
 peer close and, at the latest, completion of connection disposal.
 
-### Breaking changes from 10.0.0-preview.1 (#1459)
-
-`KeyValueDatabaseServerOptions.Listener` changes from `IConnectionListener?` to
-`IDuplexConnectionListener?`. Changing the property's getter and setter signatures breaks
-preview.1 binaries and source that supplies a listener typed only as `IConnectionListener`.
-This preview break is accepted under owner decisions 15 and 58. Rebuild consumers and use
-`IDuplexConnectionListener` for listener variables and custom implementations. Custom listeners
-can derive from `DuplexConnectionListener`, supply `Id`, and implement `AcceptCoreAsync`
-returning `ValueTask<IDuplexConnection>`; the base handles shared accept dispatch and live
-connection tracking. Custom byte-pipe connections derive from `DuplexConnection` or implement
-`IDuplexConnection`. Built-in duplex listeners already satisfy the new contract. Database wire
-framing, handshake and model messages are unchanged.
-
 ProtocolPayload string decoding uses strict UTF-8. The shared startup/error reader refuses invalid
 sequences with ProtocolException; the server reports fatal ProtocolViolation and closes the session.
 Model statement, parameter-name and result-header strings use that same shared strict reader.
 
 ## Shared startup negotiation (#1105)
 
-The endpoint participates in protocol 2.1. Startup may offer `keyvaluepair.function-list`,
-which Ready includes when agreed. A negotiated 2.0 session sends empty Ready. The channel
-rejects `ListFunctions` without the agreement and rejects the core Diagnostics frame in
-both directions. Different majors are refused. ParseFailure and ExecutionFailure keep the
-existing Error layout, with CODE: message text. Parser codes CV00001–019 and fallback
-CV04019 are published in COMMANDS.md.
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication.
+A coded command error arrives as Diagnostics followed by Error. The client exposes
+the model code through KeyValueClientException.Diagnostics and the protocol category
+through KeyValueClientException.Code. ListFunctions (68) and Statistics (69) are
+available on every connection.
 
 ## Interrupted drop and missing sidecars (#1158)
 
@@ -1619,27 +1600,10 @@ converge on two reopens to the exact registered primary owner and its readable e
   place when it fits and relocated when it grows. The registration codec remains model-owned; SQL format 40 also persists an explicit index-to-table/owner map; a
   shared registration-codec helper is deliberately not extracted yet (two
   instances, both trivial — the extraction threshold is the third model).
-- **Format version named `EntrySpaceFormatVersion`, not `RecordSpaceFormatVersion`.**
-  The key-value model was born on format 1 (MVCC-stamped entries in the key
-  space's page chain, indexed by a tree of B-tree page format 1); the name scopes
-  the marker to the model's own vocabulary. The marker describes the whole data
-  file set, entry records and the primary index tree that rides it, so #1194's
-  B-tree page format 2 (entries ordered by key, entry location and writer) made
-  it 2 although the records did not change. Format 3 gave the primary tree its
-  own page owner (#1808). Format 4 adds the owner-zero statistics record.
-  Format 3 has room on that page but no maintained totals. Neither the file
-  header's page counts nor the B-tree's versioned postings determine which
-  entries are live. Reconstructing the totals would require inspecting every
-  version. A writer that ignored the record would also leave stale totals.
-  The engine writes the marker before it registers the primary index at
-  creation. It refuses a database that
-  registers one on any other version, older or newer; there is no upgrade
-  machinery (owner decision of 2026-10-02; #1152). An absent marker reads as 1.
-  Bumping the marker, rather than relying only on `Database.Indexing`'s own page
-  stamp (which it checks on the tree's root when the engine attaches the
-  registration this catalog persists), is what fences engines from before #1194:
-  they reject a marker newer than 1 but cannot read the page stamp. The catalog
-  itself is unchanged: the marker is an opaque integer here.
+- **Entry-space version.** `EntrySpaceFormatVersion` identifies the entry records,
+  primary tree with a dedicated page owner and owner-zero statistics record.
+  The catalog tracks the presence of the marker separately from its numeric value.
+  Indexing verifies the tree's page format when the engine attaches the registration.
 
 #### Catalog: Query-time introspection captures (C2)
 
@@ -1775,9 +1739,7 @@ for publication scope, callback isolation and the limits of the wait budgets.
 
 The root statement-failure event reads `DatabaseException.Diagnostics`, preferring the first
 Error diagnostic and then the first entry. Offline refusals and unconfirmed commits carry the
-model's existing code there, with unprefixed Message detail and the original cause. The wire
-writer supplies the legacy error prefix once; negotiated peers also receive the existing
-structured diagnostics. No public signature, on-disk format, protocol version, event schema
+model's existing code there, with unprefixed Message detail and the original cause. The wire carries the model code in structured diagnostic fields. No public signature, on-disk format, protocol version, event schema
 or counter changes. See the root DESIGN, structured failure-event codes, for selection and
 its PostgreSQL `src/backend/utils/error/elog.c:875-884` precedent; no reference code is copied.
 

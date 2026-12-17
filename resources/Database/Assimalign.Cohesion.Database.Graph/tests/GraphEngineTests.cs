@@ -265,13 +265,13 @@ public sealed class GraphEngineTests
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Format: a database in storage format 2 (the format before #1253) is refused at open with CK06001 naming it, its files untouched (#1251, #1253)")]
-    public async Task Open_StorageFormatTwo_ShouldBeRefusedNamingTheDatabase()
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Format: a database in storage format 4 is refused at open with CK06001 naming it, its files untouched (#1251, #1253)")]
+    public async Task Open_PreviousStorageFormat_ShouldBeRefusedNamingTheDatabase()
     {
         string root = Path.Combine(Path.GetTempPath(), "cohesion-graph-storage-format-" + Guid.NewGuid().ToString("N"));
         try
         {
-            // Arrange: a closed database whose page 0 names storage format 2, the format before #1253.
+            // Arrange: a closed database whose page 0 names storage format 4.
             await using (var engine = GraphDatabaseEngine.Create("graph-engine", new() { RootPath = root }))
             {
                 var db = await engine.CreateDatabaseAsync("legacy");
@@ -279,7 +279,7 @@ public sealed class GraphEngineTests
                 await db.CreateNodeAsync(session, ["Person"], new Dictionary<string, object?> { ["name"] = "a" });
             }
 
-            StorageFormatFiles.WriteVersion(Path.Combine(root, "legacy", "graph.dat"), version: 2);
+            StorageFormatFiles.WriteVersion(Path.Combine(root, "legacy", "graph.dat"), version: 4);
             var before = Directory.GetFiles(root, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
 
             // Act
@@ -288,8 +288,8 @@ public sealed class GraphEngineTests
 
             // Assert: the storage's coded refusal, named for the database; nothing written.
             failure.Message.ShouldStartWith("Database 'legacy' cannot be opened. " + StorageFormatException.ErrorCode + ": ", Case.Sensitive);
-            failure.Message.ShouldContain("uses storage format 2, but this engine supports only storage format 4", Case.Sensitive);
-            failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(2);
+            failure.Message.ShouldContain("uses storage format 4, but this engine supports only storage format 5", Case.Sensitive);
+            failure.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
             reopened.TryGetDatabase("legacy", out _).ShouldBeFalse();
             await reopened.DisposeAsync();
 

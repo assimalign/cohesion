@@ -128,10 +128,6 @@ ActivitySource publishes one server span per dispatched request. Direct applicat
 listeners or forwarding; the entry-point host's default `Assimalign.Cohesion.Web.` prefix covers
 both Web.Server and Web.Hosting. See [DESIGN.md](DESIGN.md#diagnostics) for payloads and throttling.
 
-Making the engine public and relaxing hosted `UseServer<TServer>` to accept any
-`IWebApplicationServer` are additive changes. The three diagnostic names move from Web.Hosting;
-none shipped in 10.0.0-preview.1 (decision 15).
-
 ## Exchange feature usage
 
 ```csharp

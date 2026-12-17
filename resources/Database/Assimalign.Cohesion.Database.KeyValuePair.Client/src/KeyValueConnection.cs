@@ -44,12 +44,6 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.Client.KeyValueConnection.DebugView))]
 public sealed class KeyValueConnection : IAsyncDisposable
 {
-    private static readonly string _functionListCapability = KeyValueProtocol.Family.Capabilities
-        .Single(capability => capability.MessageTypes.Contains((byte)KeyValueProtocolMessageType.ListFunctions)).Name;
-
-    private static readonly string _statisticsCapability = KeyValueProtocol.Family.Capabilities
-        .Single(capability => capability.MessageTypes.Contains((byte)KeyValueProtocolMessageType.Statistics)).Name;
-
     private readonly DatabaseConnection _connection;
     // Operation diagnostics may finish after disposal has returned the shared lease.
     private readonly string _database;
@@ -343,8 +337,7 @@ public sealed class KeyValueConnection : IAsyncDisposable
     /// <exception cref="InvalidOperationException">Another command is active on the connection.</exception>
     /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
     /// <exception cref="KeyValueClientException">
-    /// The server lacks function listing support, the exchange failed, or the results are malformed.
-    /// A missing capability reports <see cref="KeyValueClientErrorKind.UnsupportedCapability"/> locally.
+    /// The exchange failed or the results are malformed.
     /// </exception>
     public async ValueTask<IReadOnlyList<KeyValueClientFunction>> GetFunctionsAsync(CancellationToken cancellationToken = default)
     {
@@ -352,11 +345,6 @@ public sealed class KeyValueConnection : IAsyncDisposable
 
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_connection.Capabilities.Contains(_functionListCapability, StringComparer.Ordinal))
-        {
-            throw new KeyValueClientException(KeyValueClientErrorKind.UnsupportedCapability,
-                ProtocolErrorCode.ExecutionFailure, ErrorMessages.FunctionListCapabilityRequired);
-        }
 
         var request = new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.ListFunctions,
             new KeyValueListFunctionsMessage().Encode());
@@ -410,8 +398,7 @@ public sealed class KeyValueConnection : IAsyncDisposable
     /// <exception cref="InvalidOperationException">Another command is active on the connection.</exception>
     /// <exception cref="OperationCanceledException">The operation was canceled.</exception>
     /// <exception cref="KeyValueClientException">
-    /// The exchange failed or returned malformed statistics. A missing capability reports
-    /// <see cref="KeyValueClientErrorKind.UnsupportedCapability"/> before sending a request.
+    /// The exchange failed or returned malformed statistics.
     /// </exception>
     public async ValueTask<KeyValueClientStatistics> GetStatisticsAsync(CancellationToken cancellationToken = default)
     {
@@ -419,11 +406,6 @@ public sealed class KeyValueConnection : IAsyncDisposable
 
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_connection.Capabilities.Contains(_statisticsCapability, StringComparer.Ordinal))
-        {
-            throw new KeyValueClientException(KeyValueClientErrorKind.UnsupportedCapability,
-                ProtocolErrorCode.ExecutionFailure, ErrorMessages.StatisticsCapabilityRequired);
-        }
 
         var request = new ProtocolFrame((ProtocolMessageType)KeyValueProtocolMessageType.Statistics,
             new KeyValueStatisticsMessage().Encode());

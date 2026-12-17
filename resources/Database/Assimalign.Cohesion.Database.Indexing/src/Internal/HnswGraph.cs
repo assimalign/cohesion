@@ -43,19 +43,19 @@ internal sealed class HnswGraph
         return level;
     }
 
-    internal ReadOnlyMemory<(ulong EntryReference, double Distance)> Search(DatabaseVector query, int k, int ef,
+    internal ReadOnlyMemory<VectorMatch> Search(DatabaseVector query, int k, int ef,
         TransactionSnapshot snapshot, CancellationToken cancellationToken, out HnswWork work)
     {
         work = default;
         cancellationToken.ThrowIfCancellationRequested();
         if (k == 0)
         {
-            return ReadOnlyMemory<(ulong, double)>.Empty;
+            return ReadOnlyMemory<VectorMatch>.Empty;
         }
         var (entry, top) = _pages.ReadHead();
         if (entry == 0)
         {
-            return ReadOnlyMemory<(ulong, double)>.Empty;
+            return ReadOnlyMemory<VectorMatch>.Empty;
         }
         double queryNorm = SquaredNorm(query.Components);
         for (int layer = top; layer > 0; layer--)
@@ -63,7 +63,7 @@ internal sealed class HnswGraph
             entry = Explore(query, queryNorm, entry, layer, 1, _pages.M, 0, snapshot, null, cancellationToken, ref work)[0].Page;
             _pages.BetweenSearchLayersForTest?.Invoke();
         }
-        var results = new NearestNeighborHeap(Math.Min(k, ef));
+        var results = new TopKHeap<VectorMatch, VectorMatchComparer>(Math.Min(k, ef));
         Explore(query, queryNorm, entry, 0, ef, ef, 0, snapshot, results, cancellationToken, ref work);
         return results.Finish();
     }
@@ -166,8 +166,8 @@ internal sealed class HnswGraph
     // last member never leaves a stale entry in a separate frontier. The cursor may
     // move backwards only when an insertion puts a new pending candidate before it.
     private ReadOnlySpan<Candidate> Explore(DatabaseVector query, double queryNorm, long entry, int layer, int width, int expansionLimit,
-        long exclude, TransactionSnapshot? snapshot, NearestNeighborHeap? results, CancellationToken cancellationToken,
-        ref HnswWork work, ulong? repairBound = null, long additionalSeed = 0)
+        long exclude, TransactionSnapshot? snapshot, TopKHeap<VectorMatch, VectorMatchComparer>? results,
+        CancellationToken cancellationToken, ref HnswWork work, ulong? repairBound = null, long additionalSeed = 0)
     {
         var beam = new Candidate[width];
         int count = 0, cursor = 0;
@@ -236,7 +236,7 @@ internal sealed class HnswGraph
             bool deleted = tombstone || (deleter != 0 && snapshot is not null && snapshot.IsVisible(new(deleter)));
             if (results is not null && !deleted && snapshot!.IsVisible(new(writer)))
             {
-                results.Consider((reference, distance));
+                results.Consider(new(reference, distance));
             }
 
             var candidate = new Candidate(page, reference, distance, deleted);

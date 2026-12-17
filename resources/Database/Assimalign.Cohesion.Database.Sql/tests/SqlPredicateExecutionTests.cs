@@ -131,7 +131,6 @@ public sealed class SqlPredicateExecutionTests
     [InlineData("binary")]
     [InlineData("case_insensitive")]
     [InlineData("case_accent_insensitive")]
-    [InlineData("invariant")]
     public async Task Execute_EscapedPatterns_ShouldPreserveLiteralWildcardsAsync(string collation)
     {
         // Arrange
@@ -356,7 +355,7 @@ public sealed class SqlPredicateExecutionTests
         var error = await Should.ThrowAsync<SqlDataStorageFormatException>(async () => await reopened.OpenDatabaseAsync("db", CancellationToken.None));
         // Assert
         error.Message.ShouldContain("uses data-storage format 24", Case.Sensitive);
-        error.Message.ShouldContain("supports only format 47", Case.Sensitive);
+        error.Message.ShouldContain("supports only format 48", Case.Sensitive);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Persisted predicates: equality distinguishes truth, negation and ESCAPE")]
@@ -468,25 +467,6 @@ public sealed class SqlPredicateExecutionTests
         Should.Throw<OperationCanceledException>(() => pattern.Match(new string('a', 200_000), Collation.FromName(name), cancellation.Token));
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: a pathological invariant pattern stops at a polynomial work budget")]
-    [InlineData(256)]
-    [InlineData(512)]
-    [InlineData(1024)]
-    public void Match_LinguisticFailure_ShouldRefuseWithinWorkBudget(int length)
-    {
-        // Arrange
-        const int wildcards = 32;
-        var pattern = SqlLikePattern.Compile(string.Concat(Enumerable.Repeat("%เก", wildcards)) + "ข", "!", CancellationToken.None);
-        string input = string.Concat(Enumerable.Repeat("เก", length / 2));
-        long work = 0;
-        // Act
-        var error = Should.Throw<DatabaseException>(() => pattern.Match(input, Collation.Invariant, CancellationToken.None, out work));
-        // Assert: comparison lengths as well as transitions consume the same finite budget.
-        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05040");
-        work.ShouldBeGreaterThan(0);
-        work.ShouldBeLessThanOrEqualTo(pattern.WorkLimit(length));
-        pattern.WorkLimit(length).ShouldBe(64L * (length + 1) * (3 * wildcards + 2));
-    }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: repetitive failures have deterministic search and allocation bounds")]
     [InlineData("binary", 200_000, 128, 64 * 1024)]
@@ -517,7 +497,6 @@ public sealed class SqlPredicateExecutionTests
     [InlineData("binary", 0)]
     [InlineData("case_insensitive", 1024 * 1024)]
     [InlineData("case_accent_insensitive", 8 * 1024 * 1024)]
-    [InlineData("invariant", 4 * 1024 * 1024)]
     public void Match_ThousandsOfWildcards_ShouldBoundWorkAndAllocation(string name, long allocationLimit)
     {
         // Arrange: tokenization and fixed-pattern normalization stay outside the match.
@@ -541,8 +520,7 @@ public sealed class SqlPredicateExecutionTests
         }
         // Assert: ordinal matching allocates nothing; normalization and the visited-bit
         // matrix have size budgets, independent of the number of backtracking steps.
-        work.ShouldBeLessThanOrEqualTo(collation.IsIndexBacked
-            ? 16L * (length + 1) * (wildcards + 1) : pattern.WorkLimit(length));
+        work.ShouldBeLessThanOrEqualTo(16L * (length + 1) * (wildcards + 1));
         allocated.ShouldBeLessThanOrEqualTo(allocationLimit);
     }
 
@@ -605,12 +583,12 @@ public sealed class SqlPredicateExecutionTests
         comparisons.ShouldBe(2800);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: ordinary invariant patterns succeed through 200000 characters")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: ordinary folded patterns succeed through 200000 characters")]
     [InlineData(128)]
     [InlineData(1024)]
     [InlineData(65536)]
     [InlineData(200000)]
-    public async Task Execute_CommonInvariantPatterns_ShouldSucceedAtOrdinarySizesAsync(int length)
+    public async Task Execute_CommonFoldedPatterns_ShouldSucceedAtOrdinarySizesAsync(int length)
     {
         // Arrange
         await using var engine = CreateEngine();
@@ -622,19 +600,19 @@ public sealed class SqlPredicateExecutionTests
         string prefix = $"'abc' || RPAD('z', {length - 3}, 'z')";
         string[] expressions =
         [
-            $"{a} COLLATE invariant LIKE '%a'",
-            $"({middle}) COLLATE invariant LIKE '%abc%'",
-            $"({email}) COLLATE invariant LIKE '%@example.com'",
-            $"({prefix}) COLLATE invariant LIKE 'abc%'",
-            $"{a} COLLATE invariant LIKE 'abc%'",
-            $"{a} COLLATE invariant NOT LIKE '%b'",
-            $"{a} COLLATE invariant NOT LIKE '%a'",
-            $"{a} COLLATE invariant LIKE '%abc%'",
+            $"{a} COLLATE case_insensitive LIKE '%a'",
+            $"({middle}) COLLATE case_insensitive LIKE '%abc%'",
+            $"({email}) COLLATE case_insensitive LIKE '%@example.com'",
+            $"({prefix}) COLLATE case_insensitive LIKE 'abc%'",
+            $"{a} COLLATE case_insensitive LIKE 'abc%'",
+            $"{a} COLLATE case_insensitive NOT LIKE '%b'",
+            $"{a} COLLATE case_insensitive NOT LIKE '%a'",
+            $"{a} COLLATE case_insensitive LIKE '%abc%'",
         ];
         object?[] expected = [true, true, true, true, false, true, false, false];
         string projections = string.Join(", ", expressions.Select((expression, index) => expression + " AS c" + index));
         string checkedValue = length <= 1024 ? "s" : $"RPAD(s, {length}, 'x')";
-        await ExecuteAsync(session, $"CREATE TABLE checked_common (s TEXT CHECK ({checkedValue} COLLATE invariant LIKE '%x%'))");
+        await ExecuteAsync(session, $"CREATE TABLE checked_common (s TEXT CHECK ({checkedValue} COLLATE case_insensitive LIKE '%x%'))");
         await ExecuteAsync(session, "CREATE VIEW common_view AS SELECT " + projections + oneRow);
         // Act / Assert: direct expressions, cached view expressions and a stored CHECK.
         (await RowsAsync(session, "SELECT " + projections + oneRow)).ShouldHaveSingleItem().ShouldBe(expected);
@@ -643,95 +621,12 @@ public sealed class SqlPredicateExecutionTests
         // column CHECK; large CHECK inputs are constructed from a stored seed.
         string storedValue = length <= 1024 ? $"RPAD('x', {length}, 'x')" : "'x'";
         await ExecuteAsync(session, $"INSERT INTO checked_common VALUES ({storedValue})");
-        (await RowsAsync(session, $"SELECT LENGTH({checkedValue}) FROM checked_common")).ShouldHaveSingleItem()[0].ShouldBe((long)length);
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: ordinary invariant searches have linear work")]
-    [InlineData(128)]
-    [InlineData(1024)]
-    [InlineData(65536)]
-    [InlineData(200000)]
-    public void Match_CommonInvariantPatterns_ShouldUseLinearWork(int length)
-    {
-        // Arrange
-        (string Text, string Input, bool Expected)[] cases =
-        [
-            ("%a", new string('a', length), true),
-            ("%abc%", new string('z', length - 3) + "abc", true),
-            ("%@example.com", new string('a', length - 12) + "@example.com", true),
-            ("abc%", "abc" + new string('a', length - 3), true),
-            ("abc%", new string('z', length), false),
-            ("%abc%", new string('a', length), false),
-            ("%b", new string('a', length), false),
-            ("%a_bc", new string('a', length - 2) + "bc", true),
-            ("%a", new string('é', length - 1) + "a", true),
-            ("%abc%", new string('中', length - 3) + "abc", true),
-            ("%@example.com", new string('é', length - 12) + "@example.com", true),
-            ("abc%", "abc" + new string('é', length - 3), true),
-            ("abc%", new string('中', length), false),
-            ("%a", new string('\0', length - 1) + "a", true),
-            ("%a", "a" + new string('\u00ad', length - 1), true),
-            ("%a", new string('́', length - 1) + "a", true),
-            ("%a", new string('́', length), false),
-            ("%a", new string('a', length - 1) + "́", false),
-            ("%a", "a" + new string('\u034f', length - 1), true),
-            ("%@example.com", new string('́', length - 12) + "@example.com", true),
-            ("%é", new string('x', length - 2) + "é", true),
-            ("%abc%", new string('́', length - 3) + "abc", true),
-            ("%abc%", new string('́', length), false),
-            ("%abc%", "abc" + new string('́', length - 3), true),
-            ("abc%", new string('́', length), false),
-            ("abc%", "abc" + new string('́', length - 3), true),
-            ("abc%", new string('\u034f', length - 3) + "abc", true),
-            ("a%b", "a" + new string('́', length - 2) + "b", true),
-            ("a%b", "z" + new string('́', length - 2) + "b", false),
-            ("a%b", "a" + new string('\u034f', length - 2) + "c", false),
-        ];
-        // Act / Assert
-        foreach (var (text, input, expected) in cases)
-        {
-            var pattern = SqlLikePattern.Compile(text, "!", CancellationToken.None);
-            pattern.Match(input, Collation.Invariant, CancellationToken.None, out long work).ShouldBe(expected);
-            work.ShouldBeLessThanOrEqualTo((text == "%a_bc" || input.Contains('́') || input.Contains('\u034f') ? 16L : 4L) * (length + text.Length + 1));
-        }
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: invariant anchors preserve ignored scalar ends")]
-    [InlineData("a\0", "%a", true)]
-    [InlineData("\0a\0", "%a", true)]
-    [InlineData("\0a\0", "%a_", true)]
-    [InlineData("a\0b", "a_b", true)]
-    [InlineData("\0a", "\0_a", true)]
-    [InlineData("", "%\0", true)]
-    [InlineData("a\u0001b", "a_", true)]
-    [InlineData("a\u0640b", "a_", true)]
-    [InlineData("a\u07fab", "a_", true)]
-    [InlineData("a\u0824b", "a%", true)]
-    [InlineData("a\u0828b", "a_b", true)]
-    public void Match_InvariantAnchors_ShouldPreserveIgnorableScalars(string input, string text, bool expected)
-    {
-        // Arrange
-        var pattern = SqlLikePattern.Compile(text, "!", CancellationToken.None);
-        // Act / Assert
-        pattern.Match(input, Collation.Invariant, CancellationToken.None).ShouldBe(expected);
-    }
-
-    [Fact(DisplayName = "Cohesion Test [Sql] - LIKE: a long invariant terminal literal compares its complete suffix once (#1394)")]
-    public void Match_LongLinguisticLiteral_ShouldStayWithinLinearWork()
-    {
-        // Arrange
-        string input = new('a', 200_000);
-        var pattern = SqlLikePattern.Compile(input, "!", CancellationToken.None);
-        // Act
-        bool matched = pattern.Match(input, Collation.Invariant, CancellationToken.None, out long work);
-        // Assert
-        matched.ShouldBeTrue();
-        work.ShouldBeLessThanOrEqualTo(3L * input.Length);
+        (await RowsAsync(session, $"SELECT LENGTH({checkedValue}) FROM checked_common")).ShouldHaveSingleItem()[0].ShouldBe(length);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: plans retain cancellation only when they contain LIKE")]
-    [InlineData("SELECT s COLLATE invariant LIKE '%b' FROM slow", true)]
-    [InlineData("SELECT s FROM slow WHERE s COLLATE invariant LIKE '%b'", true)]
+    [InlineData("SELECT s COLLATE case_insensitive LIKE '%b' FROM slow", true)]
+    [InlineData("SELECT s FROM slow WHERE s COLLATE case_insensitive LIKE '%b'", true)]
     [InlineData("SELECT CASE WHEN s LIKE '%b' THEN 1 ELSE 0 END FROM slow", true)]
     [InlineData("WITH x AS (SELECT s LIKE '%b' AS matched FROM slow) SELECT matched FROM x", true)]
     [InlineData("SELECT s FROM slow WHERE EXISTS (SELECT s FROM slow child WHERE child.s LIKE '%b')", true)]
@@ -765,8 +660,8 @@ public sealed class SqlPredicateExecutionTests
         string literal = new string('a', 1000) + "b";
         await ExecuteAsync(session, "CREATE TABLE slow (s TEXT)");
         await ExecuteAsync(session, "INSERT INTO slow VALUES ('a')");
-        await ExecuteAsync(session, "CREATE VIEW slow_view AS SELECT RPAD('a', 500000, 'a') COLLATE invariant LIKE '%" + literal + "' AS matched FROM slow");
-        await ExecuteAsync(session, "CREATE TABLE checked_values (id INT, s TEXT CHECK (s COLLATE invariant LIKE '%" + literal + "'))");
+        await ExecuteAsync(session, "CREATE VIEW slow_view AS SELECT RPAD('a', 500000, 'a') COLLATE case_insensitive LIKE '%" + literal + "' AS matched FROM slow");
+        await ExecuteAsync(session, "CREATE TABLE checked_values (id INT, s TEXT CHECK (s COLLATE case_insensitive LIKE '%" + literal + "'))");
         await ExecuteAsync(session, "INSERT INTO checked_values VALUES (1, '" + literal + "')");
         SqlBoundLike like;
         if (view)
@@ -795,21 +690,6 @@ public sealed class SqlPredicateExecutionTests
         entered.ShouldBe(1);
         if (view) { session.LastStatementMetrics!.RecordsExamined.ShouldBe(1); }
         (await RowsAsync(session, "SELECT id FROM checked_values")).ShouldHaveSingleItem()[0].ShouldBe(1);
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: invariant literals probe past reordered Thai and Lao prefixes")]
-    [InlineData("เก")]
-    [InlineData("ເກ")]
-    public async Task Execute_ReorderedLinguisticLiteral_ShouldMatchIdenticalTextAsync(string text)
-    {
-        // Arrange
-        await using var engine = CreateEngine();
-        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        // Act
-        var rows = await RowsAsync(session, $"SELECT '{text}' COLLATE invariant LIKE '{text}', '{text}' COLLATE invariant LIKE '{text}%'" + oneRow);
-        // Assert
-        rows.ShouldHaveSingleItem().ShouldBe(new object?[] { true, true });
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - LIKE: simple case folding preserves supplementary scalar wildcard boundaries")]
@@ -855,7 +735,6 @@ public sealed class SqlPredicateExecutionTests
     [InlineData("binary")]
     [InlineData("case_insensitive")]
     [InlineData("case_accent_insensitive")]
-    [InlineData("invariant")]
     public void Match_OriginalScalars_ShouldCountBeforeCollation(string name)
     {
         // Arrange
@@ -867,8 +746,6 @@ public sealed class SqlPredicateExecutionTests
         pattern.Match("%ß", collation, CancellationToken.None).ShouldBeTrue();
         pattern.Match("%́", collation, CancellationToken.None).ShouldBeTrue();
         SqlLikePattern.Compile("a_b", "!", CancellationToken.None).Match("áb", collation, CancellationToken.None).ShouldBeTrue();
-        SqlLikePattern.Compile("é_", "!", CancellationToken.None).Match("éb", Collation.Invariant, CancellationToken.None).ShouldBeTrue();
-        SqlLikePattern.Compile("가_", "!", CancellationToken.None).Match("가b", Collation.Invariant, CancellationToken.None).ShouldBeTrue();
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - LIKE: the binary fast path retains scalar validation")]

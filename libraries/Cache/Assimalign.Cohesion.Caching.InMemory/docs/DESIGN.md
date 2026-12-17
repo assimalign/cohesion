@@ -64,9 +64,8 @@ walks the snapshot evicting entries with reason `Capacity` until the running siz
 
 `MemoryCacheOptions.CompactionPercentage` accepts only finite doubles in `(0, 1]` and rejects
 invalid assignments with `ArgumentOutOfRangeException`, preserving the previous value. This
-prevents NaN from entering the compaction target arithmetic. Rejecting NaN is an intentional
-behavioral breaking change from 10.0.0-preview.1 (#1491); valid fractions and public signatures
-are unchanged. Option-validation exception messages come from the build-generated `ErrorMessages`
+prevents NaN from entering the compaction target arithmetic (#1491). Option-validation exception
+messages come from the build-generated `ErrorMessages`
 accessor over `src/Properties/ErrorMessages.resx`.
 
 ## Concurrency Model

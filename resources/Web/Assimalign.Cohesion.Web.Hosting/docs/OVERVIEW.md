@@ -32,10 +32,9 @@ disposes the service provider and every factory-created service.
 
 Servers join the host lifecycle through `UseServer` or `AddServer`. Every registration uses an
 internal, non-owning `WebApplicationServerHostService` wrapper, including
-servers that also implement `IHostService`. Custom servers must implement their server startup
-and shutdown on `IWebApplicationServer`; a separate `IHostService` implementation is no longer
-used for the server phase. This is a behavioral break from 10.0.0-preview.1. Instance registrations
-remain caller-owned, and factory registrations remain provider-owned.
+servers that also implement `IHostService`. Custom servers implement startup and shutdown on
+`IWebApplicationServer`. The caller owns instance registrations and the provider owns factory
+registrations.
 
 Resources that pipeline composition registers with WebApplicationContext's internal disposal owner
 are released at final application disposal, after the service provider, in reverse registration
@@ -110,8 +109,7 @@ builder.Server.UseServer(options => options.UseHttp3(
 `TlsServerOptions` comes from `Assimalign.Cohesion.Connections.Security`. Its timeout overrides
 the QUIC callback's value; any non-positive value disables it. With the raw QUIC overload, set
 `quic.HandshakeTimeout` directly and use `Timeout.InfiniteTimeSpan` to disable it. Raw QUIC zero
-is passed to the runtime and may expire immediately. Non-default TLS and configuration values
-now affect HTTP/3 where 10.0.0-preview.1 ignored them; the default stays 10 seconds.
+is passed to the runtime and may expire immediately. The default timeout is 10 seconds.
 
 ## Telemetry
 
@@ -179,8 +177,8 @@ Sdk.Web enables EventSource support for NativeAOT when unset. An explicit
 `<EventSourceSupport>false</EventSourceSupport>` disables delivery. See the
 [SDK design](../../../../sdks/Assimalign.Cohesion.Sdk.Web/Tasks/docs/DESIGN.md) for size measurements.
 
-Compared with 10.0.0-preview.1, entry-point applications now forward these framework events into
-their existing sinks. The built application owns its logger factory and disposes its providers and
-forwarders at final teardown; a factory obtained from its service provider cannot outlive the app.
+Entry-point applications forward these framework events to their configured sinks. The
+application owns its logger factory and disposes its providers and forwarders at final teardown.
+A factory obtained from its service provider cannot outlive the application.
 
 Health endpoints come from Web.Health, which an application maps itself.

@@ -105,15 +105,15 @@ internal static class Program
         "1 IN (1) IN (TRUE), 1 NOT IN (2) BETWEEN FALSE AND TRUE, " +
         "1 IN (SELECT 1 FROM customers WHERE Id = 1) IN (TRUE), " +
         "1 NOT IN (SELECT 2 FROM customers WHERE Id = 1) BETWEEN FALSE AND TRUE, " +
-        "'เก' COLLATE invariant LIKE 'เก', 'ເກ' COLLATE invariant LIKE 'ເກ', " +
+        "'เก' COLLATE case_insensitive LIKE 'เก', 'ເກ' COLLATE case_insensitive LIKE 'ເກ', " +
         "CAST('a' AS CHAR(3)) IS NOT DISTINCT FROM 'a', " +
         "NOT EXISTS (SELECT Id FROM customers WHERE Id < 0) IS TRUE, " +
         "'A%' ILIKE 'aX%' ESCAPE 'X', 'É' COLLATE case_accent_insensitive ILIKE 'e', " +
-        "'A' COLLATE invariant NOT ILIKE 'b', NULL ILIKE '%', -'7'::INT, '7'::TEXT::INT FROM customers WHERE Id = 1";
+        "'A' COLLATE case_insensitive NOT ILIKE 'b', NULL ILIKE '%', -'7'::INT, '7'::TEXT::INT FROM customers WHERE Id = 1";
     private static readonly object?[][] _predicates = [[true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, null, -7L, 7]];
 
     private const string characters = "SELECT c, CAST(c AS TEXT), LENGTH(c), c || 'b', c LIKE 'a' FROM fixed_codes WHERE c = 'a'";
-    private static readonly object?[][] _characters = [["a  ", "a", 1L, "ab", false]];
+    private static readonly object?[][] _characters = [["a  ", "a", 1, "ab", false]];
 
     private const string bitwise = "SELECT 1 | 2 & 3, 5 # 3, ~1::SMALLINT, 1 << 32, (-8)::BIGINT >> 65, NULL & 1, ~1 + 2";
     private static readonly object?[][] _bitwise = [[3, 6, (short)-2, 1, -4L, null, -4L]];
@@ -477,7 +477,7 @@ internal static class Program
         await session.ExecuteAsync("UPDATE partial_guard SET active=FALSE WHERE k=7 AND active");
         await session.ExecuteAsync("INSERT INTO partial_guard VALUES(7,TRUE)");
         Check("in process: partial index canonical metadata", await RowsAsync(session,
-            "SELECT PREDICATE FROM INFORMATION_SCHEMA.INDEXES WHERE INDEX_NAME='partial_uq'"), [["active"]]);
+            "SELECT PREDICATE FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME='partial_uq'"), [["active"]]);
         Check("in process: partial index never supplies an incomplete query", await RowsAsync(session,
             "SELECT COUNT(*) FROM partial_guard WHERE k=7"), [[3L]]);
         await session.ExecuteAsync("CREATE TABLE directed_guard(id INT,a INT,b INT)");
@@ -486,7 +486,7 @@ internal static class Program
         Check("in process: directed equality-prefix range", await RowsAsync(session,
             "SELECT id FROM directed_guard WHERE a=1 AND b>=2 AND b<=3 ORDER BY b DESC"), [[2], [1]]);
         Check("in process: directed canonical metadata", await RowsAsync(session,
-            "SELECT DIRECTION,NULL_PLACEMENT FROM INFORMATION_SCHEMA.INDEXES WHERE INDEX_NAME='directed_ix' ORDER BY ORDINAL_POSITION"),
+            "SELECT DIRECTION,NULL_PLACEMENT FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME='directed_ix' ORDER BY ORDINAL_POSITION"),
             [["DESC", null], [null, null]]);
         await session.ExecuteAsync("INSERT INTO partial_guard VALUES(7,TRUE) ON CONFLICT(k) WHERE active=TRUE DO UPDATE SET active=FALSE");
         Check("in process: partial inference applies replacement membership", await RowsAsync(session,
@@ -558,17 +558,15 @@ internal static class Program
             "SELECT REGEXP_LIKE(Name, 'a', 'i'), REGEXP_COUNT(Name, '.'), REGEXP_INSTR('😀' || Name, '(.+)', 2, 1, 0, '', 1), " +
             "REGEXP_SUBSTR(Name, '(.)', 1, 1, '', 1), REGEXP_REPLACE('😀' || Name, '^(.).+', '<\\1>') " +
             "FROM customers WHERE Id = 1"), [[true, 12, 2, "A", "<😀>"]]);
-        Check("in process: ordinary invariant LIKE anchors", await RowsAsync(session,
-            "SELECT RPAD('a', 200000, 'a') COLLATE invariant LIKE '%a', " +
-            "(RPAD('z', 199997, 'z') || 'abc') COLLATE invariant LIKE '%abc%', " +
-            "(RPAD('a', 199988, 'a') || '@example.com') COLLATE invariant LIKE '%@example.com', " +
-            "('abc' || RPAD('z', 199997, 'z')) COLLATE invariant LIKE 'abc%', " +
-            "RPAD('a', 200000, 'a') COLLATE invariant LIKE 'abc%', " +
-            "RPAD('a', 200000, 'a') COLLATE invariant NOT LIKE '%b' FROM customers WHERE Id = 1"), [[true, true, true, true, false, true]]);
+        Check("in process: ordinary folded LIKE anchors", await RowsAsync(session,
+            "SELECT RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE '%a', " +
+            "(RPAD('z', 199997, 'z') || 'abc') COLLATE case_insensitive LIKE '%abc%', " +
+            "(RPAD('a', 199988, 'a') || '@example.com') COLLATE case_insensitive LIKE '%@example.com', " +
+            "('abc' || RPAD('z', 199997, 'z')) COLLATE case_insensitive LIKE 'abc%', " +
+            "RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE 'abc%', " +
+            "RPAD('a', 200000, 'a') COLLATE case_insensitive NOT LIKE '%b' FROM customers WHERE Id = 1"), [[true, true, true, true, false, true]]);
         CheckFailure("in process: invalid ESCAPE", await FailureAsync(() => RowsAsync(session,
             "SELECT Name LIKE 'x!' ESCAPE '!' FROM customers")), "CS02034");
-        CheckFailure("in process: invariant LIKE work limit", await FailureAsync(() => RowsAsync(session,
-            "SELECT RPAD('เก', 1024, 'เก') COLLATE invariant LIKE RPAD('%เก', 96, '%เก') || 'ข' FROM customers WHERE Id = 1")), "CS05040");
         Check("in process: RIGHT normalization", await RowsAsync(session, rightJoin), [[1L, 1L], [null, 2L]]);
         Check("in process: FULL coalesces both unmatched sides", await RowsAsync(session, fullJoin), [[1L, 1L, null], [2L, 2L, null], [3L, null, 3L]]);
         Check("in process: FULL merged grouping keys", await RowsAsync(session, fullGroup), [[1L, 1L], [2L, 1L], [3L, 1L]]);
@@ -881,17 +879,15 @@ internal static class Program
         Check("over the wire: SQL/JSON path clauses and coercions", await RowsAsync(connection, jsonPaths, timeout.Token), _jsonPaths);
         Check("over the wire: distinct truth tests and ESCAPE", await RowsAsync(connection, predicates, timeout.Token), _predicates);
         Check("over the wire: integer bitwise types and precedence", await RowsAsync(connection, bitwise, timeout.Token), _bitwise);
-        Check("over the wire: ordinary invariant LIKE anchors", await RowsAsync(connection,
-            "SELECT RPAD('a', 200000, 'a') COLLATE invariant LIKE '%a', " +
-            "(RPAD('z', 199997, 'z') || 'abc') COLLATE invariant LIKE '%abc%', " +
-            "(RPAD('a', 199988, 'a') || '@example.com') COLLATE invariant LIKE '%@example.com', " +
-            "('abc' || RPAD('z', 199997, 'z')) COLLATE invariant LIKE 'abc%', " +
-            "RPAD('a', 200000, 'a') COLLATE invariant LIKE 'abc%', " +
-            "RPAD('a', 200000, 'a') COLLATE invariant NOT LIKE '%b' FROM customers WHERE Id = 1", timeout.Token), [[true, true, true, true, false, true]]);
+        Check("over the wire: ordinary folded LIKE anchors", await RowsAsync(connection,
+            "SELECT RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE '%a', " +
+            "(RPAD('z', 199997, 'z') || 'abc') COLLATE case_insensitive LIKE '%abc%', " +
+            "(RPAD('a', 199988, 'a') || '@example.com') COLLATE case_insensitive LIKE '%@example.com', " +
+            "('abc' || RPAD('z', 199997, 'z')) COLLATE case_insensitive LIKE 'abc%', " +
+            "RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE 'abc%', " +
+            "RPAD('a', 200000, 'a') COLLATE case_insensitive NOT LIKE '%b' FROM customers WHERE Id = 1", timeout.Token), [[true, true, true, true, false, true]]);
         CheckFailure("over the wire: invalid ESCAPE", await FailureAsync(() => RowsAsync(connection,
             "SELECT Name LIKE 'x!' ESCAPE '!' FROM customers", timeout.Token)), "CS02034");
-        CheckFailure("over the wire: invariant LIKE work limit", await FailureAsync(() => RowsAsync(connection,
-            "SELECT RPAD('เก', 1024, 'เก') COLLATE invariant LIKE RPAD('%เก', 96, '%เก') || 'ข' FROM customers WHERE Id = 1", timeout.Token)), "CS05040");
         Check("over the wire: parameter ESCAPE", await RowsAsync(connection,
             "SELECT '50%' LIKE '50!%' ESCAPE @e FROM customers WHERE Id = 1", timeout.Token,
             new Dictionary<string, object?> { ["e"] = "!" }), [[true]]);
@@ -1023,10 +1019,14 @@ internal static class Program
         }
         catch (Exception exception) when (exception is DatabaseException or SqlClientException)
         {
-            // Exercise the plain-data diagnostics carrier under NativeAOT too. The wire client
-            // already received the server's composed text; in process the code is structured.
-            return exception is DatabaseException { Diagnostics.Count: > 0 } failure
-                ? $"{failure.Diagnostics[0].Code}: {failure.Message}" : exception.Message;
+            // Exercise the plain-data diagnostics carrier under NativeAOT too. The code travels
+            // only in the diagnostics, in process and over the wire; the message text has none.
+            return exception switch
+            {
+                DatabaseException { Diagnostics.Count: > 0 } failure => $"{failure.Diagnostics[0].Code}: {failure.Message}",
+                SqlClientException { Diagnostics.Count: > 0 } failure => $"{failure.Diagnostics[0].Code}: {failure.Message}",
+                _ => exception.Message
+            };
         }
     }
 

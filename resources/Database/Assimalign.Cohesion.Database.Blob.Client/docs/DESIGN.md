@@ -16,7 +16,7 @@ including READ COMMITTED during a concurrent replacement. EOF releases the opera
 TransferComplete is written, so immediate host COMMIT cannot encounter the read hold. Protocol
 acknowledgement failures abort the borrowed read operation before disposal and retain their cause.
 Only an automatically created envelope is committed/disposed by the server. No monitor spans a
-transport await; the XT-4 admission and end ordering, public API and storage format 4 are unchanged.
+transport await; the XT-4 admission and end ordering, public API and storage format 5 are unchanged.
 Deterministic tests cover both transports, stale host COMMIT/ROLLBACK, wrong-length completion
 while the lifetime is live, pre-operation failure, failed downloads, immediate commit, and replacement
 of a 20,000-byte version by a 30,000-byte version while the original download remains pinned.
@@ -236,12 +236,7 @@ properties and deletion misses are normal null/false results; downloading a miss
 ordering mistakes, and truncation map to `ProtocolViolation`; transport failures map to `Internal`.
 Deadline behavior comes from supplied cancellation tokens and server lifecycle options.
 
-Container listing requires `blob.container-list` in the startup agreement. Statistics require
-`blob.container-statistics`. If the relevant capability is absent, the client reports
-`BlobClientException` with `IsCapabilityMissing` set to true before sending the request. Both
-refusals carry `ExecutionFailure` and message code `CB07001`. The connection remains available
-for supported operations.
-The engine handles container creation through the builder or a session and container drop through a session.
+Container listing and statistics are available on every Blob session. Both requests are scoped to the database selected by Startup.
 
 A failed dial is the one transport failure with its own code. It reaches `ConnectAsync` as the
 core's `DatabaseClientException` with `ProtocolErrorCode.ConnectionFailure` (owner decision 39;
@@ -342,18 +337,6 @@ framed bytes through the returned `IDuplexConnection`; the common `IConnection` 
 identity, features and lifecycle only. TCP, InMemory and TLS-layered duplex factories satisfy
 this contract. The pool owns each established connection and disposes it when discarded or
 when the pool closes; transport disposal has signaled `ConnectionClosed` before it completes.
-
-### Breaking changes from 10.0.0-preview.1 (#1459)
-
-`BlobClientOptions.ConnectionFactory` changes from `IConnectionFactory?` to
-`IDuplexConnectionFactory?`. Changing the property's getter and setter signatures breaks
-preview.1 binaries and source that supplies a factory typed only as `IConnectionFactory`.
-This preview break is accepted under owner decisions 15 and 58. Rebuild consumers and use
-`IDuplexConnectionFactory` for factory variables and custom implementations. Custom factories
-can derive from `DuplexConnectionFactory`, implement `ConnectCoreAsync` returning
-`ValueTask<IDuplexConnection>`, and produce a `DuplexConnection` implementation. Built-in TCP,
-InMemory and TLS-layered duplex factories already satisfy the new contract. Database wire
-framing, handshake and model messages are unchanged.
 
 ## Blob diagnostic conventions (#1470)
 

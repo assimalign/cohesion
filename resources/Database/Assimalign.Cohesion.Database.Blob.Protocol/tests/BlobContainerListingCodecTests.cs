@@ -16,7 +16,7 @@ public sealed class BlobContainerListingCodecTests
 {
     private const string schemaPayload = "00000002CEBB010000000364CEB2";
 
-    [Fact(DisplayName = "Cohesion Test [Blob.Protocol] - Container listing: Request bytes and message capability are fixed")]
+    [Fact(DisplayName = "Cohesion Test [Blob.Protocol] - Container listing: Request bytes and message family are fixed")]
     public async Task ListContainers_EmptyRequest_ShouldPreserveFrameBytes()
     {
         var request = new BlobListContainersMessage();
@@ -28,8 +28,7 @@ public sealed class BlobContainerListingCodecTests
 
         BlobProtocol.Family.Supports(type).ShouldBeTrue();
         BlobProtocol.Family.Supports((ProtocolMessageType)BlobProtocolMessageType.ContainerProperties).ShouldBeTrue();
-        var capability = BlobProtocol.Family.Capabilities.Single(item => item.Name == "blob.container-list");
-        capability.MessageTypes.ShouldBe(new byte[] { 75, 76 });
+        BlobProtocol.Family.Capabilities.ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Blob.Protocol] - Container listing: Ownership rows preserve independent frame bytes")]

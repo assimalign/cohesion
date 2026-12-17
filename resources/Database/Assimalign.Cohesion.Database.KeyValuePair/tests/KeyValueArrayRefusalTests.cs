@@ -45,7 +45,8 @@ public sealed class KeyValueArrayRefusalTests
         await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("KEYSPACES", parameters).Encode());
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        error.Message.ShouldContain("CV02017");
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV02017");
+        error.Message.ShouldNotContain("CV02017:");
         await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, ProtocolExecuteMessage.Create("KEYSPACES").Encode());
         await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultHeader);
         await client.ExpectAsync((ProtocolMessageType)KeyValueProtocolMessageType.ResultRow);

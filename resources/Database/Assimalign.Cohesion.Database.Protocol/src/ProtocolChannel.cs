@@ -34,7 +34,6 @@ public sealed class ProtocolChannel : IAsyncDisposable
         _stream = stream;
         _leaveOpen = leaveOpen;
         Family = family;
-        _requiredCapabilities[(byte)ProtocolMessageType.Diagnostics] = ProtocolCapability.Diagnostics.Name;
         foreach (var capability in family.Capabilities)
         {
             foreach (byte type in capability.MessageTypes) { _requiredCapabilities[type] = capability.Name; }
@@ -64,9 +63,9 @@ public sealed class ProtocolChannel : IAsyncDisposable
     /// <exception cref="ProtocolException">The agreement is invalid or was already set.</exception>
     public ProtocolReadyMessage Negotiate(ProtocolVersion version, IReadOnlyList<string> peerCapabilities)
     {
-        var agreement = new ProtocolReadyMessage(version, version.Minor >= 1
-            ? Array.AsReadOnly(Family.Capabilities.Where(capability => peerCapabilities.Contains(capability.Name, StringComparer.Ordinal)).Select(capability => capability.Name).ToArray())
-            : Array.Empty<string>());
+        var agreement = new ProtocolReadyMessage(version, Array.AsReadOnly(Family.Capabilities
+            .Where(capability => peerCapabilities.Contains(capability.Name, StringComparer.Ordinal))
+            .Select(capability => capability.Name).ToArray()));
         SetAgreement(agreement);
         return agreement;
     }

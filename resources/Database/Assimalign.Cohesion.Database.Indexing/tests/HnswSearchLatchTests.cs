@@ -73,9 +73,9 @@ public sealed class HnswSearchLatchTests
             maintenance.IsCompleted.ShouldBeFalse();
         }
         finally { resume.Set(); }
-        (await reading.WaitAsync(timeout.Token)).ShouldBe(new[] { (23UL, 2d) });
+        (await reading.WaitAsync(timeout.Token)).ShouldBe(new VectorMatch[] { new(23, 2) });
         await maintenance.WaitAsync(timeout.Token);
         index.Pages.ReadLatest(700).ShouldBe(oldHead);
-        index.Search(PostingTestModel.View(), query, 1).Span[0].ShouldBe((700UL, 0d));
+        index.Search(PostingTestModel.View(), query, 1).Span[0].ShouldBe(new VectorMatch(700, 0));
     }
 }

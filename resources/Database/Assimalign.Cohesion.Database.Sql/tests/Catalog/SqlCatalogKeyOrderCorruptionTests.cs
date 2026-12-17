@@ -10,12 +10,13 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog.Tests;
 
 public sealed class SqlCatalogKeyOrderCorruptionTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Directed index codec: invalid orders, missing orders and earlier extensions are coded (#1631)")]
-    [InlineData(3, 4, "CS06059")]
-    [InlineData(3, -1, "CS06059")]
-    [InlineData(3, -2, "CS06059")]
-    [InlineData(2, 0, "CS06060")]
-    public void Open_InvalidKeyOrderRecord_ShouldRefuseWithCatalogCode(int extension, int order, string code)
+    [Theory(DisplayName = "Cohesion Test [Sql.Catalog] - Directed index codec: invalid orders, missing fields and unknown versions are refused")]
+    [InlineData(4, 0, "CS06059", false)]
+    [InlineData(4, 4, "CS06059", true)]
+    [InlineData(4, -1, "CS06059", true)]
+    [InlineData(4, -2, "CS06059", true)]
+    [InlineData(3, 0, "CS06060", true)]
+    public void Open_InvalidKeyOrderRecord_ShouldRefuseWithCatalogCode(int extension, int order, string code, bool includeCount)
     {
         // Arrange: a complete index header; -2 deliberately omits the mandatory order byte.
         using var storage = SqlStorage.Create(new MemoryStream(), new MemoryStream(), new MemoryStream(), "key-order-codec");
@@ -23,7 +24,11 @@ public sealed class SqlCatalogKeyOrderCorruptionTests
             .AppendBoolean(false).AppendInt32(1).AppendString("a", Collation.Binary)
             .AppendInt8((sbyte)DatabaseObjectOwner.Adhoc).AppendNull().AppendInt32(extension).AppendBoolean(false)
             .AppendNull().AppendInt32(0).AppendInt32(0);
-        if (order != -2) { writer.AppendInt8((sbyte)order); }
+        if (order != -2)
+        {
+            writer.AppendInt8((sbyte)order);
+            if (includeCount) { writer.AppendInt32(0); }
+        }
         using (var bracket = storage.BeginTransaction())
         {
             storage.InsertRow(bracket, writer.ToArray());

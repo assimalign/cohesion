@@ -57,7 +57,7 @@ public sealed class DocumentRegisteredFunctionWireTests
         diagnostic.Start.ShouldBe(7);
         diagnostic.End.ShouldBe(statement.IndexOf(" FROM", StringComparison.Ordinal));
         diagnostic.Message.ShouldBe("Document function 'fail_value' failed: application wire failure");
-        failure.Message.ShouldBe("CD05017: " + diagnostic.Message);
+        failure.Message.ShouldBe(diagnostic.Message);
         (await connection.QueryAsync("SELECT slug(name) FROM items WHERE amount = 2", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe("alpha");
         connection.IsOpen.ShouldBeTrue();
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(session);

@@ -75,7 +75,7 @@ Empty ADD, ALTER and DROP preserve the declarations. SET {} sets an empty type. 
 text graph-type command reports affected count 1. An absent type differs from an empty set type.
 
 Nodes with an identifying label require each implied label and declared scalar property rules.
-Declared edges require source and target identifying labels and declared property rules on CREATE,
+Declared edges require source and target identifying labels and declared property rules on
 INSERT and the MERGE create branch. Relationship property SET/REMOVE checks properties; matching
 MERGE rows validate only their writes. Label additions do no edge work. A label removal that breaks an incident declared edge
 refuses with CG03013. Missing node implied labels use CG03012; property violations retain CG03003.
@@ -223,7 +223,7 @@ fields, dynamic subscripts (`n[$key]` or `n['key']`) and writing statements do n
 row counts and explicit transaction state retain their normal behavior. EXPLAIN reports these
 warnings too. Each warning carries the property name and, when available, the first field-access
 span; pattern map keys and unlocated typed ASTs have no span. Diagnostics are available on typed
-results and through the negotiated wire Diagnostics channel. Property discovery follows the
+results and through the wire Diagnostics channel. Property discovery follows the
 statement snapshot and rolls back with its write; removing a value retains discovery across reopen.
 Writing statements skip this analysis inside correlated reads as well as in the outer query.
 
@@ -234,8 +234,10 @@ Label colons retain their existing meaning. The corpus pins :A|B, :A&B, ! and
 <- / -> / <-- / --> / <-[ token boundaries, preserving label and arrow parsing.
 
 The target is ISO/IEC 39075:2024 with the subset and extensions recorded in [DESIGN.md](DESIGN.md).
-The supported-clause matrix there is authoritative; RETURN projects value expressions,
-named bindings or all bindings with `*`.
+The supported-clause matrix there is authoritative. Use `INSERT` to add nodes and relationships
+at the start of a statement, after another stage or inside a writing CALL. The `CREATE` keyword
+introduces schema definitions and selects the `ON CREATE SET` branch of MERGE.
+RETURN projects value expressions, named bindings or all bindings with `*`.
 
 GQL retains `<-` as its incoming relationship arrow (#1647), enabled explicitly by its
 language profile. `<-[r]-` and `<-` are incoming; `<-[r]->` and `<->` are left-or-right;
@@ -249,8 +251,7 @@ fails with CG02009 and preserves the session (#1235).
 
 Unsigned property parameters retain their CLR types at storage. Type checking classifies
 byte as Int16, UInt16 as Int32, UInt32 as Int64 and UInt64 as Decimal without loss; it does
-not rewrite persisted values. Negotiated graph.composite-values preserves those unsigned
-runtime types on the wire, while unnegotiated projections fail with CG07016. This is the
+not rewrite persisted values. GraphValueCodec preserves unsigned runtime types on the wire. This is the
 documented owner default for #1235, preserving #1146's value contract.
 
 ## Storage integrity errors (#1160)
@@ -329,14 +330,14 @@ Nullability covers skipped branches too; unresolved static nullability is conser
 This reconciliation includes a composite ending a NEXT chain. Carried path variables retain their
 path kind in every operand; path member access is CG03003 before reading data. Quoted display
 names bind later references and star by their decoded variable names.
-Negotiated value encoding accounts for values from all operands. EXPLAIN retains grouping and shows every operand and its
+Value encoding accounts for values from all operands. EXPLAIN retains grouping and shows every operand and its
 correlated subplans. The #1662 entity-list wire gate is checked for every operand, including empty
 ones, before execution. No disk or wire format changes are needed.
 
 ## Inline CALL subqueries (#1807, GQ-N1 and GQ-N2)
 
 [OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs its body once for each incoming row, in input order.
-A body may use MATCH, INSERT/CREATE, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
+A body may use MATCH, INSERT, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
 all current bindings; a name list imports exactly those names. Imports retain their binding kinds
 and remain visible across inner WITH, NEXT and composite boundaries. Inner declarations stay
 inside the call. Returned bare variables or aliased expressions add bindings to the outer row;
@@ -460,13 +461,12 @@ and direction, bound-identity and own-property filtering raises CG05004; endpoin
 Variables inside quantifiers are lists in source order, including under RETURN * and WITH *.
 FOR/UNWIND preserve the singleton entity kind; list expressions and aggregates can consume them.
 Using a group as a singleton, accessing `r.w`, deleting the list, or referencing a group in a map
-inside a repeated segment is CG03003. Unnegotiated composite projections are CG07016;
-negotiated Execute returns a provably empty Max=0 group as `[]` and retains CG05001
+inside a repeated segment is CG03003. Execute returns a provably empty Max=0 group as `[]` and retains CG05001
 for possible nonempty lists of nodes or relationships. Group provenance survives result-preserving
 expressions and container access. Project scalar values
 after FOR/UNWIND, or project a full named path through ExecutePaths. No wire format is added.
 
-Node and INSERT/CREATE quantifiers are CG00002. Questioned paths after an edge or subpath,
+Node and INSERT quantifiers are CG00002. Questioned paths after an edge or subpath,
 subpath assignments and nested quantifiers remain named CK00001. Inline WHERE follows the selector execution contract below. Outer path modes execute (#1733 below). A touching `--` after `}`, `+`, `*` or a subpath's `)` is CG00008.
 Subpath parsing uses CG00009 on stack exhaustion, with no separate text nesting cap; direct AST
 nesting beyond 128, cycles and repeated path instances in one walk are CG05001.
@@ -503,7 +503,7 @@ parenthesized groups, independently of the chosen index anchor. Each comma-separ
 choose its own mode and reuse identities from another path. Mode words stay legal identifiers.
 An explicit mode or selector inside a parenthesized/quantified subpath is CK00001. Unbounded
 WALK without a selector (including `+`, `*`, `{m,}`, `{,}` and Cypher open upper bounds) is CK00001 even with LIMIT.
-Selectors execute under the search budgets below. INSERT/CREATE modes are CG00002; malformed direct AST mode
+Selectors execute under the search budgets below. INSERT modes are CG00002; malformed direct AST mode
 values and insertion modes are CG05001. The existing 64-hop, memory, work and cancellation
 contracts still apply; WALK never silently becomes TRAIL. EXPLAIN shows the resolved mode.
 
@@ -683,7 +683,7 @@ The wire Execute gate uses static planned projection kinds before data access or
 Computed scalar columns such as `a.age + 1` pass; EXPLAIN returns scalar descriptions even for
 entity projections. ExecutePaths accepts one bound variable, DISTINCT included, or star over one
 named binding. Computed/multiple columns or star over several bindings are CG05001. The
-GraphPathResult and negotiated completion diagnostics keep their existing wire 2.1 shape.
+GraphPathResult and completion diagnostics keep their existing wire shape.
 
 Final column names, both implicit and explicit, must be unique ordinally and case-sensitively.
 Duplicates raise planning diagnostic CG01015 before reads or mutations, even under EXPLAIN
@@ -727,7 +727,7 @@ any retained input is Decimal. Numeric errors use CG02013. MIN/MAX preserve the 
 input's type and use ORDER BY's exact numeric and composite ordering. DISTINCT inside an
 aggregate and grouping use RETURN's exact equality, including NULLs inside lists/maps.
 COLLECT_LIST returns a list of non-null inputs, preserving duplicates and input order unless
-DISTINCT is specified. Wire lists use the negotiated graph.composite-values capability.
+DISTINCT is specified. Wire lists use GraphValueCodec.
 
 Empty/all-NULL input yields count 0, sum 0, avg/min/max NULL and collect an empty list.
 An aggregate without grouping keys always returns one row; an empty keyed match returns
@@ -781,7 +781,7 @@ startNode/endNode, path_length (length), nodes and relationships (edges). IDs ar
 strings; id() is rejected with guidance to element_id. Labels and keys are ordinal-sorted;
 path lists retain traversal order and non-null element proofs through aliases. Entity-valued results fail the static wire Execute gate
 before writes; scalar property access through them is legal. labels/keys/properties lists/maps
-require the existing graph.composite-values capability.
+use GraphValueCodec.
 
 Strings support lower/upper (toLower/toUpper), trim, substring, replace, char_length/
 character_length and size over strings or lists. Character counts and substring indexes count
@@ -848,7 +848,7 @@ Parameters accept IList (object arrays and List<long>, excluding binary byte[]) 
 IReadOnlyDictionary<string, object?> maps, and preserve scalar element types. Results use
 object arrays and read-only ordinal maps. Negative indexes count from the end; out-of-range
 indexes and missing fields yield NULL. {k:{j:1}}.k.j and $m.k access fields; $l[0] indexes
-a list. Invalid index/key/container types use CG02013. Stored a.b.c remains CK00001. INSERT/CREATE composite properties stay unsupported: syntax is
+a list. Invalid index/key/container types use CG02013. Stored a.b.c remains CK00001. INSERT composite properties stay unsupported: syntax is
 CK00001 naming graph storage, parameters are CG03003. (n $props) remains CK00001.
 
 Equality is structural and three-valued: differing lengths/key sets or a FALSE field yields
@@ -865,9 +865,7 @@ Entity expressions support scalar property reads through (a).name, COALESCE(b,a)
 Constructed values exceeding depth 64, 65,536 values or 16 MiB fail with CG02013 inside the
 statement transaction, including in process; the statement's writes roll back.
 
-Wire composite values require graph.composite-values under existing protocol 2.1 negotiation.
-Without it, projections that may return composites fail statically with CG07016 before writer locking and parameters are
-refused locally. The codec bounds are depth 64, 65536 total values and 16777216 bytes.
+GraphValueCodec encodes parameters and composite result values. The codec bounds are depth 64, 65536 total values and 16777216 bytes.
 Malformed components are ProtocolViolation. Path result encoding is unchanged.
 
 ## Pattern comprehensions
@@ -883,7 +881,7 @@ WHERE keeps TRUE only. Projection is required and cannot aggregate over the inne
 Pattern collections can nest and appear in RETURN, WHERE, scalar SET values, aggregate operands,
 list comprehensions, list predicates and reduce. Existing limits, cancellation and scalar-only
 property storage apply. EXPLAIN shows CollectApply, its correlated names and inner projection.
-Scalar lists use negotiated composite values; entity-valued lists remain refused until #1662.
+Scalar lists use GraphValueCodec; entity-valued lists remain refused until #1662.
 Path modes, selectors, parenthesized quantified groups, map comprehensions and allReduce are
 outside this form. See [reference semantics](DESIGN.md#pattern-comprehensions-1736-gq-c3).
 
@@ -906,8 +904,7 @@ runtime conversion. Invalid list sources or bounds
 are CG02014; filters require Boolean/NULL (CG02013).
 
 Scalar projections over entity groups/path lists, such as `[r IN rs | r.w]`, cross Execute.
-Entity-valued results retain the existing static gate until #1662. Scalar lists require the
-existing protocol 2.1 graph.composite-values negotiation. Each visited element/copy consumes
+Entity-valued results retain the existing static gate until #1662. Scalar lists use GraphValueCodec. Each visited element/copy consumes
 statement work (CG05004); every materialized list and nested result shares the memory grant
 (CG05020). Constructed-value bounds retain CG02013, and failure rolls back writes.
 
@@ -953,8 +950,7 @@ back writes. EXPLAIN validates and describes the forms without invoking expressi
 Scalar reductions over entity groups, such as `reduce(s=0,r IN rs | s+r.w)`, cross Execute.
 Shape analysis includes both the seed and possible repeated body results, so an empty source
 cannot bypass entity-result admission. Entity-valued wire results retain the existing gate
-until #1662. Scalar lists/maps use the existing protocol 2.1 capability; no wire or disk change
-is introduced. See [design and local reference evidence](DESIGN.md#reduce-and-list-predicates-1736-gq-c2).
+until #1662. Lists and maps use GraphValueCodec. See [design and local reference evidence](DESIGN.md#reduce-and-list-predicates-1736-gq-c2).
 
 ## Text indexes (#1644)
 
@@ -1020,7 +1016,7 @@ builds retire committed chunks in the live process after their creator releases 
 Retirement yields to size/interval checkpoints and pending checkpoint requests. These GQL
 build grants remain statement-owned; direct GraphStore callers retain caller-owned accounting.
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
-adds exact-key workspace charges to ordinary CREATE, SET or DELETE, including one on the same label and property.
+adds exact-key workspace charges to ordinary INSERT, SET or DELETE, including one on the same label and property.
 Catalog v6 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
 entities use format 5.
 
@@ -1032,7 +1028,7 @@ predicate and raise CG02013. Qualifying rows always equal the label scan's rows.
 
 ## Named scalar parameters
 
-Node/relationship property maps in MATCH, INSERT and CREATE, WHERE operands and RETURN expressions accept
+Node/relationship property maps in MATCH and INSERT, WHERE operands and RETURN expressions accept
 `$name` and `@name`. `$name` is the ISO/Cypher spelling; `@name` is a Cohesion extension.
 Names bind by their exact, case-sensitive bare name; one leading sigil on a map key is ignored.
 `$1` binds key `"1"`, never a positional slot. Supplied NULL is bound; unused values are ignored.
@@ -1128,8 +1124,7 @@ Arithmetic promotion selects Double for any floating operand, otherwise Decimal 
 otherwise checked Int64. Integer division truncates toward zero. Integral remainder by -1
 is 0, including Int64.MinValue; Int64.MinValue / -1 raises CG02013. Zero divisors, overflow,
 non-finite results and invalid arithmetic types raise CG02013; concatenation requires two
-strings. Structured engine diagnostics carry code-free messages; ExecutionFailure text is
-`CG02013: message`, with [negotiated diagnostics](#wire-diagnostics-1105) before Error.
+strings. Structured engine diagnostics carry code-free messages; the server sends CG02013 in Diagnostics before Error.
 
 Expressions have no count limit. Recursive depth follows the thread's stack: CG00009 during
 parsing, CG05008 in the engine. See [DESIGN.md](DESIGN.md#scalar-where-expressions-1140)
@@ -1137,7 +1132,7 @@ for the grammar, precedence, promotion decisions, comments and reference evidenc
 
 ## Wire diagnostics (#1105)
 
-On negotiated protocol 2.1 with the diagnostics capability, Warning and Error diagnostics retain their complete code, severity, message and source span over the model wire. Information diagnostics are omitted. A negotiated 2.0 connection retains the existing Error text and result frames. Language admission and execution semantics are unchanged.
+On the wire, Warning and Error diagnostics retain their complete code, severity, message and source span over the model wire. Information diagnostics are omitted.
 
 ## Structured failure tracing (#1350)
 
@@ -1172,8 +1167,7 @@ comments may separate words, and one terminal semicolon is optional.
 
 An idle open wire transaction holds the database writer lock once it has acquired it, until
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
-short: an idle writer blocks other writers. New clients discard sessions against pre-#1540 servers
-that cannot negotiate transaction-status, so those servers are not pooled.
+short: an idle writer blocks other writers.
 
 ## Graph diagnostic conventions (#1470)
 

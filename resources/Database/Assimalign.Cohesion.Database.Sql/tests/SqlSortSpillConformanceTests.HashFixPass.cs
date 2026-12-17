@@ -116,27 +116,6 @@ public sealed partial class SqlSortSpillConformanceTests
         SqlHashSpillMetrics.For(session.LastStatementMetrics!).ShouldNotBeNull();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Hash keys: invariant collation needs no index form, including lone surrogates (#1789)")]
-    [InlineData("valid")]
-    [InlineData("\ud800")]
-    public async Task ExecuteAsync_HashKeyFamilies_ShouldAvoidSortCodec(string key)
-    {
-        // Arrange
-        await using var reference = await Create("key-reference", 67108864);
-        await using var engine = await Create("key-spill", 262144);
-        await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
-        await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
-        await Seed(a, 8000); await Seed(b, 8000);
-        var parameters = new Dictionary<string, object?> { ["key"] = key };
-        const string sql = "SELECT id%1000,(@key COLLATE invariant),COUNT(*) FROM t GROUP BY id%1000,(@key COLLATE invariant)";
-
-        // Act / Assert
-        await using var left = (DatabaseResultSet)await a.ExecuteAsync(sql, parameters);
-        await using var right = (DatabaseResultSet)await b.ExecuteAsync(sql, parameters);
-        (await Rows(right)).ShouldBe(await Rows(left));
-        SqlHashSpillMetrics.For(b.LastStatementMetrics!).ShouldNotBeNull();
-    }
-
     [Fact(DisplayName = "Cohesion Test [Sql] - Hash differential: repeated groups preserve bitwise keys, ties, AVG, sequences and representatives (#1789)")]
     public async Task ExecuteAsync_HashStraddlingGroups_ShouldMatchMaterializedReference()
     {

@@ -18,9 +18,7 @@ in `Assimalign.Cohesion.SecretStore.Hosting`.
 - `ISecretStoreApplicationBuilder.AddCertificateAuthority` declares the store's certificate
   authority.
 - `CertificateAuthorityOptions` selects explicit PEM seed material or self-seeding
-  (the default). Compared with `10.0.0-preview.1` it drops `PlatformEnrollmentEndpoint` and
-  `PlatformCertificate` and renames `SelfSeedWhenNoPlatform` to `SelfSeed` (source and binary
-  break; see `DESIGN.md`).
+  (`SelfSeed` defaults to `true`).
 - `ISecretStoreApplication` exposes `Context`, `StartAsync`, and `StopAsync`.
 - `ISecretStore` is the common disposable lifetime boundary for feature contracts.
 

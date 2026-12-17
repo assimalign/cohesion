@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Threading.Tasks;
 
@@ -40,12 +41,17 @@ internal sealed class KeyValueProtocolClient : IAsyncDisposable
         return frame;
     }
 
-    /// <summary>
-    /// Reads the next frame, asserting the stream did not end.
-    /// </summary>
+    internal IReadOnlyList<ProtocolDiagnostic> Diagnostics { get; private set; } = [];
+
     public async Task<ProtocolFrame> ExpectAsync(ProtocolMessageType type)
     {
         ProtocolFrame? frame = await ReadAsync();
+        Diagnostics = [];
+        if (type == ProtocolMessageType.Error && frame is { Type: ProtocolMessageType.Diagnostics } diagnostics)
+        {
+            Diagnostics = ProtocolDiagnosticsMessage.Decode(diagnostics.Payload.Span).Entries;
+            frame = await ReadAsync();
+        }
 
         frame.ShouldNotBeNull();
         frame.Value.Type.ShouldBe(type);

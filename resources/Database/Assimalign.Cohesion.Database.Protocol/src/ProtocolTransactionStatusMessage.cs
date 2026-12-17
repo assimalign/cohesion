@@ -2,7 +2,7 @@ using System;
 
 namespace Assimalign.Cohesion.Database.Protocol;
 
-/// <summary>The two-byte Ready postamble negotiated by transaction-status; startup Ready is unchanged.</summary>
+/// <summary>The two-byte statement Ready payload carries transaction status and retained state.</summary>
 /// <param name="Status">The explicit transaction state after the statement completes.</param>
 /// <param name="HasRetainedState">Whether session state requires the family reset statement before pool reuse.</param>
 public sealed record ProtocolTransactionStatusMessage(ProtocolTransactionStatus Status, bool HasRetainedState)

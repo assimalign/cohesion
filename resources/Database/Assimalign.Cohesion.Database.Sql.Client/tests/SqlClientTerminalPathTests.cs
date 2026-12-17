@@ -59,7 +59,7 @@ public sealed class SqlClientTerminalPathTests
             await using var peer = await factory.ConnectAsync(harness.Listener.EndPoint, timeout.Token);
             await using var channel = new ProtocolChannel(peer.AsStream(), SqlProtocol.Family, leaveOpen: true);
             await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Startup,
-                new ProtocolStartupMessage(new ProtocolVersion(99, 0), "app", "tester").Encode()), timeout.Token);
+                new byte[] { 0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }), timeout.Token);
             var frame = await channel.Reader.ReadFrameAsync(timeout.Token);
             frame.ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Error);
             ProtocolErrorMessage.Decode(frame.Value.Payload.Span).Code.ShouldBe(ProtocolErrorCode.UnsupportedVersion);

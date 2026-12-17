@@ -57,8 +57,8 @@ namespace Assimalign.Cohesion.Database.Sql.Schema;
 /// Earlier artifacts are refused.
 /// </para>
 /// <para>
-/// <b>Format <c>v12</c> (#1787).</b> Zero key order and omitted vectors mean ASC NULLS FIRST.
-/// DESC defaults to NULLS LAST, matching ORDER BY. Runtime and SDK reject v11 and earlier artifacts.
+/// Format <c>v13</c> records both referential actions explicitly. Both default to NO ACTION.
+/// Zero key order and omitted vectors mean ASC NULLS FIRST. DESC defaults to NULLS LAST.
 /// </para>
 /// <para>
 /// <see cref="CanonicalDocument"/> and <see cref="Hash"/> are computed once, the first time either
@@ -70,7 +70,7 @@ namespace Assimalign.Cohesion.Database.Sql.Schema;
 public sealed class SqlCompiledSchema
 {
     /// <summary>Gets the current compiled-schema document format.</summary>
-    public const string CurrentFormat = "cohesion/database-schema/v12";
+    public const string CurrentFormat = "cohesion/database-schema/v13";
 
     // Computed once, on first read: the schema is immutable. Two threads that race the first read
     // compute the same strings, so the race costs only the duplicate work.

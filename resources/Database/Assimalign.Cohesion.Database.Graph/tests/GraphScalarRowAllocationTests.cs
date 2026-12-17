@@ -36,17 +36,17 @@ public sealed class GraphScalarRowAllocationTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - Scalar rows: both session kinds retain the tuple allocation and bytes")]
+    [Theory(DisplayName = "Cohesion Test [Graph] - Scalar rows: plain and unmarked columns retain the tuple allocation and bytes")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Encode_ScalarResult_ShouldAllocateOnlyPayload(bool negotiated)
+    public async Task Encode_ScalarResult_ShouldAllocateOnlyPayload(bool hasColumnFlags)
     {
         // Arrange
         await using var result = new GraphQueryResult([new DatabaseColumn { Name = "x", Ordinal = 0, Type = DatabaseType.Null }], [new object?[] { 42L }]);
         DatabaseRow? row = null;
         await foreach (var current in result.GetRowsAsync(CancellationToken.None)) { row = current; }
         row.ShouldNotBeNull();
-        using var encoder = new GraphResultRowEncoder(new DatabaseKeyWriter(32), negotiated ? new[] { false } : null);
+        using var encoder = new GraphResultRowEncoder(new DatabaseKeyWriter(32), hasColumnFlags ? new[] { false } : null);
         // Act: tiered compilation can settle after several complete measurement batches.
         long previous = -1, allocated = 0;
         int bytes = 0, batches = 0;
@@ -64,6 +64,6 @@ public sealed class GraphScalarRowAllocationTests
         bytes.ShouldBe(90_000);
         allocated.ShouldBe(400_000);
         encoder.Encode(row).ShouldBe(DatabaseValueCodec.EncodeComponent(42L));
-        _output.WriteLine($"{(negotiated ? "Negotiated" : "Legacy")}: {allocated / 10_000} B/row, {bytes / 10_000} wire bytes/row");
+        _output.WriteLine($"{(hasColumnFlags ? "Unmarked" : "Plain")}: {allocated / 10_000} B/row, {bytes / 10_000} wire bytes/row");
     }
 }

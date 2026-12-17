@@ -775,7 +775,7 @@ internal sealed partial class SqlPlanner
                 var indexedCollation = table.Columns[ordinal].Collation ?? _catalog.DefaultCollation;
                 var effectiveCollation = columnOnLeft ? evaluator.ResolveCollation(columnExpression, comparand)
                     : evaluator.ResolveCollation(comparand, columnExpression);
-                if (!indexedCollation.IsIndexBacked || effectiveCollation != indexedCollation)
+                if (effectiveCollation != indexedCollation)
                 {
                     return; // Different equivalence/order would omit rows before residual evaluation.
                 }
@@ -1425,11 +1425,6 @@ internal sealed partial class SqlPlanner
                 continue;
             }
             RequireStoredKey(table.Columns[ordinal]);
-            if ((table.Columns[ordinal].Type.ElementType ?? table.Columns[ordinal].Type).Type is DatabaseType.String or DatabaseType.Character or DatabaseType.Json
-                && !(table.Columns[ordinal].Collation ?? _catalog.DefaultCollation).IsIndexBacked)
-            {
-                throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConstraintCollationUnsupported, column), create.Location);
-            }
         }
 
         string[] included = Array.Empty<string>();
@@ -2069,8 +2064,7 @@ internal sealed partial class SqlPlanner
                 or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo) } => DatabaseType.Boolean,
             SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression or SqlExistsExpression => DatabaseType.Boolean,
             SqlSubqueryExpression when boundSubqueries is not null && boundSubqueries.TryGetValue(expression, out var type) => type,
-            // A scalar call's resolved result type: UPPER and LOWER take their argument's type, so
-            // UPPER over text is text. CAST's binder fallback also types aggregate results.
+            // Use the resolved scalar result. CAST's binder fallback also types aggregate results.
             SqlFunctionCallExpression call => evaluator.StaticCallType(call, scalarOnly: true) is var result && result != DatabaseType.Null
                 ? result
                 : null,

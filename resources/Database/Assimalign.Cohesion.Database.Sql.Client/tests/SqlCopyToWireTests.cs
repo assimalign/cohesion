@@ -112,17 +112,17 @@ public sealed class SqlCopyToWireTests
             await destination.Entered.Task.WaitAsync(timeout.Token);
             // A reader can resume before the server publishes FrameWritten. The client's
             // own write events are synchronous and already visible at destination entry.
-            while (Written("82").Length < 8) { timeout.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
+            while (Written("70").Length < 8) { timeout.Token.ThrowIfCancellationRequested(); await Task.Yield(); }
             destination.Length.ShouldBe(7L * 16384);
-            Written("82").ShouldBe(Enumerable.Repeat(16384, 8));
-            Written("84").ShouldBeEmpty();
+            Written("70").ShouldBe(Enumerable.Repeat(16384, 8));
+            Written("72").ShouldBeEmpty();
         }
         finally { destination.Release.TrySetResult(); }
 
         // Assert
         (await copying).ShouldBe(2);
-        Written("82").ShouldBe(Enumerable.Repeat(16384, 16).Append(2));
-        Written("84").ShouldBe(new[] { 8, 8 });
+        Written("70").ShouldBe(Enumerable.Repeat(16384, 16).Append(2));
+        Written("72").ShouldBe(new[] { 8, 8 });
         string row = new string('x', 8 * 16384) + "\n";
         destination.ToArray().ShouldBe(Encoding.UTF8.GetBytes(row + row));
         connection.IsOpen.ShouldBeTrue();
@@ -229,29 +229,21 @@ public sealed class SqlCopyToWireTests
         measured[1].ShouldBeLessThan(10000);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql.Client] - COPY: an older client negotiates no stream and keeps ordinary execution working")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - COPY requires the streaming API and leaves ordinary execution usable")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ExecuteAsync_OlderClient_ShouldRefuseCopyAndKeepQueries(bool tcp)
+    public async Task ExecuteAsync_CopyStatement_ShouldRefuseAndKeepQueries(bool tcp)
     {
-        // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
-        IDuplexConnectionFactory factory = tcp ? new Assimalign.Cohesion.Connections.Tcp.TcpConnectionFactory()
-            : ((InMemoryConnectionListener)harness.Listener).CreateFactory();
-        var legacy = new ProtocolMessageFamily("Sql", [ProtocolCapability.Diagnostics, ProtocolCapability.TransactionStatus], "DISCARD ALL", 5, 6, 7, 8, 9);
-        await using var client = DatabaseClient.Create(new DatabaseClientOptions { Family = legacy, ConnectionFactory = factory,
-            Settings = new DatabaseConnectionSettings { Database = "app", EndPoint = harness.Listener.EndPoint, Principal = "old" } });
-        await using var core = await client.RentAsync(timeout.Token);
-        await using var connection = new SqlConnection(core, null);
-        // Act
-        var local = await Should.ThrowAsync<SqlClientException>(async () => await connection.CopyToAsync("COPY users TO STDOUT", Stream.Null, timeout.Token));
-        // Assert: no capability means no new frame is sent, preserving the older rental.
-        local.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS05096");
+        await using var connection = await harness.Client.ConnectAsync(timeout.Token);
+        var failure = await Should.ThrowAsync<SqlClientException>(async () =>
+            await connection.ExecuteAsync("COPY users TO STDOUT", cancellationToken: timeout.Token));
+
+        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS05096");
+        failure.Message.ShouldNotContain("CS05096");
         connection.IsOpen.ShouldBeTrue();
-        var error = await core.ExecuteAsync(new LegacyExecute(legacy, "COPY users TO STDOUT"), timeout.Token);
-        error.ShouldContain("CS05096", Case.Sensitive);
-        (await core.ExecuteAsync(new LegacyExecute(legacy, "SELECT 1"), timeout.Token)).ShouldBe("ok");
+        (await connection.QueryAsync("SELECT 1", cancellationToken: timeout.Token)).Count.ShouldBe(1);
     }
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Coordinator")]
@@ -268,20 +260,14 @@ public sealed class SqlCopyToWireTests
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql.Client] - COPY: an older server keeps ordinary commands working and refuses export locally")]
-    public async Task CopyToAsync_OlderServer_ShouldRefuseBeforeSending()
+    [Fact(DisplayName = "Cohesion Test [Sql.Client] - Empty Ready fails before any export request")]
+    public async Task ConnectAsync_EmptyReady_ShouldRefuseBeforeSending()
     {
-        // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await using var peer = new SqlCopyPeer("legacy");
-        await using var connection = await peer.Client.ConnectAsync(timeout.Token);
-        // Act
-        var error = await Should.ThrowAsync<SqlClientException>(async () => await connection.CopyToAsync("COPY t TO STDOUT", Stream.Null, timeout.Token));
-        await connection.ExecuteAsync("SELECT 1", cancellationToken: timeout.Token);
-        // Assert
-        error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS05096");
-        connection.IsOpen.ShouldBeTrue();
-        peer.Requests.ShouldBe(1);
+        await using var peer = new SqlCopyPeer("empty-ready");
+        var error = await Should.ThrowAsync<SqlClientException>(async () => await peer.Client.ConnectAsync(timeout.Token));
+        error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+        peer.Requests.ShouldBe(0);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - COPY: malformed or incomplete streams never certify success")]
@@ -321,7 +307,8 @@ public sealed class SqlCopyToWireTests
         // Act
         var error = await Should.ThrowAsync<SqlClientException>(async () => await connection.CopyToAsync("COPY t TO STDOUT", output, timeout.Token));
         // Assert
-        error.Message.ShouldContain("CS05007", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CS05007");
+        error.Message.ShouldNotContain("CS05007:", Case.Sensitive);
         Encoding.UTF8.GetString(output.ToArray()).ShouldBe("1\n");
         error.ConnectionUsable.ShouldBeFalse();
         connection.IsOpen.ShouldBeFalse();
@@ -337,7 +324,8 @@ public sealed class SqlCopyToWireTests
         // Act
         var error = await Should.ThrowAsync<SqlClientException>(async () => await connection.CopyToAsync("COPY t TO STDOUT", Stream.Null, timeout.Token));
         // Assert
-        error.Message.ShouldContain("CS05007", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CS05007");
+        error.Message.ShouldNotContain("CS05007:", Case.Sensitive);
         error.ConnectionUsable.ShouldBeFalse();
         connection.IsOpen.ShouldBeFalse();
     }
@@ -363,7 +351,8 @@ public sealed class SqlCopyToWireTests
             await core.ExecuteAsync(new BadAcknowledgment(wrongType), timeout.Token));
         // Assert
         error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
-        error.Message.ShouldContain("CS07002", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CS07002");
+        error.Message.ShouldNotContain("CS07002:", Case.Sensitive);
         while (harness.Server.Sessions.Count != 0) { await Task.Delay(1, timeout.Token); }
         harness.Engine.TryGetDatabase("app", out var database).ShouldBeTrue();
         Coordinator(database!).GetOpenContexts().ShouldBeEmpty();
@@ -387,25 +376,12 @@ public sealed class SqlCopyToWireTests
                 _wrongType ? new ProtocolCopyStartMessage(8).Encode() : new byte[] { 1 }), cancellationToken);
             await writer.FlushAsync(cancellationToken);
             var frame = await reader.ReadFrameAsync(cancellationToken) ?? throw new IOException("Missing protocol refusal.");
+            frame.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            var entries = ProtocolDiagnosticsMessage.Decode(frame.Payload.Span).Entries;
+            frame = (await reader.ReadFrameAsync(cancellationToken)).ShouldNotBeNull();
             frame.Type.ShouldBe(ProtocolMessageType.Error);
             var error = ProtocolErrorMessage.Decode(frame.Payload.Span);
-            throw new DatabaseClientException(error.Code, error.Message);
-        }
-    }
-    private sealed class LegacyExecute : DatabaseProtocolExchange<string>
-    {
-        private readonly string _statement;
-        internal LegacyExecute(ProtocolMessageFamily family, string statement) : base(family) { _statement = statement; }
-        protected override async ValueTask<string> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken cancellationToken)
-        {
-            await writer.WriteFrameAsync(new ProtocolFrame((ProtocolMessageType)5, ProtocolExecuteMessage.Create(_statement).Encode()), cancellationToken);
-            await writer.FlushAsync(cancellationToken);
-            while (await reader.ReadFrameAsync(cancellationToken) is { } frame)
-            {
-                if (frame.Type == ProtocolMessageType.Error) { return ProtocolErrorMessage.Decode(frame.Payload.Span).Message; }
-                if ((byte)frame.Type == 8) { return "ok"; }
-            }
-            throw new IOException("Missing completion.");
+            throw new DatabaseClientException(error.Code, error.Message, entries, null);
         }
     }
 }

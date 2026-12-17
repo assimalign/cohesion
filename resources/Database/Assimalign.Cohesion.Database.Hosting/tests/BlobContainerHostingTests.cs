@@ -39,10 +39,7 @@ public sealed class BlobContainerHostingTests
         await ((IHost)application).StartAsync(token);
         await using var transport = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), BlobProtocol.Family);
-        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, "OrdersBlob", "bookstore")
-        {
-            Capabilities = ["blob.container-list"],
-        };
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, "OrdersBlob", "bookstore");
         await WriteAsync(channel, ProtocolMessageType.Startup, startup.Encode(), token);
         (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await WriteAsync(channel, ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty, token);

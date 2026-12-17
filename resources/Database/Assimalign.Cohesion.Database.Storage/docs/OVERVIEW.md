@@ -40,7 +40,7 @@ representation — model-specific layouts live in the Storage components of each
   markers and CRC-32C-protected frames. A page is journaled as a full image once per
   checkpoint interval, on its first change since the checkpoint, and each commit journals only
   the bytes it changed (a page delta, or a committed full image past half a page); recovery is
-  ordered redo from the checkpoint, each delta applied on the LSN it names (storage format 3,
+  ordered redo from the checkpoint, each delta applied on the LSN it names (storage format 5,
   #1253). A debug consistency check (`COHESION_STORAGE_CONSISTENCY_CHECKS=1`) replays every
   record onto a shadow page and compares it with the buffer pool, and refuses any page changed
   outside a storage transaction, imaged since the checkpoint or not. Appends go
@@ -66,7 +66,7 @@ representation — model-specific layouts live in the Storage components of each
   copy of the identity block), so a torn header write cannot make a file set unopenable.
   A half-page read error permits fallback only with verified journal coverage and emits a
   Warning; an unreadable half plus a damaged surviving slot is page-0 corruption (`CK06003`).
-  Page 0 is never a data page: the page manager refuses to pin or free it. Storage format 4;
+  Page 0 is never a data page: the page manager refuses to pin or free it. Storage format 5;
   any other format is refused with `StorageFormatException` (`CK06001`), with no upgrade
   path (#1152).
 - **File set** — each storage instance owns three streams: data (`.dat`), journal
@@ -114,7 +114,7 @@ Deadline-dependent peers and busy test drivers use the linked Storage test helpe
 Negative PageId sentinels are never allocated pages. The free map returns false for their
 allocation checks and refuses an attempted free without changing allocator state. This closes
 the negative-free/next-negative-allocation defect found during #1365, without changing valid
-page allocation, public signatures or storage format 4. DESIGN records the reproduction and
+page allocation, public signatures or storage format 5. DESIGN records the reproduction and
 measured check cost.
 
 ## Confirmed unlatched reads (D1, #1365)
@@ -124,7 +124,7 @@ Nested handles keep the frame unstable until the last closes; a synchronous writ
 own changes while other threads wait. Completion ends the mutable lifetime even when a pin
 outlives its transaction, and its eventual disposal cannot release a later writer. Rollback
 still builds a private image before the short live-page copy. The 64-bit frame sequence and
-reserved allocation identities are memory-only: storage format 4, public signatures, error
+reserved allocation identities are memory-only: storage format 5, public signatures, error
 codes and the wire protocol do not change.
 
 ## Automatic record-page compaction (#1161)

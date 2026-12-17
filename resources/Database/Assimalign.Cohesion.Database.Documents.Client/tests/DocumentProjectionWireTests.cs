@@ -62,6 +62,9 @@ public sealed class DocumentProjectionWireTests
             var complete = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
             complete.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
             DocumentProtocolCompleteMessage.Decode(complete.Payload.Span).ResultCount.ShouldBe(test.Json.Length);
+            var status = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
+            status.Type.ShouldBe(ProtocolMessageType.Ready);
+            ProtocolTransactionStatusMessage.Decode(status.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Idle);
             var result = await connection.QueryAsync(test.Query, cancellationToken: harness.Token);
             result.Count.ShouldBe(test.Json.Length);
             await using var session = await harness.Database.CreateSessionAsync(harness.Token);
@@ -235,6 +238,9 @@ public sealed class DocumentProjectionWireTests
             if (frame.Type == (ProtocolMessageType)DocumentProtocolMessageType.Complete)
             {
                 DocumentProtocolCompleteMessage.Decode(frame.Payload.Span).ResultCount.ShouldBe(rows.Count);
+                var status = (await channel.Reader.ReadFrameAsync(harness.Token)).ShouldNotBeNull();
+                status.Type.ShouldBe(ProtocolMessageType.Ready);
+                ProtocolTransactionStatusMessage.Decode(status.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Idle);
                 return rows;
             }
             frame.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Document);

@@ -600,30 +600,9 @@ public sealed class SqlLanguageConformanceTests
     [Theory(DisplayName = "Cohesion Test [Sql] - Conformance: LIKE ESCAPE executes without adding clauses")]
     [InlineData("'a%' LIKE 'a!%' ESCAPE '!'", true)]
     [InlineData("'abc' NOT LIKE 'a!%' ESCAPE '!'", true)]
-    [InlineData("RPAD('a', 200000, 'a') COLLATE invariant LIKE RPAD('a', 200000, 'a')", true)]
+    [InlineData("RPAD('a', 200000, 'a') COLLATE case_insensitive LIKE RPAD('a', 200000, 'a')", true)]
     public async Task Execute_LikeEscape_ShouldReturnBooleanAsync(string expression, bool expected)
         => await VerifyPredicateAsync(expression, expected);
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - Conformance: invariant LIKE budget refusal is located and leaves the session usable")]
-    [InlineData("LIKE")]
-    [InlineData("NOT LIKE")]
-    public async Task ExecuteAsync_LikeWorkLimit_ShouldReturnLocatedErrorAsync(string predicate)
-    {
-        // Arrange
-        await using var engine = SqlDatabaseEngine.Create("like-conformance", new());
-        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        string sql = "SELECT RPAD('เก', 1024, 'เก') COLLATE invariant " + predicate + " RPAD('%เก', 96, '%เก') || 'ข' FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = 'dbo'";
-        // Act
-        var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(sql, cancellationToken: CancellationToken.None));
-        // Assert
-        var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
-        diagnostic.Code.ShouldBe("CS05040");
-        diagnostic.Location.ShouldBe(DiagnosticLocation.Absolute);
-        diagnostic.Start.ShouldNotBeNull();
-        diagnostic.End.ShouldNotBeNull();
-        (await RowsAsync(session, "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = 'dbo'")).ShouldHaveSingleItem()[0].ShouldBe("dbo");
-    }
 
     private static async Task VerifyPredicateAsync(string expression, bool expected)
     {
@@ -1065,7 +1044,7 @@ public sealed class SqlLanguageConformanceTests
             ["CAST"] = new("CAST('42' AS INT)", 42),
             ["UPPER"] = new("UPPER('Ada')", "ADA"),
             ["LOWER"] = new("LOWER('Ada')", "ada"),
-            ["LENGTH"] = new("LENGTH('Ada')", 3L),
+            ["LENGTH"] = new("LENGTH('Ada')", 3),
             ["REGEXP_LIKE"] = new("regexp_like('Ada', '^a', 'i')", true),
             ["REGEXP_COUNT"] = new("regexp_count('Ada', 'a', 1, 'i')", 2),
             ["REGEXP_INSTR"] = new("regexp_instr('Ada', 'd')", 2),
@@ -1082,7 +1061,7 @@ public sealed class SqlLanguageConformanceTests
             ["ARRAY_REPLACE"] = new("array_replace(ARRAY[1,NULL],NULL,2)::TEXT", "{1,2}"),
             ["ARRAY_TO_STRING"] = new("array_to_string(ARRAY[1,NULL,2],',','-')", "1,-,2"),
             ["STRING_TO_ARRAY"] = new("string_to_array('a,b',',')::TEXT", "{a,b}"),
-            ["ABS"] = new("ABS(-2)", 2L),
+            ["ABS"] = new("ABS(-2)", 2),
         };
         foreach (var item in SqlT1ScalarTests.Cases())
         {
@@ -1561,7 +1540,7 @@ public sealed class SqlLanguageConformanceTests
             async (session, _) =>
             {
                 await ExecuteAsync(session, "CREATE INDEX IF NOT EXISTS ix_payload ON t(age) INCLUDE (id);");
-                await ExpectRowsAsync(session, "SELECT column_name, direction FROM information_schema.indexes WHERE index_name='ix_payload' ORDER BY ordinal_position;",
+                await ExpectRowsAsync(session, "SELECT column_name, direction FROM cohesion_schema.indexes WHERE index_name='ix_payload' ORDER BY ordinal_position;",
                     [["age", null], ["name", "INCLUDE"]]);
             }),
         [SqlClauses.IndexKeyOrder] = new("CREATE INDEX ix_order ON t(age DESC,name);", _seed,
@@ -1891,7 +1870,7 @@ public sealed class SqlLanguageConformanceTests
         // Assert
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
         guarded.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
-        await ExpectRowsAsync(session, "SELECT column_name FROM information_schema.indexes WHERE index_name='ix'", []);
+        await ExpectRowsAsync(session, "SELECT column_name FROM cohesion_schema.indexes WHERE index_name='ix'", []);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Index INCLUDE admits up to 32 key and payload columns together")]

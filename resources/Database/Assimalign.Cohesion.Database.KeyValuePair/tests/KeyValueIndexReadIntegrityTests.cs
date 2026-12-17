@@ -233,7 +233,7 @@ public sealed class KeyValueIndexReadIntegrityTests
 
             // Assert
             failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            failure.Message.ShouldStartWith(failureKind == 0 ? "CK06003: " : "CV06105: ", Case.Sensitive);
+            client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(failureKind == 0 ? "CK06003" : "CV06105");
             faults.RottenPageReads.ShouldBeGreaterThan(0);
             if (transaction is not null)
             {

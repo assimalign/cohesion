@@ -34,12 +34,20 @@ internal static partial class SqlDiagnosticAssertions
             => exception.Message.ShouldContain(DiagnosticMessage(exception, expected), caseSensitivity, customMessage);
     }
 
-    // Old error fixtures contain CODE: detail. In process, assert that code on the carrier and
-    // compare the unprefixed detail. A wire exception retains its exact 1.0 text assertion.
+    extension(SqlClientException exception)
+    {
+        internal void ShouldHaveDiagnostic(string code)
+        {
+            exception.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code && diagnostic.Severity == DiagnosticSeverity.Error);
+            exception.Message.ShouldNotBeNullOrWhiteSpace();
+            exception.Message.ShouldNotContain(code + ":", Case.Sensitive);
+        }
+    }
+
+    // In-process execution fixtures assert the diagnostic and detail separately.
     private static string DiagnosticMessage(Exception exception, string expected)
     {
-        if (exception is SqlClientException || exception is not DatabaseException failure
-            || expected.Length < 7 || !IsExecutionCode(expected.AsSpan(0, 7)))
+        if (exception is not DatabaseException failure || expected.Length < 7 || !IsExecutionCode(expected.AsSpan(0, 7)))
         {
             return expected;
         }
@@ -68,7 +76,7 @@ internal static partial class SqlDiagnosticAssertions
         "CS03049" or "CS03050" or "CS03053" or "CS03054" or "CS03056" or
         "CS03059" or "CS03061" or "CS03065" or "CS03066" or "CS04021" or
         "CS04044" or "CS04064" or "CS05004" or "CS05007" or "CS05013" or
-        "CS05017" or "CS05032" or "CS05036" or "CS05040" or "CS05042" or
+        "CS05017" or "CS05032" or "CS05036" or "CS05042" or
         "CS05043" or "CS05045" or "CS05057" or "CS05060" or "CS05067" or
         "CS06041" or "CS06058";
 

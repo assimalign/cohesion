@@ -49,8 +49,7 @@ public sealed class SavepointFailureWireTests
         var factory = harness.ConnectionFactory;
         await using var transport = await factory.ConnectAsync(harness.Listener.EndPoint, token);
         await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family, true);
-        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "graph", "tester")
-            { Capabilities = [ProtocolCapability.TransactionStatus.Name, ProtocolCapability.Diagnostics.Name] }.Encode());
+        await Send(ProtocolMessageType.Startup, new ProtocolStartupMessage(ProtocolVersion.Current, "graph", "tester").Encode());
         (await Read()).Type.ShouldBe(ProtocolMessageType.Authenticate);
         await Send(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty);
         var startup = await Read();
@@ -77,11 +76,13 @@ public sealed class SavepointFailureWireTests
         {
             await Send((ProtocolMessageType)GraphProtocolMessageType.Execute, GraphProtocolExecuteMessage.Create("ROLLBACK TO scope").Encode());
             var error = await Read();
-            if (error.Type == ProtocolMessageType.Diagnostics) { error = await Read(); }
+            error.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(error.Payload.Span).Entries.ShouldContain(item => item.Code == "CK04009");
+            error = await Read();
             error.Type.ShouldBe(ProtocolMessageType.Error);
             var failure = ProtocolErrorMessage.Decode(error.Payload.Span);
             failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            failure.Message.ShouldStartWith("CK04009:", Case.Sensitive);
+            failure.Message.ShouldNotContain("CK04009:", Case.Sensitive);
             var ready = await Read();
             ready.Type.ShouldBe(ProtocolMessageType.Ready);
             ProtocolTransactionStatusMessage.Decode(ready.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Failed);
@@ -93,9 +94,11 @@ public sealed class SavepointFailureWireTests
         {
             await Send((ProtocolMessageType)GraphProtocolMessageType.Execute, GraphProtocolExecuteMessage.Create(refused).Encode());
             var rejected = await Read();
-            if (rejected.Type == ProtocolMessageType.Diagnostics) { rejected = await Read(); }
+            rejected.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+            ProtocolDiagnosticsMessage.Decode(rejected.Payload.Span).Entries.ShouldContain(item => item.Code == "CK04009");
+            rejected = await Read();
             rejected.Type.ShouldBe(ProtocolMessageType.Error);
-            ProtocolErrorMessage.Decode(rejected.Payload.Span).Message.ShouldStartWith("CK04009:", Case.Sensitive);
+            ProtocolErrorMessage.Decode(rejected.Payload.Span).Message.ShouldNotContain("CK04009:", Case.Sensitive);
             var fencedReady = await Read();
             fencedReady.Type.ShouldBe(ProtocolMessageType.Ready);
             ProtocolTransactionStatusMessage.Decode(fencedReady.Payload.Span).Status.ShouldBe(ProtocolTransactionStatus.Failed);
@@ -366,7 +369,7 @@ public sealed class SavepointFailureWireTests
         await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family, true);
         var wire = new SavepointWireControl(channel, (ProtocolMessageType)GraphProtocolMessageType.Execute, ProtocolMessageType.Error,
             statement => GraphProtocolExecuteMessage.Create(statement).Encode(),
-            frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
+            frame => (ProtocolErrorMessage.Decode(frame.Payload.Span).Message, null), token);
         await wire.StartAsync("graph");
 
         (await wire.ExecuteAsync("BEGIN", ProtocolTransactionStatus.Active)).ShouldBeTrue();
@@ -378,7 +381,7 @@ public sealed class SavepointFailureWireTests
         using var fault = new SavepointUndoFault(coordinator, context, 3);
         try { (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse(); }
         finally { fault.Disarm(); }
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CK04009:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CK04009");
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeTrue();
 
         // Act
@@ -387,7 +390,7 @@ public sealed class SavepointFailureWireTests
         (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse();
 
         // Assert: a complete failure/Ready E exchange, with the lifecycle cause first.
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CG06012:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CG06012");
         session.State.ShouldBe(SessionState.Open);
     }
 
@@ -406,7 +409,7 @@ public sealed class SavepointFailureWireTests
         await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family, true);
         var wire = new SavepointWireControl(channel, (ProtocolMessageType)GraphProtocolMessageType.Execute, ProtocolMessageType.Error,
             statement => GraphProtocolExecuteMessage.Create(statement).Encode(),
-            frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
+            frame => (ProtocolErrorMessage.Decode(frame.Payload.Span).Message, null), token);
         await wire.StartAsync("graph");
 
         (await wire.ExecuteAsync("BEGIN", ProtocolTransactionStatus.Active)).ShouldBeTrue();
@@ -418,7 +421,7 @@ public sealed class SavepointFailureWireTests
         using var fault = new SavepointUndoFault(coordinator, context, 3);
         try { (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse(); }
         finally { fault.Disarm(); }
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CK04009:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CK04009");
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeTrue();
 
         // Act / Assert: the fence exists before disposal and two complete exchanges keep it.
@@ -428,7 +431,7 @@ public sealed class SavepointFailureWireTests
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 (await wire.ExecuteAsync("ROLLBACK TO retained", ProtocolTransactionStatus.Failed)).ShouldBeFalse();
-                wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CG09019:", Case.Sensitive);
+                wire.LastCode.ShouldBe("CG09019");
                 session.State.ShouldBe(SessionState.Open);
                 TransactionCoordinator.IsPartialUndoPending(context).ShouldBeTrue();
                 session.CurrentTransaction.ShouldNotBeNull().State.ShouldBe(TransactionState.Faulted);
@@ -454,7 +457,7 @@ public sealed class SavepointFailureWireTests
         await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family, true);
         var wire = new SavepointWireControl(channel, (ProtocolMessageType)GraphProtocolMessageType.Execute, ProtocolMessageType.Error,
             statement => GraphProtocolExecuteMessage.Create(statement).Encode(),
-            frame => ProtocolErrorMessage.Decode(frame.Payload.Span).Message, token);
+            frame => (ProtocolErrorMessage.Decode(frame.Payload.Span).Message, null), token);
         await wire.StartAsync("graph");
 
         (await wire.ExecuteAsync("BEGIN", ProtocolTransactionStatus.Active)).ShouldBeTrue();
@@ -472,7 +475,7 @@ public sealed class SavepointFailureWireTests
 
         // Assert
         visits.ShouldBe(1);
-        wire.LastFailure.ShouldNotBeNull().ShouldStartWith("CK06003:", Case.Sensitive);
+        wire.LastCode.ShouldBe("CK06003");
         context.State.ShouldNotBe(TransactionState.Active);
         TransactionCoordinator.IsPartialUndoPending(context).ShouldBeFalse();
         session.CurrentTransaction.ShouldNotBeNull().State.ShouldBe(TransactionState.Faulted);

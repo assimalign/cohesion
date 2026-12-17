@@ -82,7 +82,7 @@ public sealed class GraphMergeExecutionConcurrencyTests
         await using var engine = GraphDatabaseEngine.Create("merge", new());
         var db = await engine.CreateDatabaseAsync("patterns", token);
         await using var session = await db.CreateSessionAsync(cancellationToken: token);
-        await session.ExecuteAsync("CREATE (:P {c:0})-[:R {c:0}]->()", cancellationToken: token);
+        await session.ExecuteAsync("INSERT (:P {c:0})-[:R {c:0}]->()", cancellationToken: token);
         await using var transaction = await session.BeginTransactionAsync(IsolationLevel.ReadCommitted, token);
         var blocker = await db.Coordinator.BeginAsync(IsolationLevel.Snapshot, token);
         var captured = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

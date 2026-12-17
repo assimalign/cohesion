@@ -15,7 +15,7 @@ public sealed class DatabaseClientResult
         Diagnostics = diagnostics ?? [];
     }
 
-    /// <summary>Gets the negotiated warning and error diagnostics.</summary>
+    /// <summary>Gets the statement warnings and errors.</summary>
     public IReadOnlyList<ProtocolDiagnostic> Diagnostics { get; }
 
     /// <summary>Gets the columns in the result.</summary>

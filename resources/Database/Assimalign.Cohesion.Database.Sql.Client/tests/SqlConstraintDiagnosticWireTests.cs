@@ -78,14 +78,15 @@ public sealed class SqlConstraintDiagnosticWireTests
         failure.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
         failure.ConnectionUsable.ShouldBeTrue();
-        failure.Message.ShouldStartWith(code + ": ");
+        failure.Diagnostics.ShouldContain(item => item.Code == code);
+        failure.Message.ShouldNotContain(code + ":", Case.Sensitive);
         var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe(code);
         diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
         diagnostic.Start.ShouldBe(3);
         diagnostic.End.ShouldBe(3 + sql.Length);
         diagnostic.Line.ShouldBe(1);
-        failure.Message.ShouldBe(code + ": " + diagnostic.Message);
+        failure.Message.ShouldBe(diagnostic.Message);
         diagnostic.Message!.ShouldContain(constraint, Case.Sensitive);
         if (table.Length > 0) { diagnostic.Message!.ShouldContain(table, Case.Sensitive); }
         var inner = failure.InnerException.ShouldBeOfType<DatabaseClientException>().Diagnostics.ShouldHaveSingleItem();

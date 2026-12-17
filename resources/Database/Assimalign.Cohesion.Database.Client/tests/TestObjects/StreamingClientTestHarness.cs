@@ -105,7 +105,7 @@ internal sealed class StreamingClientTestHarness : IAsyncDisposable
                 (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe(ProtocolMessageType.Startup);
                 await WriteAsync(channel.Writer, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, cancellationToken);
                 (await ReadAsync(channel.Reader, cancellationToken)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-                await WriteAsync(channel.Writer, ProtocolMessageType.Ready, ReadOnlyMemory<byte>.Empty, cancellationToken);
+                await WriteAsync(channel.Writer, ProtocolMessageType.Ready, new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode(), cancellationToken);
                 while (await channel.Reader.ReadFrameAsync(cancellationToken) is { } frame)
                 {
                     if (frame.Type == ProtocolMessageType.Terminate)

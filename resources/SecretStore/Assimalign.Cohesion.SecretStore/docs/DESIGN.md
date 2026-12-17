@@ -32,10 +32,8 @@ seed paths are not file-system paths; they retain separators, spaces around nonb
 the `certs/` prefix. The seed protocol and durable repository use ordinal identity, so the
 generated value object uses `ObjectComparison="Ordinal"` and never normalizes spelling.
 
-Replacing the `string` parameter on `ISecretStoreApplicationBuilder.AddSecret` with
-`SecretStoreSeedPath` is a source and binary compatibility change from `10.0.0-preview.1` for
-implementations and bound method signatures. Ordinary string arguments remain supported through
-the generated checked conversion. The seed acceptance grammar is unchanged.
+`ISecretStoreApplicationBuilder.AddSecret` accepts string arguments through the checked implicit
+conversion.
 
 ## Certificate-authority seeding
 
@@ -49,13 +47,6 @@ authority state always wins. On first start, the decision order is:
 
 The default common name is stable and can be overridden for an application-specific root. The
 store enrolls with no parent authority and issues no intermediate authorities.
-
-Compared with `10.0.0-preview.1`, `CertificateAuthorityOptions` is a source and binary break:
-`PlatformEnrollmentEndpoint` and `PlatformCertificate` are removed with the gateway-mediated
-Platform enrollment they configured, and `SelfSeedWhenNoPlatform` is renamed `SelfSeed`, because
-with no Platform source its condition no longer qualifies anything. The default (`true`) and the
-self-seeding behavior are unchanged; callers rename the property and drop the two Platform
-assignments.
 
 ## Composition lifecycle
 

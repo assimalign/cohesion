@@ -81,7 +81,7 @@ public sealed class GraphPathWireTests
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         await connection.ExecuteAsync(
-            "CREATE (:Vertex {name: 'A'})-[:LINK {weight: 2}]->(:Vertex {name: 'B'})-[:LINK {weight: 3}]->(:Vertex {name: 'C'})",
+            "INSERT (:Vertex {name: 'A'})-[:LINK {weight: 2}]->(:Vertex {name: 'B'})-[:LINK {weight: 3}]->(:Vertex {name: 'C'})",
             cancellationToken: harness.Token);
         await using (var session = await harness.Database.CreateSessionAsync(harness.Token))
         {
@@ -110,7 +110,7 @@ public sealed class GraphPathWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (a:Vertex {name: 'A'})-[:LINK]->(b:Vertex {name: 'B'})-[:LINK]->(a)",
+        await connection.ExecuteAsync("INSERT (a:Vertex {name: 'A'})-[:LINK]->(b:Vertex {name: 'B'})-[:LINK]->(a)",
             cancellationToken: harness.Token);
 
         // Act
@@ -137,7 +137,7 @@ public sealed class GraphPathWireTests
         await using (var connection = await harness.Client.ConnectAsync(harness.Token))
         {
             sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
-            await connection.ExecuteAsync("CREATE (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
+            await connection.ExecuteAsync("INSERT (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
 
             // Act / Assert
             (await CollectAsync(connection.QueryPathsAsync("MATCH (a:Person) RETURN a", cancellationToken: harness.Token))).Count.ShouldBe(2);
@@ -156,7 +156,7 @@ public sealed class GraphPathWireTests
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Invalid path requests fail explicitly and retain their session")]
     [InlineData("MATCH (a) RETURN a.name")]
     [InlineData("MATCH (a) RETURN a, a.name")]
-    [InlineData("CREATE (a:Injected) RETURN a")]
+    [InlineData("INSERT (a:Injected) RETURN a")]
     [InlineData("MATCH (a) DELETE a")]
     public async Task QueryPathsAsync_InvalidShape_ShouldRejectAndReuseExactSession(string statement)
     {
@@ -198,7 +198,8 @@ public sealed class GraphPathWireTests
 
             // Assert
             error.Code.ShouldBe(code);
-            error.Message.ShouldContain(diagnostic, Case.Sensitive);
+            error.Diagnostics.ShouldContain(item => item.Code == diagnostic);
+            error.Message.ShouldNotContain(diagnostic + ":", Case.Sensitive);
             connection.IsOpen.ShouldBeTrue();
             (await connection.QueryAsync("SHOW LABELS", cancellationToken: harness.Token)).ShouldHaveSingleItem()[2].ShouldBe("Keep");
             harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
@@ -232,7 +233,7 @@ public sealed class GraphPathWireTests
             // Assert: the terminal rejection drained cleanly; the rental itself still works.
             error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
             error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CG05008");
-            error.Message.ShouldContain("CG05008", Case.Sensitive);
+            error.Message.ShouldNotContain("CG05008:", Case.Sensitive);
             connection.IsOpen.ShouldBeTrue();
             (await connection.QueryAsync("MATCH (n:Keep) RETURN n.name", cancellationToken: harness.Token))
                 .ShouldHaveSingleItem()[0].ShouldBe("retained");

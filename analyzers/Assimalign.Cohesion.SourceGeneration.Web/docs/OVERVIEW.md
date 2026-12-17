@@ -30,9 +30,7 @@ Scalar and collection elements implementing `IParsable<T>` use that interface's 
 parser, including explicit implementations such as `bool`, `char` and `System.Net.IPAddress`.
 
 Use `[FromQuery(Name = "tag")]` to choose a different query key. Use `[FromBody]` explicitly for a
-collection that should be deserialized from the request body. Before #1335 scalar query reads kept
-the last occurrence and inferred collections bound from the body; these are behavior changes from
-10.0.0-preview.1.
+collection that should be deserialized from the request body.
 
 The generator targets netstandard2.0 as a compiler component. Its emitted code retains the
 framework's NativeAOT guarantees. See [DESIGN.md](DESIGN.md) for classification, emission,

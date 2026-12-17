@@ -291,8 +291,7 @@ first-error Message and carry every diagnostic on `DatabaseParseException`. A se
 the same parsed typed statement with the identical exception contract; no error AST executes.
 The documented SQL/GQL parser-out-of-stack translations remain engine complexity failures.
 Planner rejections carry stable codes and AST offsets where available; codes are separate from
-the in-process message. SQL and Graph compose `CODE: message` for ExecutionFailure;
-[negotiated diagnostics](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105) add structured delivery.
+the in-process message. The wire carries the same codes in structured diagnostic fields.
 
 `QueryLanguageProfile.Functions` is the executable built-in set. Recognized non-executing
 functions live in each language's unsupported vocabulary and report CK00001 at parse time.

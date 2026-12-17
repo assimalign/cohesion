@@ -32,8 +32,8 @@ public sealed class HnswTransactionTests
         await index.InsertAsync(update, 10, HnswTestModel.Point(-1));
         var concurrent = await harness.Manager.BeginAsync();
 
-        (ulong, double)[] original = [(7, 0), (20, 3)];
-        (ulong, double)[] changed = [(10, 1), (7, 4)];
+        VectorMatch[] original = [new(7, 0), new(20, 3)];
+        VectorMatch[] changed = [new(10, 1), new(7, 4)];
         index.Search(update.Snapshot, origin, 4).ToArray().ShouldBe(changed);
         index.Search(old.Snapshot, origin, 4).ToArray().ShouldBe(original);
         index.Search(concurrent.Snapshot, origin, 4).ToArray().ShouldBe(original);
@@ -77,7 +77,7 @@ public sealed class HnswTransactionTests
             (await index.InsertAsync(writer, 100, query)).Record(coordinator.VersionStore);
             return 0;
         });
-        index.Search(writer.Snapshot, query, 1).Span[0].ShouldBe((100UL, 0d));
+        index.Search(writer.Snapshot, query, 1).Span[0].ShouldBe(new VectorMatch(100, 0));
         await coordinator.RollbackToSavepointAsync(writer, marker, CancellationToken.None);
         index.Search(writer.Snapshot, query, 30).ToArray().ShouldBe(before.Where(item => item.EntryReference != 3));
         await coordinator.RollbackAsync(writer);
@@ -102,7 +102,7 @@ public sealed class HnswTransactionTests
 
         (await harness.IndexManager.PruneAsync(reader.Sequence)).ShouldBe(0L);
         (await harness.IndexManager.PruneAsync(deleting.Sequence)).ShouldBe(0L);
-        index.Search(reader.Snapshot, query, 1).ToArray().ShouldBe(new[] { (8UL, 0d) });
+        index.Search(reader.Snapshot, query, 1).ToArray().ShouldBe(new VectorMatch[] { new(8, 0) });
         await harness.Manager.CommitAsync(reader);
         (await harness.IndexManager.PruneAsync(new(deleting.Sequence.Value + 1))).ShouldBe(1L);
         index.Search(PostingTestModel.View(), query, 1).IsEmpty.ShouldBeTrue();
@@ -129,7 +129,7 @@ public sealed class HnswTransactionTests
         using var rival = harness.Storage.BeginTransaction();
         await Should.ThrowAsync<IndexException>(async () => await index.InsertAsync(rival, competing, 8, query));
         rival.Rollback();
-        index.Search(competing, query, 3).ToArray().ShouldBe(new[] { (8UL, 0d) });
+        index.Search(competing, query, 3).ToArray().ShouldBe(new VectorMatch[] { new(8, 0) });
         index.Search(PostingTestModel.View(20), query, 3).IsEmpty.ShouldBeTrue();
     }
 
@@ -146,7 +146,7 @@ public sealed class HnswTransactionTests
         await Should.ThrowAsync<IndexException>(async () => await index.InsertAsync(stale, 12, point));
         await Should.ThrowAsync<IndexException>(async () => await index.DeleteAsync(stale, 12));
         await harness.RollbackAsync(stale);
-        index.Search(PostingTestModel.View(), point, 2).ToArray().ShouldBe(new[] { (12UL, 0d) });
+        index.Search(PostingTestModel.View(), point, 2).ToArray().ShouldBe(new VectorMatch[] { new(12, 0) });
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: all committed vertices are reachable after concurrent writers and a pinned reader")]
@@ -190,7 +190,7 @@ public sealed class HnswTransactionTests
             start.Set();
             do
             {
-                graph.Search(reader.Snapshot, query, 100, cancellationToken: timeout.Token).ToArray().ShouldBe(new[] { (0UL, 17d) });
+                graph.Search(reader.Snapshot, query, 100, cancellationToken: timeout.Token).ToArray().ShouldBe(new VectorMatch[] { new(0, 17) });
             } while (!writes.All(task => task.IsCompleted));
         }, timeout.Token);
         await Task.WhenAll(writes.Append(readers)).WaitAsync(timeout.Token);

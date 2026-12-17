@@ -290,11 +290,8 @@ public sealed partial class SqlFunctionExtensibilityTests
     }
 
     /// <summary>
-    /// A stored call of a standard-library name that no built-in takes, <c>upper(email, 2)</c>, can only
-    /// have called an application's overload of that name (DDL checks every call's arguments, #1189,
-    /// and no format before the current one opens): once the next engine no longer registers the
-    /// overload, the database opens and each write that would evaluate the CHECK fails with
-    /// <c>CS01009</c>, as for any application function (owner decision 65).
+    /// A missing stored overload leaves the table readable. Each write evaluating
+    /// the CHECK fails with <c>CS01009</c>, even when a built-in shares the name.
     /// </summary>
     /// <param name="stored">How the CHECK was stored: by DDL over the overload, or straight into the catalog.</param>
     /// <param name="predicate">The stored predicate.</param>
@@ -304,7 +301,7 @@ public sealed partial class SqlFunctionExtensibilityTests
     [InlineData("ddl", "upper(email, 2) <> ''", "upper(TEXT, INTEGER)",
         "CS01006: Function 'upper' takes exactly 1 argument but was called with 2. Accepted: UPPER(TEXT).")]
     [InlineData("catalog", "ABS(id, 1) > 0", "ABS(BIGINT, INTEGER)",
-        "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(numeric).")]
+        "CS01006: Function 'ABS' takes exactly 1 argument but was called with 2. Accepted: ABS(TINYINT) or ABS(SMALLINT) or ABS(INTEGER) or ABS(BIGINT) or ABS(REAL) or ABS(DOUBLE) or ABS(NUMERIC).")]
     [InlineData("catalog", "id > 0 AND UPPER(email, email) IS NOT NULL", "UPPER(TEXT, TEXT)",
         "CS01006: Function 'UPPER' takes exactly 1 argument but was called with 2. Accepted: UPPER(TEXT).")]
     public async Task Open_StoredStandardNameCallNoBuiltInTakes_ShouldOpenAndRefuseWrites(string stored, string predicate, string signature, string mismatch)
@@ -313,9 +310,9 @@ public sealed partial class SqlFunctionExtensibilityTests
         try
         {
             // Arrange
-            await using (var engine = await BuildAsync(static functions => functions.Add(
-                SqlScalarFunction.Create("upper", static (string text, long times) => string.Concat(Enumerable.Repeat(text, (int)times)),
-                    SqlFunctionVolatility.Immutable)), root))
+            var overload = SqlScalarFunction.Create("upper", static (string text, long times) => string.Concat(Enumerable.Repeat(text, (int)times)),
+                SqlFunctionVolatility.Immutable);
+            await using (var engine = SqlScalarCatalogTests.CreateWriter(root, overload))
             {
                 var shop = await engine.CreateDatabaseAsync("shop");
                 await using var session = await shop.CreateSessionAsync(CancellationToken.None);
@@ -519,7 +516,7 @@ public sealed partial class SqlFunctionExtensibilityTests
         var overflow = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, "SELECT -(-9223372036854775808) FROM t"));
 
         // Assert
-        folded.ShouldBe([[-42L, 5L, 7L], [-42L, 5L, 7L], [-42L, 5L, 7L]]);
+        folded.ShouldBe([[-42L, 5, 7], [-42L, 5, 7], [-42L, 5, 7]]);
         doubled.Calls.ShouldBe(1);
         overEmpty.ShouldBeEmpty();
         overflow.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS02002");

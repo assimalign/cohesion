@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Assimalign.Cohesion.Database.Types.Tests;
 
-/// <summary>Tests persisted comparison values and compatibility decoding.</summary>
+/// <summary>Tests persisted comparison values.</summary>
 public class CollationEncodingTests
 {
     [Theory(DisplayName = "Cohesion Test [Database.Types] - Encoding: folding collation keys retain canonical values and component boundaries")]
@@ -29,16 +29,14 @@ public class CollationEncodingTests
         actual.ShouldBe(new byte[] { (byte)DatabaseType.String, 0, 0x41, 0, 0xFF, 0xC3, 0xA9, 0, 0 });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Types] - Encoding: historical invariant keys remain readable")]
-    public void ReadString_LegacyInvariantKey_ShouldDecodeOriginalSpelling()
+    [Fact(DisplayName = "Cohesion Test [Database.Types] - Unknown collation identifiers fail both string reads and skips")]
+    public void ReadString_UnknownCollation_ShouldRefuseReadAndSkip()
     {
-        // Arrange: historical layout is tag, collation, escaped linguistic key, length, original UTF-8.
-        byte[] legacy = [(byte)DatabaseType.String, 1, 1, 0, 0, 0, 0, 0, 3, 65, 98, 99];
+        byte[] key = [(byte)DatabaseType.String, 1, 0, 0];
 
-        // Act / Assert
-        var reader = new DatabaseKeyReader(legacy);
-        reader.ReadString(out Collation collation).ShouldBe("Abc");
-        collation.ShouldBeSameAs(Collation.Invariant);
-        reader.IsAtEnd.ShouldBeTrue();
+        Should.Throw<DatabaseTypeException>(() => new DatabaseKeyReader(key).ReadString(out _))
+            .Message.ShouldContain("Unknown collation identifier 1");
+        Should.Throw<DatabaseTypeException>(() => new DatabaseKeyReader(key).Skip())
+            .Message.ShouldContain("Unknown collation identifier 1");
     }
 }

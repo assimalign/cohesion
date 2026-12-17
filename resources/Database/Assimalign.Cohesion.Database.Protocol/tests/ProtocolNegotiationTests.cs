@@ -11,21 +11,31 @@ namespace Assimalign.Cohesion.Database.Protocol.Tests;
 
 public sealed class ProtocolNegotiationTests
 {
-    [Fact(DisplayName = "Cohesion Test [Database.Protocol] - 2.0 preserves baseline Ready and Error bytes")]
-    public async Task Negotiate_Baseline_ShouldPreserveWireBytes()
+    [Fact(DisplayName = "Cohesion Test [Database.Protocol] - Handshake requires a version and capability count in both directions")]
+    public void Decode_IncompleteHandshake_ShouldReject()
     {
-        // Arrange
-        using var stream = new MemoryStream();
-        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("test", [ProtocolCapability.Diagnostics], null, 64), true);
-        // Act
-        var ready = channel.Negotiate(new(2, 0), ["diagnostics"]);
-        await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Ready, ready.Encode()), CancellationToken.None);
-        await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Error, new ProtocolErrorMessage(ProtocolErrorCode.ParseFailure, "x").Encode()), CancellationToken.None);
-        // Assert
-        ready.Capabilities.ShouldBeEmpty();
-        stream.ToArray().ShouldBe(new byte[] {0,0,0,0,4, 0,0,0,7,10, 0,5,0,0,0,1,120});
-        ProtocolReadyMessage.Decode([]).Version.ShouldBe(new(2, 0));
-        await Should.ThrowAsync<ProtocolException>(async () => await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Diagnostics, ReadOnlyMemory<byte>.Empty), CancellationToken.None));
+        // Version 3.0, empty database and principal, no capability count.
+        byte[] startup = [0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        Should.Throw<ProtocolException>(() => ProtocolStartupMessage.Decode(startup));
+        Should.Throw<ProtocolException>(() => new ProtocolStartupMessage(new ProtocolVersion(2, 1), "db", "user").Encode());
+        Should.Throw<ProtocolException>(() => ProtocolStartupMessage.Decode([0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode([]));
+        Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode([0, 3, 0, 0]));
+        Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode([0, 2, 0, 1, 0, 0]));
+        new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode().ShouldBe(new byte[] { 0, 3, 0, 0, 0, 0 });
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Protocol] - Channel rejects identifiers outside the model range")]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    public async Task ReadFrameAsync_InvalidModelIdentifier_ShouldReject(byte identifier)
+    {
+        using var stream = new MemoryStream([0, 0, 0, 0, identifier]);
+        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("test", 64));
+        await Should.ThrowAsync<ProtocolException>(async () => await channel.Reader.ReadFrameAsync(CancellationToken.None));
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Protocol] - capability intersection gates a second endpoint frame")]
@@ -35,11 +45,11 @@ public sealed class ProtocolNegotiationTests
     {
         // Arrange
         var extra = new ProtocolCapability("test.extra", 64);
-        var family = new ProtocolMessageFamily("test", [ProtocolCapability.Diagnostics, extra], null, 64);
+        var family = new ProtocolMessageFamily("test", [extra], null, 64);
         using var stream = new MemoryStream();
         await using var channel = new ProtocolChannel(stream, family, true);
         // Act
-        var ready = channel.Negotiate(ProtocolVersion.Current, advertised ? ["diagnostics", "test.extra", "unknown"] : ["diagnostics"]);
+        var ready = channel.Negotiate(ProtocolVersion.Current, advertised ? ["test.extra", "unknown"] : []);
         // Assert
         ready.Capabilities.Contains("test.extra").ShouldBe(advertised);
         if (advertised)
@@ -60,36 +70,35 @@ public sealed class ProtocolNegotiationTests
         Should.Throw<ProtocolException>(() => channel.SetAgreement(ready));
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Protocol] - Diagnostics requires negotiation in both directions")]
-    public async Task Channel_DiagnosticsWithoutAgreement_ShouldRefuseBothDirections()
+    [Fact(DisplayName = "Cohesion Test [Database.Protocol] - Diagnostics travels in both directions with an empty agreement")]
+    public async Task Channel_Diagnostics_ShouldRoundTrip()
     {
-        // Arrange
         using var stream = new MemoryStream();
-        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("test", [ProtocolCapability.Diagnostics], null, 64), true);
-        // Act / Assert
-        await Should.ThrowAsync<ProtocolException>(async () => await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Diagnostics, ReadOnlyMemory<byte>.Empty), CancellationToken.None));
-        await using var raw = ProtocolFrameWriter.Create(stream, true);
-        await raw.WriteFrameAsync(new(ProtocolMessageType.Diagnostics, ReadOnlyMemory<byte>.Empty), CancellationToken.None);
+        await using var channel = new ProtocolChannel(stream, new ProtocolMessageFamily("test", 64), true);
+        channel.Negotiate(ProtocolVersion.Current, []).Capabilities.ShouldBeEmpty();
+        var payload = new ProtocolDiagnosticsMessage([]).Encode();
+        await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Diagnostics, payload), CancellationToken.None);
         stream.Position = 0;
-        await Should.ThrowAsync<ProtocolException>(async () => await channel.Reader.ReadFrameAsync(CancellationToken.None));
+        var frame = (await channel.Reader.ReadFrameAsync(CancellationToken.None)).ShouldNotBeNull();
+        frame.Type.ShouldBe(ProtocolMessageType.Diagnostics);
+        frame.Payload.ToArray().ShouldBe(payload);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Protocol] - Startup extension preserves the old four-field prefix")]
-    public void Encode_StartupCapabilities_ShouldAppendToBaseline()
+    [Fact(DisplayName = "Cohesion Test [Database.Protocol] - Startup encodes the capability list after the principal")]
+    public void Encode_StartupCapabilities_ShouldRoundTrip()
     {
-        // Arrange
-        var startup = new ProtocolStartupMessage(new(2, 1), "db", "user") { Capabilities = ["diagnostics", "test.extra"] };
+        var startup = new ProtocolStartupMessage(ProtocolVersion.Current, "db", "user") { Capabilities = ["test.one", "test.extra"] };
         // Act
         byte[] payload = startup.Encode();
         int position = 0;
-        // Assert: this is the 2.0 decoder, which stopped after principal.
-        ProtocolPayload.ReadUInt16(payload, ref position).ShouldBe((ushort)2);
-        ProtocolPayload.ReadUInt16(payload, ref position).ShouldBe((ushort)1);
+        // Assert
+        ProtocolPayload.ReadUInt16(payload, ref position).ShouldBe((ushort)3);
+        ProtocolPayload.ReadUInt16(payload, ref position).ShouldBe((ushort)0);
         ProtocolPayload.ReadString(payload, ref position).ShouldBe("db");
         ProtocolPayload.ReadString(payload, ref position).ShouldBe("user");
         position.ShouldBeLessThan(payload.Length);
         ProtocolStartupMessage.Decode(payload).Capabilities.ShouldBe(startup.Capabilities);
-        ProtocolStartupMessage.Decode(payload.AsSpan(0, position)).Capabilities.ShouldBeEmpty();
+        Should.Throw<ProtocolException>(() => ProtocolStartupMessage.Decode(payload.AsSpan(0, position)));
         ProtocolReadyMessage.Decode(new ProtocolReadyMessage(ProtocolVersion.Current, startup.Capabilities).Encode()).Capabilities.ShouldBe(startup.Capabilities);
     }
 
@@ -98,8 +107,8 @@ public sealed class ProtocolNegotiationTests
     {
         // Arrange / Act / Assert
         Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode(new byte[] {0}));
-        Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode(new byte[] {0,2,0,1,0,65}));
-        Should.Throw<ProtocolException>(() => new ProtocolReadyMessage(ProtocolVersion.Current, ["diagnostics", "diagnostics"]).Encode());
+        Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode(new byte[] {0,3,0,0,0,65}));
+        Should.Throw<ProtocolException>(() => new ProtocolReadyMessage(ProtocolVersion.Current, ["test.extra", "test.extra"]).Encode());
         Should.Throw<ProtocolException>(() => new ProtocolReadyMessage(ProtocolVersion.Current, ["Bad Name"]).Encode());
         Should.Throw<ProtocolException>(() => new ProtocolReadyMessage(ProtocolVersion.Current, [new string('a',129)]).Encode());
         Should.Throw<ProtocolException>(() => ProtocolReadyMessage.Decode(new ProtocolReadyMessage(ProtocolVersion.Current, []).Encode().Concat(new byte[]{0}).ToArray()));
@@ -142,8 +151,8 @@ public sealed class ProtocolNegotiationTests
     {
         // Arrange: one 16,000-byte ASCII name fits the Ready payload limit.
         var buffer = new List<byte>();
-        ProtocolPayload.WriteUInt16(buffer, 2);
-        ProtocolPayload.WriteUInt16(buffer, 1);
+        ProtocolPayload.WriteUInt16(buffer, 3);
+        ProtocolPayload.WriteUInt16(buffer, 0);
         ProtocolPayload.WriteUInt16(buffer, 1);
         ProtocolPayload.WriteString(buffer, new string('a', 16000));
         byte[] payload = buffer.ToArray();

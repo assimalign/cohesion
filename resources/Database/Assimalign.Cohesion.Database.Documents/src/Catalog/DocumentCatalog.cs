@@ -58,7 +58,7 @@ public sealed partial class DocumentCatalog
     /// <returns>The database's metadata catalog.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="DocumentCatalogException">Persisted catalog metadata is malformed or unsupported.</exception>
-    /// <exception cref="IndexFormatException">A tree or full-text index uses an unsupported page format.</exception>
+    /// <exception cref="IndexFormatException">A tree, full-text or vector index uses an unsupported page format.</exception>
     /// <exception cref="StorageCorruptionException">A registration or unknown index-owner page fails integrity verification.</exception>
     public static DocumentCatalog Open(DocumentStorage storage, TransactionCoordinator coordinator)
     {
@@ -111,14 +111,14 @@ public sealed partial class DocumentCatalog
     }
 
     /// <summary>
-    /// Checks catalog headers, index registrations and the formats of live B+Trees
-    /// and full-text indexes. The engine calls this before recovery writes any pages.
+    /// Checks catalog headers, index registrations and the formats of live B+Trees,
+    /// full-text indexes and vector indexes. The engine calls this before recovery writes any pages.
     /// <see cref="Open"/> checks again as it attaches the indexes. Registration records
     /// carry no MVCC stamps, so they read the same before and after the recovery scrub.
     /// </summary>
     /// <param name="storage">The storage that holds the index registrations and trees.</param>
     /// <exception cref="ArgumentNullException"><paramref name="storage"/> is null.</exception>
-    /// <exception cref="IndexFormatException">A tree or full-text index uses an unsupported page format.</exception>
+    /// <exception cref="IndexFormatException">A tree, full-text or vector index uses an unsupported page format.</exception>
     /// <exception cref="DocumentCatalogException">A metadata header or index registration is malformed or unsupported.</exception>
     public static void EnsureIndexFormat(DocumentStorage storage)
     {
@@ -137,7 +137,9 @@ public sealed partial class DocumentCatalog
                 {
                     var record = DocumentCatalogCodec.Decode(unit.Data.Span, unit.PageId, unit.SlotIndex);
                     var (writer, deleter) = RecordVersionStamp.ReadStamps(unit.Data.Span);
-                    if (retiring.Contains(record.Index!.Value.ObjectId) && !aborted!.Contains(writer) &&
+                    var index = record.Index!.Value;
+                    if ((retiring.Contains(index.ObjectId) || index.Dimension != 0 && retiring.Contains(index.NullOwner)) &&
+                        !aborted!.Contains(writer) &&
                         (deleter == TransactionSequence.None || aborted.Contains(deleter)))
                     { throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid); }
                 }
@@ -146,6 +148,7 @@ public sealed partial class DocumentCatalog
         var live = registrations.Where(entry => entry.Registration.RootPageId > 0).Select(entry => entry.Registration);
         BTreeIndexManager.EnsureFormat(storage, live.Where(item => item.Definition.Kind == IndexKind.BTree));
         PostingIndexManager.EnsureFormat(storage, live.Where(item => item.Definition.Kind == IndexKind.Posting).Select(PostingRegistration));
+        HnswIndexManager.EnsureFormat(storage, live.Where(item => item.Definition.Kind == IndexKind.Hnsw).Select(GraphRegistration));
     }
 
     /// <summary>Finds a collection visible through a snapshot.</summary>
@@ -361,10 +364,14 @@ public sealed partial class DocumentCatalog
     /// <exception cref="ArgumentException">The document identity, name, or length is invalid.</exception>
     /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
     /// <exception cref="DocumentCatalogException">An indexed scalar, full-text term or text vector exceeds
-    /// its index limit, or the required analyzer is unavailable.</exception>
+    /// its index limit, the required analyzer is unavailable, or vector maintenance exceeds the statement grant (CD05018).</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
     /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>
-    public async ValueTask SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context, CancellationToken cancellationToken = default)
+    public ValueTask SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context, CancellationToken cancellationToken = default)
+        => SaveDocumentAsync(document, context, cancellationToken, long.MaxValue);
+
+    internal async ValueTask SaveDocumentAsync(DocumentCatalogEntry document, TransactionContext context, CancellationToken cancellationToken,
+        long remainingMemory)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentException.ThrowIfNullOrWhiteSpace(document.Name);
@@ -378,7 +385,7 @@ public sealed partial class DocumentCatalog
         {
             previous = FindDocumentVersion(document.CollectionId, document.Name, context.Snapshot);
         }
-        await SaveAsync(new CatalogRecord(null, document), previous, context, cancellationToken).ConfigureAwait(false);
+        await SaveAsync(new CatalogRecord(null, document), previous, context, cancellationToken, remainingMemory).ConfigureAwait(false);
     }
 
     /// <summary>Tombstones document metadata in the supplied transaction.</summary>
@@ -389,11 +396,16 @@ public sealed partial class DocumentCatalog
     /// <returns>A task representing the operation.</returns>
     /// <remarks>The caller tombstones the content chain in the same logical transaction.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="context"/> is null.</exception>
-    /// <exception cref="DocumentCatalogException">The catalog cannot extract the existing document's index keys or full-text terms.</exception>
+    /// <exception cref="DocumentCatalogException">The catalog cannot extract the existing document's index keys or full-text terms,
+    /// or vector maintenance exceeds the statement grant (CD05018).</exception>
     /// <exception cref="InvalidOperationException"><paramref name="context"/> is not active.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before the physical application.</exception>
     /// <exception cref="TransactionAbortedException">The transaction ended, or its end began, before the mutation was applied.</exception>
-    public async ValueTask DeleteDocumentAsync(Guid collectionId, string name, TransactionContext context, CancellationToken cancellationToken = default)
+    public ValueTask DeleteDocumentAsync(Guid collectionId, string name, TransactionContext context, CancellationToken cancellationToken = default)
+        => DeleteDocumentAsync(collectionId, name, context, cancellationToken, long.MaxValue);
+
+    internal async ValueTask DeleteDocumentAsync(Guid collectionId, string name, TransactionContext context, CancellationToken cancellationToken,
+        long remainingMemory)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(context);
@@ -402,14 +414,15 @@ public sealed partial class DocumentCatalog
         {
             previous = FindDocumentVersion(collectionId, name, context.Snapshot);
         }
-        await DeleteAsync(previous, context, cancellationToken).ConfigureAwait(false);
+        await DeleteAsync(previous, context, cancellationToken, remainingMemory).ConfigureAwait(false);
     }
 
-    private async ValueTask SaveAsync(CatalogRecord record, Found? previous, TransactionContext context, CancellationToken cancellationToken)
+    private async ValueTask SaveAsync(CatalogRecord record, Found? previous, TransactionContext context, CancellationToken cancellationToken,
+        long remainingMemory = long.MaxValue)
     {
         EnsureActive(context);
         byte[] bytes = DocumentCatalogCodec.Encode(record, context.Sequence);
-        var changes = PrepareIndexChanges(record.Document, previous, context.Snapshot, cancellationToken);
+        var changes = PrepareIndexChanges(record.Document, previous, context.Snapshot, cancellationToken, remainingMemory);
         if (record.Document is not null) { await CheckUniqueAsync(changes, context, cancellationToken).ConfigureAwait(false); }
         var location = await ApplyAsync(context, async bracket =>
         {
@@ -432,7 +445,8 @@ public sealed partial class DocumentCatalog
         }
     }
 
-    private async ValueTask DeleteAsync(Found? previous, TransactionContext context, CancellationToken cancellationToken)
+    private async ValueTask DeleteAsync(Found? previous, TransactionContext context, CancellationToken cancellationToken,
+        long remainingMemory = long.MaxValue)
     {
         EnsureActive(context);
         cancellationToken.ThrowIfCancellationRequested();
@@ -440,7 +454,7 @@ public sealed partial class DocumentCatalog
         {
             return;
         }
-        var changes = PrepareIndexChanges(null, previous, context.Snapshot, cancellationToken);
+        var changes = PrepareIndexChanges(null, previous, context.Snapshot, cancellationToken, remainingMemory);
         await ApplyAsync(context, async bracket =>
         {
             Tombstone(bracket, old.Reference, context.Sequence);
@@ -478,6 +492,7 @@ public sealed partial class DocumentCatalog
                 Track(versions, value => value.Index is { } index && index.CollectionId == key.CollectionId && index.Name == key.Name, () => _indexDefinitions.Remove(key));
             }
             _indexOwners[index.ObjectId] = versions;
+            if (index.Dimension != 0) { _indexOwners[index.NullOwner] = versions; }
         }
         else
         {

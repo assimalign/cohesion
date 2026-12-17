@@ -15,7 +15,7 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 /// Mutations made through a transaction are staged in the buffer pool and protected
 /// by the write-ahead log: the first modification of a page since the last checkpoint
 /// journals its full image, and <see cref="Commit()"/> journals the bytes each page changed
-/// (a page delta) followed by a commit record (storage format 3, #1253). Durable storage
+/// (a page delta) followed by a commit record (storage format 5). Durable storage
 /// modes flush that record before the call returns; non-durable mode makes no persistence
 /// promise. Data pages are <i>not</i> forced to disk at commit — recovery replays committed
 /// changes from the journal (no-force), and uncommitted changes that reached disk early are

@@ -62,7 +62,7 @@ internal sealed partial class SqlRegexPattern
     private IEnumerable<(Match Match, int[] Offsets, int Stride, int Begin, int End)> Matches(
         string subject, int start, CancellationToken token, Action<long> chargeAdditionalWork)
     {
-        int length = SqlLengthFunction.CountCharacters(subject, token);
+        int length = SqlBuiltinScalarFunction.CountCharacters(subject, token);
         int search = start - 1;
         if (search <= length)
         {

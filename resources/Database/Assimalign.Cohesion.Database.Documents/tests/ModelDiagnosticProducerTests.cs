@@ -169,7 +169,7 @@ public sealed class ModelDiagnosticProducerTests
         frame.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Failure);
         var failure = DocumentProtocolFailureMessage.Decode(frame.Payload.Span);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldBe("CD01009: Duplicate document parameter name.");
+        failure.Message.ShouldBe("Duplicate document parameter name.");
         var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe("CD01009");
         diagnostic.Message.ShouldBe("Duplicate document parameter name.");

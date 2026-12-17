@@ -82,7 +82,7 @@ public sealed partial class SqlCommonTypeTests
         (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT COALESCE(CASE WHEN c THEN 16777217 ELSE 16777216::REAL END, 0::DOUBLE PRECISION) FROM t ORDER BY id"))
             .ShouldBe(new object?[][] { [16777216d], [16777216d] });
         (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT COALESCE(CASE WHEN c THEN 16777217 ELSE 16777216::REAL END, 0::DOUBLE PRECISION), COUNT(*) FROM t GROUP BY id,c ORDER BY id"))
-            .ShouldBe(new object?[][] { [16777217d, 1L], [16777216d, 1L] });
+            .ShouldBe(new object?[][] { [16777216d, 1L], [16777216d, 1L] });
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: InMemory and TCP headers and cells carry resolved types (#1788)")]
@@ -120,9 +120,11 @@ public sealed partial class SqlCommonTypeTests
         var values = DecodeRow((await Expect((ProtocolMessageType)SqlProtocolMessageType.ResultRow)).Payload);
         values.ShouldBe(new object?[] { 2.5m, 3, null, 1f });
         await Expect((ProtocolMessageType)SqlProtocolMessageType.ResultComplete);
+        await Expect(ProtocolMessageType.Ready);
         await Send((ProtocolMessageType)SqlProtocolMessageType.Execute, ProtocolExecuteMessage.Create("SELECT COALESCE(1,'x')").Encode());
+        ProtocolDiagnosticsMessage.Decode((await Expect(ProtocolMessageType.Diagnostics)).Payload.Span).Entries.ShouldHaveSingleItem().Code.ShouldBe("CS02022");
         var error = ProtocolErrorMessage.Decode((await Expect(ProtocolMessageType.Error)).Payload.Span);
-        error.Message.ShouldContain("CS02022", Case.Sensitive);
+        error.Message.ShouldNotContain("CS02022", Case.Sensitive);
 
         async Task Send(ProtocolMessageType type, ReadOnlyMemory<byte> payload = default)
         {

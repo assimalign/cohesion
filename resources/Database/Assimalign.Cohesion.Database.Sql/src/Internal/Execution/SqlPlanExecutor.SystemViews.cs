@@ -414,21 +414,6 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogSnapshot catalog, SqlCatalogTable table)
     {
         var indexes = catalog.GetIndexes(table.ObjectId);
-        // Catalogs created before primary indexes existed still retain the
-        // declared primary-key columns. Expose that constraint without inventing
-        // an index or pretending any separate unique index is its physical tree.
-        if (table.PrimaryKeyColumns.Count > 0 && !indexes.Any(index => index.IsPrimaryKey))
-        {
-            string baseName = $"PrimaryKey_{table.Name}";
-            string name = baseName;
-            var names = new HashSet<string>(indexes.Select(index => index.Name), StringComparer.OrdinalIgnoreCase);
-            names.UnionWith(table.Constraints.Select(constraint => constraint.Name));
-            for (int suffix = 1; names.Contains(name); suffix++)
-            {
-                name = baseName + "_" + suffix.ToString(CultureInfo.InvariantCulture);
-            }
-            yield return (name, table.PrimaryKeyColumns, true);
-        }
         foreach (var index in indexes.Where(index => index.IsUnique && index.Predicate is null))
         {
             yield return (index.Name, index.ColumnNames, index.IsPrimaryKey);

@@ -146,7 +146,7 @@ insufficient grants fail argument validation.
 SeekFixedRecord(ordinal) supports fixed-width runs such as a window partition's position
 index. It verifies equal record widths before translating an ordinal into a boundary.
 Both operations allow seeking to EOF and preserve a prior read failure.
-This disposable format is independent of durable storage format 4 and its physical index-owner directory. Temp runs allocate separate files, never owner pages or free-space-map entries; owner retirement never sees or reclaims temp runs, and temp cleanup never changes the owner directory. No WAL, MVCC, recovery or
+This disposable format is independent of durable storage format 5 and its physical index-owner directory. Temp runs allocate separate files, never owner pages or free-space-map entries; owner retirement never sees or reclaims temp runs, and temp cleanup never changes the owner directory. No WAL, MVCC, recovery or
 StorageBufferPool participates, and no durable I/O counter moves.
 
 Keys encode direction, collation and NULL placement; a unique Int64 input ordinal breaks ties.
@@ -388,13 +388,13 @@ Cohesion throws immediately rather than deferring the cursor's out-of-bounds fla
   checksum (16), flags (20), type (21), slot count (22), free-data end (24), overflow
   size (28), reserved nonce/MAC space for encryption at rest (32–63), then the
   owner tag (64) driving per-owner record chains (72–95 reserved).
-- **Free and reclaimed pages (format 4, #1160).** `PageType.Free` is zero and only an
+- **Free and reclaimed pages (format 5).** `PageType.Free` is zero and only an
   entirely zero-filled page may carry it. Freed pages use `PageType.Reclaimed` (10), retain
   checksummed metadata and rebuild the free-space map at open. Before classifying either
   kind as reusable, open reads the whole page and validates it: a zeroed first sector of a
   live page cannot silently remove that page from its owner or expose it to allocation.
 - **Page LSN.** Every page carries the LSN of the journal record that last modified it
-  (since storage format 3: its full page image or its last committed delta, a bracket's
+  (in storage format 5, its full page image or its last committed delta, a bracket's
   uncommitted changes carrying none). This is the hook for the write-ahead rule (a page may
   not be written to the data stream until the journal is durable up to its LSN), for rule F
   (a page at or below the last checkpoint's LSN is imaged on its next change), and for
@@ -516,14 +516,11 @@ single `pg_control` copy within one 512-byte sector so that one write is atomic
 (`PG_CONTROL_MAX_SAFE_SIZE`, `src/include/catalog/pg_control.h:284-290`); the checkpoint
 anchor is far larger than a sector, so Cohesion double-buffers.
 
-## Storage format 2 and the format fence (#1251)
+## Storage format 5 and the format fence
 
-`StorageFileHeader.CurrentFormatVersion` is 2, and it covers every on-disk change of #1251
-at once: CRC-32C page, slot and journal checksums, journal frame version 3, the identity
-block and alternating header slots of page 0, the persisted LSN floor, and the
-writers-only, chained checkpoint anchor. Nothing has shipped, so there is no upgrade path
-and no compatibility shim (owner decision, #1152): a file set of another format is refused,
-never misread.
+`StorageFileHeader.CurrentFormatVersion` is 5. It covers page and slot checksums,
+journal version 5, the identity block and alternating header slots of page 0,
+the persisted LSN floor and the chained checkpoint anchor.
 
 - **The fence reads the raw bytes first.** Open reads magic (page offset 96) and format
   version (100) from the raw page-0 bytes before it verifies any checksum. With the magic in
@@ -547,7 +544,7 @@ never misread.
   two file sets per database and name the one refused ("its catalog file set 'x/catalog' was
   refused"); SQL carries it in its format exception, which its server forwards to the client.
 - **Journal frames are fenced too.** A frame whose length, magic and CRC-32C verify but whose
-  version byte is not 3 was written whole by another engine; the read refuses it with
+  version byte differs from 5 belongs to another format. The reader refuses it with
   `StorageFormatException` (naming the frame's position) instead of stopping there as if it
   were a torn tail, which would silently drop it and every record after it, commit records
   included. A frame whose checksum fails is still a torn tail. Frames of format 1 (version 2,
@@ -555,11 +552,10 @@ never misread.
   such a file set before its journal is read, which makes the page-0 fence the one that
   covers the polynomial change, and the frame version the one for later bumps that keep it.
 
-### Storage format 4 (#1160)
+### Page integrity
 
-Format 4 separates checksummed reclaimed pages from zero-only uninitialized pages and
-requires a checksum on every nonzero pooled page. The format fence rejects format 3 and
-older; no upgrade or legacy reader is provided. The open scan checks the full bytes of
+Storage format 5 separates checksummed reclaimed pages from zero-only uninitialized pages and
+requires a checksum on every nonzero pooled page. The open scan checks the full bytes of
 free/reclaimed pages and pages whose stored checksum is zero before trusting their header.
 This follows PostgreSQL's `PageIsVerified` all-zero exception
 (`src/backend/storage/page/bufpage.c:148-152`): an apparently new header alone cannot prove
@@ -570,20 +566,6 @@ and an all-zero extension page. `StorageCorruptionException.Code` is `CK06003` a
 `StorageCorruptionException.Find` searches inner chains and all aggregate branches with an
 iterative, cycle-safe walk, so deeply wrapped integrity failures and shared aggregate branches
 receive the same engine translation as direct failures.
-
-### Storage format 3 (#1253)
-
-Storage format 3 (#1253), superseded by format 4 above, changed what the journal's page
-records mean: a full page image once per checkpoint interval and byte-range deltas at commit,
-replayed in order ("Write ordering rules", "Page records", "Recovery replay rules"). The page and
-page-0 layouts are format 2's. Journal frames are version 4. The bump goes through #1251's fence
-unchanged: a format-2 data file names version 2 at page offset 100 and is refused with `CK06001`
-before any checksum is verified and before its journal is read, so the open writes nothing and the
-file set stays byte-identical for the engine that wrote it (`StorageFormatTests`, "a format-2 file
-set is refused"). A format-2 journal frame (version 3) keeps the CRC-32C its format 3 successor
-uses, so it verifies and is refused by the frame-version check rather than read as a torn tail.
-Values 6 and 7 of `JournalRecordType` (format 2's before- and after-images) are retired; a format-3
-reader never meets them, because the data file's fence refuses a format-2 file set first.
 
 ### Checksums
 
@@ -768,7 +750,7 @@ are `unsafe` overlays — the pool guarantees pointer stability for the handle's
   Write-back stamps the
   checksum on the copy, and writes the copy: the bytes on the stream always verify. The
   write-ahead
-  LSN is read from the copy as well. Since storage format 3 a bracket's changes are journaled
+  LSN is read from the copy as well. In storage format 5 a bracket's changes are journaled
   only at commit, so the copy's LSN does not cover an uncommitted change in it; it covers the
   page's full image since the checkpoint (invariant P, "Recovery replay rules"), which is what
   recovery rebuilds the page from, overwriting the uncommitted bytes.
@@ -806,7 +788,7 @@ are `unsafe` overlays — the pool guarantees pointer stability for the handle's
   verifying the free page's old bytes. Besides the wasted read, verification refused the
   allocation of a free page whose last write a crash tore — recovery repairs torn pages
   from journal images, and an unjournaled checkpoint anchor page has none. The clear zeroes
-  the page LSN too, which storage format 3 relies on (invariant A, "Write ordering rules").
+  the page LSN too, which storage format 5 relies on (invariant A, "Write ordering rules").
   If obtaining the overwrite pin or initializing the page fails, allocation releases any pin
   and returns the reserved id to the free map; repeated refusals when every frame is pinned
   therefore consume no allocated pages (#1269). The unjournaled-write audit runs after
@@ -1175,7 +1157,7 @@ object ids, so a table scan stops decoding the whole database.
   (`_bt_allocbuf`, `src/backend/access/nbtree/nbtpage.c`).
 - **Why release is O(pages), not O(1).** Page logging prices a transactional free at one
   page touch per page: the page's full image when it is its first change since the checkpoint,
-  then a committed image of little more than its header (storage format 3; two 8 KiB images per
+  then a committed image of little more than its header (storage format 5; two 8 KiB images per
   page before it). A directory-level O(1) release needs a persisted allocation structure
   (the reserved bitmap-FSM page type) so freeing can be a metadata write; until
   that lands, chains keep releases proportional to the object, which is already
@@ -1239,7 +1221,7 @@ the page's line pointers, or a line pointer that is no longer normal, is "not fo
 ## The journal (write-ahead log)
 
 `StorageJournal` is the durability mechanism — the *only* one. Frames are length-prefixed,
-magic-tagged, versioned (frame version 3) and CRC-32C-protected; a torn or corrupted tail
+magic-tagged, versioned (frame version 5) and CRC-32C-protected. A torn or corrupted tail
 terminates the read scan and is ignored — it belongs to work that was never acknowledged —
 and the first write after a reopen cuts it off ("Failed appends" below), while a verified
 frame of another version is a format error ("Storage format 2 and the format fence"). LSNs never restart: a reopened journal resumes above both its last record
@@ -1447,15 +1429,15 @@ Every rule below is stated for a storage transaction (a *bracket*):
    The debug consistency check audits the rule on every page, whether or not it was imaged
    since the checkpoint ("The debug consistency check").
 
-### Page records (storage format 3, #1253)
+### Page records (storage format 5)
 
 | Record | Payload | Recovery applies it |
 |---|---|---|
-| `FullPageImage` (8) | the page's non-zero byte runs | always, whatever became of its bracket |
-| `PageDelta` (9) | base LSN, then the runs that differ from the pre-image | only with its bracket's commit record, on a page rebuilt at exactly the base LSN |
-| `CommittedPageImage` (10) | base LSN, then the page's non-zero byte runs | the same as a delta |
+| `FullPageImage` (6) | the page's non-zero byte runs | always, whatever became of its bracket |
+| `PageDelta` (7) | base LSN, then the runs that differ from the pre-image | only with its bracket's commit record, on a page rebuilt at exactly the base LSN |
+| `CommittedPageImage` (8) | base LSN, then the page's non-zero byte runs | the same as a delta |
 
-Values 6 and 7 (format 2's before- and after-images) are retired and never reused. A run is
+A run is
 `[u16 offset][u16 length][bytes]`; runs ascend, never overlap, and never cover the page LSN and
 checksum (bytes 8-19), which recovery and the write-back stamp themselves. The codec
 (`PageImageCodec`) skips equal stretches with a vectorized compare, then grows a run block by
@@ -2056,7 +2038,7 @@ model-agnostic — deltas are byte runs, not per-model operations — at the pri
 ### Recovery replay rules
 
 Recovery is ordered, redo-only replay from the checkpoint the journal starts at
-(`StorageRecovery`, storage format 3):
+(`StorageRecovery`, storage format 5):
 
 - **A full page image is restored unconditionally**, whatever became of the bracket that
   journaled it: it is the page before that bracket changed it, committed content.

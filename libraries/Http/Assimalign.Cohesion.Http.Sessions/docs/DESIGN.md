@@ -158,10 +158,7 @@ flowchart LR
     Cookies --> Http
 ```
 
-The two property types replace `string` from 10.0.0-preview.1 (#1473). This is
-a binary breaking change, and callers that depend on string-specific members
-must use `.Value`. Valid string assignments keep working through implicit
-conversion; invalid assignments now fail immediately, before composition.
+Use `.Value` to read the text of either cookie option.
 
 ## AOT posture
 
@@ -222,5 +219,5 @@ in this assembly's `RootNamespace`, under the intermediate output directory. No 
 is checked in, and a command-line or NativeAOT build uses the same embedded resources.
 Formatted diagnostics use `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`.
 The invariant messages, exception types, error codes and existing input-redaction rules stay
-unchanged; this introduces no public API or breaking behavior against 10.0.0-preview.1.
+unchanged.
 EventSource templates, log messages and HTTP response bodies keep their existing owners.

@@ -48,7 +48,7 @@ public sealed class SqlDiagnosticOverflowTests
         // Assert: the original statement error is unchanged; the notice identifies the retained prefix.
         expected.Length.ShouldBe(4097);
         parse.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-        parse.Message.ShouldBe($"SQL parse error {expected[0].Code}: {expected[0].Message}");
+        parse.Message.ShouldBe(expected[0].Message);
         parse.Diagnostics.Count.ShouldBe(4096);
         parse.Diagnostics.Take(4095).Select(Value).ShouldBe(expected.Take(4095).Select(Value));
         parse.Diagnostics[^1].Code.ShouldBe("CK07001");

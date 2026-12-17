@@ -26,7 +26,7 @@ public sealed class GraphPathResult : IAsyncEnumerable<GraphPath>
         _paths = paths;
     }
 
-    /// <summary>Gets the negotiated diagnostics, finalized when enumeration reaches EOF.
+    /// <summary>Gets the statement diagnostics, finalized when enumeration reaches EOF.
     /// The collection is empty before diagnostics arrive or when none were sent.</summary>
     public IReadOnlyList<ProtocolDiagnostic> Diagnostics => _exchange.Diagnostics;
 

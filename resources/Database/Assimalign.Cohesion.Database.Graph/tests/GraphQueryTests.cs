@@ -17,7 +17,7 @@ public sealed class GraphQueryTests
 {
     [Theory]
     [InlineData("INSERT")]
-    [InlineData("CREATE")]
+    [InlineData("insert")]
     public async Task InsertionProjectionAndPropertyPredicates_ExecuteEveryAdvertisedClause(string verb)
     {
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
@@ -67,14 +67,14 @@ public sealed class GraphQueryTests
     }
 
     [Fact]
-    public async Task MatchCreate_ReusesBoundEndpointsAndDoesNotDuplicateNodes()
+    public async Task MatchInsert_ReusesBoundEndpointsAndDoesNotDuplicateNodes()
     {
         await using var engine = GraphDatabaseEngine.Create("graph-engine", new());
         var database = await engine.CreateDatabaseAsync("bound");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("INSERT (:Person {name: 'Alice'}), (:Person {name: 'Bob'})");
         var row = (await Rows(session,
-            "MATCH (a:Person {name: 'Alice'}), (b:Person {name: 'Bob'}) CREATE (a)-[r:KNOWS {since: 2026}]->(b) RETURN a, r, b")).Single();
+            "MATCH (a:Person {name: 'Alice'}), (b:Person {name: 'Bob'}) INSERT (a)-[r:KNOWS {since: 2026}]->(b) RETURN a, r, b")).Single();
         var edge = row.GetValue(1).ShouldBeOfType<GraphRelationship>();
         edge.From.ShouldBe(row.GetValue(0).ShouldBeOfType<GraphNode>().Id);
         edge.To.ShouldBe(row.GetValue(2).ShouldBeOfType<GraphNode>().Id);
@@ -143,9 +143,9 @@ public sealed class GraphQueryTests
         await session.ExecuteAsync("INSERT (:Person {name: 'seed'})");
         await GraphSchema.Open(database, session).CreateIndexAsync("Person", "by_name", "name");
         var direct = await database.CreateNodeAsync(session, ["Person"], new Dictionary<string, object?> { ["name"] = "direct" });
-        await session.ExecuteAsync("CREATE (:Person {name: 'create'})");
+        await session.ExecuteAsync("INSERT (:Person {name: 'plain'})");
         await session.ExecuteAsync("INSERT (:Person {name: 'insert'})");
-        foreach (string value in new[] { "direct", "create", "insert" })
+        foreach (string value in new[] { "direct", "plain", "insert" })
         {
             string query = $"MATCH (a:Person {{name: '{value}'}}) RETURN a.name";
             (await Plan(database, session, query)).MatchClauses.Single().Paths.Single().Anchor.Property.ShouldBe("name");
@@ -163,9 +163,9 @@ public sealed class GraphQueryTests
         await session.ExecuteAsync("MATCH (a:Person {name:'labeled'}) REMOVE a:Person");
         (await Rows(session, "MATCH (a:Person {name:'labeled'}) RETURN a")).ShouldBeEmpty();
         await database.DeleteNodeAsync(session, direct.Id);
-        await session.ExecuteAsync("MATCH (a:Person {name: 'create'}) DELETE a");
+        await session.ExecuteAsync("MATCH (a:Person {name: 'plain'}) DELETE a");
         await session.ExecuteAsync("MATCH (a:Person {name: 'insert'}) DETACH DELETE a");
-        foreach (string value in new[] { "direct", "create", "insert" })
+        foreach (string value in new[] { "direct", "plain", "insert" })
         {
             (await Rows(session, $"MATCH (a:Person {{name: '{value}'}}) RETURN a")).ShouldBeEmpty();
         }

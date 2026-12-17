@@ -42,8 +42,7 @@ internal sealed partial class SqlPlanner
             var metadata = table.Columns[ordinal];
             var collation = metadata.Collation ?? _catalog.DefaultCollation;
             if (!(IsRangeSargable(metadata.Type.Type) || metadata.Type.Type is DatabaseType.Float32 or DatabaseType.Float64 or DatabaseType.Guid or DatabaseType.Binary) ||
-                !ordering[i].Collation.IsFixed || ordering[i].Collation.Resolve(null) != collation ||
-                (metadata.Type.ElementType ?? metadata.Type).Type is DatabaseType.String or DatabaseType.Character && !collation.IsIndexBacked)
+                !ordering[i].Collation.IsFixed || ordering[i].Collation.Resolve(null) != collation)
             { return original; }
         }
 

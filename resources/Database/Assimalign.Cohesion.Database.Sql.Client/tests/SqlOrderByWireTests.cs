@@ -340,7 +340,8 @@ public sealed class SqlOrderByWireTests
         // Act / Assert
         var error = await Should.ThrowAsync<SqlClientException>(() => QueryAsync(connection, statement));
         error.Kind.ShouldBe(SqlClientErrorKind.ParseFailure);
-        error.Message.ShouldContain("CK00001", Case.Sensitive);
+        error.Diagnostics.ShouldContain(item => item.Code == "CK00001");
+        error.Message.ShouldNotContain("CK00001:", Case.Sensitive);
         error.ConnectionUsable.ShouldBeTrue();
         (await QueryAsync(connection, "SELECT name FROM users WHERE id = 1")).ShouldHaveSingleItem()[0].ShouldBe("ada");
     }

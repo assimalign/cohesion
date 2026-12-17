@@ -180,7 +180,6 @@
   <data name="SearchIndexAsyncDocumentCatalog" xml:space="preserve"><value>Index '{0}' is not visible.</value></data>
   <data name="CatalogResolveIndexDocumentCatalog" xml:space="preserve"><value>Missing physical tree for index '{0}'.</value></data>
   <data name="CatalogResolveStatementBracketFailure" xml:space="preserve"><value>Index mutation requires a shared statement bracket.</value></data>
-  <data name="ServerSessionExecuteAsyncFailure" xml:space="preserve"><value>{0}: {1}</value></data>
   <data name="DocumentStorageReadContentFailure" xml:space="preserve"><value>Document content length must be positive and fit in a memory buffer.</value></data>
   <data name="DocumentStorageReadContentFailure2" xml:space="preserve"><value>Stored document is outside the JSON format: {0}</value></data>
   <data name="DocumentStorageValidateJson" xml:space="preserve"><value>Duplicate document property '{0}'.</value></data>
@@ -257,7 +256,6 @@
   <data name="FunctionRegistrationDuplicate" xml:space="preserve"><value>Document function '{0}' overlaps an existing registration or changes its function kind.</value></data>
   <data name="FunctionUnknown" xml:space="preserve"><value>Unknown OQL function '{0}'.</value></data>
   <data name="FunctionArityInvalid" xml:space="preserve"><value>Invalid argument count for OQL function '{0}'.</value></data>
-  <data name="TextTransactionStatusRequired" xml:space="preserve"><value>Text transaction control requires the negotiated transaction-status capability.</value></data>
   <data name="QualifiedStarDeferred" xml:space="preserve"><value>Qualified star projections are not supported yet.</value></data>
   <data name="RecoveryProbeRequired" xml:space="preserve"><value>The storage strategy did not return a recovered read-only probe.</value></data>
   <data name="StatementTooComplex" xml:space="preserve"><value>Statement too complex: running it needs more stack than the executing thread has left. Reduce its query and expression nesting, or run it on a thread with a larger stack.</value></data>
@@ -298,4 +296,6 @@
   <data name="SearchPhrase" xml:space="preserve"><value>Expected a closing double quote.</value></data>
   <data name="SearchOperator" xml:space="preserve"><value>Unsupported query operator or malformed field restriction.</value></data>
   <data name="SearchLimit" xml:space="preserve"><value>The search exceeds a text query or prefix expansion limit.</value></data>
+  <data name="VectorMetricInvalid" xml:space="preserve"><value>Expected a vector similarity of COSINE, DOT, L2, EUCLIDEAN, L2_SQUARED or EUCLIDEAN_SQUARED.</value></data>
+  <data name="VectorString" xml:space="preserve"><value>Supply a numeric array. Base64 string vectors are unsupported.</value></data>
 </root>

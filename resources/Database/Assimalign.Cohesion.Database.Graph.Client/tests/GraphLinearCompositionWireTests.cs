@@ -53,9 +53,9 @@ public sealed class GraphLinearCompositionWireTests
             ("INSERT (a:T {k:a.k})", "CG05001"),
             ("INSERT (a:T)-[r:R {w:1}]->(b:T {w:r.w})", "CG05001"),
             ("INSERT (a:T)-[r:R {w:r.w}]->(b:T)", "CG05001"),
-            ("CREATE (a:T {k:a.k})", "CG05001"),
-            ("CREATE (a:T)-[r:R {w:1}]->(b:T {w:r.w})", "CG05001"),
-            ("CREATE (a:T)-[r:R {w:r.w}]->(b:T)", "CG05001"),
+            ("WITH 1 AS x INSERT (a:T {k:a.k})", "CG05001"),
+            ("WITH 1 AS x INSERT (a:T)-[r:R {w:1}]->(b:T {w:r.w})", "CG05001"),
+            ("WITH 1 AS x INSERT (a:T)-[r:R {w:r.w}]->(b:T)", "CG05001"),
             ("LET x=1 WITH x,(x) RETURN x", "CG01015"),
             ("MATCH (a) RETURN a,\"a\" NEXT RETURN a", "CG01015"),
             ("LET x=1 RETURN x.k", "CG03003"),
@@ -70,7 +70,7 @@ public sealed class GraphLinearCompositionWireTests
             foreach (string prefix in item.Code is "CG05001" or "CG03003" or "CG01015" ? new[] { "", "EXPLAIN " } : new[] { "" })
             {
                 var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync(prefix + item.Source, cancellationToken: harness.Token));
-                error.Message.ShouldContain(item.Code, Case.Sensitive);
+                error.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == item.Code);
                 error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(item.Code);
                 (await connection.QueryAsync("RETURN 7", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(7L);
                 harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(sessionId);
@@ -208,7 +208,8 @@ public sealed class GraphLinearCompositionWireTests
         {
             var error = await Should.ThrowAsync<GraphClientException>(async () =>
             { await foreach (var path in connection.QueryPathsAsync(source, cancellationToken: harness.Token)) { } });
-            error.Message.ShouldContain("CG05001", Case.Sensitive);
+            error.Diagnostics.ShouldContain(item => item.Code == "CG05001");
+            error.Message.ShouldNotContain("CG05001:", Case.Sensitive);
         }
         (await connection.QueryAsync("MATCH (a:P) RETURN count(a)", cancellationToken: harness.Token)).ShouldHaveSingleItem()[0].ShouldBe(2L);
     }

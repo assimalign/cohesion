@@ -129,8 +129,8 @@ monitor, snapshot copy or unmarked field. RunningOperations hides control/config
 Offline propagation runs outside the root monitor because it may wait on storage latches. A
 disposed database precedes a live undo fence on direct controls, refusals and commit as well as
 model statements; ordinary aborted/ended and corruption precedence remains intact.
-All three language clients retain their negotiated
-Ready I/T/E and rollback-on-pool-return contracts.
+All three language clients use the Ready status (I/T/E) to roll back open
+transactions on pool return.
 
 PostgreSQL references rechecked in the local clone: src/backend/access/transam/xact.c:4426-4498
 (definition and explicit-block admission), 4511-4607 (newest-name lookup and descendant release),
@@ -180,8 +180,7 @@ preserving declaration metadata and evaluation order when groups split during in
 
 ## Engine failure diagnostics (#1247, #1364)
 
-An engine error code always appears in `Diagnostics`. Only wire writers add a code prefix
-when formatting a response message; embedded messages remain ordinary explanatory text.
+An engine error code always appears in `Diagnostics`. Embedded and wire messages both carry plain explanatory text.
 Classification searches inner exceptions and every aggregate branch. A wrapped `IOException`
 is still I/O. Corruption takes precedence over I/O, and existing coded failures are retained.
 `DatabaseCorruptionException.Create` also accepts the genuine index-corruption variant:
@@ -192,10 +191,10 @@ The stateless shared `DatabaseFailure` walker avoids allocation for unwrapped fa
 
 `DatabaseTransactionAbortedException` accepts the same copied, ordered diagnostic carrier
 as `DatabaseException`. Models can retain a retryable abort's exception kind and its plain
-message while attaching the model code; only the wire writer adds that code to the message.
+message while attaching the model code.
 The abort remains a base because the shipped deadlock exception derives from it.
 `DatabaseTransactionDeadlockException` accepts the same diagnostic carrier. SQL supplies
-`CS04065`, mapped to SQLSTATE `40P01`, through embedded and negotiated wire failures.
+`CS04065`, mapped to SQLSTATE `40P01`, through embedded and wire failures.
 Under statement atomicity a hard deadlock refuses the statement; the explicit victim
 transaction stays active with earlier work and locks until its caller rolls it back.
 
@@ -207,7 +206,7 @@ cause and page id, naming the database and page, and advising restoration from a
 backup. Its structured diagnostic crosses the existing wire execution-failure path; a
 failed read never becomes an absent row, document, node, key or blob. Legitimate slot
 reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 4
+from the root lifecycle after the model has released its resources. Storage format 5
 reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
 
 Corruption translation searches coded inner exceptions and every aggregate branch with
@@ -216,8 +215,8 @@ This applies to read/statement and transaction failures as well as synchronous a
 create/open failures. A refused open retains any existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph abort messages prefix a cause's code only
-when the message does not already contain that prefix.
+the inner cause, preserving its page context. Graph sends the cause diagnostics after
+the transaction diagnostic. Source offsets belong only to the original failed statement.
 Lifecycle translation removes an existing `CK06003` from the carried diagnostics before
 adding the common corruption diagnostic, so coded and aggregate wrappers report it once.
 
@@ -253,7 +252,7 @@ any engine through the common root; execution callers use the concrete model ses
 The root is also the area's **rollup**: it references all ten child roots — the
 independently consumable base components a database is made of (`Database.Types`,
 `Database.Language`, `Database.Storage`, `Database.Transactions`,
-`Database.Execution`, `Database.Indexing`, `Database.Types.Text`, `Database.Spatial`, `Database.Protocol`,
+`Database.Execution`, `Database.Indexing`, `Database.Types.Text`, `Database.Types.Spatial`, `Database.Protocol`,
 `Database.Security`) — so one reference to the root delivers the whole base
 surface. Child roots never reference the root.
 
@@ -1120,8 +1119,7 @@ first-error Message and carry every diagnostic on `DatabaseParseException`. A se
 the same parsed typed statement with the identical exception contract; no error AST executes.
 The documented SQL/GQL parser-out-of-stack translations remain engine complexity failures.
 Planner rejections carry stable codes and AST offsets where available; codes are separate from
-the in-process message. SQL and Graph compose `CODE: message` for ExecutionFailure;
-[negotiated diagnostics](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105) add structured delivery.
+the in-process message. The wire carries the same codes in structured diagnostic fields.
 
 `QueryLanguageProfile.Functions` is the executable built-in set. Recognized non-executing
 functions live in each language's unsupported vocabulary and report CK00001 at parse time.
@@ -1500,8 +1498,7 @@ Offline refusals and both unconfirmed-commit factories populate the existing car
 an Error diagnostic. Their Message is unprefixed detail from root resx resources, and their
 original inner exception survives. The existing `DatabaseOfflineException.Code` getter stays;
 no nullable Code property is added to DatabaseException and no public signature changes.
-Servers compose the legacy wire error prefix once and emit the existing negotiated diagnostic
-frame. There is no storage-format or protocol-version change. The model codes remain
+Servers send structured diagnostics and plain error messages. The model codes remain
 CS04004, CV06102, CD06102, CG06012 and CB06002. SQL division by zero remains
 CS02001 / SQLSTATE 22012; Graph syntax remains CG00008. Error locations come from the
 existing carriers and are not synthesized by tracing.

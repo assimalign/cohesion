@@ -103,15 +103,6 @@ public sealed partial class SqlCommonTypeTests
                     expected = shape == "window-input" ? totals.ToArray() : [[count == 0 ? null : shape == "aggregate-AVG" ? sum / count : sum]];
                     departure = true;
                 }
-                // DIALECT: grouped output ranks Decimal above Double above Real and
-                // folds CHAR/TEXT to TEXT. A key slot itself keeps its scalar type.
-                if (shape == "grouped-output")
-                {
-                    if (expectedTypes[0] is DatabaseType.Character or DatabaseType.String)
-                    { expectedTypes[0] = DatabaseType.String; expected[0][0] = ((string?)expected[0][0])?.TrimEnd(' '); }
-                    else { expectedTypes[0] = DatabaseType.Decimal; expected[0][0] = Convert.ToDecimal(expected[0][0], CultureInfo.InvariantCulture); }
-                    departure = true;
-                }
                 // DIALECT: the shared CHAR/TEXT and CHAR/VARCHAR identity is TEXT in
                 // either order, unlike PostgreSQL's first non-TEXT candidate.
                 if (sql.Contains("COALESCE(c4,txt)", StringComparison.Ordinal) && expectedTypes[0] == DatabaseType.Character)
@@ -157,7 +148,7 @@ public sealed partial class SqlCommonTypeTests
         foreach (string difference in differences) { _output.WriteLine(difference); }
         _output.WriteLine($"PostgreSQL contexts={comparisons}; recorded departures={departures}; defects={differences.Count}; TCP={tcp}");
         comparisons.ShouldBe(137);
-        departures.ShouldBe(36);
+        departures.ShouldBe(31);
         differences.ShouldBeEmpty();
 
         static string Cells(object?[][] rows) => string.Join(';', rows.Select(row => string.Join('|', row.Select(cell => Convert.ToString(cell, CultureInfo.InvariantCulture) ?? "NULL"))));

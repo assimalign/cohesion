@@ -6,9 +6,9 @@
 owns `SqlProtocolMessageType`, ProtocolExecuteMessage, ProtocolResultHeaderMessage,
 and ProtocolResultCompleteMessage. The frame, startup, error, and lifecycle formats
 come from [Database.Protocol](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md).
-The shared startup version is **2.1** since #1105's additive negotiation change;
-incompatible majors are refused before authentication. SQL identifiers, payload bytes,
-order, authentication and error codes are unchanged by that bump. The model's Client package owns
+All five models use protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The built-in families agree an empty list. An incompatible
+version receives UnsupportedVersion before authentication. The model’s Client package owns
 parameter encoding and result materialization; the shared Client only runs exchanges.
 
 Use `SqlProtocolMessageType` for model messages and cast to
@@ -19,9 +19,10 @@ message family for its lifetime.
 
 After the shared Startup/Authenticate/AuthenticateResponse/Ready handshake, execute
 one statement at a time. Result-bearing statements return a header, zero or more
-rows, and completion. Other statements return completion alone. Error ends the
-current exchange without completion. ParseFailure and ExecutionFailure leave the
-session ready; malformed payloads, unknown messages, and bad ordering close it.
+rows, and completion. Other statements return completion without rows.
+A statement failure sends Error in place of completion. Ready follows completion,
+ParseFailure or ExecutionFailure and carries transaction status and retained state.
+Malformed payloads, unknown messages and bad ordering close the session.
 Writing statements encode and size-check the header and every row before their commit or
 explicit-transaction statement completion. DML enumeration and disposal finish inside its undo
 bracket; DDL and transaction control prepare their fixed completion before execution/commit.
@@ -33,30 +34,19 @@ CS05045 identifies uncoded result failures and size refusals; already-coded fail
 their diagnostics. Size refusals correspond to SQLSTATE 54000 and report encoded bytes and
 ProtocolFrameHeader.MaxPayloadLength (currently 16 MiB) for each header/row. Neither path has an
 aggregate result cap. Writes retain their prepared payloads for delivery without re-encoding;
-reads retain only the current encoded frame. Diagnostics, when negotiated, immediately precede
+reads retain only the current encoded frame. Diagnostics, when present, immediately precede
 Error. A transport failure during delivery is terminal; a committed write is never reported as
 an ordinary statement failure (#1651).
-Evaluation faults are ExecutionFailure: division by zero, numeric overflow and a
-sign over a non-numeric operand carry messages that begin with `CS02001:`,
-`CS02002:` and `CS02003:`, and a statement whose parse or walk needs more
-stack than the server's thread has left, such as one within a high configured
-nesting limit or a `LIKE` match that backtracks through more wildcards than the
-stack holds, carries `CS05004:` (see the dialect's diagnostics table). A
-statement nested deeper than the engine's expression nesting limit (256 levels by
-default, configured per engine within 32..4096) is a ParseFailure whose message
-carries `CS00006`; it is refused before anything executes. A chain of `AND` or `OR`
-terms counts one level however long it is, so a 10,000-term predicate executes (see
-the dialect's expression nesting limit, #1151).
-A column reference in an `INSERT ... VALUES` row or a `LIMIT` or `OFFSET` count,
-a subquery's included, is an ExecutionFailure carrying `CS01005:`, raised while
-planning, so nothing executes and the session stays ready (#1165; a reference to a
-target column in VALUES used to end the session with `Internal`, and one in a
-subquery's count carried `CK00001:`).
-A function call whose arguments its function does not accept, such as `ABS(1, 2)`,
-`UPPER()`, `COALESCE()` or `COUNT(a, b)`, is an ExecutionFailure carrying
-`CS01006:`, raised while planning in every expression position, so nothing
-executes and the session stays ready (#1189; such a call used to return NULL, and a
-CHECK built on one was stored and never fired).
+ExecutionFailure carries a structured diagnostic. Division by zero uses `CS02001`,
+numeric overflow uses `CS02002` and a sign over a non-numeric operand uses `CS02003`.
+A parse or walk that exhausts the thread stack uses `CS05004`. The expression
+nesting limit (256 levels by default, configurable within 32..4096) produces
+ParseFailure with `CS00006` before execution. A chain of `AND` or `OR` terms counts
+as one level.
+A column reference in an `INSERT ... VALUES` row or in a `LIMIT` or `OFFSET` count,
+including a subquery's count, produces ExecutionFailure with `CS01005`. A function
+called with invalid arguments uses `CS01006`. Both failures arise during planning
+and leave the session ready.
 There is no pipelining or multiplexing. Terminate closes; Ping receives Pong while ready.
 
 The model-owned exchange has this order.
@@ -65,14 +55,18 @@ The model-owned exchange has this order.
 sequenceDiagram
     participant Client as "Sql.Client"
     participant Server as "Sql endpoint"
-    Client->>Server: Execute (5)
+    Client->>Server: Execute (64)
     opt Result set
-        Server-->>Client: ResultHeader (6)
+        Server-->>Client: ResultHeader (65)
         loop Each result
-            Server-->>Client: ResultRow (7)
+            Server-->>Client: ResultRow (66)
         end
     end
-    Server-->>Client: ResultComplete (8), or Error (10)
+    opt Diagnostics available
+        Server-->>Client: Diagnostics (14)
+    end
+    Server-->>Client: ResultComplete (67), or Error (10)
+    Server-->>Client: Ready (4) with statement status
 ```
 
 ## Payload layouts
@@ -84,14 +78,13 @@ must be nonnegative. Writers emit exactly the fields below with no padding.
 
 | Byte | Direction | Payload |
 | --- | --- | --- |
-| 5 Execute | Client to server | string statement, i32 parameterCount, repeated (string name, i32 encodedLength, encoded scalar component) |
-| 6 ResultHeader | Server to client | i32 format marker -2, i32 columnCount, repeated (string name, u8 DatabaseType, i32 MaxLength; -1 when unbounded) |
-| 7 ResultRow | Server to client | Concatenated self-describing scalar components, in column order; no count prefix |
-| 8 ResultComplete | Server to client | i64 affectedCount; -1 for queries, n for writes including RETURNING |
-| 9 Transaction | Reserved model identifier | No implemented payload; send transaction commands through Execute where supported |
+| 64 Execute | Client to server | string statement, i32 parameterCount, repeated (string name, i32 encodedLength, encoded scalar component) |
+| 65 ResultHeader | Server to client | i32 columnCount, repeated (string name, u8 DatabaseType, i32 MaxLength; -1 when unbounded) |
+| 66 ResultRow | Server to client | Concatenated self-describing scalar components, in column order; no count prefix |
+| 67 ResultComplete | Server to client | i64 affectedCount; -1 for queries, n for writes including RETURNING |
 
 Parameter names are unique and values contain exactly one component. Returned rows
-contain one component per header column; null carries its own type tag. SQL query completion uses -1; writes report their affected count. Explicit BEGIN/COMMIT/ROLLBACK are statement text on Execute, not type 9.
+contain one component per header column; null carries its own type tag. SQL query completion uses -1; writes report their affected count. Explicit BEGIN/COMMIT/ROLLBACK are statement text on Execute.
 
 ## Scalar component encoding
 
@@ -138,25 +131,16 @@ byte after the sign, including the terminator (FF). This is System.Decimal's
 
 Golden payload examples (hex): Execute("X", no parameters) =
 `00 00 00 01 58 00 00 00 00`; one header column ("id", Int64) =
-`FF FF FF FE 00 00 00 01 00 00 00 02 69 64 05 FF FF FF FF`; completion(42) =
+`00 00 00 01 00 00 00 02 69 64 05 FF FF FF FF`; completion(42) =
 `00 00 00 00 00 00 00 2A`. The existing server tests exercise these model payloads;
 ProtocolMessageTests additionally fixes these payload bytes.
 
-## Negotiated statement diagnostics (#1105)
+## Statement diagnostics
 
-The shared protocol is 2.1. Startup optionally appends the client's capability names;
-Ready returns the agreed version and the two-sided intersection. A negotiated 2.0
-session retains empty Ready and the existing model and Error bytes. An empty Ready
-from an older endpoint means 2.0 with no capabilities. Different majors are refused.
-Capability names are ordinal and append-only; model names are scoped with the
-lowercase endpoint family followed by a dot. The core owns `diagnostics` and frame 14.
-
-SQL and Graph register `ProtocolCapability.Diagnostics`. When agreed, one Diagnostics
-frame carries the bounded Warning/Error list immediately before Error on failure,
-or immediately before ResultComplete (PathsComplete for graph paths) on success.
-Information, including CS00009, is never sent. Error and result payloads are unchanged.
-Statement failures leave the server session ready. Model clients validate diagnostic
-ordering and preserve every code, severity, message, nullable offset and source line.
+If a statement has warnings or errors, SQL sends one bounded Diagnostics frame
+immediately before Error, ResultComplete or CopyComplete. Error carries the protocol
+category and plain detail. The client preserves codes, severity, messages and source
+locations in the diagnostic collection.
 
 Outbound SQL and Graph diagnostics are preflighted before any result or Error output.
 If the filtered Warning/Error list exceeds 4,096 entries or 1,048,576 encoded bytes,
@@ -183,17 +167,14 @@ failures roll back the statement before any result frame is sent.
 
 ## Offline diagnostic carriers (#1350)
 
-Offline refusals and unconfirmed commits now supply the model code through the existing
-exception Diagnostics carrier. Negotiated diagnostics use the existing frame and capability;
-legacy handshake and error text keeps a single code prefix. The wire version and framing are
-unchanged. Exception detail is unprefixed in process, and original causes remain attached.
+Offline refusals and unconfirmed commits carry their model codes in Diagnostics. The detail stays separate from the code.
 
 
 ## Record decode context (#1372)
 
 Confirmed record decoding errors keep the existing execution-failure frame and corruption code.
 Their message identifies the page and slot; the in-process nullable SlotIndex is not a new wire
-field. Existing diagnostic negotiation, protocol version and session lifetime are unchanged.
+field. The server sends diagnostic codes separately from the detail.
 
 ## SELECT-only execution analysis (#1522)
 
@@ -208,25 +189,19 @@ retains CS04021 for system-relation mutations. Hash-build grant exhaustion fails
 (53200) through the ordinary diagnostic carrier; the resx message contains no repeated code prefix.
 No standalone ANALYZE maintenance, persisted statistic or hash spill is introduced.
 
-## Execute transaction status (#1540, D5)
+## Statement status
 
-SQL and Graph advertise the shared `transaction-status` capability in protocol 2.1. Startup Ready
-keeps its version/capability payload. When negotiated, each Execute (also Graph ExecutePaths)
-ends with an existing Ready frame (byte 4) after ResultComplete/PathsComplete or a statement Error.
-Its payload is exactly one ASCII byte: `I` idle, `T` explicit transaction active, `E` explicit
-transaction failed. No new message identifier, protocol version or on-disk format is introduced.
-Unnegotiated peers retain their original bytes. Ping/Pong and terminal connection errors have no
-postamble. Malformed status payloads use CK07002 and are protocol violations.
+SQL Execute and CopyTo, Graph Execute and ExecutePaths, and Documents Execute and Command
+end with Ready (4) after completion or a statement failure. Its two bytes report
+transaction state (ASCII `I` idle, `T` active or `E` failed) and retained state (0 clean or
+1 requires reset). Invalid payloads are protocol violations (CK07002). Ping, Pong
+and terminal connection failures have no statement status.
 
-The capability also defines parameterless reset: Execute byte 5 carries the usual length-prefixed
-UTF-8 `ROLLBACK` followed by a zero Int32 parameter count. Success is ResultComplete byte 8 with
-an Int64 affected count of zero, then Ready `I`. An error or any other completion/status discards
-the connector. Clients never determine transaction state by recognizing user command text.
-
-PostgreSQL reports the same idle/active/failed distinction after a command cycle in
-`src/backend/tcop/dest.c:268-281` and `src/backend/access/transam/xact.c:5058-5090` (local PostgreSQL
-clone). This copies the state contract only; no source code is copied.
-
+Pool return rolls back active or failed transactions. SQL and Graph use Execute (64)
+with ROLLBACK and an empty parameter list, then ResultComplete (67) with a zero
+Int64. Documents uses Execute (64) with ROLLBACK and an empty JSON object, then
+Complete (66) with two zero Int64 counts. The client checks Ready after cleanup
+and reuses a connector only when it reports idle with no retained state.
 
 ### Kernel code convention (#1470)
 

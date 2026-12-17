@@ -53,7 +53,7 @@ public sealed class SqlPartialIndexWireTests
             "CREATE INDEX bad ON t(k) WHERE nextval('s')>0", cancellationToken: SqlClientTestHarness.Timeout(30)));
         await connection.ExecuteAsync("UPDATE t SET active=FALSE WHERE id=1", cancellationToken: SqlClientTestHarness.Timeout(30));
         await connection.ExecuteAsync("UPDATE t SET active=TRUE WHERE id=2", cancellationToken: SqlClientTestHarness.Timeout(30));
-        await connection.ExecuteAsync("CREATE VIEW predicates AS SELECT PREDICATE FROM INFORMATION_SCHEMA.INDEXES WHERE INDEX_NAME='uq'", cancellationToken: SqlClientTestHarness.Timeout(30));
+        await connection.ExecuteAsync("CREATE VIEW predicates AS SELECT PREDICATE FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME='uq'", cancellationToken: SqlClientTestHarness.Timeout(30));
 
         // Assert
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03037");

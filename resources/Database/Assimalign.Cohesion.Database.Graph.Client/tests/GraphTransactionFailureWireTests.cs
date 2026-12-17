@@ -27,10 +27,10 @@ public sealed class GraphTransactionFailureWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        (await connection.ExecuteAsync("CREATE (:Keep {name: 'k'})-[:LINK]->(:Keep {name: 'j'})", cancellationToken: harness.Token)).ShouldBe(3);
+        (await connection.ExecuteAsync("INSERT (:Keep {name: 'k'})-[:LINK]->(:Keep {name: 'j'})", cancellationToken: harness.Token)).ShouldBe(3);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        (await connection.ExecuteAsync("CREATE (:Pending {name: 'p'})", cancellationToken: harness.Token)).ShouldBe(1);
+        (await connection.ExecuteAsync("INSERT (:Pending {name: 'p'})", cancellationToken: harness.Token)).ShouldBe(1);
 
         // Act
         var failure = await Should.ThrowAsync<GraphClientException>(async () =>
@@ -44,11 +44,14 @@ public sealed class GraphTransactionFailureWireTests
 
         // Assert
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldContain("CG05001", Case.Sensitive);
+        failure.Diagnostics.ShouldContain(item => item.Code == "CG05001");
+        failure.Message.ShouldNotContain("CG05001:", Case.Sensitive);
         refused.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        refused.Message.ShouldContain("CG04007", Case.Sensitive);
+        refused.Diagnostics.ShouldContain(item => item.Code == "CG04007");
+        refused.Message.ShouldNotContain("CG04007:", Case.Sensitive);
         refusedRead.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        refusedRead.Message.ShouldContain("CG04007", Case.Sensitive);
+        refusedRead.Diagnostics.ShouldContain(item => item.Code == "CG04007");
+        refusedRead.Message.ShouldNotContain("CG04007:", Case.Sensitive);
         faultedState.ShouldBe(TransactionState.Faulted);
         connection.IsOpen.ShouldBeTrue();
         harness.Server.Sessions.ShouldHaveSingleItem().Id.ShouldBe(serverSession.Id);
@@ -70,10 +73,10 @@ public sealed class GraphTransactionFailureWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        (await connection.ExecuteAsync("CREATE (:Keep {name: 'k'})-[:LINK]->(:Keep {name: 'j'})", cancellationToken: harness.Token)).ShouldBe(3);
+        (await connection.ExecuteAsync("INSERT (:Keep {name: 'k'})-[:LINK]->(:Keep {name: 'j'})", cancellationToken: harness.Token)).ShouldBe(3);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        (await connection.ExecuteAsync("CREATE (:Pending {name: 'p'})", cancellationToken: harness.Token)).ShouldBe(1);
+        (await connection.ExecuteAsync("INSERT (:Pending {name: 'p'})", cancellationToken: harness.Token)).ShouldBe(1);
 
         // Act
         var labelRead = await connection.QueryAsync("MATCH (n:Missing) RETURN n.name", cancellationToken: harness.Token);
@@ -104,7 +107,7 @@ public sealed class GraphTransactionFailureWireTests
     /// <param name="code">The error code the rejection reports.</param>
     /// <param name="fragment">A fragment of the rejection's message, which the later refusal repeats as its cause.</param>
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Parse and request-validation failures abort the explicit transaction")]
-    [InlineData("MATCH (n RETURN n.name", ProtocolErrorCode.ParseFailure, "GQL parse error")]
+    [InlineData("MATCH (n RETURN n.name", ProtocolErrorCode.ParseFailure, "Expected ')'.")]
     [InlineData("MATCH (n:Keep) RETURN n", ProtocolErrorCode.ExecutionFailure, "ExecutePaths")]
     public async Task QueryAsync_RejectedStatementInsideExplicitTransaction_ShouldAbortTransaction(string statement, ProtocolErrorCode code, string fragment)
     {
@@ -113,13 +116,13 @@ public sealed class GraphTransactionFailureWireTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Pending {name: 'p'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:Pending {name: 'p'})", cancellationToken: harness.Token);
 
         // Act
         var failure = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.QueryAsync(statement, cancellationToken: harness.Token));
         var refused = await Should.ThrowAsync<GraphClientException>(async () =>
-            await connection.ExecuteAsync("CREATE (:Late)", cancellationToken: harness.Token));
+            await connection.ExecuteAsync("INSERT (:Late)", cancellationToken: harness.Token));
         var faultedState = transaction.State;
         await transaction.RollbackAsync(harness.Token);
 
@@ -127,8 +130,16 @@ public sealed class GraphTransactionFailureWireTests
         failure.Code.ShouldBe(code);
         failure.Message.ShouldContain(fragment, Case.Sensitive);
         refused.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        refused.Message.ShouldContain("CG04007", Case.Sensitive);
+        refused.Diagnostics.ShouldContain(item => item.Code == "CG04007");
+        refused.Message.ShouldNotContain("CG04007:", Case.Sensitive);
         refused.Message.ShouldContain(fragment, Case.Sensitive);
+        var cause = failure.Diagnostics.ShouldHaveSingleItem();
+        refused.Diagnostics[0].Code.ShouldBe("CG04007");
+        refused.Diagnostics[1].Code.ShouldBe(cause.Code);
+        refused.Diagnostics[1].Message.ShouldBe(cause.Message);
+        refused.Diagnostics[1].Start.ShouldBeNull();
+        refused.Diagnostics[1].End.ShouldBeNull();
+        refused.Message.ShouldNotContain(cause.Code + ":", Case.Sensitive);
         faultedState.ShouldBe(TransactionState.Faulted);
         connection.IsOpen.ShouldBeTrue();
         (await connection.QueryAsync("SHOW LABELS", cancellationToken: harness.Token)).ShouldBeEmpty();
@@ -138,7 +149,7 @@ public sealed class GraphTransactionFailureWireTests
     [Fact(DisplayName = "Cohesion Test [Graph.Client] - A result the server cannot encode aborts the explicit transaction")]
     public async Task QueryAsync_ResultEncodingFailsInsideExplicitTransaction_ShouldAbortTransaction()
     {
-        // Arrange: a conditional expression constructs a value beyond the negotiated codec depth bound.
+        // Arrange: a conditional expression constructs a value beyond the codec depth bound.
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using (var typed = await harness.Database.CreateSessionAsync(harness.Token))
         {
@@ -147,7 +158,7 @@ public sealed class GraphTransactionFailureWireTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Pending)", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:Pending)", cancellationToken: harness.Token);
 
         // Act
         var failure = await Should.ThrowAsync<GraphClientException>(async () =>
@@ -183,13 +194,13 @@ public sealed class GraphTransactionFailureWireTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Pending {name: 'p'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:Pending {name: 'p'})", cancellationToken: harness.Token);
         await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.QueryAsync("MATCH (n) RETURN m.name", cancellationToken: harness.Token));
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () => await transaction.CommitAsync(harness.Token));
-        (await connection.ExecuteAsync("CREATE (:After)", cancellationToken: harness.Token)).ShouldBe(1);
+        (await connection.ExecuteAsync("INSERT (:After)", cancellationToken: harness.Token)).ShouldBe(1);
 
         // Assert
         error.Diagnostics[0].Code.ShouldBe("CG04007");

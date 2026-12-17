@@ -97,7 +97,7 @@ public sealed partial class GqlQueryParser : QueryParser
 
         // SHOW has a deliberately separate grammar: catalog definitions are not graph elements.
         // Check attempted composition before generic capability errors (SET, DROP, etc.).
-        bool schemaStatement = IsSchemaStart();
+        bool schemaStatement = IsSchemaStartAt(_position);
         bool catalogStatement = Is("SHOW");
         bool transactionStatement = Is(GqlTransactionVocabulary.Start) || Is(GqlTransactionVocabulary.Begin) ||
             Is(GqlTransactionVocabulary.Commit) || Is(GqlTransactionVocabulary.Rollback) || Is("SAVEPOINT") || Is("RELEASE");
@@ -312,6 +312,7 @@ public sealed partial class GqlQueryParser : QueryParser
                 _tokens[i - 1].Type == TokenType.Colon && i - 1 != mapSeparatorPosition)) { continue; }
             if (i + 1 < _tokens.Count && _tokens[i + 1].Type == TokenType.Colon) { continue; }
             string value = token.Text.ToUpperInvariant();
+            if (patternDepth == 0 && RejectCreatePattern(value, i)) { return; }
             if (!existsPattern && patternDepth == 0 && value == "CALL" && ScanInlineCall(ref i, endExclusive ?? _tokens.Count))
             { inValueExpression = false; inPattern = false; inUpdate = false; continue; }
             if (valuePosition && (value is "WALK" or "TRAIL" or "SIMPLE" or "ACYCLIC" or "ANY" or "ALL" or "SHORTEST") &&
@@ -367,10 +368,10 @@ public sealed partial class GqlQueryParser : QueryParser
                 continue;
             }
             if (patternDepth == 0 && value is "WHERE" or "RETURN" or "WITH" or "LET" or "FILTER" or "FOR" or "UNWIND" or "SET" or "REMOVE") { inValueExpression = true; inPattern = false; }
-            if (patternDepth == 0 && value is "MATCH" or "RETURN" or "WITH" or "LET" or "FILTER" or "FOR" or "UNWIND" or "INSERT" or "CREATE" or "MERGE" or "NEXT") { inUpdate = false; }
+            if (patternDepth == 0 && value is "MATCH" or "RETURN" or "WITH" or "LET" or "FILTER" or "FOR" or "UNWIND" or "INSERT" or "MERGE" or "NEXT") { inUpdate = false; }
             if (patternDepth == 0 && value is "SET" or "REMOVE") { inUpdate = true; }
-            if (patternDepth == 0 && (value is "MATCH" or "CREATE" or "INSERT" or "MERGE" or "DELETE" || value == "NEXT" && IsQueryStartAt(i + 1))) { inValueExpression = false; }
-            if (patternDepth == 0 && value is "MATCH" or "CREATE" or "INSERT" or "MERGE") { inPattern = true; }
+            if (patternDepth == 0 && (value is "MATCH" or "INSERT" or "MERGE" or "DELETE" || value == "NEXT" && IsQueryStartAt(i + 1))) { inValueExpression = false; }
+            if (patternDepth == 0 && value is "MATCH" or "INSERT" or "MERGE") { inPattern = true; }
             if (patternDepth == 0 && value == "DELETE") { inPattern = false; }
 
             // n IS [NOT] LABELED A in WHERE is ISO's <labeled predicate>; IS NULL and truth
@@ -641,7 +642,14 @@ public sealed partial class GqlQueryParser : QueryParser
         AfterPrimary,
     }
 
-    private bool IsQueryStart() => Is("CALL") || Is("MATCH") || Is("OPTIONAL") || Is("CREATE") || Is("INSERT") || Is("MERGE") || Is("RETURN") ||
+    private bool RejectCreatePattern(string word, int index)
+    {
+        if (word != GqlClauses.Create || _tokens[index + 1].Type != TokenType.LeftParen) { return false; }
+        Error("CG00002", ErrorMessages.InsertPatternExpected, _tokens[index]);
+        return true;
+    }
+
+    private bool IsQueryStart() => Is("CALL") || Is("MATCH") || Is("OPTIONAL") || Is("INSERT") || Is("MERGE") || Is("RETURN") ||
         Is("LET") || Is("FILTER") || Is("FOR") || Is("UNWIND") || Is("WITH");
 
     private bool IsConjunctionAt(int index) => index >= 0 &&
@@ -663,7 +671,7 @@ public sealed partial class GqlQueryParser : QueryParser
         token.Type == TokenType.Keyword && token.Text.ToUpperInvariant() is "NEXT" or "FOR");
     private static bool IsReservedTemporal(Lexeme token) => token.Type is not (TokenType.String or TokenType.QuotedIdentifier) &&
         token.Text.ToUpperInvariant() is "CURRENT_DATE" or "CURRENT_TIMESTAMP" or "CURRENT_TIME" or "LOCAL_TIME" or "LOCAL_TIMESTAMP";
-    private bool IsQueryStartAt(int index) => IsWordAt(index, "CALL") || IsWordAt(index, "MATCH") || IsWordAt(index, "OPTIONAL") || IsWordAt(index, "CREATE") ||
+    private bool IsQueryStartAt(int index) => IsWordAt(index, "CALL") || IsWordAt(index, "MATCH") || IsWordAt(index, "OPTIONAL") ||
         IsWordAt(index, "INSERT") || IsWordAt(index, "MERGE") || IsWordAt(index, "RETURN") || IsWordAt(index, "LET") || IsWordAt(index, "FILTER") ||
         IsWordAt(index, "FOR") || IsWordAt(index, "UNWIND") || IsWordAt(index, "WITH");
 

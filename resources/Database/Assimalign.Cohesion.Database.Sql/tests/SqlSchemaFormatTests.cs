@@ -16,20 +16,20 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlSchemaFormatTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql] - Schema v12: unclean v11 applied and pending artifacts refuse before any file write (#1787)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Schema v13: unclean v12 applied and pending artifacts refuse before any file write (#1787)")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task OpenDatabaseAsync_V11RecordedSchema_ShouldPreserveEveryDurableImage(bool pending)
+    public async Task OpenDatabaseAsync_V12RecordedSchema_ShouldPreserveEveryDurableImage(bool pending)
     {
         // Arrange
         var storage = new CrashCaptureSqlStorageStrategy();
-        await using (var engine = SqlDatabaseEngine.Create("v11-refusal", new() { StorageStrategy = storage }))
+        await using (var engine = SqlDatabaseEngine.Create("v12-refusal", new() { StorageStrategy = storage }))
         {
             var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
             var schema = new SqlCompiledSchema(SqlCompiledSchema.CurrentFormat, "app", false, [],
                 [new("t", "Tests:Row", [new("a", DatabaseType.Int32, true)], null, [new("ix", ["a"])], [])], []);
             await database.ApplySchemaAsync(schema, CancellationToken.None);
-            string document = schema.CanonicalDocument.Replace(SqlCompiledSchema.CurrentFormat, "cohesion/database-schema/v11", StringComparison.Ordinal);
+            string document = schema.CanonicalDocument.Replace(SqlCompiledSchema.CurrentFormat, "cohesion/database-schema/v12", StringComparison.Ordinal);
             string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(document)));
             if (pending)
             {
@@ -46,7 +46,7 @@ public sealed class SqlSchemaFormatTests
         var data = storage.GetDurableImage("app");
 
         // Act
-        await using (var refusing = SqlDatabaseEngine.Create("v11-refusal", new() { StorageStrategy = storage }))
+        await using (var refusing = SqlDatabaseEngine.Create("v12-refusal", new() { StorageStrategy = storage }))
         {
             var error = await Should.ThrowAsync<SqlSchemaValidationException>(async () =>
                 await refusing.OpenDatabaseAsync("app", CancellationToken.None));
@@ -81,7 +81,7 @@ public sealed class SqlSchemaFormatTests
         var detail = error.Errors.ShouldHaveSingleItem();
         detail.Code.ShouldBe(SqlSchemaValidationErrorCode.InvalidDocument);
         detail.Declaration.ShouldBe("schema.format");
-        error.Message.ShouldContain("cohesion/database-schema/v12");
+        error.Message.ShouldContain("cohesion/database-schema/v13");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Schema format: v4 SDK artifacts cannot enter Apply or Verify")]
@@ -212,7 +212,7 @@ public sealed class SqlSchemaFormatTests
         detail.Code.ShouldBe(SqlSchemaValidationErrorCode.InvalidDocument);
         detail.Declaration.ShouldBe("schema.format");
         error.Message.ShouldContain("cohesion/database-schema/v4", Case.Sensitive);
-        error.Message.ShouldContain("cohesion/database-schema/v12", Case.Sensitive);
+        error.Message.ShouldContain("cohesion/database-schema/v13", Case.Sensitive);
         error.Message.ShouldContain("Rebuild", Case.Sensitive);
         error.Message.ShouldContain("recreate", Case.Sensitive);
     }

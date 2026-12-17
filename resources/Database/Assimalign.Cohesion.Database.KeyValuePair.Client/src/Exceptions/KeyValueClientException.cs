@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Client;
 /// </remarks>
 public sealed class KeyValueClientException : Exception
 {
-    /// <summary>Gets the read-only diagnostics collection, which is always empty for this model.</summary>
+    /// <summary>Gets the read-only diagnostic collection supplied by the server.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics { get; } = Array.Empty<Diagnostic>();
 
     /// <summary>
@@ -48,6 +48,7 @@ public sealed class KeyValueClientException : Exception
     public KeyValueClientException(KeyValueClientErrorKind kind, ProtocolErrorCode code, string message, Exception? innerException)
         : base(message, innerException)
     {
+        if (innerException is DatabaseClientException client) { Diagnostics = client.Diagnostics; }
         Kind = kind;
         Code = code;
     }
@@ -64,14 +65,13 @@ public sealed class KeyValueClientException : Exception
 
     /// <summary>
     /// Indicates whether the failure left the connection usable. Command-level
-    /// failures, completed malformed results and local capability refusals allow reuse.
+    /// failures and completed malformed results allow reuse.
     /// </summary>
     public bool ConnectionUsable => Kind is KeyValueClientErrorKind.ParseFailure
         or KeyValueClientErrorKind.ExecutionFailure
         or KeyValueClientErrorKind.TransactionAborted
         or KeyValueClientErrorKind.NotAuthorized
-        or KeyValueClientErrorKind.MalformedResult
-        or KeyValueClientErrorKind.UnsupportedCapability;
+        or KeyValueClientErrorKind.MalformedResult;
 
     /// <summary>
     /// Translates a shared-core <see cref="DatabaseClientException"/> into a

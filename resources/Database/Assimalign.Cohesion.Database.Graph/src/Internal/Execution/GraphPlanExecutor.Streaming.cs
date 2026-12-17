@@ -18,7 +18,7 @@ internal static partial class GraphPlanExecutor
 {
     private static async ValueTask<DatabaseResult> ExecuteReadAsync(GraphDatabase database, GraphOperation operation,
         GraphPlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token,
-        bool paths, bool scalarsOnly, bool compositeValues)
+        bool paths, bool scalarsOnly)
     {
         var budget = operation.QueryBudget ??= new ExpansionBudget();
         using var executionMemory = budget.Memory.Reserve(512);
@@ -35,7 +35,7 @@ internal static partial class GraphPlanExecutor
                 if (i == plan.Stages.Count - 1)
                 {
                     return await ExecuteCompositeAsync(database, operation, composite.Composite with { Warnings = plan.Warnings },
-                        token, paths, scalarsOnly, compositeValues, source).ConfigureAwait(false);
+                        token, paths, scalarsOnly, source).ConfigureAwait(false);
                 }
                 source = StreamCompositeBindingsAsync(database, operation, composite.Composite, source, token);
             }
@@ -61,7 +61,7 @@ internal static partial class GraphPlanExecutor
             return new GraphMutationResult(0, plan.Warnings);
         }
         return await ProjectResultAsync(database, operation, plan, source, parameters, token,
-            paths, scalarsOnly, compositeValues, 0).ConfigureAwait(false);
+            paths, scalarsOnly, 0).ConfigureAwait(false);
     }
 
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> SeedBindingAsync(GraphBindingLayout layout, ExpansionBudget budget,
@@ -365,8 +365,7 @@ internal static partial class GraphPlanExecutor
 
     private static async ValueTask<DatabaseResult> ProjectResultAsync(GraphDatabase database, GraphOperation operation,
         GraphPlan plan, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> input,
-        IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths, bool scalarsOnly,
-        bool compositeValues, long affected)
+        IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths, bool scalarsOnly, long affected)
     {
         if (plan.Grouping is { } grouping) { input = StreamGroupsAsync(grouping, input, operation, parameters, token); }
         var compositeColumns = plan.Projections.Select(projection => projection.MayBeComposite).ToArray();
@@ -403,9 +402,7 @@ internal static partial class GraphPlanExecutor
                     for (int i = 0; i < row.Length; i++)
                     {
                         bool unsigned = row[i] is byte or ushort or uint or ulong;
-                        if (unsigned && !compositeValues)
-                        { throw new GraphPlanningException("CG07016", ErrorMessages.CompositeCapabilityRequired, plan.Query.Location); }
-                        if (unsigned || compositeValues && row[i] is decimal)
+                        if (unsigned || row[i] is decimal)
                         { valueColumnsAdded |= !compositeColumns[i]; compositeColumns[i] = true; }
                     }
                 }

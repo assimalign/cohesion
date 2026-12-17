@@ -40,7 +40,6 @@ public sealed partial class SqlIndexKeyEncodingTests
                 { ((long)Encode(type, value, collation, order).Length).ShouldBeLessThanOrEqualTo(bound, type + "/" + collation.Name); }
             }
         }
-        SqlRowCodec.TryGetMaximumKeyLength(new DatabaseTypeInfo(DatabaseType.String, 1), Collation.Invariant, out _).ShouldBeFalse();
         SqlRowCodec.TryGetMaximumKeyLength(new DatabaseTypeInfo(DatabaseType.Null), Collation.Binary, out _).ShouldBeFalse();
     }
 

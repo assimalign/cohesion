@@ -1,5 +1,15 @@
 # Assimalign.Cohesion.Database.Documents.Language — Design
 
+## Type naming: the `Oql` prefix
+
+Every public type in this package carries the `Oql` prefix (`OqlQueryParser`, `OqlSelectStatement`,
+`OqlClauses`), and the documents call the language OQL, although the grammar follows SQL++ rather
+than ODMG OQL. The prefix is the name of the Documents query language in this product, not a claim
+of ODMG conformance, and it stays (owner decision, 2026-12-16). A rename to a SQL++-derived prefix
+was considered and rejected: the prefix reads well, matches `Sql` and `Gql` in length and shape, and
+a `+` cannot appear in a type name. New types in this package take the same prefix. The retired
+ODMG words are listed under "SQL++ reservations and retired ODMG words".
+
 ## Parser entry contract (#1264)
 
 OQL uses the shared non-virtual QueryParser.Parse template. The model supplies protected
@@ -162,7 +172,8 @@ Lexical recognition preserves the established vocabulary so rejected constructs 
 | `CREATE COLLECTION` | Yes | One database-local collection, optionally `IF NOT EXISTS` |
 | `DROP COLLECTION` | Yes | One database-local collection, optionally `IF EXISTS` |
 | `CREATE INDEX` | Yes | 1..32 ordered scalar paths, one DISTINCT ARRAY key or USING FTS on paths. Scalar B-trees support UNIQUE. All support IF NOT EXISTS |
-| `DROP INDEX` | Yes | One named index in one collection, optional IF EXISTS; ON is required |
+| `CREATE VECTOR INDEX` | Yes | One path marked VECTOR, required dimension and optional similarity. Supports IF NOT EXISTS |
+| `DROP INDEX` or `DROP VECTOR INDEX` | Yes | One named index in one collection, optional IF EXISTS and required ON |
 | `SUBQUERY` | Yes | Parenthesized SELECT returns an array; lexical correlation and DML expression positions execute |
 | `EXISTS` | Yes | Unary collection operator; arrays test nonemptiness, MISSING propagates, other inputs give NULL |
 | `MERGE` | Yes | Lookup and key-equality ANSI forms execute snapshot-staged UPDATE, DELETE and INSERT actions with optional RETURNING (#1804) |
@@ -384,13 +395,11 @@ The engine binds only the target image (alias or implicit collection binding), v
 contexts before writes, and uses SELECT projection names/types and JSON semantics. Aggregate
 placement fails CD05001; duplicate output names retain CD01003; parameters retain CD01005.
 The [dialect contract](DIALECT.md#returning-1727) records pre/post images, stable output order,
-owned rows, budget CD05018 and the unnegotiated existing-wire completion contract. EXPLAIN adds
+owned rows, budget CD05018 and the statement completion and Ready contract. EXPLAIN adds
 Returning/ReturningValue while retaining its nonexecuting behavior. OqlReturningParserTests,
 OqlExecutionConformanceTests, DocumentReturningTests and DocumentReturningWireTests cover the
 parser, in-process execution and both transports. No disk or frame format changes.
-Older clients can reject the successful completion after an autocommit write has committed,
-so retrying may repeat the write; disconnect rolls back explicit uncommitted work. The dialect
-states both outcomes beside the compatibility contract, and permanent wire probes cover them.
+A disconnect rolls back explicit uncommitted work. An autocommit write may already have committed.
 
 ## Window AST and grammar (#1805)
 
@@ -820,8 +829,12 @@ metadata     := META '(' [identifier] ')' '.' (id | version)
 create-collection := CREATE COLLECTION [IF NOT EXISTS] collection
 drop-collection   := DROP COLLECTION [IF EXISTS] collection
 create-index := CREATE [UNIQUE] INDEX [IF NOT EXISTS] identifier ON collection '(' index-path [INCLUDE MISSING] (',' index-path)* ')'
+create-vector-index := CREATE VECTOR INDEX [IF NOT EXISTS] identifier ON collection '(' index-path VECTOR ')' WITH vector-options
+vector-options := '{' dimension [',' similarity] '}' | '{' similarity ',' dimension '}'
+dimension    := '"dimension"' ':' integer
+similarity   := '"similarity"' ':' string
 index-path   := (identifier | '[' string ']') ('.' identifier | '[' integer ']' | '[' string ']')*
-drop-index   := DROP INDEX [IF EXISTS] identifier ON collection
+drop-index   := DROP [VECTOR] INDEX [IF EXISTS] identifier ON collection
 collection   := identifier | COHESION_SCHEMA '.' identifier
 projection   := expression [AS label]
 label        := identifier | quoted-identifier | reserved-word
@@ -1071,11 +1084,7 @@ and EXPLAIN transaction control remain unsupported. Each parse accepts only one 
 OqlTransactionParserTests covers commands, isolation, spans, malformed text, contextual names and
 savepoint refusals. The keyword-disposition corpus and Documents' advertised-clause execution
 corpus include the enabled transaction capabilities. In-process and wire sessions accept these
-controls. Documents negotiates Ready transaction-status after Execute and Command; pooled reset
-uses Execute 64 / Complete 66 and requires both completion counts zero and Idle status. Legacy
-peers without status cannot certify reuse and are discarded. A server refuses text transaction
-control with CD07002 when the peer did not negotiate transaction-status, before any transaction
-is touched, so a legacy pool cannot inherit an open transaction.
+controls. Ready follows Execute and Command. A pooled reset uses Execute 64 and Complete 66, then checks both counts and the idle status.
 No wire request identifier, protocol version or persisted format changes (#1725 OQ-T2).
 
 ### UPDATE (#1133)
@@ -1169,9 +1178,22 @@ The engine design records atomicity, serialization and duplicate/conflict behavi
 
 ## Index DDL (#1135)
 
+`CREATE VECTOR INDEX` extends `OqlCreateIndexExpression` with nullable
+`VectorDimension` and `VectorSimilarity`. A vector definition always has both,
+with the metric canonicalized and its default resolved. The parser checks one
+document path followed by contextual VECTOR, the 1–2,000 dimension and the two
+literal WITH options. Other options use CD02029 and incompatible key or clause
+placement uses CD03029. DROP with or without VECTOR produces the same
+`OqlDropIndexExpression`. No new reserved word or wire field is needed.
+
+The two distance functions and their aliases use `OqlCallExpression` with exactly
+three arguments. The metric position also accepts a double-quoted string.
+The engine validates explicit string operands and metrics, resolves parameter
+arrays and chooses the access path. See [Vector indexes and nearest neighbors](DIALECT.md#vector-indexes-and-nearest-neighbors).
+
 The optional `USING FTS` suffix sets `OqlCreateIndexExpression.FullTextAnalyzer` to the
-analyzer name, including `simple` when WITH is absent. A null property preserves ordinary
-index behavior. Both suffix words remain contextual. Capability validation admits WITH
+analyzer name, including `simple` when WITH is absent. Other index kinds leave this property null.
+Both suffix words remain contextual. Capability validation admits WITH
 immediately after this suffix. A small option-object parser admits only a string analyzer
 here and a string index name for SEARCH. Both functions reuse `OqlCallExpression` and
 ordinary parameters and paths. The language checks arity, option shape and the query

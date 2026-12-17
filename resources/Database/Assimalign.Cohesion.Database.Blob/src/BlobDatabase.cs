@@ -152,7 +152,7 @@ public sealed class BlobDatabase : DatabaseInstance
     internal bool IsOffline => DataStorage.IsOffline;
 
     /// <summary>
-    /// Gets the coded message (<see cref="WorkerFailureCode"/>) with which
+    /// Gets the refusal message (<see cref="WorkerFailureCode"/>) with which
     /// <see cref="BlobDatabaseServer"/> refuses the database's handshakes and exchanges while a
     /// background worker of its engine holds a failure of it
     /// (<see cref="DatabaseEngine.HasFailingWorker"/>), or null while none does (owner decision 42
@@ -176,7 +176,7 @@ public sealed class BlobDatabase : DatabaseInstance
     /// </remarks>
     internal string? GetWorkerFailureRefusal()
         => !IsOffline && _engine.HasFailingWorker(Name)
-            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, _workerFailureRefusalFormat, WorkerFailureCode, Name, OfflineCode)
+            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, _workerFailureRefusalFormat, Name)
             : null;
 
     /// <summary>

@@ -139,10 +139,8 @@ matching an ambient activity's source name and trace id cannot prove which excha
 The public BCL activity also lets diagnostics inspect or enrich the server span without
 depending on the runtime module's implementation.
 
-**Compatibility with 10.0.0-preview.1.** The activity contract is additive; existing interface
-implementations need no new member. HTTP logging's behavior changes: its `span.id` now names
-the exchange's server span, rather than the inbound parent span, and its `trace.id` reads the
-server's request-id feature even without an inbound header (decision 15).
+HTTP logging uses the exchange's server span for `span.id` and the server's request-id feature
+for `trace.id`, even without an inbound trace header.
 
 **`IWebResponseStartingFeature`** registers `OnStarting(Func<object?, Task>, object?)` callbacks
 before final-head serialization (#1156). They run once in reverse registration order, whether the
@@ -158,8 +156,7 @@ and removals are reapplied before the server sends an unstarted buffered replace
 own 500 after discarding application headers. Replacement status, body, framing and representation
 metadata remain the replacement's: connection-specific fields, Content-Length, Trailer, content
 metadata, validators and digests are excluded even when explicitly preserved, so the transport
-calculates the new length. This corrects the hook added after preview.1 without a preview.1 break;
-invalid callback fields are refused again. The optional `preservedHeaders` registration argument
+calculates the new length. The optional `preservedHeaders` registration argument
 also retains final values or absence of policy headers that a callback accepts without changing.
 Only syntactically valid unchanged application fields are retained; a refused application value
 cannot reappear on the clean replacement. Callback-modified invalid fields are still refused.
@@ -169,16 +166,11 @@ early cache-selection `Vary`. The server has no middleware-specific header list.
 boundary no longer removes their fields. A custom server must honor this lifetime to use those
 middleware; they throw explicitly when the feature is missing. There is no DI dependency.
 
-**Compatibility with 10.0.0-preview.1.** The new contract adds no members to existing interfaces.
-Header staging now happens at head commit and survives an outer boundary; custom servers using
-SecurityHeaders or CORS must provide the hook. Web.Server is already public in App.Web, so their
-new references require no framework-member change.
-
 **`IWebResponseCompletionFeature`** is the response-transmission seam. The default server installs
 it on every exchange and invokes callbacks in registration order after writing the response to the
 transport. Callback failures are isolated: every callback runs even if a preceding one throws,
-and the default server retains and reports each failure (#1410). This changes the preview.1
-behavior, which skipped later callbacks after the first failure. Registration after completion throws `InvalidOperationException`. This lets a terminal
+and the default server retains and reports each failure (#1410). Registration after completion
+throws `InvalidOperationException`. This lets a terminal
 defer lifecycle signals until its acknowledgement has been sent: a route that answers `202` and
 then stops the application can wait until the `202` is on the wire.
 Output caching also uses this seam so starting-callback policy changes and transmission failure govern
@@ -218,9 +210,8 @@ runs.
 
 A connection lost before the body completes is cancellation, including an HTTP/1.1 body cut short
 by EOF (#1439, owner decision 45). The read throws `OperationCanceledException` with the exchange's
-`RequestCancelled` token, and the client-fault feature remains `null`. This replaces #1340's
-incomplete-body `400` and changes the transport exception observable in 10.0.0-preview.1 on the
-terms of decision 15; malformed syntax and configured limits still report their status.
+`RequestCancelled` token, and the client-fault feature remains `null`. Malformed syntax and
+configured limits still report their status.
 
 **`IWebResponseClientFaultFeature`** reports `ResponseAbortedByClient` (#1432): the transport ended
 the response because the peer abandoned it or failed the minimum response data rate. The value
@@ -460,9 +451,7 @@ once, in one of three ways, chosen by how its pipeline ended:
   cancelled exchange, so no completion callback runs, and telemetry records
   `error.type=request_canceled` with the status already sent. The original exception remains
   available through ErrorHandling's diagnostics; the server classifies the transport outcome.
-  This changes preview.1 behavior, which could run completion callbacks after the abort, and
-  corrects the later telemetry implementation's success report. No feature contract is added
-  to the Web root; `IHttpContext.RequestCancelled` carries the cancellation.
+  `IHttpContext.RequestCancelled` carries the cancellation.
 - **Why "started" decides.** Once the final response head is on the wire (a
   streamed write or flush through the raw body sink — `Http.Streaming`, server-sent
   events), a replacement status can no longer reach the peer, and `SendAsync` would
@@ -499,8 +488,6 @@ once, in one of three ways, chosen by how its pipeline ended:
   `500` or a reset. Each callback runs in registration order even if a previous one throws
   (#1410). Completion collects all failures in an `AggregateException`; the server reports each
   callback's exception separately through its event source, without changing the sent response.
-  This is a behavioral break from 10.0.0-preview.1, which skipped the remaining callbacks; in
-  particular, an earlier failure can no longer suppress a later callback such as a deferred stop.
 - **The connection-level catch remains** for what is left: a receive-side failure the
   transport surfaced and an HTTP/1.1 send failure. Either way the connection cannot
   carry another request, so it is logged (see "Diagnostics"), `Abort`-ed, and the
@@ -564,9 +551,7 @@ the exchange (`request_canceled`) instead of staging a `500`.
 control frame, or another connection error after dispatch cancels every affected exchange. Its body
 read throws `OperationCanceledException` with the exchange's `RequestCancelled` token and no client
 fault status. The existing host cancellation boundary ends it as `request_canceled`, with no Error
-log, `OnException`, or staged `500`; an unstarted response has no status on the server span. The
-transport's former `IOException` made this an application fault. That streaming-body behavior was
-introduced after 10.0.0-preview.1, which buffered the HTTP/3 body before dispatch.
+log, `OnException` or staged `500`. An unstarted response has no status on the server span.
 
 **HTTP/1.1 and HTTP/2 connection loss (#1439, owner decision 45).** Both follow the same
 exchange-cancellation contract. A pending body read throws `OperationCanceledException` carrying
@@ -574,10 +559,7 @@ the exchange's `RequestCancelled` token, already fired, even if the handler pass
 HTTP/1.1 includes incomplete EOF after dispatch as well as a reset; HTTP/2 includes connection loss
 and a peer's `RST_STREAM`. Neither latches a client-fault status. `UseErrorHandling()` lets the
 cancellation reach the host, which reports `request_canceled` without an Error log, `OnException`,
-or a staged `500`; no response status is reported before a response starts. This is a behavioral
-break from 10.0.0-preview.1: HTTP/1.1 could surface an I/O failure and run the exception hook, and
-HTTP/2 reported the stream token instead of the exchange token. It also changes the later
-HTTP/1.1 `400` handling for an incomplete body ended by EOF into cancellation. Invalid framing and
+or a staged `500`. No response status is reported before a response starts. Invalid framing and
 body-limit violations retain their client-fault statuses.
 
 **Response-side client faults (#1432).** The host publishes the transport's
@@ -594,10 +576,7 @@ that wraps a transport write failure still ends in cancellation with the exchang
 `OnException` or `OnError`, no replacement response and no Error log. The host's last-resort
 pipeline boundary also reads the report when the application uses no exception middleware.
 Telemetry records `request_canceled` with the started response's status, and completion callbacks
-do not run. Compared with 10.0.0-preview.1, a peer-abandoned response whose exception is wrapped
-no longer runs the application's fault observer. HTTP/1.1 already enforced its configured response
-rate in preview.1; HTTP/2 and HTTP/3 response-rate reclamation arrived later in #1384. The additive
-Web.Server feature leaves existing Web interfaces unchanged.
+do not run.
 
 Catching bare `Exception` at each of these points is a deliberate, documented
 departure from the "catch specific exceptions" rule. This is a **fault-isolation
@@ -651,10 +630,7 @@ QUIC's `CloseDeliveryTimeout` (five seconds by default) bounds its delivery wait
 the host aborts that wait when the remaining stop budget expires first. Thus delivery receives
 the shorter of those two budgets. When the host budget expires, the server keeps its existing
 one-second abort-unwind allowance. A peer withholding receive credit cannot leave transport
-delivery waiting for five seconds after a shorter host budget expires. Previously the abort
-registration was disposed before connection disposal, so `StopAsync` could return after its abort grace while QUIC still
-waited. That ordering defect arose after 10.0.0-preview.1; the tag had neither the two-phase
-drain nor `CloseDeliveryTimeout`.
+delivery waiting for five seconds after a shorter host budget expires.
 
 | Signal | Fires | Carries |
 | --- | --- | --- |
@@ -1013,11 +989,6 @@ only a source name and trace id would still confuse different exchanges sharing 
 The optional contract belongs in `Web.Server`; existing interfaces and the Web root stay
 unchanged. A custom server may omit it.
 
-This is a behavior break from 10.0.0-preview.1 on decision 15's terms: HTTP logging formerly
-copied the inbound parent span id and omitted correlation without a valid header. It now logs
-the server span id when present, omits the span id otherwise, and logs the server's request id
-even for an unparented request.
-
 **No listener, no cost.** `Start` reads `ActivitySource.HasListeners()` and the two instruments'
 `Enabled`. With all three off it creates no activity, reads no request state, records nothing, and
 `Stop` returns at once. What is left on every exchange is the request id: one small object set on the
@@ -1125,11 +1096,8 @@ or shipped visibility grant crosses an assembly boundary. The entry-point host's
 forwarding prefix covers this provider, while
 an application constructing this server directly chooses its own diagnostics listeners.
 
-**Compatibility:** preview.1 had no server EventSource. Compared with the interim #147 logger,
-the category changes from `Assimalign.Cohesion.Web.Hosting.WebApplicationServer` to
-`Assimalign.Cohesion.Web.Server`, dotted attributes become the camelCase payload names above,
-and exception stacks and per-host logger attribution are lost. Decision 49 accepts this preview
-behavior change together with #1399's entry-point default forwarding in the same integration.
+The provider uses camelCase payload names and omits exception stacks and per-host logger
+attribution.
 
 ## AOT posture
 
@@ -1171,7 +1139,7 @@ This differs from completion callbacks, which isolate failures after a response 
 A starting callback may cancel its exchange and return normally. After `SendAsync` returns,
 finalization rechecks the exchange and shutdown tokens, reports cancellation instead of a sent
 response, and skips completion callbacks. The span and duration record `request_canceled` without
-an unsent status. This corrects the new hook's behavior; 10.0.0-preview.1 had no starting callbacks.
+an unsent status.
 
 A head refused by `InvalidResponseField` is still unstarted. Http.Streaming now reads the same
 transport commitment state for `HasStarted` (#1388), so a refused `StartAsync` or `CompleteAsync`
@@ -1184,9 +1152,8 @@ streamed head and stages a buffered replacement. Status, body, framing and repre
 are the replacement's. Replay excludes connection-specific fields, Content-Length, Trailer, content
 type/encoding/language/location/range/disposition, validators, digests and Accept-Ranges, including
 their removal or explicit preservation by a callback. The transport derives the new body length;
-callback policy fields still survive. These replay corrections affect the hook introduced after
-10.0.0-preview.1 and add no public surface or preview.1 behavior break. Application
-fields that callbacks neither changed nor explicitly preserved are not carried into the server's 500. An invalid field added
+callback policy fields still survive. The server's 500 omits application fields that callbacks
+neither changed nor explicitly preserved. An invalid field added
 by a callback is still rejected; it is never sanitized or sent. The no-callback path takes no header
 snapshot. The optional `preservedHeaders` argument copies policy header keys at registration and
 retains their final values or absence after all callbacks succeed, even if unchanged. This covers
@@ -1195,13 +1162,12 @@ without a middleware-specific list in the server or copying unrelated applicatio
 Unchanged preserved fields must have a valid field name and no forbidden control character in any
 value, matching transport validation. Invalid application values are omitted from replay so they
 cannot defeat the replacement 500; valid policy fields survive. Callback-modified invalid fields
-still fail transport validation. This is a correction to the post-preview.1 hook, with no released
-preview.1 behavior change.
+still fail transport validation.
 
-Compared with 10.0.0-preview.1, the contract is additive. Callback exceptions abort the exchange;
-security/CORS fields now stage at commit, including error responses caught by an outer boundary.
-Custom servers must publish and drive the contract for middleware that requires it. The server always installs its response-starting interceptor, including when the caller supplies
-no listener interceptors. Web.Server is already an App.Web member and the Hosting closure gains no assembly.
+Callback exceptions abort the exchange. Security and CORS fields are staged at commit, including
+on error responses caught by an outer boundary. Custom servers must publish and drive the
+contract for middleware that requires it. The server installs its response-starting interceptor
+even when the caller supplies no listener interceptors.
 
 ## Exception messages (#1467, #1471)
 
@@ -1214,7 +1180,6 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 The expected rejection or cancellation messages are cached in static readonly fields: `ServerDrainBudgetExceeded`. Their ordinary lifecycle paths perform no resource lookup per exception.

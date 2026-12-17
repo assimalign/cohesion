@@ -40,7 +40,7 @@ public sealed class SqlRetainedStateResetTests
             : new InMemoryConnectionListener();
         await listener.BindAsync(timeout.Token);
         var family = scenario == "declared-reset"
-            ? new ProtocolMessageFamily("Alternate", [ProtocolCapability.TransactionStatus], "CLEAR SESSION", 5, 6, 7, 8, 9)
+            ? new ProtocolMessageFamily("Alternate", [], "CLEAR SESSION", 64, 65, 66, 67)
             : SqlProtocol.Family;
         await using var client = DatabaseClient.Create(new()
         {
@@ -90,14 +90,14 @@ public sealed class SqlRetainedStateResetTests
                 while (await channel.Reader.ReadFrameAsync(timeout.Token) is { } frame)
                 {
                     if (frame.Type == ProtocolMessageType.Terminate) { break; }
-                    frame.Type.ShouldBe((ProtocolMessageType)5);
+                    frame.Type.ShouldBe((ProtocolMessageType)64);
                     string sql = ProtocolExecuteMessage.Decode(frame.Payload.Span).Statement;
                     requests.Enqueue(sql);
                     if (sql == "BEGIN") { active = true; }
                     if (sql == "ROLLBACK") { active = false; }
                     if (sql == "SELECT nextval('s')") { retained = true; }
                     if (sql == family.ResetStatement) { retained = false; }
-                    await Send((ProtocolMessageType)8, new ProtocolResultCompleteMessage(0).Encode());
+                    await Send((ProtocolMessageType)67, new ProtocolResultCompleteMessage(0).Encode());
                     await Send(ProtocolMessageType.Ready, new ProtocolTransactionStatusMessage(
                         active ? ProtocolTransactionStatus.Active : ProtocolTransactionStatus.Idle, retained).Encode());
                 }
@@ -121,10 +121,10 @@ public sealed class SqlRetainedStateResetTests
 
         protected override async ValueTask<bool> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer, CancellationToken cancellationToken)
         {
-            await writer.WriteFrameAsync(new((ProtocolMessageType)5, ProtocolExecuteMessage.Create(_statement).Encode()), cancellationToken);
+            await writer.WriteFrameAsync(new((ProtocolMessageType)64, ProtocolExecuteMessage.Create(_statement).Encode()), cancellationToken);
             await writer.FlushAsync(cancellationToken);
             var frame = await reader.ReadFrameAsync(cancellationToken);
-            frame.ShouldNotBeNull().Type.ShouldBe((ProtocolMessageType)8);
+            frame.ShouldNotBeNull().Type.ShouldBe((ProtocolMessageType)67);
             MarkResponseComplete();
             return true;
         }

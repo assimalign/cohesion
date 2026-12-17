@@ -13,7 +13,7 @@ using Assimalign.Cohesion.Database.Types;
 namespace Assimalign.Cohesion.Database.Graph.Protocol.Internal;
 
 /// <summary>Encodes Graph composite values, exact Decimal bits and scalar DatabaseValueCodec components.</summary>
-/// <remarks>This format requires GraphProtocol.CompositeValues. It is never an index key format.
+/// <remarks>This wire format is independent of index keys.
 /// Lists decode to object arrays; maps decode to read-only ordinal string dictionaries.</remarks>
 internal static class GraphValueEncoding
 {

@@ -67,9 +67,7 @@ collection once on first access. Consumers may register their own typed features
 `connection.Features.Set(feature)`, look up by exact name or `Get<TFeature>()`, or hide an inherited
 name with `Remove(name)`. Cache a feature when using it repeatedly during I/O.
 
-Adding `Features` to `IConnection`, `IMultiplexedConnection`, and `IDatagramConnection` breaks direct
-implementers of 10.0.0-preview.1. The guided bases provide the implementation; see the accepted
-breaking change and layering rules in [DESIGN.md](DESIGN.md).
+The guided bases implement `Features`. See [DESIGN.md](DESIGN.md) for the layering rules.
 
 ## Multiplexed stream lifecycle
 
@@ -82,10 +80,9 @@ empty input buffer before concluding no bytes remain; `false` means the end is n
 Per-direction aborts remain the optional `stream.DirectionalAbort` feature.
 
 A bidirectional-only transport rejects `OpenStreamAsync(WriteOnly)` with `NotSupportedException`
-and never accepts a `ReadOnly` stream. Accept/open return types changed from `IConnection` to
-`IMultiplexedConnectionStream` (from `Connection` to `MultiplexedConnectionStream` on the guided base), and coded
-connection abort is now required. These break preview.1 implementers and existing binaries under
-decisions 15 and 56; see [DESIGN.md](DESIGN.md).
+and never accepts a `ReadOnly` stream. Accept and open operations return
+`IMultiplexedConnectionStream` (`MultiplexedConnectionStream` on the guided base). Multiplexed
+connections support coded abort.
 
 ## Source Layout
 

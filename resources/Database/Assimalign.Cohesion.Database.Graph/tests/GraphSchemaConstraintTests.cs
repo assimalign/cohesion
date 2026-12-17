@@ -51,7 +51,7 @@ public sealed class GraphSchemaConstraintTests
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Constraints: CREATE SET REMOVE MERGE and DELETE share enforcement")]
     [InlineData("INSERT (:N)")]
-    [InlineData("CREATE (:N {p:'bad'})")]
+    [InlineData("INSERT (:N {p:'bad'})")]
     [InlineData("MATCH (n:N) SET n.p='bad'")]
     [InlineData("MATCH (n:N) SET n.p=NULL")]
     [InlineData("MATCH (n:N) SET n={}")]

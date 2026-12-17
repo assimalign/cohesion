@@ -307,7 +307,7 @@ dependencies scan kind 7, and neither label lookup scans edge declarations.
 A node carrying an identifying label must carry every implied label and satisfy its property
 types and NOT NULL rules. Missing implied labels are refused, never synthesized. Multiple matching
 node types all apply. Open semantics keep additional labels, types and properties writable. Validation uses ValidateNodeAsync for typed creates and staged INSERT,
-CREATE, MERGE, SET and REMOVE. MERGE defers required properties and implied labels until its
+MERGE, SET and REMOVE. MERGE defers required properties and implied labels until its
 final working copy, permitting ON CREATE to complete them. Removing an identifying label removes
 that membership. A closed node must retain at least one membership; deleting a node is permitted. Missing implied labels use CG03012; property
 type and NOT NULL violations retain CG03003. Snapshot writes
@@ -411,16 +411,16 @@ their names, implied labels and properties before retention. Each element must f
 record (CG02009). The codec measures strict UTF-8 lengths before allocating an exact-sized payload
 buffer, so an oversized declaration does not first allocate its encoded bytes. Ordinary catalog
 definitions and graph-type variants share one object slot, keeping property/index records from
-growing for the new variants. Allocation measurement children pin DOTNET_TieredCompilation=0: background tiering otherwise
-shifted CREATE by 144 bytes depending on an injected control allocation. The shared strict
-UTF-8 codec lowers ordinary CREATE/SET/DELETE minima to 38,552/65,944/49,568 bytes and
-typed-label minima to 39,896/67,272/49,568 bytes. Every ceiling is tightened to its new minimum
-plus exactly 128 bytes; the 129-byte/1-KiB regression controls remain unchanged.
-The untyped MATCH (a:U) REMOVE a:Extra allocation guard retains its base minimum of 63,480 bytes
+growing for the new variants. Allocation measurement children pin DOTNET_TieredCompilation=0
+to keep background tiering from shifting INSERT measurements by 144 bytes during injected controls.
+Ordinary INSERT/SET/DELETE minima are 38,368/65,720/49,400 bytes per statement.
+Typed-label minima are 39,712/67,048/49,400 bytes. Each ceiling allows exactly 128 bytes
+above the measured minimum. The regression controls inject 129 bytes or 1 KiB.
+The untyped MATCH (a:U) REMOVE a:Extra allocation guard uses its base minimum of 63,288 bytes
 plus the same 128 bytes, with injected 129-byte and 1-KiB regression controls.
 Typed, indexed and untyped label-removal measurement children reserve and verify a no-GC window so pool trimming cannot
 discard a single minimum sample; production execution retains its normal GC policy.
-The CREATE/SET/DELETE fresh-process minima agree on win-arm64 and win-x64; typed writes have their
+The INSERT/SET/DELETE fresh-process minima agree on win-arm64 and win-x64; typed writes have their
 own allocation guard and injected control. Child measurement processes use the testhost's
 runtime root and assert the matching architecture, including under --arch x64.
 Publication reserves 512 bytes for the singleton type route and
@@ -530,7 +530,7 @@ Known-only caches are borrowed during planning and returned on success or failur
 remain owned by their results. Only misses allocate diagnostic state and formatted messages.
 Resolver and ordinary planner object sizes stay fixed. Isolated Release scalar/aggregate dispatch remains
 17,130.368 / 58,094.944 B/query, matching the base; read-path allocation guards remain in force.
-The typed DatabaseResult.Diagnostics carrier and negotiated wire Diagnostics messages already
+The typed DatabaseResult.Diagnostics carrier and wire Diagnostics messages already
 carry warnings; no public API, assembly reference, disk format or wire change is required.
 
 This follows the readOnly and entity-kind checks in the local Neo4j reference
@@ -563,7 +563,7 @@ Incomplete undo is different: CK04009 fences every statement except ROLLBACK TO 
 outer retained scope and whole ROLLBACK; reads cannot observe partially undone own work. The
 root reports Faulted while the kernel remains Active and retryable. Pre-canceled controls change
 no scope; admitted undo ignores later cancellation. Root ends/disposal drain it. No disk or wire
-format changes are needed (storage 4); rollback-on-pool-return discards every named scope.
+format changes are needed (storage format 5). Rollback-on-pool-return discards every named scope.
 
 Named controls dispatch before async frame creation; their translation locals never grow ordinary control frames. Every named control uses the ordinary statement failure translator before reporting CK04009 for an incomplete kernel undo. The translated failure is retained as its cause. Offline, disposed and corruption failures take precedence; corruption aborts the writer (#1364). The server handles a recoverable failure as a statement error followed by Ready E, so retry or whole rollback uses the same connection.
 
@@ -605,7 +605,7 @@ publishes immutable dictionary snapshots under the existing catalog monitor; the
 lookup moves to the publication decision without adding a lock or lookup to unmarked writes.
 Only marker registration/release copies these snapshots; the last release restores null.
 
-Markers remain memory-only. Storage stays at format 4; no model record, catalog, index or wire
+Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
 exercise real writes before/after a marker, undo, write-again and copied live crash images with
 and without the root commit. A deterministic after-apply hook races a claimed host rollback;
@@ -632,7 +632,7 @@ type denotes existence (a non-null property is required); a type rule permits ab
 CreateConstraintAsync streams the owner's label or relationship-type postings, including self-loops,
 under the writer lock and latest visibility, refusing violations with CG03010. It never materializes
 the graph or the owner's entities and stops at the first violation; an empty type visits no nodes.
-Validation on CREATE/INSERT, SET, REMOVE and MERGE uses the same effective property metadata as unnamed rules.
+Validation on INSERT, SET, REMOVE and MERGE uses the same effective property metadata as unnamed rules.
 DELETE can remove constrained entities. Property validation now carries CG03003 in structured
 diagnostics with unprefixed message text; catalog caller-error translation preserves its actual
 code. The wire continues composing codes at its existing boundary. Dropping one named constraint preserves other constraints
@@ -665,7 +665,7 @@ including for uncheckpointed v1 images.
 
 The graph entity/tree format remains 5. Internal record variants reuse the existing payload
 slots, and constraint-free property reads skip constraint-list allocation. This keeps ordinary
-CREATE/SET/DELETE within the unchanged allocation guards. The NativeAOT guard checks named creation, discovery,
+INSERT/SET/DELETE within the unchanged allocation guards. The NativeAOT guard checks named creation, discovery,
 enforcement and independent drops. Catalog SaveIndexAsync retains same-record upsert semantics;
 typed CreateIndexAsync refuses every existing schema name. Crash images cover committed and abandoned constraint
 creation/drop, independent identities and named-index drop. An empty catalog has no versioned
@@ -829,7 +829,7 @@ streaming aborts an explicit transaction and reports CG09019 while keeping the a
 session ready.
 
 Runtime storage failures, including wrapped I/O, use structured `CG06006` Diagnostics and
-plain embedded messages, matching open. Only the wire writer adds the prefix. Begin and
+plain embedded messages, matching open. Begin and
 operations share the translator. Attached-index damage leads with `CK06003`, retaining the
 index cause and `CK06102` plus `CG06006`; other index failures use `CG06006`.
 
@@ -847,7 +847,7 @@ cause and page id, naming the database and page, and advising restoration from a
 backup. Its structured diagnostic crosses the existing wire execution-failure path; a
 failed read never becomes an absent row, document, node, key or blob. Legitimate slot
 reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 4
+from the root lifecycle after the model has released its resources. Storage format 5
 reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
 
 Corruption translation searches coded inner exceptions and every aggregate branch with
@@ -856,8 +856,8 @@ This applies to read/statement and transaction failures as well as synchronous a
 create/open failures. A refused open retains any existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph abort messages prefix a cause's code only
-when the message does not already contain that prefix.
+the inner cause, preserving its page context. Graph sends the cause diagnostics after
+the transaction diagnostic. Source offsets belong only to the original failed statement.
 
 ## Wire contract ownership
 
@@ -1205,17 +1205,17 @@ value lookup of transaction-state index additions at
 (local clone, behavior consulted; no code copied). Latest probes retain
 the dropped-index fallback to a label scan. Ordinary MATCH anchor selection is unchanged.
 EXPLAIN describes the probe and both branches; InMemory/TCP conformance and NativeAOT exercise the
-same stage. Ordinary CREATE/SET/DELETE/MATCH retain their existing paths and lock resources. Release fixtures
+same stage. Ordinary INSERT/SET/DELETE/MATCH retain their existing paths and lock resources. Release fixtures
 retain their base allocation ceilings: the MERGE count box is allocated only in its branch, and
 flow cleanup reuses RunAsync's existing finally without growing ordinary operations.
 The fix-pass Release fixtures retain the pre-fix MATCH planning/execution minima and enforce
-the measured ordinary CREATE, SET and DELETE allocation ceilings; MERGE-only checks avoid
+the measured ordinary INSERT, SET and DELETE allocation ceilings; MERGE-only checks avoid
 captured delegates that would grow every plan's closure.
 Ordinary-write measurements run their own warm-up in a fresh fixture process with fixed catalog
 label identities, keeping the posting layout and runner state reproducible. Their ceilings use
 that fixture's current-head minima plus 128 bytes, excluding the 4096-byte difference previously
 observed in combined runs; that difference is not attributed to snapshot bookkeeping. Injection
-tests require the guards to reject an additional 1 KiB on CREATE and DELETE, and a 129-byte payload on SET and DELETE. Successful assertions stay
+tests require the guards to reject an additional 1 KiB on INSERT and DELETE, and a 129-byte payload on SET and DELETE. Successful assertions stay
 outside measured loops; unexpected outcomes still fail immediately. Existing MATCH ceilings
 and runtime compilation settings are unchanged.
 
@@ -1244,7 +1244,7 @@ allocator's range, so no allocated catalog/property-index object can collide. Th
 No registry, public API, Transactions change or storage format is needed. These locks belong to
 the transaction and remain held through commit/rollback, including an empty or matched return.
 The writer lock is mandatory: differently expressed overlapping patterns, and ordinary writes,
-must also serialize with this decision. Ordinary CREATE/SET/DELETE acquire no additional lock and
+must also serialize with this decision. Ordinary INSERT/SET/DELETE acquire no additional lock and
 pay no new check. The source comment establishes lock/latch order; probes take only read latches
 and must neither mutate nor acquire locks. Normal operation abort and coordinator undo release
 ownership on exception/cancellation/disposal; an ended owner's late grant is explicitly released.
@@ -1547,7 +1547,7 @@ Neo4j references followed. No public interface, disk or wire contract changes ar
 ### Inline CALL planning and execution (#1807, GQ-N1 and GQ-N2)
 
 [OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs its body once for each incoming row, in input order.
-A body may use MATCH, INSERT/CREATE, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write in its
+A body may use MATCH, INSERT, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write in its
 final segment. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
 all current bindings; a name list imports exactly those names. Imports retain their binding kinds
 and remain visible across inner WITH, NEXT and composite boundaries. Inner declarations stay
@@ -1683,8 +1683,7 @@ Malformed missing-projection forms use CG00014 or the ordinary CG00002 syntax di
 
 Lexical shape analysis binds inner node/relationship kinds and leaves outer callbacks live
 through projection, including reduce accumulator closure. Scalar projections of inner entities
-and groups cross Execute using protocol 2.1
-`graph.composite-values`; entity-valued lists retain CG05001 until #1662, including empty
+and groups cross Execute using GraphValueCodec. Entity-valued lists retain CG05001 until #1662, including empty
 or FALSE-filtered lists. In-process results can contain nodes, relationships and paths.
 No public interface, assembly reference, wire capability, format or disk version changes.
 
@@ -1785,7 +1784,7 @@ GraphUnionWireTests covers InMemory and TCP, refusals, entity-list admission and
 
 The planner validates each source-ordered stage against its incoming scope. LET adds bindings; FOR/UNWIND retains a proven node or relationship element kind from COLLECT, homogeneous entity lists and compatible result branches, while unproven or mixed elements stay Value bindings; a RETURN/NEXT or WITH boundary retains only referenceable projected columns, including entity kinds, optionality, composite possibilities and Int64 COUNT metadata. Carried columns use binding names independently of displayed source text; duplicate carried names are CG01015 during planning, including EXPLAIN. MATCH anchors prefer carried entities. An INSERT introduces its label and relationship-type names for later stages without retaining negative token-cache entries. Unknown names empty only their MATCH stage.
 
-WITH WHERE validates independently of ORDER BY expression reuse. DISTINCT or aggregation restricts it to projected bindings; other WITH predicates also see incoming bindings. An out-of-scope reference or aggregate in WHERE is CG05001 during planning; aggregate aliases remain usable. MATCH declares every comma-separated pattern part before validating its maps. For paths without selectors or inline WHERE, inline maps are predicates on the complete bound clause: available inputs can filter early, while references to later pattern parts wait until the clause is fully bound, including anonymous elements and either expansion direction. Only literal/parameter equalities supply property-index seeks, so a deferred predicate cannot narrow the scan candidates. INSERT/CREATE maps may reference only the incoming scope (CG05001 otherwise). Member access on value bindings admits maps and entities and propagates the accessed value's composite/entity shape; known scalar owners are CG03003 during planning, and invalid runtime containers are CG02013.
+WITH WHERE validates independently of ORDER BY expression reuse. DISTINCT or aggregation restricts it to projected bindings; other WITH predicates also see incoming bindings. An out-of-scope reference or aggregate in WHERE is CG05001 during planning; aggregate aliases remain usable. MATCH declares every comma-separated pattern part before validating its maps. For paths without selectors or inline WHERE, inline maps are predicates on the complete bound clause: available inputs can filter early, while references to later pattern parts wait until the clause is fully bound, including anonymous elements and either expansion direction. Only literal/parameter equalities supply property-index seeks, so a deferred predicate cannot narrow the scan candidates. INSERT maps may reference only the incoming scope (CG05001 otherwise). Member access on value bindings admits maps and entities and propagates the accessed value's composite/entity shape; known scalar owners are CG03003 during planning, and invalid runtime containers are CG02013.
 
 Behavior consulted, no code copied, relative to C:/Source/repos/neo4j/neo4j:
 community/cypher/front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/Clause.scala:1723-1724,1965,1998-2030; front-end/rewriting/src/main/scala/org/neo4j/cypher/internal/rewriting/rewriters/PropertyPredicateNormalizer.scala:35-41; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticPatternCheck.scala:101-103; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticError.scala:725; front-end/ast/src/main/scala/org/neo4j/cypher/internal/ast/semantics/SemanticExpressionCheck.scala:495 and interpreted-runtime/src/main/scala/org/neo4j/cypher/internal/runtime/interpreted/commands/expressions/Property.scala:43-79 (the latter paths are also under community/cypher).
@@ -1906,7 +1905,7 @@ integral stored values. This implements the owner's default, pending confirmatio
 Non-null parameters in inline maps or either side of a WHERE property equality supply index
 anchors, just as literals do; null supplies no anchor. Plans are rebuilt on every execution.
 Any future plan cache must recompute anchors that depend on parameter values. Execute and
-ExecutePaths bind the existing named scalar map on wire 2.0 without changing frame encoding;
+ExecutePaths bind the existing named scalar map on the wire without changing frame encoding;
 unbound parameters return ExecutionFailure carrying CG05001 and leave the connection ready.
 
 Label expressions (#1139, #1245) supply required labels from a pattern's pure conjunction (`:A`,
@@ -2382,9 +2381,8 @@ No partial wire output precedes failure.
 
 EXPLAIN emits Expand details `quantifier={min,max}; body_hops=n; mode=Trail` (empty max means
 unbounded). The existing Path frame represents every length, including one node with no edges.
-The composite capability check precedes the existing Execute entity-result gate, so an unnegotiated
-group list receives static CG07016 even on an empty match. A Max=0 group is provably empty
-and projects as `[]` when negotiated. A possibly nonempty list of entities retains CG05001
+A Max=0 group is provably empty
+and projects as `[]`. A possibly nonempty list of entities retains CG05001
 with a message naming lists of nodes or relationships; scalar results after FOR/UNWIND travel
 through the existing codec. In-process list/aggregate results preserve real entities. No new capability or encoding
 is introduced. The [language design](../../Assimalign.Cohesion.Database.Graph.Language/docs/DESIGN.md#quantified-paths-1144)
@@ -2481,8 +2479,8 @@ and catalog queries are rejected as path requests before execution. This new req
 existing public interfaces and does not infer paths from scalar rows.
 
 The [supported-clause matrix](../../Assimalign.Cohesion.Database.Graph.Language/docs/DESIGN.md#supported-clause-matrix)
-is the single executable-language inventory: MATCH, OPTIONAL MATCH, WHERE, LET, FILTER, FOR/UNWIND, RETURN/NEXT, WITH, INSERT, CREATE (compatibility
-extension), DELETE, DETACH DELETE, SHOW (catalog extension), GROUP BY and LABEL EXPRESSION.
+is the single executable-language inventory: MATCH, OPTIONAL MATCH, WHERE, LET, FILTER, FOR/UNWIND, RETURN/NEXT, WITH, INSERT,
+DELETE, DETACH DELETE, SHOW (catalog extension), GROUP BY and LABEL EXPRESSION.
 COUNT, SUM, AVG, MIN, MAX, COLLECT_LIST and collect execute with implicit or explicit grouping.
 Core scalar functions and CAST execute as described below; graph selection and language DDL are not advertised. ORDER BY, OFFSET, SKIP and LIMIT execute
 after RETURN, as described below. Label/type/index management is the
@@ -2531,7 +2529,7 @@ Function result shapes drive Execute's static entity gate before writer admissio
 nodes/edges/relationships and startNode/endNode entity outputs are rejected there; scalar
 reads such as nodes(p)[0].name pass. LET endpoint bindings retain their proven Node kind for
 ExecutePaths. Depth-one nodes/edges/relationships elements are proven non-null, including
-through LET/WITH aliases and FOR expansion. labels/keys/properties use existing negotiated composite values, with ordinal
+through LET/WITH aliases and FOR expansion. labels/keys/properties use composite values, with ordinal
 labels/keys and snapshot-correct endpoint nodes. Materialized value failures precede ResultHeader,
 allowing exact pooled-session reuse. No catalog, storage or wire format change is needed.
 GraphFunctionTests, GraphFunctionWireTests and the profile's one-live-case-per-name guard pin
@@ -2570,8 +2568,7 @@ the [language design](../../Assimalign.Cohesion.Database.Graph.Language/docs/DES
 
 Hash-group keys, aggregate state and DISTINCT sets consume retained-memory budget. Streaming
 aggregation does not retain its complete input; an unordered LIMIT may stop upstream read work (D4). COLLECT_LIST additionally checks depth 64, 65,536 total values
-and 16,777,216 encoded bytes while appending. Its wire result requires graph.composite-values;
-no new capability is added. Negotiated value tag 7 preserves Decimal scale without changing
+and 16,777,216 encoded bytes while appending. GraphValueCodec tag 7 preserves Decimal scale without changing
 the shared sortable scalar codec. Numeric and collection overflow uses CG02013
 before any result header, so failures roll back mutations and preserve pooled-session reuse.
 Aggregate syntax adds no catalog data or on-disk format; no catalog version changes.
@@ -2731,7 +2728,7 @@ yet keeps the caller's transaction and its earlier writes.
 - **Traversal.** `TraverseAsync` resolves `GraphTraversal.RelationshipType` through the catalog before its
   filtered adjacency lookup, so an unknown type visits nothing; its node stream has no diagnostics, so it reports no
   warning.
-- **The wire.** A negotiated 2.0 client receives successful rows without warnings. In 2.1 with diagnostics agreed, Diagnostics (14) carries Warning/Error entries before ResultComplete or PathsComplete, and before Error on a statement failure. Information is never sent. GraphResultSet exposes scalar warnings; GraphPathResult.Diagnostics exposes path warnings after EOF. The server session remains ready after statement failures; the path client retains the rental after a terminal statement rejection before path output and discards it on later failures.
+- **The wire.** Diagnostics (14) carries Warning/Error entries before ResultComplete or PathsComplete, and before Error on a statement failure. Information is never sent. GraphResultSet exposes scalar warnings; GraphPathResult.Diagnostics exposes path warnings after EOF. The server session remains ready after statement failures; the path client retains the rental after a terminal statement rejection before path output and discards it on later failures.
 
 ## EXPLAIN operator vocabulary (#1104)
 
@@ -2785,7 +2782,7 @@ model-owned catalog exchange over the shared `Database.Client` connection infras
 the server owns the listener and its accepted sessions. Startup authentication binds each connection
 to one database. Typed scalar result columns and rows use the Graph-owned codecs, including GUID
 identities and nullable ownership values. The same `Execute` exchange now serves scalar `MATCH`,
-`CREATE`, `DELETE` and `DETACH DELETE` through the engine session; ownership, cycle and mutation
+`INSERT`, `DELETE` and `DETACH DELETE` through the engine session; ownership, cycle and mutation
 validation remain engine responsibilities. Entity and path projections use `ExecutePaths`, which
 dispatches a `GraphPathsQueryRequest` and writes one `Path` frame for each real engine path,
 followed by `PathsComplete`. Ordinary `Execute` rejects unsupported entity-shaped values instead
@@ -2841,9 +2838,8 @@ property definition can require a value and its database scalar type; adding a c
 validates existing objects first. Unsigned integer values map to the next wider signed database
 type (`byte` to Int16, `ushort` to Int32, `uint` to Int64, `ulong` to Decimal); persisted CLR types
 remain unchanged. This conversion is a lossless database-type classification, not a store-time
-rewrite (#1235 owner default): graph.composite-values carries the original unsigned CLR type,
-and an unnegotiated scalar projection fails with CG07016 before output. GraphHygieneTests
-pins all four maximum unsigned values through storage and the negotiated value codec.
+rewrite (#1235 owner default): GraphValueCodec carries the original unsigned CLR type. GraphHygieneTests
+pins all four maximum unsigned values through storage and GraphValueCodec.
 Unsupported property types are refused. Dropping an unknown relationship type names it in
 the CG01002 diagnostic, as the unknown-label path does. Dropping an in-use label/type is refused. Schema ownership is
 enforced on drop and every alter/index/property-metadata path with `DatabaseObjectLockedException`,
@@ -2871,10 +2867,10 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG04024` | MERGE: retryable Snapshot match-or-create decision invalidated by a committed entity replacement/deletion or a new matching pattern |
 | `CG05008` | Statement too complex: parsing, planning or evaluating it needs more stack than the executing thread has left (ISO SQLSTATE 54001). The statement fails and the session stays open; Graph.Client retains the connection after a terminal rejection before path output |
 | `CG02009` | Element too large: catalog metadata, a node's labels and properties, or a relationship's type and properties, exceed the 8,092-byte graph record, or an indexed property value exceeds the 1,016-byte index key. Nothing is written for the element; the statement fails and the session stays open |
-| `CG01010` | **Warning**, not a failure: a read-only statement or `GetIndexesAsync` names a label the database does not have at the statement's snapshot. No node carries it, so the read returns the rows the expression still matches (none for a required label), reports this `DiagnosticSeverity.Warning` diagnostic in `DatabaseResult.Diagnostics` or `GraphSchemaResult<T>.Diagnostics`, and leaves an explicit transaction active. Neo4j's `UnknownLabelWarning`, GQLSTATUS 01N50. Not sent over protocol 2.0 |
-| `CG01011` | **Warning**, not a failure: the same for a relationship type the database does not have; no relationship has it. Neo4j's `UnknownRelationshipTypeWarning`, GQLSTATUS 01N51. Not sent over protocol 2.0 |
+| `CG01010` | **Warning**, not a failure: a read-only statement or `GetIndexesAsync` names a label the database does not have at the statement's snapshot. No node carries it, so the read returns the rows the expression still matches (none for a required label), reports this `DiagnosticSeverity.Warning` diagnostic in `DatabaseResult.Diagnostics` or `GraphSchemaResult<T>.Diagnostics`, and leaves an explicit transaction active. Neo4j's `UnknownLabelWarning`, GQLSTATUS 01N50 |
+| `CG01011` | **Warning**, not a failure: the same for a relationship type the database does not have; no relationship has it. Neo4j's `UnknownRelationshipTypeWarning`, GQLSTATUS 01N51 |
 | `CG06012` | The database is offline (#1243): a durable flush of its journal or data file failed. Every operation is refused with `DatabaseOfflineException` until `OpenDatabaseAsync` reopens it; `Unavailable` on the wire. The storage's `StorageOfflineException` (`CK06002`) is the inner exception ("Storage operations") |
-| `CG02013` | Value error (#1140): non-Boolean conditions, invalid arithmetic, concatenation, container, index or field types, invalid paging counts, function/CAST kind or value failures, unsupported computed property values, zero divisor, overflow or non-finite result. Reused by #1142, #1146, #1147 and #1148; structured Diagnostic, code-free Message, composed as CODE: message on protocol 2.0 |
+| `CG02013` | Value error (#1140): non-Boolean conditions, invalid arithmetic, concatenation, container, index or field types, invalid paging counts, function/CAST kind or value failures, unsupported computed property values, zero divisor, overflow or non-finite result. Reused by #1142, #1146, #1147 and #1148; structured Diagnostic, code-free Message |
 | `CG01014` | Multiple map keys normalize to the same bare parameter name |
 | `CG01015` | Duplicate final result column name, implicit or explicit, under ordinal case-sensitive comparison; rejected during planning before execution |
 | `CG01016` | A path search prefilter, with or without an explicit selector, references a variable introduced by a peer path in the same MATCH; located at the offending reference. Its own path bindings (including quantified singletons) and the scope entering MATCH are allowed |
@@ -2894,7 +2890,6 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG02015` | Reduce/list-predicate source is neither a list nor NULL; known incompatible kinds fail planning |
 | `CG02016` | Values/types — runtime correlated argument has an incompatible entity kind |
 | `CG02017` | Composite operand result shapes are incompatible |
-| `CG07016` | A composite result requires graph.composite-values; ExecutionFailure before ResultHeader, preserving the authenticated session |
 | `CG06017` | Unsupported graph record or tree-registration format, including formats 1–4: opening is refused before logical recovery scrub with the remedy to recreate the database. Graph.Storage retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
 | `CG06018` | Missing or unrecoverable files; preserve the complete file set for recovery and restore missing sidecars from backup |
 | `CG09019` | The database or a resource used by a statement was disposed. ExecutionFailure on the wire; the session remains ready. Pre-statement direct-API lifetime guards retain ObjectDisposedException |
@@ -2917,7 +2912,7 @@ to exercise that enforcement path; compiled provisioning is not included.
 
 Planner rejections carry stable codes in `DatabaseException.Diagnostics`, with Error severity
 and source offsets wherever the AST has a location. Their Message has no code prefix; the
-Graph server composes `CODE: message` for ExecutionFailure from that carrier; [negotiated diagnostics](#negotiated-statement-diagnostics-1105) add structured delivery.
+Graph server sends Diagnostics before Error.
 Text and parsed typed requests with error diagnostics throw `DatabaseParseException` with
 every diagnostic in source-offset order and the existing first-error Message. Graph path
 factories use the same contract. Unknown labels in reads retain #1228's empty-result/warning
@@ -3198,23 +3193,17 @@ Graph.Protocol owns the public GraphValueCodec, consumed by the server and Graph
 The engine links its stateless GraphValueEncoding helper and supplies an internal struct with
 static abstract message getters, so successful measurement and writes perform no resource
 lookups. Only throw paths read the engine's resources under the culture active at failure;
-no message strings are cached or public interfaces added. Both expressions and
-wire ship together because #1105 has landed. GraphProtocol.CompositeValues registers one
-capability, graph.composite-values, alongside diagnostics, with no protocol version bump.
-GraphPathResult and Path frames are unchanged. No catalog/storage format changes occur:
-composites are transient query values, and stored properties and index keys stay scalar-only.
+no message strings are cached or public interfaces added. Composites are transient query values, and stored properties and index keys stay scalar-only.
 
-With the capability, each Execute/ExecutePaths parameter is one GraphValueCodec component.
+Each Execute/ExecutePaths parameter is one GraphValueCodec component.
 ResultHeader's column type keeps its DatabaseType identity in bits 0–6; bit 7 marks a column
 that may contain composites. An unmarked column remains one self-delimiting DatabaseValueCodec
-component, with no extra bytes even on a negotiated session. A marked column starts with tag 0
+component, with no extra bytes even on the wire. A marked column starts with tag 0
 and one scalar tuple component, or tag 1 and a little-endian i32 byte length followed by one
 GraphValueCodec component. Unsigned and Decimal scalars use the latter form to preserve their
 CLR types and Decimal bits, including scale. Their header markers are learned from materialized
 rows before ResultHeader; earlier rows are revalidated if a marker changes their framing.
-The underlying query metadata remains DatabaseType.Null. Without negotiation, parameters and
-rows retain their tuple bytes. Possible composite projections raise CG07016 statically before
-writer locking, reads or mutations, including skipped CASE arms and empty matches.
+The underlying query metadata remains DatabaseType.Null.
 
 Constructed values enforce depth, aggregate count and real encoded-byte bounds during evaluation,
 inside the statement transaction, with CG02013. Parameters enforce the same bounds while
@@ -3229,9 +3218,8 @@ Component tags: 0 = scalar (i32 byte length, then exactly one DatabaseValueCodec
 i32 UTF-8 key byte length, key bytes, recursive value). Tags 3/4/5/6 preserve Byte/UInt16/
 UInt32/UInt64 in 1/2/4/8 little-endian bytes because the scalar component codec has no unsigned
 tags. Tag 7 preserves Decimal as the four little-endian Int32 values from decimal.GetBits,
-validating reserved flag bits and scale 0–28 before constructing it. The negotiated representation
-preserves scale for parameters, nested values and scalar result columns. Unnegotiated scalar
-tuples retain the shared codec's numeric representation. All counts/lengths are little-endian signed nonnegative Int32. Maps require unique
+validating reserved flag bits and scale 0–28 before constructing it. The representation
+preserves scale for parameters, nested values and scalar result columns. All counts/lengths are little-endian signed nonnegative Int32. Maps require unique
 ordinal keys and strict UTF-8. Lists decode to object?[]; maps to read-only ordinal dictionaries.
 Scalar component runtime types are preserved, including Decimal and finite floating elements.
 
@@ -3363,29 +3351,26 @@ Normal peer-close linger expiry and a server hard abort do not emit this event.
 `ProtocolChannel` handles framing and validates every type against the bound family; Graph owns
 all request/result payloads. The endpoint selects Graph before startup. No model discriminator is
 added to startup, and a connection or client pool cannot change families. Other endpoints may use
-the same model-scoped bytes for other meanings; shared codes 1–4 and 10–13 retain their meanings;
-Diagnostics uses shared byte 14, and 15–63 remain reserved. Bytes 5–9 retain Graph's deployed catalog exchange. The path extension
-uses 64–66. This follows the shared lexer/parser and per-model grammar precedent.
+the same model-scoped bytes for other meanings. Shared codes are 1–4 and 10–14.
 
-Version **2.1** uses the [shared capability negotiation](../../Assimalign.Cohesion.Database.Protocol/docs/DESIGN.md#negotiated-statement-diagnostics-1105),
-retaining the major-2 baseline introduced by #1126. Unknown major versions receive shared
-`UnsupportedVersion`; compatible negotiation chooses the smaller server/requested minor. The wire envelope is unsigned 32-bit big-endian payload
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication. The wire envelope is unsigned 32-bit big-endian payload
 length, one type byte, then the payload. The length excludes the five-byte header and cannot exceed
 16,777,216. Integers below are big-endian. A string is a nonnegative signed `int32` UTF-8 byte length
 followed by those bytes. There is no padding.
 
 | Byte | Direction | Payload |
 | --- | --- | --- |
-| 5 (`Execute`) | Client → server | GQL string; `int32` parameter count; repeated parameter-name string, `int32` encoded-value byte length, value bytes |
-| 6 (`ResultHeader`) | Server → client | `int32` column count; repeated column-name string and one type byte: DatabaseType in bits 0–6, negotiated composite-column flag in bit 7 |
-| 7 (`ResultRow`) | Server → client | One value per column: unmarked scalar tuple component; marked tag 0 plus scalar, or tag 1 plus little-endian Int32 length and GraphValueCodec component |
-| 8 (`ResultComplete`) | Server → client | `int64` affected count; -1 for read-only statements, mutation count for writes, including writes returning rows |
-| 9 (`Transaction`) | Client → server | Reserved legacy identifier; server rejects it with `ProtocolViolation` |
-| 64 (`ExecutePaths`) | Client → server | The same GQL/parameter payload as byte 5, requesting path-shaped results |
-| 65 (`Path`) | Server → client | Ordered node and relationship sequences in the format below |
-| 66 (`PathsComplete`) | Server → client | Exactly eight bytes: nonnegative `int64` count of Path frames in this exchange |
+| 64 (`Execute`) | Client → server | GQL string; `int32` parameter count; repeated parameter-name string, `int32` encoded-value byte length, value bytes |
+| 65 (`ResultHeader`) | Server → client | `int32` column count; repeated column-name string and one type byte: DatabaseType in bits 0–6, composite-column flag in bit 7 |
+| 66 (`ResultRow`) | Server → client | One value per column: unmarked scalar tuple component; marked tag 0 plus scalar, or tag 1 plus little-endian Int32 length and GraphValueCodec component |
+| 67 (`ResultComplete`) | Server → client | `int64` affected count; -1 for read-only statements, mutation count for writes, including writes returning rows |
+| 68 (`ExecutePaths`) | Client → server | The same GQL/parameter payload as byte 64, requesting path-shaped results |
+| 69 (`Path`) | Server → client | Ordered node and relationship sequences in the format below |
+| 70 (`PathsComplete`) | Server → client | Exactly eight bytes: nonnegative `int64` count of Path frames in this exchange |
 
-Without graph.composite-values, catalog parameters and tuples retain `DatabaseValueCodec` encoding; the precise scalar tags,
+GraphValueCodec frames each parameter. Unmarked scalar result columns use DatabaseValueCodec. The precise scalar tags,
 numeric transforms and variable-length escaping are specified in
 [the unchanged SQL scalar wire encoding](../../Assimalign.Cohesion.Database.Sql/docs/WIRE-PROTOCOL.md).
 The catalog response is Header, zero or more Row frames, Complete; command responses may have only
@@ -3394,7 +3379,7 @@ their ordered column contracts above remain supported by `GraphDatabaseServer`. 
 bound to `GraphProtocol.Family` once, before the handshake. Path messages transport the engine's
 real `GraphPathsQueryResult`, without changing the existing payload definitions. A path response
 contains zero or more Path frames and one PathsComplete; a shared Error terminates either exchange
-without a completion frame. Statement errors leave the server session ready. Negotiated Diagnostics precedes Error, ResultComplete or PathsComplete. Graph.Client retains scalar warnings on GraphResultSet and path completion warnings on GraphPathResult.Diagnostics after EOF. Malformed or out-of-order frames are protocol violations. Server/client acceptance tests use the
+without a completion frame. Statement errors leave the server session ready. When present, Diagnostics precedes Error, ResultComplete or PathsComplete. Ready follows each statement response. Graph.Client retains scalar warnings on GraphResultSet and path completion warnings on GraphPathResult.Diagnostics after EOF. Malformed or out-of-order frames are protocol violations. Server/client acceptance tests use the
 production `GraphDatabaseServer` and `Graph.Client` over `Connections.InMemory`.
 
 ### Path payload
@@ -3404,24 +3389,22 @@ A Path payload consists of the following fields, with no trailing bytes:
 1. `int32 nodeCount`, followed by `nodeCount` node records in traversal order.
 2. `int32 relationshipCount`, followed by `relationshipCount` relationship records in traversal order.
 
-The other family layouts remain prose-only. `Execute` (5) and `ExecutePaths` (64) share one
+The other family layouts remain prose-only. `Execute` (64) and `ExecutePaths` (68) share one
 payload: bytes 0–3 hold the signed 32-bit big-endian statement length `S`, the statement starts at
 byte 4, and bytes `4 + S`–`7 + S` hold the signed 32-bit big-endian parameter count. Each parameter
 then starts at some byte `Q` with a signed 32-bit big-endian name length `N` at `Q`, `N` name bytes
 at `Q + 4`, a signed 32-bit big-endian encoded-value length `V` at `Q + 4 + N`, and `V` value
-bytes at `Q + 8 + N`: one GraphValueCodec component when graph.composite-values is negotiated,
-otherwise one scalar tuple component. Pattern property maps remain scalar-only.
-`ResultHeader` (6) starts with its signed 32-bit big-endian column count at
+bytes at `Q + 8 + N`: one GraphValueCodec component. Pattern property maps remain scalar-only.
+`ResultHeader` (65) starts with its signed 32-bit big-endian column count at
 bytes 0–3; each repeated column has the same four-byte name length and name bytes followed by one
-type byte: DatabaseType in bits 0–6, negotiated composite-column flag in bit 7.
-`ResultRow` (7) contains one value per header column from byte 0 through the payload end.
+type byte: DatabaseType in bits 0–6, composite-column flag in bit 7.
+`ResultRow` (66) contains one value per header column from byte 0 through the payload end.
 Unmarked columns retain self-delimiting scalar tuple bytes. A marked column starts with tag 0
 plus one scalar tuple component, or tag 1 plus a little-endian i32 length and GraphValueCodec bytes.
 Negative/truncated lengths and trailing row bytes are ProtocolViolation. Lists materialize as
 object?[] and maps as read-only IReadOnlyDictionary<string, object?>. Values permit depth 64,
-65,536 values and 16 MiB; rows fit 16 MiB too. Clients refuse composite parameters locally
-without negotiation. The `ResultComplete` (8) encoder emits one signed 64-bit big-endian affected count at
-bytes 0–7. `Transaction` (9) is reserved and has no accepted graph payload. `PathsComplete` (66) is
+65,536 values and 16 MiB; rows fit 16 MiB too. The `ResultComplete` (67) encoder emits one signed 64-bit big-endian affected count at
+bytes 0–7. `PathsComplete` (70) is
 exactly a nonnegative signed 64-bit big-endian path count at bytes 0–7 with no trailing bytes.
 
 A valid Path always contains a first node, so its payload has an exact 16-byte fixed prefix. At
@@ -3770,19 +3753,6 @@ performs its I/O, and drains, aborts or disposes it during shutdown. Disposing t
 alone does not close accepted connections. `ConnectionClosed` signals local close, abort,
 peer close and, at the latest, completion of connection disposal.
 
-### Breaking changes from 10.0.0-preview.1 (#1459)
-
-`GraphDatabaseServerOptions.Listener` changes from `IConnectionListener?` to
-`IDuplexConnectionListener?`. Changing the property's getter and setter signatures breaks
-preview.1 binaries and source that supplies a listener typed only as `IConnectionListener`.
-This preview break is accepted under owner decisions 15 and 58. Rebuild consumers and use
-`IDuplexConnectionListener` for listener variables and custom implementations. Custom listeners
-can derive from `DuplexConnectionListener`, supply `Id`, and implement `AcceptCoreAsync`
-returning `ValueTask<IDuplexConnection>`; the base handles shared accept dispatch and live
-connection tracking. Custom byte-pipe connections derive from `DuplexConnection` or implement
-`IDuplexConnection`. Built-in duplex listeners already satisfy the new contract. Database wire
-framing, handshake and model messages are unchanged.
-
 ## Session execution (#1576, 2026-10-16)
 
 `GraphDatabaseSession` derives from `DatabaseLanguageSession<GraphRequest>`. It offers typed
@@ -3798,7 +3768,7 @@ Model statement, parameter-name and result-header strings use that same shared s
 ## Diagnostic completion (#1103 review)
 
 Typed catalog mutations carry CG00007 with the query location and an unprefixed message;
-the protocol server composes CODE: message once. Invalid GraphPaths projections and SHOW
+the server sends the code in Diagnostics. Invalid GraphPaths projections and SHOW
 compositions carry CG05001 with query.Location, including early executor rejections
 before GraphPlanner runs.
 
@@ -3810,29 +3780,19 @@ path projections sent through Execute carry CG05001 on GraphPlanningException wi
 span. An unexpected ExecutePaths result uses the same invalid-request code and the current
 exchange's complete text span, retained by the serial session pump because results have no AST.
 Rejected scalar results preserve their complete diagnostic list on DatabaseException; the first
-error supplies the unprefixed message. Error frames compose CODE: message once; parser messages
-already containing their code retain their existing format. No codes are added.
+error supplies the unprefixed message. The server sends diagnostics before Error.
 
-## Negotiated statement diagnostics (#1105)
+## Statement diagnostics
 
-The shared protocol is 2.1. Startup optionally appends the client's capability names;
-Ready returns the agreed version and the two-sided intersection. A negotiated 2.0
-session retains empty Ready and the existing model and Error bytes. An empty Ready
-from an older endpoint means 2.0 with no capabilities. Different majors are refused.
-Capability names are ordinal and append-only; model names are scoped with the
-lowercase endpoint family followed by a dot. The core owns `diagnostics` and frame 14.
-
-SQL and Graph register `ProtocolCapability.Diagnostics`. When agreed, one Diagnostics
-frame carries the bounded Warning/Error list immediately before Error on failure,
-or immediately before ResultComplete (PathsComplete for graph paths) on success.
-Information, including CS00009, is never sent. Error and result payloads are unchanged.
-Statement failures leave the server session ready. Model clients validate diagnostic
-ordering and preserve every code, severity, message, nullable offset and source line.
+If a statement has warnings or errors, the server sends one bounded Diagnostics frame
+immediately before Error, ResultComplete or PathsComplete. Error carries the protocol
+category and plain detail. The client preserves codes, severity, messages and source
+locations in the diagnostic collection. Ready carries the resulting transaction status.
 
 Diagnostic overflow is preflighted before output and retains a source-order prefix plus
 CK07001 with exact retained/omitted counts; the original Error category/message or
 successful result is preserved and the session stays reusable. Both the 4,096-entry
-and 1 MiB bounds include the notice. See [wire policy](../../Assimalign.Cohesion.Database.Sql/docs/WIRE-PROTOCOL.md#negotiated-statement-diagnostics-1105).
+and 1 MiB bounds include the notice. See [wire policy](../../Assimalign.Cohesion.Database.Sql/docs/WIRE-PROTOCOL.md#statement-diagnostics).
 
 
 ## Catalog component
@@ -4351,9 +4311,7 @@ for publication scope, callback isolation and the limits of the wait budgets.
 
 The root statement-failure event reads `DatabaseException.Diagnostics`, preferring the first
 Error diagnostic and then the first entry. Offline refusals and unconfirmed commits carry the
-model's existing code there, with unprefixed Message detail and the original cause. The wire
-writer supplies the legacy error prefix once; negotiated peers also receive the existing
-structured diagnostics. No public signature, on-disk format, protocol version, event schema
+model's existing code there, with unprefixed Message detail and the original cause. The wire carries the model code in structured diagnostic fields. No public signature, on-disk format, protocol version, event schema
 or counter changes. See the root DESIGN, structured failure-event codes, for selection and
 its PostgreSQL `src/backend/utils/error/elog.c:875-884` precedent; no reference code is copied.
 
@@ -4436,13 +4394,12 @@ A failed statement aborts the transaction; subsequent work is refused with CG040
 ROLLBACK. Failed COMMIT rolls back and reports failure, never silently commits. Duplicate START
 uses CG04022 and aborts the existing transaction; COMMIT/ROLLBACK without an open transaction
 uses CG04023. ExecutePaths refuses controls with CG05001 before any control takes effect.
-Disconnect and session teardown roll back. The shared negotiated transaction-status postamble
-also resets unfinished transactions before pool reuse; legacy peers are discarded on return.
+Disconnect and session teardown roll back. The client uses the Ready status
+to roll back unfinished transactions before pool reuse.
 
 An idle open wire transaction holds the database writer lock once it has acquired it, until
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
-short: an idle writer blocks other writers. New clients discard sessions against pre-#1540 servers
-that cannot negotiate transaction-status, so those servers are not pooled.
+short: an idle writer blocks other writers.
 
 The parser exposes GqlQueryExpression.TransactionCommand (GqlTransactionCommand None/Start/Commit/Rollback).
 The server owns the connection's existing transaction, following Neo4j's
@@ -4693,7 +4650,7 @@ statements retain their planner object size and allocation path.
 
 ## Ready retained-state contract (#1717)
 
-Every negotiated statement Ready now carries transaction I/T/E followed by a zero retained-state
+Every statement Ready now carries transaction I/T/E followed by a zero retained-state
 byte. This model retains no state requiring a family reset and declares no reset statement. Pool
 return therefore sends only a needed ROLLBACK. The exact two-byte public record/payload replaces
 the former form without a compatibility reader; see Database.Protocol DESIGN.
@@ -4708,7 +4665,7 @@ Before direct open records a receipt for an unknown index owner, it loads every 
 
 The journal bound is also checked with a 256 KiB trigger above the largest chunk delta, requiring a window that accumulates multiple chunks. The original 64 KiB comparison still measures the reduction from the former whole-build bracket.
 
-Exact property keys count UTF-16BE bytes and zero escapes before encoding, and builds reserve their temporary prefix and composite buffers before allocation through a high-water mark. Ordinary CREATE, SET and DELETE do not reserve exact-key workspace, with any text index, including one on the same label and property. Text extraction already walks the original string and reserves each fixed nine-byte trigram before yielding it. Planner enum validation uses allocation-free comparisons; GC eviction of reflection enum caches must not alter ordinary-write allocation floors or ceilings.
+Exact property keys count UTF-16BE bytes and zero escapes before encoding, and builds reserve their temporary prefix and composite buffers before allocation through a high-water mark. Ordinary INSERT, SET and DELETE do not reserve exact-key workspace, with any text index, including one on the same label and property. Text extraction already walks the original string and reserves each fixed nine-byte trigram before yielding it. Planner enum validation uses allocation-free comparisons; GC eviction of reflection enum caches must not alter ordinary-write allocation floors or ceilings.
 
 Indexed-write allocation children warm and measure in a verified GC-free window, so Gen2 trimming cannot hide their unique smallest encoded-preimage sample and raise the observed DELETE floor by 248 B. Preallocated probes record allocations, pre-image bytes, page counts and threads, emitting diagnostics after measurement; Debug and Release hosts run the optimized child with unchanged ceilings, 128 B headroom and injected 129-byte controls.
 

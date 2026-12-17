@@ -118,7 +118,7 @@ Incomplete undo is different: CK04009 fences every statement except ROLLBACK TO 
 outer retained scope and whole ROLLBACK; reads cannot observe partially undone own work. The
 root reports Faulted while the kernel remains Active and retryable. Pre-canceled controls change
 no scope; admitted undo ignores later cancellation. Root ends/disposal drain it. No disk or wire
-format changes are needed (storage 4); rollback-on-pool-return discards every named scope.
+format changes are needed (storage format 5). Rollback-on-pool-return discards every named scope.
 
 A direct transaction refusal or commit probes disposal/offline state outside root state before
 reporting a live partial-undo fence. Memory-only create/release allocation faults retain the
@@ -151,7 +151,7 @@ including READ COMMITTED during a concurrent replacement. EOF releases the opera
 TransferComplete is written, so immediate host COMMIT cannot encounter the read hold. Protocol
 acknowledgement failures abort the borrowed read operation before disposal and retain their cause.
 Only an automatically created envelope is committed/disposed by the server. No monitor spans a
-transport await; the XT-4 admission and end ordering, public API and storage format 4 are unchanged.
+transport await; the XT-4 admission and end ordering, public API and storage format 5 are unchanged.
 Deterministic tests cover both transports, stale host COMMIT/ROLLBACK, wrong-length completion
 while the lifetime is live, pre-operation failure, failed downloads, immediate commit, and replacement
 of a 20,000-byte version by a 30,000-byte version while the original download remains pinned.
@@ -176,7 +176,7 @@ Full rollback unlinks the same exact catalog references before writer untracking
 the committed predecessor for live reads and the next save's tombstone. The undo observer reuses
 the confirmed stamp-read bytes; chunks receive no second copy for that observer.
 
-Markers remain memory-only. Storage stays at format 4; no model record, catalog, index or wire
+Markers remain memory-only. Storage uses format 5. This requires no model record, catalog, index or wire
 format changes. Named controls and language/session admission are provided by XT-4. The engine tests
 exercise real writes before/after a marker, undo, write-again and copied live crash images with
 and without the root commit. Live-catalog tests cover full rollback and rollback-to followed by
@@ -264,8 +264,8 @@ specific to uploads. The storage component retains its independent vocabulary. U
 and `ObjectDisposedException` pass through unchanged. An upload cannot accept buffered writes
 after rollback or a failed write, and cannot publish its partial content. Both explicit and
 automatic begin use the full failure translator. Wire exchange failures retain Blob's terminal
-connection rule. Aborted-transaction refusals carry `CB04001` in Diagnostics; only wire
-writers add its message prefix. The internal begin seam exercises both callers without a new
+connection rule. Aborted-transaction refusals carry `CB04001` in Diagnostics.
+The internal begin seam exercises both callers without a new
 coordinator API or visibility grant.
 
 
@@ -300,7 +300,7 @@ cause and page id, naming the database and page, and advising restoration from a
 backup. Its structured diagnostic crosses the existing wire execution-failure path; a
 failed read never becomes an absent row, document, node, key or blob. Legitimate slot
 reclamation still reads as absence. Create/open failures receive the same translation
-from the root lifecycle after the model has released its resources. Storage format 4
+from the root lifecycle after the model has released its resources. Storage format 5
 reserves zero headers for entirely zero pages and identifies reclaimed pages separately.
 
 Corruption translation searches coded inner exceptions and every aggregate branch with
@@ -309,8 +309,8 @@ This applies to read/statement and transaction failures as well as synchronous a
 create/open failures. A refused open retains any existing model diagnostics in addition to the
 outer `CK06003`; Graph, Documents and Blob also carry their unrecoverable-files diagnostic
 (`CG06018`, `CD06103` and `CB06004` respectively). The original storage exception remains
-the inner cause, preserving its page context. Graph abort messages prefix a cause's code only
-when the message does not already contain that prefix.
+the inner cause, preserving its page context. Graph sends the cause diagnostics after
+the transaction diagnostic. Source offsets belong only to the original failed statement.
 
 ## Wire contract ownership
 
@@ -970,9 +970,7 @@ the server uses it to open storage with the declared content type before accepti
 The caller must retain exclusive access throughout and discard the exchange after failure.
 No concrete transport is referenced here.
 Public codecs use explicit binary operations and strict UTF-8, with no reflection or object
-serialization. The shared startup version is 2.1. `blob.container-list` gates identifiers 75
-and 76, and `blob.container-statistics` gates 77 and 78. The 2.0 baseline frames remain usable
-without either capability. See the
+serialization. Every Blob connection supports container listing (75–76) and statistics (77–78). See the
 [Blob.Protocol design](../../Assimalign.Cohesion.Database.Blob.Protocol/docs/DESIGN.md#message-identifiers-and-protocol-version)
 for negotiation and frame examples.
 
@@ -1456,7 +1454,7 @@ SQL and Key-Value execution-completion cases prove the session cancellation fix 
 Child-root storage and catalog failures cross the engine boundary as DatabaseException with
 Error entries in Diagnostics and the original InnerException (#1247). Offline and common
 CK06003 corruption translations take precedence. A failed operation aborts an explicit
-transaction; after rollback the in-process session remains usable. Blob wire errors remain terminal: the Error message receives the first diagnostic code only when it lacks that prefix, then the connection closes.
+transaction; after rollback the in-process session remains usable. Blob sends Diagnostics before a coded Error and closes the connection.
 
 
 | Code | Meaning |
@@ -1578,19 +1576,6 @@ performs its I/O, and drains, aborts or disposes it during shutdown. Disposing t
 alone does not close accepted connections. `ConnectionClosed` signals local close, abort,
 peer close and, at the latest, completion of connection disposal.
 
-### Breaking changes from 10.0.0-preview.1 (#1459)
-
-`BlobDatabaseServerOptions.Listener` changes from `IConnectionListener?` to
-`IDuplexConnectionListener?`. Changing the property's getter and setter signatures breaks
-preview.1 binaries and source that supplies a listener typed only as `IConnectionListener`.
-This preview break is accepted under owner decisions 15 and 58. Rebuild consumers and use
-`IDuplexConnectionListener` for listener variables and custom implementations. Custom listeners
-can derive from `DuplexConnectionListener`, supply `Id`, and implement `AcceptCoreAsync`
-returning `ValueTask<IDuplexConnection>`; the base handles shared accept dispatch and live
-connection tracking. Custom byte-pipe connections derive from `DuplexConnection` or implement
-`IDuplexConnection`. Built-in duplex listeners already satisfy the new contract. Database wire
-framing, handshake and model messages are unchanged.
-
 ## Session capability (#1576, 2026-10-16)
 
 `BlobDatabaseSession` derives directly from `DatabaseSession` for lifecycle, state and
@@ -1603,7 +1588,12 @@ Blob metadata already uses its own strict, length-bounded reader; content remain
 
 ## Shared startup negotiation (#1105)
 
-The endpoint participates in protocol 2.1: Startup may carry capability names and Ready returns the agreed version with an empty capability list. Negotiated 2.0 still sends empty Ready. Different majors are refused. This model does not register the core Diagnostics capability and its channel rejects that frame in both directions. Blob request/result payloads remain unchanged.
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication.
+ListContainers and GetContainerStatistics are available on every connection.
+A coded failure sends Diagnostics before the terminal Error, including when a
+database worker refuses a connection or an operation.
 
 
 ## Catalog component
@@ -1950,9 +1940,7 @@ for publication scope, callback isolation and the limits of the wait budgets.
 
 The root statement-failure event reads `DatabaseException.Diagnostics`, preferring the first
 Error diagnostic and then the first entry. Offline refusals and unconfirmed commits carry the
-model's existing code there, with unprefixed Message detail and the original cause. The wire
-writer supplies the legacy error prefix once; negotiated peers also receive the existing
-structured diagnostics. No public signature, on-disk format, protocol version, event schema
+model's existing code there, with unprefixed Message detail and the original cause. The wire carries the model code in structured diagnostic fields. No public signature, on-disk format, protocol version, event schema
 or counter changes. See the root DESIGN, structured failure-event codes, for selection and
 its PostgreSQL `src/backend/utils/error/elog.c:875-884` precedent; no reference code is copied.
 
@@ -2107,7 +2095,7 @@ exceptions retain their identity, and transaction disposal retains its original 
 
 The normal successful paths add no diagnostic allocation, counter or process-wide atomic.
 There is no storage-format or protocol-version change and no new SQLSTATE mapping.
-The existing wire formatter emits each new code once as `CODE: message`; Blob statement errors
+The server sends model codes in Diagnostics before Error. Blob statement errors
 remain terminal. The existing `CB06003` worker refusal text is resource-backed and cached,
 retaining its current prefix and offline precedence.
 Handshake refusal descriptions resolve through resources with their existing text and numeric

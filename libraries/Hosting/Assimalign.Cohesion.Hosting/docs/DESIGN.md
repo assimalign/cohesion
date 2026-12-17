@@ -3,10 +3,7 @@
 ## Design intent
 
 The Hosting package coordinates a host lifetime. Applications compose their own policies as
-host services. The App kernel agent supplies the platform runtime contract through
-`HostContext.ProgramRuntime`; hosting builders and service factories can read it during composition.
-The common startup path invokes the agent's managed connection seam before starting hosted services.
-See [Hosting.Agent design](../../Assimalign.Cohesion.Hosting.Agent/docs/DESIGN.md).
+host services.
 
 ## Lifecycle coordinator
 
@@ -20,9 +17,7 @@ Startup is dependency-sensitive: serial startup stops at the first failure, whil
 concurrent startup collects failures. Either path performs best-effort reverse-order compensation,
 marks the host `Failed`, completes its run signals, and preserves the original startup exception.
 This finalization also runs when startup budget setup or rollback service resolution/enumeration
-throws. A retry executes a fresh attempt and surfaces a persistent failure again. Compared with
-10.0.0-preview.1, such retries now throw instead of silently succeeding while stuck in `Starting`
-(#1079; behavioral breaking change).
+throws. Each retry starts a fresh attempt and throws again if the failure persists (#1079).
 
 On failure, the coordinator disarms the startup timer and drains its shutdown registration before
 compensation can dispose run state or clear the shutdown callback. Reporting therefore cannot
@@ -159,7 +154,7 @@ requires `StopServicesConcurrently` to remain disabled.
 Shutdown-budget tests observe cancellation separately from completion: a child stop delegate can
 report its cancelled token before the child reaches `Stopped`. State assertions therefore await
 that state for both hosts under the test timeout, while the shorter parent budget still bounds the
-child drain. This changes only test synchronization, with no runtime change from 10.0.0-preview.1.
+child drain.
 
 Nesting is lifecycle composition, not process-policy composition. The wrapper calls only the
 child's `StartAsync` and `StopAsync`, so a nested host never registers the process's shutdown
@@ -192,7 +187,7 @@ Both base classes signal their work token and join the real work. Cooperative ca
 clean stop; other faults surface to the host. A timed-out join retains run state so a later stop can
 join the same work.
 
-Hosting depends on Core and Hosting.Agent and ships in the base `Assimalign.Cohesion.App` framework.
+Hosting depends on Core and ships in the base `Assimalign.Cohesion.App` framework.
 
 ## Non-goals
 

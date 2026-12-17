@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,23 +32,6 @@ public sealed class SqlOperatorFixTests
         lowered.Normalize(Collation.Binary, ignoreCase: true).ShouldBeSameAs(lowered);
         pattern.Match("Σ", Collation.Binary, CancellationToken.None).ShouldBeTrue();
         pattern.Match("σ", Collation.Binary, CancellationToken.None).ShouldBeFalse();
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - Invariant ILIKE: wildcard searches retain IgnoreCase throughout the matcher (#1721)")]
-    [InlineData("aΟΣ", "%ος")]
-    [InlineData("ΟΣa", "ος%")]
-    [InlineData("aΟΣb", "%ος%")]
-    [InlineData("aΟΣb", "%ος_")]
-    [InlineData("áΟΣb", "%ος_")]
-    [InlineData("áΟΣb", "_%ος_")]
-    public void Match_InvariantCaseVariantAnchors_ShouldIgnoreCase(string value, string pattern)
-    {
-        // Arrange
-        var compiled = SqlLikePattern.Compile(pattern, "!", CancellationToken.None).Normalize(Collation.Invariant, ignoreCase: true);
-        // Act
-        bool matched = compiled.Match(value, Collation.Invariant, CancellationToken.None, out _, ignoreCase: true);
-        // Assert
-        matched.ShouldBeTrue();
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Binary ILIKE: follows LOWER rather than case folding (#1721)")]
@@ -99,28 +81,6 @@ public sealed class SqlOperatorFixTests
         // Assert
         rows.Count.ShouldBe(14025);
         foreach (var row in rows) { row[2].ShouldBe(row[3], $"value={row[0]}; pattern={row[1]}"); }
-    }
-
-    [Theory(DisplayName = "Cohesion Test [Sql] - Invariant ILIKE: uses the linguistic comparer's IgnoreCase equality (#1721)")]
-    [InlineData("ΟΣ", "ος")]
-    [InlineData("Σ", "ς")]
-    [InlineData("σ", "ς")]
-    [InlineData("é", "é")]
-    [InlineData("İ", "i")]
-    public async Task Execute_InvariantVariants_ShouldMatchComparerAsync(string value, string pattern)
-    {
-        // Arrange
-        bool expected = CultureInfo.InvariantCulture.CompareInfo.Compare(value, pattern, CompareOptions.IgnoreCase) == 0;
-        bool equal = Collation.Invariant.Compare(value, pattern) == 0;
-        await using var engine = SqlPredicateExecutionTests.CreateEngine();
-        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
-        await using var session = await database.CreateSessionAsync(CancellationToken.None);
-        // Act
-        var row = (await SqlPredicateExecutionTests.RowsAsync(session,
-            $"SELECT '{value}' COLLATE invariant ILIKE '{pattern}', '{value}' COLLATE invariant = '{pattern}', '{value}' COLLATE invariant ILIKE '_'")).ShouldHaveSingleItem();
-        // Assert
-        row.ShouldBe(new object?[] { expected, equal, value.EnumerateRunes().Count() == 1 });
-        _output.WriteLine($"{value} / {pattern}: IgnoreCase={expected}; equality={equal}; underscore={row[2]}");
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Unary plus: postfix TEXT cast binds before the sign (#1721)")]

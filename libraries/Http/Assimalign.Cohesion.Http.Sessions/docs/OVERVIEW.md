@@ -32,10 +32,8 @@ US-ASCII with no semicolon or control characters; the empty path is valid. Inval
 `default` bypasses struct validation, so Web.Sessions' `AddSessions` refuses it before
 registering middleware, using the existing option-specific message and parameter `Options`.
 
-Since 10.0.0-preview.1, the `CookieName` and `CookiePath` property types change from `string` to
-`HttpCookieName` and `HttpCookiePath` (#1473). Valid string assignments keep their spelling; code
-that requires a string-specific member uses `.Value`. The property-type changes break binary
-compatibility. Other session options retain their types.
+`CookieName` and `CookiePath` use `HttpCookieName` and `HttpCookiePath`. Read their text through
+`.Value`.
 
 See the [package README](../README.md) for session access examples and the [design](DESIGN.md)
-for storage, lifetime, and compatibility details.
+for storage, lifetime and commit behavior.

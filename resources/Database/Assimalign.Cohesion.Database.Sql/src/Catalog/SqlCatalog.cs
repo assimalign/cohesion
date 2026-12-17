@@ -67,30 +67,19 @@ public sealed partial class SqlCatalog
 {
     private const int tableRecordKind = 1;
     private const int counterRecordKind = SqlCatalogCreation.CounterRecordKind;
-    private const int recordSpaceFormatKind = 4;
     private const int indexRecordKind = 5;
     private const int schemaStateRecordKind = 6;
     private const int defaultCollationRecordKind = SqlCatalogCreation.CollationRecordKind;
+    internal const int RecordSpaceFormatKind = 8;
     private const int pendingMigrationRecordKind = 9;
-
-    // The record-space format marker from version 4 on (#1099). Catalogs written
-    // before format 4 (through 10.0.0-preview.1) load kinds 1-7 only and refuse
-    // any other kind, so persisting a format-4 marker under a new kind makes those
-    // engines fail the open instead of accepting the database and writing
-    // format-3 index keys into it. Versions 1-3 keep the kind-4 record.
-    private const int fencedRecordSpaceFormatKind = 8;
-    private const int firstFencedRecordSpaceFormatVersion = 4;
+    private const int scriptRecordKind = 12;
+    private const int scriptStateRecordKind = 13;
 
     private const int schemaStateChunkSize = 3 * 1024;
 
-    // The version of a table record's trailing extension this catalog writes; it reads
-    // only the current version. Version 10 stores generation kind, expression and calls.
-    // Version 9 records foreign-key check timing.
-    // Version 8 adds each constraint's ON UPDATE action;
-    // version 7 adds TYPE default assignment coercion;
-    // version 6 adds frozen missing values; version 5 adds identity facets; version 3 adds the dropped columns' physical ordinals (#1241),
-    // version 4 (data-storage format 7, phase E3) each column's domain name.
     private const int tableExtensionVersion = 10;
+    private const int indexExtensionVersion = 4;
+    private const int postingExtensionVersion = 5;
 
     private static readonly Encoding _strictUtf8 = new UTF8Encoding(
         encoderShouldEmitUTF8Identifier: false,
@@ -109,7 +98,7 @@ public sealed partial class SqlCatalog
     private ulong _nextObjectId = 1;
     private ulong _ddlGeneration;
     private SqlCatalogSnapshot? _snapshot;
-    private int _recordSpaceFormatVersion = 1;
+    private int _recordSpaceFormatVersion;
     private Collation _defaultCollation = Collation.Binary;
     private (PageId PageId, int SlotIndex)? _counterLocation;
     private (PageId PageId, int SlotIndex)? _formatLocation;
@@ -1120,14 +1109,8 @@ public sealed partial class SqlCatalog
     }
 
     /// <summary>
-    /// Gets the record-space format version of the database's data storage (its
-    /// rows and the index trees that share its file set): 1 = the pre-MVCC
-    /// unstamped row layout (the value reported when no marker is persisted),
-    /// 2 = MVCC-stamped records, 3 = per-object page chains, 4 = index keys that
-    /// encode TIMESTAMP and TIMESTAMPTZ values by their SQL identity. The catalog
-    /// is the marker's home because rows and keys are not self-describing across
-    /// format changes — the engine reads this at open and refuses a data storage
-    /// on any version but its own (it has no upgrade path).
+    /// Gets the format of the rows and index trees, or zero before creation writes the marker.
+    /// An existing database requires exactly the engine's current version.
     /// </summary>
     /// <exception cref="StorageOfflineException">The catalog storage is offline; reopen the database before reading or changing its metadata.</exception>
     public int RecordSpaceFormatVersion
@@ -1143,12 +1126,7 @@ public sealed partial class SqlCatalog
     }
 
     /// <summary>
-    /// Persists the record-space format version. Self-committing, like every
-    /// catalog write; called by the engine at database creation, when the data
-    /// storage is born on the engine's format. From version 4 on, the marker is
-    /// stored in a form that catalogs written before version 4 refuse to load, so
-    /// an older engine fails the open instead of writing older-format data into
-    /// the database.
+    /// Persists the single record-space format marker in a self-committing write.
     /// </summary>
     /// <param name="version">The format version to persist.</param>
     /// <param name="cancellationToken">Cancellation token for the operation.</param>
@@ -1169,11 +1147,8 @@ public sealed partial class SqlCatalog
                 return default;
             }
 
-            int kind = version >= firstFencedRecordSpaceFormatVersion
-                ? fencedRecordSpaceFormatKind
-                : recordSpaceFormatKind;
             var writer = new DatabaseKeyWriter();
-            writer.AppendInt32(kind).AppendInt32(version);
+            writer.AppendInt32(RecordSpaceFormatKind).AppendInt32(version);
             byte[] record = writer.ToArray();
 
             using var checkpointAdmission7 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", cancellationToken: cancellationToken, waitForAdmission: false);
@@ -1312,6 +1287,16 @@ public sealed partial class SqlCatalog
         }
     }
 
+    internal static int ReadFormatVersion(ref DatabaseKeyReader reader)
+    {
+        int version = reader.ReadInt32();
+        if (version <= 0 || !reader.IsAtEnd)
+        {
+            throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogLoadSqlCatalog7, RecordSpaceFormatKind));
+        }
+        return version;
+    }
+
     private void Load()
     {
         ThrowIfOffline();
@@ -1342,8 +1327,6 @@ public sealed partial class SqlCatalog
                         if (!_pendingReclamations.TryAdd(intent.ObjectId, new SqlReclamationIntent(unit.PageId, unit.SlotIndex))) { throw new System.IO.InvalidDataException(); }
                         _nextObjectId = Math.Max(_nextObjectId, intent.ObjectId + 1);
                         break;
-                    case 16: // Retired table-owned identity counters are never read in format 30.
-                        throw new SqlCatalogException("CS06059", ErrorMessages.IdentityCounterMalformed);
                     case sequenceRecordKind:
                     case sequenceCounterRecordKind:
                         try
@@ -1376,8 +1359,7 @@ public sealed partial class SqlCatalog
 
                         if (reader.IsAtEnd)
                         {
-                            throw new SqlCatalogException("CS06060",
-                                ErrorMessages.SqlCatalogLoadSqlCatalog);
+                            throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogLoadSqlCatalog2);
                         }
                         _ddlGeneration = (ulong)reader.ReadInt64();
                         if (!reader.IsAtEnd || _counterLocation is not null)
@@ -1392,9 +1374,12 @@ public sealed partial class SqlCatalog
                         LoadRegistration(ref reader, (unit.PageId, unit.SlotIndex));
                         break;
 
-                    case recordSpaceFormatKind:
-                    case fencedRecordSpaceFormatKind:
-                        _recordSpaceFormatVersion = reader.ReadInt32();
+                    case RecordSpaceFormatKind:
+                        _recordSpaceFormatVersion = ReadFormatVersion(ref reader);
+                        if (_formatLocation is not null)
+                        {
+                            throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogLoadSqlCatalog7, kind));
+                        }
                         _formatLocation = (unit.PageId, unit.SlotIndex);
                         break;
 
@@ -1425,7 +1410,7 @@ public sealed partial class SqlCatalog
                         _defaultCollationLocation = (unit.PageId, unit.SlotIndex);
                         break;
 
-                    case 12:
+                    case scriptRecordKind:
                     {
                         try
                         {
@@ -1442,7 +1427,7 @@ public sealed partial class SqlCatalog
                         }
                         break;
                     }
-                    case 13:
+                    case scriptStateRecordKind:
                         if (_scriptState is not null)
                         {
                             throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogLoadSqlCatalog4);
@@ -1502,9 +1487,9 @@ public sealed partial class SqlCatalog
             _schemaStateLocations = schemaStateChunks.Select(chunk => chunk.Location).ToList();
         }
 
-        if (_recordSpaceFormatVersion >= schemaHistoryFormatVersion && (_schemaHistory.Values.Any(value => value.Entry.LastAppliedGeneration > _ddlGeneration) ||
+        if (_schemaHistory.Values.Any(value => value.Entry.LastAppliedGeneration > _ddlGeneration) ||
             _schemaState is { } applied && (!_schemaHistory.TryGetValue(applied.ContentHash, out var history) ||
-                history.Entry.LastAppliedGeneration != applied.Generation)))
+                history.Entry.LastAppliedGeneration != applied.Generation))
         { throw new SqlCatalogException("CS06059", ErrorMessages.SchemaHistoryInvalid); }
 
         if (pendingChunks.Count > 0)
@@ -1924,93 +1909,79 @@ public sealed partial class SqlCatalog
             primaryKey.Add(reader.ReadString(out _));
         }
 
-        var (owner, owningSchema) = ReadOwnership(ref reader, allowTrailing: true);
+        var (owner, owningSchema) = ReadOwnership(ref reader);
         var constraints = new List<SqlCatalogConstraint>();
         var dropped = new List<int>();
-        if (!reader.IsAtEnd)
+        int version = reader.ReadInt32();
+        if (version != tableExtensionVersion)
         {
-            // The historical extension labels describe the fields below. Format 10 also
-            // requires the call vectors after them; an older record cannot load successfully.
-            int version = reader.ReadInt32();
-            if (version != tableExtensionVersion)
+            throw new SqlCatalogException("CS06060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog, version));
+        }
+        int count = reader.ReadInt32();
+        if (count < 0)
+        {
+            throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogDecodeTableSqlCatalog2);
+        }
+        for (int index = 0; index < count; index++)
+        {
+            string constraintName = reader.ReadString(out _);
+            var kind = (SqlCatalogConstraintKind)reader.ReadInt8();
+            var localColumns = ReadColumnNames(ref reader);
+            string? referencedSchema = ReadOptionalString(ref reader);
+            string? referencedTable = ReadOptionalString(ref reader);
+            var referencedColumns = ReadColumnNames(ref reader);
+            string? expression = ReadOptionalString(ref reader);
+            var onDelete = (SqlCatalogReferentialAction)reader.ReadInt8();
+            var onUpdate = (SqlCatalogReferentialAction)reader.ReadInt8();
+            var timing = reader.ReadInt8();
+            if (timing is not (0 or 1 or 3))
             {
-                throw new SqlCatalogException("CS06060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog, version));
+                throw new SqlCatalogException("CS06059", ErrorMessages.ConstraintTimingInvalid);
             }
-            int count = reader.ReadInt32();
-            if (count < 0)
+            try
             {
-                throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogDecodeTableSqlCatalog2);
+                constraints.Add(new SqlCatalogConstraint(constraintName, kind, localColumns, timing != 0, timing == 3,
+                    referencedSchema, referencedTable, referencedColumns, expression, onDelete, onUpdate: onUpdate));
             }
-            for (int index = 0; index < count; index++)
+            catch (ArgumentException exception)
             {
-                string constraintName = reader.ReadString(out _);
-                var kind = (SqlCatalogConstraintKind)reader.ReadInt8();
-                var localColumns = ReadColumnNames(ref reader);
-                string? referencedSchema = ReadOptionalString(ref reader);
-                string? referencedTable = ReadOptionalString(ref reader);
-                var referencedColumns = ReadColumnNames(ref reader);
-                string? expression = ReadOptionalString(ref reader);
-                var onDelete = (SqlCatalogReferentialAction)reader.ReadInt8();
-                var onUpdate = (SqlCatalogReferentialAction)reader.ReadInt8();
-                var timing = reader.ReadInt8();
-                if (timing is not (0 or 1 or 3))
-                {
-                    throw new SqlCatalogException("CS06059", ErrorMessages.ConstraintTimingInvalid);
-                }
-                try
-                {
-                    constraints.Add(new SqlCatalogConstraint(constraintName, kind, localColumns, timing != 0, timing == 3,
-                        referencedSchema, referencedTable, referencedColumns, expression, onDelete, onUpdate: onUpdate));
-                }
-                catch (ArgumentException exception)
-                {
-                    throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog3, constraintName, exception.Message));
-                }
+                throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog3, constraintName, exception.Message));
             }
-            if (version >= 2)
+        }
+        for (int index = 0; index < columns.Count; index++)
+        {
+            int id = reader.ReadInt32();
+            if (id < -1 || id > byte.MaxValue)
             {
-                for (int index = 0; index < columns.Count; index++)
-                {
-                    int id = reader.ReadInt32();
-                    if (id < -1 || id > byte.MaxValue)
-                    {
-                        throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog4, id));
-                    }
-                    var column = columns[index];
-                    columns[index] = new SqlCatalogColumn(column.Name, column.Type, column.IsNullable,
-                        column.DefaultLiteral, id < 0 ? null : Collation.FromId((byte)id));
-                }
+                throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog4, id));
             }
-            if (version >= 3)
+            var column = columns[index];
+            columns[index] = new SqlCatalogColumn(column.Name, column.Type, column.IsNullable,
+                column.DefaultLiteral, id < 0 ? null : Collation.FromId((byte)id));
+        }
+        int droppedCount = reader.ReadInt32();
+        if (droppedCount < 0)
+        {
+            throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog5, droppedCount, schema, name));
+        }
+        for (int index = 0; index < droppedCount; index++)
+        {
+            dropped.Add(reader.ReadInt32());
+        }
+        for (int index = 0; index < columns.Count; index++)
+        {
+            string? domain = ReadOptionalString(ref reader);
+            if (domain is null)
             {
-                int droppedCount = reader.ReadInt32();
-                if (droppedCount < 0)
-                {
-                    throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog5, droppedCount, schema, name));
-                }
-                for (int index = 0; index < droppedCount; index++)
-                {
-                    dropped.Add(reader.ReadInt32());
-                }
+                continue;
             }
-            if (version >= 4)
+            if (string.IsNullOrWhiteSpace(domain))
             {
-                for (int index = 0; index < columns.Count; index++)
-                {
-                    string? domain = ReadOptionalString(ref reader);
-                    if (domain is null)
-                    {
-                        continue;
-                    }
-                    if (string.IsNullOrWhiteSpace(domain))
-                    {
-                        throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog6, columns[index].Name, schema, name));
-                    }
-                    var column = columns[index];
-                    columns[index] = new SqlCatalogColumn(column.Name, column.Type, column.IsNullable,
-                        column.DefaultLiteral, column.Collation, domain);
-                }
+                throw new SqlCatalogException("CS06059", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeTableSqlCatalog6, columns[index].Name, schema, name));
             }
+            var column = columns[index];
+            columns[index] = new SqlCatalogColumn(column.Name, column.Type, column.IsNullable,
+                column.DefaultLiteral, column.Collation, domain);
         }
         for (int index = 0; index < columns.Count; index++)
         {
@@ -2115,7 +2086,7 @@ public sealed partial class SqlCatalog
         }
 
         AppendOwnership(ref writer, index.Owner, index.OwningSchema);
-        writer.AppendInt32(index.Analyzer is not null ? 5 : index.IncludedColumns.Count == 0 ? 3 : 4).AppendBoolean(index.IsPrimaryKey);
+        writer.AppendInt32(index.Analyzer is not null ? postingExtensionVersion : indexExtensionVersion).AppendBoolean(index.IsPrimaryKey);
         AppendOptionalString(ref writer, index.Predicate);
         writer.AppendInt32(index.PredicateColumns.Count);
         foreach (string column in index.PredicateColumns) { writer.AppendString(column, Collation.Binary); }
@@ -2126,7 +2097,7 @@ public sealed partial class SqlCatalog
         {
             writer.AppendString(descriptor.Name, Collation.Binary).AppendInt32(descriptor.Version).AppendBoolean(descriptor.FoldAccents);
         }
-        if (index.IncludedColumns.Count != 0)
+        else
         {
             writer.AppendInt32(index.IncludedColumns.Count);
             foreach (string column in index.IncludedColumns) { writer.AppendString(column, Collation.Binary); }
@@ -2147,9 +2118,9 @@ public sealed partial class SqlCatalog
             columns.Add(reader.ReadString(out _));
         }
 
-        var (owner, owningSchema) = ReadOwnership(ref reader, allowTrailing: true);
+        var (owner, owningSchema) = ReadOwnership(ref reader);
         int version = reader.ReadInt32();
-        if (version is not (3 or 4 or 5))
+        if (version is not (indexExtensionVersion or postingExtensionVersion))
         {
             throw new SqlCatalogException("CS06060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeIndexSqlCatalog, version));
         }
@@ -2164,18 +2135,18 @@ public sealed partial class SqlCatalog
         var keyOrders = new SqlCatalogIndexKeyOrder[columnCount];
         for (int i = 0; i < columnCount; i++) { keyOrders[i] = (SqlCatalogIndexKeyOrder)reader.ReadInt8(); }
         SqlCatalogAnalyzer? analyzer = null;
-        if (version == 5)
+        string[] includedColumns = [];
+        if (version == postingExtensionVersion)
         {
             analyzer = new SqlCatalogAnalyzer(reader.ReadString(out _), reader.ReadInt32(), reader.ReadBoolean());
             if (isUnique || predicate is not null || columnCount is < 1 or > 32 || analyzer.FoldAccents ||
                 columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != columnCount || keyOrders.Any(order => order != 0))
             { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
         }
-        string[] includedColumns = [];
-        if (version == 4)
+        else
         {
             int count = reader.ReadInt32();
-            if (count <= 0 || count > SqlCatalogIndex.MaxCoveringIndexColumns - columnCount)
+            if (count < 0 || count > 0 && count > SqlCatalogIndex.MaxCoveringIndexColumns - columnCount)
             { throw new SqlCatalogException("CS06059", ErrorMessages.InvalidIndexInclude); }
             includedColumns = new string[count];
             for (int i = 0; i < count; i++) { includedColumns[i] = reader.ReadString(out _); }
@@ -2733,15 +2704,12 @@ public sealed partial class SqlCatalog
         }
     }
 
-    private static (DatabaseObjectOwner Owner, string? OwningSchema) ReadOwnership(ref DatabaseKeyReader reader, bool allowTrailing = false)
+    private static (DatabaseObjectOwner Owner, string? OwningSchema) ReadOwnership(ref DatabaseKeyReader reader)
     {
-        // Existing records end after the original payload. They predate ownership
-        // and retain ad-hoc mutability instead of acquiring a guessed schema owner.
         if (reader.IsAtEnd)
         {
-            return (DatabaseObjectOwner.Adhoc, null);
+            throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogReadOwnershipSqlCatalog);
         }
-
         var owner = (DatabaseObjectOwner)reader.ReadInt8();
         string? owningSchema = null;
         if (reader.PeekType() == DatabaseType.Null)
@@ -2753,8 +2721,7 @@ public sealed partial class SqlCatalog
             owningSchema = reader.ReadString(out _);
         }
 
-        if ((!allowTrailing && !reader.IsAtEnd) ||
-            owner is not DatabaseObjectOwner.Adhoc and not DatabaseObjectOwner.Schema ||
+        if (owner is not DatabaseObjectOwner.Adhoc and not DatabaseObjectOwner.Schema ||
             (owner == DatabaseObjectOwner.Schema ? string.IsNullOrWhiteSpace(owningSchema) : owningSchema is not null))
         {
             throw new SqlCatalogException("CS06059", ErrorMessages.SqlCatalogReadOwnershipSqlCatalog);

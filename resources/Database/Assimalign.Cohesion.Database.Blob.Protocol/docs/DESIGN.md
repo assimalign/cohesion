@@ -18,13 +18,10 @@ the container catalog, write options and server lifecycle.
 
 ## Message identifiers and protocol version
 
-Blob uses shared protocol 2.1 and accepts the baseline frames from protocol 2.0 peers.
-Startup and Ready negotiate `blob.container-list` for frames 75 and 76 and
-`blob.container-statistics` for frames 77 and 78. `ProtocolChannel` gates each pair independently.
-The typed client refuses either unnegotiated call locally with `ExecutionFailure` and
-`BlobClientException.IsCapabilityMissing` set to true. The connection remains usable for baseline
-exchanges. Sending a frame outside the agreed family or capabilities produces a terminal
-`ProtocolViolation` at the server.
+The endpoint uses protocol 3.0. Startup and handshake Ready each carry a mandatory
+counted capability list. The agreed list is empty. An incompatible
+version receives UnsupportedVersion before authentication.
+Blob supports container listing (75–76) and statistics (77–78) on every connection.
 
 | Byte | Message | Payload |
 | --- | --- | --- |

@@ -32,33 +32,32 @@ public sealed class GraphOrdinaryWriteAllocationTests
         var minima = await MeasureAsync(injectedKind, 129, typed: true);
 
         // Assert
-        _output.WriteLine($"typed writes bytes/statement: CREATE={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
+        _output.WriteLine($"typed writes bytes/statement: INSERT={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
         if (injectedKind >= 0) { Should.Throw<ShouldAssertException>(() => CheckTypedCeilings(minima)); }
         else { CheckTypedCeilings(minima); }
     }
 
     private static void CheckTypedCeilings(long[] minima)
     {
-        // .NET 11.0.0 x64 re-measure (.NET 10: 39,896 / 67,272 / 49,568).
-        minima[0].ShouldBeLessThanOrEqualTo(39_776 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(67_104 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(49_456 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(39_712 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(67_048 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(49_400 + 128);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - Closed graph type CREATE and SET retain exact allocation minima")]
+    [Theory(DisplayName = "Cohesion Test [Graph] - Closed graph type INSERT and SET retain exact allocation minima")]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(1)]
     public async Task Execute_ClosedWrites_ShouldRetainExactAllocationMinimaAsync(int injectedKind)
     {
         // Arrange
-        long[] expected = [39_080, 66_448];
+        long[] expected = [39_016, 66_392];
 
         // Act
         var minima = await MeasureAsync(injectedKind, 129, closed: true);
 
         // Assert
-        _output.WriteLine($"closed writes bytes/statement: CREATE={minima[0]}; SET={minima[1]}");
+        _output.WriteLine($"closed writes bytes/statement: INSERT={minima[0]}; SET={minima[1]}");
         for (int kind = 0; kind < expected.Length; kind++)
         {
             long actual = minima[kind];
@@ -76,15 +75,15 @@ public sealed class GraphOrdinaryWriteAllocationTests
     {
         // Arrange / Act
         var minima = await MeasureAsync(injectedKind, injectedBytes, removeLabels: true);
-        // Assert: 9973a4e36 measured 63,480 B in ten fresh Release children; retain exactly 128 B headroom.
+        // Keep exactly 128 bytes above the fresh-process minimum.
         _output.WriteLine($"untyped label REMOVE bytes/statement={minima[0]}");
         if (injectedKind >= 0) { Should.Throw<ShouldAssertException>(() => CheckRemovalCeiling(minima)); }
         else { CheckRemovalCeiling(minima); }
     }
 
-    private static void CheckRemovalCeiling(long[] minima) => minima[0].ShouldBeLessThanOrEqualTo(63_344 + 128); // .NET 11.0.0 x64 re-measure (.NET 10: 63,480).
+    private static void CheckRemovalCeiling(long[] minima) => minima[0].ShouldBeLessThanOrEqualTo(63_288 + 128);
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - ordinary CREATE SET DELETE retain strict-codec allocation minima (#1735, #1806)")]
+    [Fact(DisplayName = "Cohesion Test [Graph] - ordinary INSERT SET DELETE retain strict-codec allocation minima (#1735, #1806)")]
     public async Task Execute_OrdinaryWrites_ShouldRetainBaseAllocations()
     {
         // Arrange / Act: a fresh process warms its own engine/session and measures on one thread.
@@ -94,7 +93,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
         var minima = await MeasureAsync(-1);
 
         // Assert: shared strict-codec fresh-process minima plus exactly 128 B of headroom.
-        _output.WriteLine($"ordinary writes bytes/statement: CREATE={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
+        _output.WriteLine($"ordinary writes bytes/statement: INSERT={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
         CheckCeilings(minima);
     }
 
@@ -106,8 +105,8 @@ public sealed class GraphOrdinaryWriteAllocationTests
         // Arrange / Act: inject one allocation inside the measured statement in the same fixture.
         var minima = await MeasureAsync(kind);
 
-        // Assert: the former standalone CREATE and DELETE guards accepted this extra allocation.
-        _output.WriteLine($"injected 1024 B payload, kind={kind}: CREATE={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
+        // Assert: the former standalone INSERT and DELETE guards accepted this extra allocation.
+        _output.WriteLine($"injected 1024 B payload, kind={kind}: INSERT={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
         Should.Throw<ShouldAssertException>(() => CheckCeilings(minima));
     }
 
@@ -120,18 +119,17 @@ public sealed class GraphOrdinaryWriteAllocationTests
         var minima = await MeasureAsync(kind, 129);
 
         // Assert: stale SET and DELETE ceilings allowed this allocation.
-        _output.WriteLine($"injected 129 B payload, kind={kind}: CREATE={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
+        _output.WriteLine($"injected 129 B payload, kind={kind}: INSERT={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
         Should.Throw<ShouldAssertException>(() => CheckCeilings(minima));
     }
 
     private static void CheckCeilings(long[] minima)
     {
-        // Native ARM64 and --arch x64 agree; each fixture takes the minimum over five
-        // warmed 100-statement rounds. Keep exactly 128 B above those baselines. Re-measured on
-        // .NET 11.0.0 x64 (.NET 10: 38,552 / 65,944 / 49,568).
-        minima[0].ShouldBeLessThanOrEqualTo(38_432 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(65_776 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(49_456 + 128);
+        // Each fixture takes the minimum over five warmed 100-statement rounds.
+        // Keep exactly 128 bytes above the .NET 11 x64 measurements.
+        minima[0].ShouldBeLessThanOrEqualTo(38_368 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(65_720 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(49_400 + 128);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Exact-index write allocations retain measured minima (#1644)")]
@@ -141,7 +139,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
         // Arrange / Act
         var minima = await MeasureAsync(injectedKind, 129, indexed: true);
         // Assert: fresh-process minima plus 128 B; injected 129-byte payloads must trip it.
-        _output.WriteLine($"indexed writes bytes/statement: CREATE={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
+        _output.WriteLine($"indexed writes bytes/statement: INSERT={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
         if (injectedKind >= 0) { Should.Throw<ShouldAssertException>(() => CheckIndexedCeilings(minima)); }
         else { CheckIndexedCeilings(minima); }
     }
@@ -154,25 +152,23 @@ public sealed class GraphOrdinaryWriteAllocationTests
         var minima = await MeasureAsync(injectedKind, 129, indexed: true, textIndexed: true);
         // Assert: keep the measured DELETE floor and exactly 128 B headroom,
         // with the same injected controls. Child diagnostics report each observed floor.
-        _output.WriteLine($"text-indexed writes bytes/statement: CREATE={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
+        _output.WriteLine($"text-indexed writes bytes/statement: INSERT={minima[0]}; SET={minima[1]}; DELETE={minima[2]}");
         if (injectedKind >= 0) { Should.Throw<ShouldAssertException>(() => CheckTextIndexedCeilings(minima)); }
         else { CheckTextIndexedCeilings(minima); }
     }
 
     private static void CheckTextIndexedCeilings(long[] minima)
     {
-        // .NET 11.0.0 x64 re-measure (.NET 10: 43,784 / 73,320 / 54,136).
-        minima[0].ShouldBeLessThanOrEqualTo(43_640 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(73_128 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(53_992 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(43_576 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(73_072 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(53_936 + 128);
     }
 
     private static void CheckIndexedCeilings(long[] minima)
     {
-        // .NET 11.0.0 x64 re-measure (.NET 10: 42,256 / 71,760 / 53,264).
-        minima[0].ShouldBeLessThanOrEqualTo(42_136 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(71_592 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(53_152 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(42_072 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(71_536 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(53_096 + 128);
     }
 
     private async Task<long[]> MeasureAsync(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false, bool closed = false)
@@ -183,7 +179,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
             OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
         var start = new ProcessStartInfo(host)
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        // Pin optimized JIT code in this measurement child: background tiering changed CREATE
+        // Pin optimized JIT code in this measurement child: background tiering changed INSERT
         // by 144 B depending on whether a control allocation was injected. The measured ceilings
         // preserve 128 B headroom and injected 129 B/1 KiB controls; ordinary execution keeps its defaults.
         start.Environment["DOTNET_TieredCompilation"] = "0";

@@ -54,7 +54,6 @@
   <data name="ServerSessionRunAsyncValueTask" xml:space="preserve"><value>An unexpected server error terminated the session.</value></data>
   <data name="ServerSessionReadyLoopAsyncValueTask" xml:space="preserve"><value>The session was closed after exceeding the idle timeout.</value></data>
   <data name="DatabaseServerSessionExecuteAsyncTask" xml:space="preserve"><value>The Blob engine is {0}.</value></data>
-  <data name="ServerSessionExecuteAsyncValueTask" xml:space="preserve"><value>{0}: {1}</value></data>
   <data name="RejectUnexpectedFrameAsyncValueTask" xml:space="preserve"><value>Unexpected {0} frame in the ready state.</value></data>
   <data name="StreamCheckReadableNotSupported" xml:space="preserve"><value>The blob stream does not support reading.</value></data>
   <data name="DatabaseServerStartCoreAsyncDatabase" xml:space="preserve"><value>The Blob engine is {0} and cannot accept sessions.</value></data>
@@ -84,7 +83,7 @@
   <data name="DatabaseNameConsecutiveDots" xml:space="preserve"><value>The name holds two dots in a row.</value></data>
   <data name="DatabaseNameDeviceReserved" xml:space="preserve"><value>'{0}' is a Windows device name.</value></data>
   <data name="FileNamesOrphanDirectory" xml:space="preserve"><value>Database '{0}' cannot be created: its directory '{1}' is already there without a database in it, left by an interrupted create or drop. Delete the directory, or drop the database, which deletes it, and create the database again.</value></data>
-  <data name="WorkerFailureRefusal" xml:space="preserve"><value>{0}: Database '{1}' is unavailable while its engine's background work on it keeps failing; it is served again once that work succeeds, and refused as offline ({2}) if its engine gives up on it.</value></data>
+  <data name="WorkerFailureRefusal" xml:space="preserve"><value>Database '{0}' is unavailable while its engine's background work keeps failing. Service resumes when that work succeeds. The database goes offline if its engine gives up.</value></data>
   <data name="StartupExpected" xml:space="preserve"><value>Expected a startup frame but received {0}.</value></data>
   <data name="ProtocolVersionUnsupported" xml:space="preserve"><value>Protocol major version {0} is not supported; the server speaks {1}.</value></data>
   <data name="DatabaseNotFound" xml:space="preserve"><value>The server's engine has no database named '{0}'.</value></data>

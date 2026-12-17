@@ -44,7 +44,7 @@ public sealed class SqlCopyWindowWireTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = await StartAsync(tcp, frames, timeout.Token);
         await using var client = await ConnectAsync(harness, tcp, timeout.Token);
-        await NegotiateAsync(client, ["sql.outbound-window"]);
+        await NegotiateAsync(client);
         var clock = new SqlCopyClock();
         var pump = (SqlDatabaseServerSession)harness.Server.Sessions.ShouldHaveSingleItem();
         pump.CopyTimeProvider = clock;
@@ -97,7 +97,7 @@ public sealed class SqlCopyWindowWireTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = await StartAsync(tcp, frames, timeout.Token);
         await using var client = await ConnectAsync(harness, tcp, timeout.Token);
-        await NegotiateAsync(client, ["sql.outbound-window"]);
+        await NegotiateAsync(client);
         var clock = new SqlCopyClock();
         ((SqlDatabaseServerSession)harness.Server.Sessions.ShouldHaveSingleItem()).CopyTimeProvider = clock;
         await RequestAsync(client);
@@ -136,7 +136,7 @@ public sealed class SqlCopyWindowWireTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = await StartAsync(tcp, frames, timeout.Token, failAfterFrames: true);
         await using var client = await ConnectAsync(harness, tcp, timeout.Token);
-        await NegotiateAsync(client, ["sql.outbound-window"]);
+        await NegotiateAsync(client);
         await RequestAsync(client);
         for (int i = 0; i < frames; i++)
         {
@@ -147,7 +147,8 @@ public sealed class SqlCopyWindowWireTests
         await AcknowledgeAsync(client, count);
         var failure = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        failure.Message.ShouldStartWith("CS05045:", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05045");
+        failure.Message.ShouldNotContain("CS05045");
 
         if (accepted)
         {
@@ -157,7 +158,7 @@ public sealed class SqlCopyWindowWireTests
         {
             var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
             error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
-            error.Message.ShouldContain("CS07002", Case.Sensitive);
+            client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS07002");
             (await client.ReadAsync()).ShouldBeNull();
         }
     }
@@ -182,7 +183,7 @@ public sealed class SqlCopyWindowWireTests
         int frames = scenario is "ahead" or "backwards" ? 2 * window : window;
         await using var harness = await StartAsync(tcp, frames, timeout.Token);
         await using var client = await ConnectAsync(harness, tcp, timeout.Token);
-        await NegotiateAsync(client, ["sql.outbound-window"]);
+        await NegotiateAsync(client);
         var session = (SqlDatabaseServerSession)harness.Server.Sessions.ShouldHaveSingleItem();
         long invalid = window;
         if (scenario != "outside")
@@ -212,34 +213,28 @@ public sealed class SqlCopyWindowWireTests
         // Assert
         var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
-        error.Message.ShouldContain("CS07002", Case.Sensitive);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS07002");
         (await client.ReadAsync()).ShouldBeNull();
         await session.Completion.WaitAsync(timeout.Token);
         session.DatabaseSession.ShouldNotBeNull().Database.Coordinator.GetOpenContexts().ShouldBeEmpty();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Missing COPY window capability refuses export and keeps SELECT working")]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ExecuteAsync_WithoutWindow_ShouldRefuseCopyBeforeStartAndKeepSession(bool tcp, bool legacy)
+    [Theory(DisplayName = "Cohesion Test [Sql] - Ordinary Execute refuses COPY and keeps SELECT working")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_CopyStatement_ShouldRequireStreamingRequest(bool tcp)
     {
-        // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
         await using var client = await ConnectAsync(harness, tcp, timeout.Token);
-        await NegotiateAsync(client, legacy ? ["sql.outbound-stream"] : []);
+        await NegotiateAsync(client);
 
-        // Act and assert for ordinary Execute and a peer sending the gated request directly.
-        foreach (var type in new[] { (ProtocolMessageType)SqlProtocolMessageType.Execute, copyTo })
-        {
-            await client.SendAsync(type, new ProtocolCopyToMessage("COPY users TO STDOUT").Encode());
-            var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
-            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-            error.Message.ShouldContain("CS05096", Case.Sensitive);
-            await AssertQueryAsync(client);
-        }
+        await client.SendAsync((ProtocolMessageType)SqlProtocolMessageType.Execute, new ProtocolCopyToMessage("COPY users TO STDOUT").Encode());
+        var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
+        error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05096");
+        error.Message.ShouldNotContain("CS05096");
+        await AssertQueryAsync(client);
     }
 
     private static async Task<SqlClientTestHarness> StartAsync(bool tcp, int frames, CancellationToken cancellationToken = default,
@@ -271,14 +266,14 @@ public sealed class SqlCopyWindowWireTests
         return new ProtocolTestClient(await factory.ConnectAsync(harness.Listener.EndPoint, cancellationToken));
     }
 
-    private static async Task NegotiateAsync(ProtocolTestClient client, string[] capabilities)
+    private static async Task NegotiateAsync(ProtocolTestClient client)
     {
         await client.SendAsync(ProtocolMessageType.Startup,
-            new ProtocolStartupMessage(ProtocolVersion.Current, "app", "probe") { Capabilities = capabilities }.Encode());
+            new ProtocolStartupMessage(ProtocolVersion.Current, "app", "probe").Encode());
         await client.ExpectAsync(ProtocolMessageType.Authenticate);
         await client.SendAsync(ProtocolMessageType.AuthenticateResponse);
         var ready = await client.ExpectAsync(ProtocolMessageType.Ready);
-        ProtocolReadyMessage.Decode(ready.Payload.Span).Capabilities.ShouldBe(capabilities.Where(name => name == "sql.outbound-window"));
+        ProtocolReadyMessage.Decode(ready.Payload.Span).Capabilities.ShouldBeEmpty();
     }
 
     private static async Task RequestAsync(ProtocolTestClient client)

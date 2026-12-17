@@ -39,7 +39,7 @@ for a nonempty line and at least four, with matching endpoints, for a ring.
 Direct construction can retain a short or open path for diagnosis. The
 interchange writers and tuple encoder refuse those incomplete structures
 with `CK02009` before emitting bytes.
-[Database.Spatial](../../Assimalign.Cohesion.Database.Spatial/docs/DESIGN.md)
+[Database.Types.Spatial](../../Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md)
 owns validity, including self-intersections, containment of holes and connected
 interiors. Reading a structurally complete shape does not guarantee validity.
 
@@ -218,11 +218,7 @@ references makes cross-model ordering a compile-time fact rather than a conventi
   spelling tie-breaker: equal strings must have identical keys and unique-lock
   hashes. The reader returns the canonical comparison value for folding collations;
   row/value storage retains original spelling. Binary keys keep their prior bytes.
-- **Legacy `Invariant` (id 1) is not index-backed.** It retains linguistic scan
-  comparison and matching hashing for compatibility. New key encoding rejects it;
-  historical encoded keys remain readable. Only this legacy collation consults
-  `CompareInfo`, and linguistic operations reject invariant globalization explicitly
-  instead of silently becoming ordinal. SQL predicates using it must scan.
+- **Collation identifiers.** Only 0, 2 and 3 are valid. Reading or skipping a key validates its identifier.
 - **Decimal as normalized scientific notation** (sign byte, biased base-10 exponent,
   significant digits `+1`, terminator; negatives stored complemented) rather than
   scaled-integer bit tricks. `System.Decimal`'s 96-bit mantissa + scale
@@ -297,8 +293,7 @@ and attempts to encode a non-index-backed collation. Decoding is strict.
 ## AOT posture
 
 No reflection; the index-backed collations use immutable span-based Unicode tables
-with no globalization dependency. Only legacy `Invariant` scan operations use the
-runtime invariant `CompareInfo`. `DatabaseKeyReader` is a `ref struct`;
+with no globalization dependency. `DatabaseKeyReader` is a `ref struct`,
 `DatabaseKeyWriter` is reusable via `Reset()`. String transforms allocate their
 canonical text and UTF-8 payload.
 

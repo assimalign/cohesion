@@ -16,6 +16,8 @@ public class GqlLanguageProfileTests
         profile.Language.ShouldBe("GQL");
         profile.IsCaseSensitive.ShouldBeFalse();
         profile.Keywords.ToArray().ShouldContain("MATCH");
+        profile.Keywords.ToArray().ShouldContain(GqlClauses.Create);
+        profile.Supports(GqlClauses.Create).ShouldBeFalse();
         profile.Functions.ToArray().ShouldBe(["element_id", "elementId", "labels", "type", "properties", "keys", "startNode", "endNode", "path_length", "length", "nodes", "edges", "relationships", "lower", "toLower", "upper", "toUpper", "trim", "substring", "replace", "char_length", "character_length", "size", "abs", "ceil", "ceiling", "floor", "round", "sqrt", "ln", "log", "mod", "toString", "toInteger", "toFloat", "toBoolean", "current_date", "current_timestamp", "cast", "reduce", "count", "sum", "avg", "min", "max", "collect_list", "collect"]);
     }
 
@@ -39,7 +41,7 @@ public class GqlLanguageProfileTests
     [InlineData(GqlClauses.ListSlice)]
     [InlineData(GqlClauses.Reduce)]
     [InlineData(GqlClauses.ListPredicate)]
-    [InlineData(GqlClauses.Create)]
+    [InlineData(GqlClauses.CreateIndex)]
     [InlineData(GqlClauses.Insert)]
     [InlineData(GqlClauses.Merge)]
     [InlineData(GqlClauses.Delete)]
@@ -94,7 +96,7 @@ public class GqlLanguageProfileTests
     public void Profile_AdvertisesOnlyExecutableClauses()
     {
         GqlLanguageProfile.Instance.Clauses.ShouldBe([
-            GqlClauses.Match, GqlClauses.QuantifiedPath, GqlClauses.PathMode, GqlClauses.PathSelector, GqlClauses.OptionalMatch, GqlClauses.Explain, GqlClauses.Return, GqlClauses.SetOperation, GqlClauses.UnionDistinct, GqlClauses.UnionAll, GqlClauses.Except, GqlClauses.ExceptDistinct, GqlClauses.ExceptAll, GqlClauses.Intersect, GqlClauses.IntersectDistinct, GqlClauses.IntersectAll, GqlClauses.Otherwise, GqlClauses.Next, GqlClauses.With, GqlClauses.Call, GqlClauses.GroupBy, GqlClauses.OrderBy, GqlClauses.Offset, GqlClauses.Skip, GqlClauses.Limit, GqlClauses.Exists, GqlClauses.Case, GqlClauses.ListComprehension, GqlClauses.PatternComprehension, GqlClauses.ListSlice, GqlClauses.Reduce, GqlClauses.ListPredicate, GqlClauses.Create, GqlClauses.Insert, GqlClauses.Merge,
+            GqlClauses.Match, GqlClauses.QuantifiedPath, GqlClauses.PathMode, GqlClauses.PathSelector, GqlClauses.OptionalMatch, GqlClauses.Explain, GqlClauses.Return, GqlClauses.SetOperation, GqlClauses.UnionDistinct, GqlClauses.UnionAll, GqlClauses.Except, GqlClauses.ExceptDistinct, GqlClauses.ExceptAll, GqlClauses.Intersect, GqlClauses.IntersectDistinct, GqlClauses.IntersectAll, GqlClauses.Otherwise, GqlClauses.Next, GqlClauses.With, GqlClauses.Call, GqlClauses.GroupBy, GqlClauses.OrderBy, GqlClauses.Offset, GqlClauses.Skip, GqlClauses.Limit, GqlClauses.Exists, GqlClauses.Case, GqlClauses.ListComprehension, GqlClauses.PatternComprehension, GqlClauses.ListSlice, GqlClauses.Reduce, GqlClauses.ListPredicate, GqlClauses.Insert, GqlClauses.Merge,
             GqlClauses.Set, GqlClauses.Remove, GqlClauses.Delete, GqlClauses.DetachDelete, GqlClauses.Where, GqlClauses.Filter, GqlClauses.Let, GqlClauses.For, GqlClauses.Unwind, GqlClauses.Show, GqlClauses.AlterCurrentGraphType, GqlClauses.CloseCurrentGraphType, GqlClauses.OpenCurrentGraphType, GqlClauses.Savepoint, GqlClauses.ReleaseSavepoint, GqlClauses.RollbackToSavepoint, GqlClauses.CreateIndex, GqlClauses.CreateTextIndex, GqlClauses.DropIndex, GqlClauses.CreateConstraint, GqlClauses.DropConstraint, GqlClauses.CreateLabel, GqlClauses.DropLabel, GqlClauses.CreateRelationshipType, GqlClauses.DropRelationshipType,
             GqlClauses.LabelExpression]);
     }

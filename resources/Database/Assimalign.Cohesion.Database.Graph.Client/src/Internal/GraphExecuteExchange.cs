@@ -17,7 +17,6 @@ internal sealed class GraphExecuteExchange
     : DatabaseProtocolExchange<GraphResultSet>
 {
     private readonly GraphProtocolExecuteMessage _request;
-    private readonly bool _compositeValues;
     private bool[] _compositeColumns = [];
 
     /// <summary>
@@ -25,12 +24,10 @@ internal sealed class GraphExecuteExchange
     /// </summary>
     /// <param name="statement">The graph statement to execute.</param>
     /// <param name="parameters">The named statement parameters, or <see langword="null"/> when the statement has none.</param>
-    /// <param name="compositeValues">Whether the session negotiated composite value framing.</param>
-    public GraphExecuteExchange(string statement, IReadOnlyDictionary<string, object?>? parameters, bool compositeValues = false)
+    public GraphExecuteExchange(string statement, IReadOnlyDictionary<string, object?>? parameters)
         : base(GraphProtocol.Family, transactionStatus: true)
     {
-        _compositeValues = compositeValues;
-        _request = GraphRequestEncoder.Create(statement, parameters, compositeValues);
+        _request = GraphRequestEncoder.Create(statement, parameters);
     }
 
     protected override async ValueTask<GraphResultSet> ExecuteCoreAsync(ProtocolFrameReader reader, ProtocolFrameWriter writer,
@@ -63,9 +60,8 @@ internal sealed class GraphExecuteExchange
                     for (int index = 0; index < decoded.Length; index++)
                     {
                         var column = header.Columns[index];
-                        if (!_compositeValues && (column.Type & 0x80) != 0) { throw new ProtocolException(ErrorMessages.CompositeRowMalformed); }
                         if ((DatabaseType)(column.Type & 0x7f) is DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography or DatabaseType.Array) { throw new ProtocolException(ErrorMessages.CompositeRowMalformed); }
-                        _compositeColumns[index] = _compositeValues && (column.Type & 0x80) != 0;
+                        _compositeColumns[index] = (column.Type & 0x80) != 0;
                         decoded[index] = new GraphColumn(column.Name, index, (DatabaseType)(column.Type & 0x7f));
                     }
                     columns = decoded;

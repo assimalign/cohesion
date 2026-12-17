@@ -93,7 +93,7 @@ public sealed class GraphClientFailureTests
                 [new ProtocolDiagnostic(ProtocolDiagnosticSeverity.Error, "CG05001", "Terminal failure.", null, null, 1)]).Encode(), timeout.Token);
             await WriteAsync(channel, ProtocolMessageType.Error,
                 new ProtocolErrorMessage(ProtocolErrorCode.ExecutionFailure, "Terminal failure.").Encode(), timeout.Token);
-        }, timeout.Token, compositeValues: true);
+        }, timeout.Token);
         await using var connection = await client.RentAsync(timeout.Token);
         var exchange = new GraphPathsExchange("MATCH (n) RETURN n", null);
         Task completion = exchange.RunAsync(connection, timeout.Token);
@@ -146,7 +146,7 @@ public sealed class GraphClientFailureTests
             if (form == 5) { payload = new byte[] { 0, 0, 99 }; }
             if (form == 6) { payload = new byte[] { 1, 0, 0 }; }
             await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.ResultRow, payload, timeout.Token);
-        }, timeout.Token, compositeValues: true);
+        }, timeout.Token);
         await using var connection = await client.ConnectAsync(timeout.Token);
         // Act
         var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("RETURN 1", cancellationToken: timeout.Token));
@@ -156,31 +156,27 @@ public sealed class GraphClientFailureTests
         await server.WaitAsync(timeout.Token);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Client] - Composite values: an older Ready refuses parameters without sending a frame")]
-    public async Task QueryAsync_UnnegotiatedCompositeParameter_ShouldSendNothingAndKeepSession()
+    [Fact(DisplayName = "Cohesion Test [Graph.Client] - An empty Ready is refused at connection time")]
+    public async Task ConnectAsync_EmptyReady_ShouldRefuseBeforeExchange()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var listener = new InMemoryConnectionListener();
         await using var client = CreateClient(listener);
-        Task server = ServeAsync(listener, async channel =>
-        {
-            var request = await ReadAsync(channel, timeout.Token);
-            GraphProtocolExecuteMessage.Decode(request.Payload.Span).Statement.ShouldBe("SHOW LABELS");
-            await WriteAsync(channel, (ProtocolMessageType)GraphProtocolMessageType.ResultComplete,
-                new GraphProtocolResultCompleteMessage(-1).Encode(), timeout.Token);
-        }, timeout.Token);
-        await using var connection = await client.ConnectAsync(timeout.Token);
-        // Act / Assert
-        foreach (object value in new object[] { new List<long> { 1 }, new Dictionary<string, object?> { ["k"] = 1 } })
-        {
-            var error = await Should.ThrowAsync<GraphClientException>(async () => await connection.QueryAsync("RETURN $p",
-                new Dictionary<string, object?> { ["p"] = value }, timeout.Token));
-            error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
-        }
-        (await connection.QueryAsync("SHOW LABELS", cancellationToken: timeout.Token)).ShouldBeEmpty();
-        connection.IsOpen.ShouldBeTrue();
+        Task server = RefuseAsync();
+        var error = await Should.ThrowAsync<GraphClientException>(async () => await client.ConnectAsync(timeout.Token));
+        error.Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
         await server.WaitAsync(timeout.Token);
+
+        async Task RefuseAsync()
+        {
+            await using var transport = await listener.AcceptAsync(timeout.Token);
+            await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family);
+            (await ReadAsync(channel, timeout.Token)).Type.ShouldBe(ProtocolMessageType.Startup);
+            await WriteAsync(channel, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, timeout.Token);
+            (await ReadAsync(channel, timeout.Token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
+            await WriteAsync(channel, ProtocolMessageType.Ready, ReadOnlyMemory<byte>.Empty, timeout.Token);
+        }
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Initial non-statement and malformed errors discard the path connection")]
@@ -345,7 +341,7 @@ public sealed class GraphClientFailureTests
             ConnectionFactory = listener.CreateFactory(),
         });
 
-    private static async Task ServeAsync(InMemoryConnectionListener listener, Func<ProtocolChannel, Task> exchange, CancellationToken token, bool compositeValues = false)
+    private static async Task ServeAsync(InMemoryConnectionListener listener, Func<ProtocolChannel, Task> exchange, CancellationToken token)
     {
         await using var transport = await listener.AcceptAsync(token);
         await using var channel = new ProtocolChannel(transport.AsStream(), GraphProtocol.Family);
@@ -353,8 +349,8 @@ public sealed class GraphClientFailureTests
         startup.Type.ShouldBe(ProtocolMessageType.Startup);
         await WriteAsync(channel, ProtocolMessageType.Authenticate, ReadOnlyMemory<byte>.Empty, token);
         (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.AuthenticateResponse);
-        var ready = compositeValues ? channel.Negotiate(ProtocolVersion.Current,
-            ProtocolStartupMessage.Decode(startup.Payload.Span).Capabilities).Encode() : [];
+        var ready = channel.Negotiate(ProtocolVersion.Current,
+            ProtocolStartupMessage.Decode(startup.Payload.Span).Capabilities).Encode();
         await WriteAsync(channel, ProtocolMessageType.Ready, ready, token);
         await exchange(channel);
     }

@@ -57,10 +57,16 @@ internal static class SqlStandardLibrary
     private static readonly SqlFunction[] _functions =
     [
         .. TextFunctions(),
-        new SqlUpperFunction(),
-        new SqlLowerFunction(),
-        new SqlLengthFunction(),
-        new SqlAbsFunction(),
+        new SqlBuiltinScalarFunction("UPPER", [SqlType.Text], SqlType.Text),
+        new SqlBuiltinScalarFunction("LOWER", [SqlType.Text], SqlType.Text),
+        new SqlBuiltinScalarFunction("LENGTH", [SqlType.Text], SqlType.Integer),
+        new SqlBuiltinScalarFunction("ABS", [SqlType.TinyInt], SqlType.TinyInt),
+        new SqlBuiltinScalarFunction("ABS", [SqlType.SmallInt], SqlType.SmallInt),
+        new SqlBuiltinScalarFunction("ABS", [SqlType.Integer], SqlType.Integer),
+        new SqlBuiltinScalarFunction("ABS", [SqlType.BigInt], SqlType.BigInt),
+        new SqlBuiltinScalarFunction("ABS", [SqlType.Real], SqlType.Real),
+        new SqlBuiltinScalarFunction("ABS", [SqlType.Double], SqlType.Double),
+        new SqlBuiltinScalarFunction("ABS", [SqlType.Numeric], SqlType.Numeric),
         new SqlArrayAggregateFunction(SqlArrayFunction.TextElement),
         .. SqlRegexpFunction.Overloads("REGEXP_MATCH", SqlType.ForStorage(_textArray), 2, SqlType.Text, SqlType.Text, SqlType.Text),
         .. SqlRegexpFunction.Overloads("REGEXP_SPLIT_TO_ARRAY", SqlType.ForStorage(_textArray), 2, SqlType.Text, SqlType.Text, SqlType.Text),
@@ -78,8 +84,8 @@ internal static class SqlStandardLibrary
         new SqlArrayFunction("ARRAY_TO_STRING", 3, SqlArrayFunction.TextElement),
         new SqlArrayFunction("STRING_TO_ARRAY", 2, _textArray),
         new SqlArrayFunction("STRING_TO_ARRAY", 3, _textArray),
-        new SqlBuiltinScalarFunction("CHAR_LENGTH", [SqlType.Text], SqlType.BigInt),
-        new SqlBuiltinScalarFunction("CHARACTER_LENGTH", [SqlType.Text], SqlType.BigInt),
+        new SqlBuiltinScalarFunction("CHAR_LENGTH", [SqlType.Text], SqlType.Integer),
+        new SqlBuiltinScalarFunction("CHARACTER_LENGTH", [SqlType.Text], SqlType.Integer),
         new SqlBuiltinScalarFunction("TRIM", [SqlType.Text], SqlType.Text),
         new SqlBuiltinScalarFunction("TRIM", [SqlType.Text, SqlType.Text], SqlType.Text),
         new SqlBuiltinScalarFunction("LTRIM", [SqlType.Text], SqlType.Text),
@@ -91,8 +97,8 @@ internal static class SqlStandardLibrary
         new SqlBuiltinScalarFunction("REPLACE", [SqlType.Text, SqlType.Text, SqlType.Text], SqlType.Text),
         new SqlBuiltinScalarFunction("CONCAT", [SqlType.Any], SqlType.Text, nullBehavior: SqlNullBehavior.CalledOnNullInput, variadic: SqlType.Any),
         new SqlBuiltinScalarFunction("CONCAT_WS", [SqlType.Text, SqlType.Any], SqlType.Text, nullBehavior: SqlNullBehavior.CalledOnNullInput, variadic: SqlType.Any),
-        new SqlBuiltinScalarFunction("POSITION", [SqlType.Text, SqlType.Text], SqlType.BigInt),
-        new SqlBuiltinScalarFunction("STRPOS", [SqlType.Text, SqlType.Text], SqlType.BigInt),
+        new SqlBuiltinScalarFunction("POSITION", [SqlType.Text, SqlType.Text], SqlType.Integer),
+        new SqlBuiltinScalarFunction("STRPOS", [SqlType.Text, SqlType.Text], SqlType.Integer),
         new SqlBuiltinScalarFunction("LEFT", [SqlType.Text, SqlType.BigInt], SqlType.Text),
         new SqlBuiltinScalarFunction("RIGHT", [SqlType.Text, SqlType.BigInt], SqlType.Text),
         new SqlBuiltinScalarFunction("LPAD", [SqlType.Text, SqlType.BigInt], SqlType.Text),
@@ -229,9 +235,8 @@ internal static class SqlStandardLibrary
     /// <summary>
     /// Finds the built-in overload of a function's name that takes some of the same calls: a call
     /// with a number of arguments both accept, or <c>name(*)</c> for two parameterless aggregates.
-    /// A built-in is typed over pseudo-types, so any application overload that takes the same calls
-    /// would outrank it or tie with it, replacing it for those calls or making them ambiguous, in
-    /// stored CHECKs too (owner decision 62: the standard library cannot be replaced).
+    /// Overlapping application registrations could replace a polymorphic built-in
+    /// or make calls ambiguous, including calls in stored definitions.
     /// </summary>
     /// <param name="function">The function being registered.</param>
     /// <returns>The built-in it overlaps, or null.</returns>

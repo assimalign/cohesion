@@ -110,7 +110,7 @@ the source boundary while the existing public construction and execution APIs re
 
 `Core`, the ten child roots the root rolls up (`Database.Execution`, `Database.Indexing`,
 `Database.Language`, `Database.Protocol`, `Database.Security`, `Database.Storage`,
-`Database.Transactions`, `Database.Types`, `Database.Types.Text`, `Database.Spatial` — child roots never reference the root), and the
+`Database.Transactions`, `Database.Types`, `Database.Types.Text`, `Database.Types.Spatial` — child roots never reference the root), and the
 existing private `Web` implementation reference (excluded from the package dependency list). The
 HTTP health listener is composed by `Database.Hosting` through its
 private `Web.Hosting`/`Web.Health` references.
@@ -134,8 +134,7 @@ mutable registry or Use stage.
 
 Thrown statement failures report the first error diagnostic's code, or the first diagnostic
 when none is an error. Events never recover codes from exception messages. Offline and
-unconfirmed-commit exceptions now carry structured model diagnostics and unprefixed detail;
-legacy wire error text keeps its single code prefix. See DESIGN, structured failure-event codes.
+unconfirmed-commit exceptions now carry structured model diagnostics and unprefixed detail.
 
 ## Dedicated test actors (#1285)
 

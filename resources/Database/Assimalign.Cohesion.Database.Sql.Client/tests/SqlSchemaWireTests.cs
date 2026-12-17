@@ -23,7 +23,8 @@ public sealed class SqlSchemaWireTests
 
         // Act / Assert
         var failure = await Should.ThrowAsync<SqlClientException>(() => ExecuteAsync(writer, "DROP SCHEMA sales RESTRICT"));
-        failure.Message.ShouldContain("CS03030");
+        failure.Diagnostics.ShouldContain(item => item.Code == "CS03030");
+        failure.Message.ShouldNotContain("CS03030:", Case.Sensitive);
         failure.ConnectionUsable.ShouldBeTrue();
         (await reader.QueryAsync("SELECT TABLE_SCHEMA FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 't'", cancellationToken: SqlClientTestHarness.Timeout()))
             .ShouldHaveSingleItem()[0].ShouldBe("sales");
@@ -53,7 +54,8 @@ public sealed class SqlSchemaWireTests
         var failure = await Should.ThrowAsync<SqlClientException>(() => ExecuteAsync(connection, sql));
 
         // Assert
-        failure.Message.ShouldContain(code);
+        failure.Diagnostics.ShouldContain(item => item.Code == code);
+        failure.Message.ShouldNotContain(code + ":", Case.Sensitive);
         failure.ConnectionUsable.ShouldBeTrue();
         await ExecuteAsync(connection, "CREATE SCHEMA usable");
     }

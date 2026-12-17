@@ -21,8 +21,8 @@ public sealed class ExactVectorSearchTests
         var (query, candidates) = ClusteredVectorData.Create(seed, count);
         foreach (var metric in new[] { VectorMetric.L2, VectorMetric.Cosine, VectorMetric.InnerProduct, VectorMetric.L1 })
         {
-            var expected = candidates.Select(candidate => (candidate.EntryReference,
-                    Distance: ScalarDistanceReference.Measure(metric, query, candidate.Vector)))
+            var expected = candidates.Select(candidate => new VectorMatch(candidate.EntryReference,
+                    ScalarDistanceReference.Measure(metric, query, candidate.Vector)))
                 .OrderBy(candidate => candidate.Distance).ThenBy(candidate => candidate.EntryReference)
                 .Take(10).ToArray();
 
@@ -63,7 +63,7 @@ public sealed class ExactVectorSearchTests
 
         var actual = await ExactVectorSearch.FindNearestAsync(VectorMetric.L2, vector, k, source);
 
-        actual.ToArray().ShouldBe(Enumerable.Range(0, expectedCount).Select(index => ((ulong)index, 0d)).ToArray());
+        actual.ToArray().ShouldBe(Enumerable.Range(0, expectedCount).Select(index => new VectorMatch((ulong)index, 0d)).ToArray());
         source.Enumerations.ShouldBe(k == 0 ? 0 : 1);
         source.Yielded.ShouldBe(k == 0 ? 0 : count);
         source.Disposed.ShouldBe(k > 0);
@@ -120,6 +120,6 @@ public sealed class ExactVectorSearchTests
 
         var actual = await ExactVectorSearch.FindNearestAsync(VectorMetric.Cosine, nonzero, 3, candidates.ToAsyncEnumerable());
 
-        actual.ToArray().ShouldBe(new (ulong, double)[] { (12, 0d), (8, double.PositiveInfinity), (11, double.PositiveInfinity) });
+        actual.ToArray().ShouldBe(new VectorMatch[] { new(12, 0d), new(8, double.PositiveInfinity), new(11, double.PositiveInfinity) });
     }
 }

@@ -167,27 +167,18 @@ exact counters and publication. Integration tests show one rejection when Author
 reauthenticates, and no handler event or counter change when certificate absence or trust failure
 prevents the HTTP exchange.
 
-## Compatibility and NativeAOT
-
-This is an additive package absent from 10.0.0-preview.1. No existing interface, default scheme,
-endpoint certificate mode or released behavior changes. It does not introduce a preview.1 advisory.
+## NativeAOT
 
 The package inherits `IsAotCompatible=true`. Mapping uses BCL certificate/claim APIs, typed feature
 access and factory delegates; it uses no reflection, runtime code generation or service location.
 Certificate acquisition, storage, chain-policy configuration, proxy forwarding and account lookup
 remain application/transport responsibilities.
 
-## Public implementation compatibility (#1465)
+## Handler construction (#1465)
 
-Owner decision 59 makes `CertificateAuthenticationHandler` public and sealed with a private
-constructor. `Create(options)` returns the concrete handler, keeping the options snapshot and
-null validation. `IAuthenticationHandler` remains the extension contract.
-
-This package and its static `CertificateAuthentication.CreateHandler(options)` entry point
-are absent from 10.0.0-preview.1, so there is no preview.1 consumer to migrate. Relative to
-the intervening development API, deleting the static class is source- and binary-breaking:
-use `CertificateAuthenticationHandler.Create(options)` and rebuild, on decision 15's preview
-compatibility terms. Certificate authentication behavior is unchanged.
+`CertificateAuthenticationHandler` is public and sealed with a private constructor.
+`CertificateAuthenticationHandler.Create(options)` checks for null, snapshots the options and
+returns the concrete handler. `IAuthenticationHandler` is the extension contract.
 
 ## Exception messages (#1467)
 
@@ -197,7 +188,6 @@ output directory; no designer is checked in. Formatted messages use
 `string.Format(CultureInfo.CurrentCulture, ErrorMessages.<Name>, ...)`. Resource extraction
 preserves the existing exception text and input-disclosure rules, including any diagnostic
 type-only exclusions. EventSource templates, log messages and response bodies retain their
-existing ownership. This is a conventions change with no public API or behavior break against
-10.0.0-preview.1.
+existing ownership.
 
 The expected rejection or cancellation messages are cached in static readonly fields: `CertificatePrincipalNotAuthenticated`. Their ordinary lifecycle paths perform no resource lookup per exception.

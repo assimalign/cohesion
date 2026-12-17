@@ -104,7 +104,7 @@ public sealed class GraphClosedWriteTests
                 if (scope == "after rollback to savepoint")
                 {
                     await session.ExecuteAsync("SAVEPOINT marker", cancellationToken: token);
-                    await session.ExecuteAsync("CREATE (:U)", cancellationToken: token);
+                    await session.ExecuteAsync("INSERT (:U)", cancellationToken: token);
                     await session.ExecuteAsync("ROLLBACK TO marker", cancellationToken: token);
                 }
                 return transaction;
