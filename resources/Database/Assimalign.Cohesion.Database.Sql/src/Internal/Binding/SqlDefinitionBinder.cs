@@ -120,7 +120,7 @@ internal static class SqlDefinitionBinder
         var collection = MergeFunctions(environment.Catalog, placeholder, create.Location, previous);
         var scopeEnvironment = new SqlFunctionEnvironment(collection, environment.Database, environment.Types);
         var columns = create.Parameters.Select((parameter, index) => new SqlCatalogColumn(parameter.Name, types[index].Storage,
-            domainName: types[index].IsDomain ? types[index].Name : null)).ToArray();
+            domainName: types[index].IsDomain ? types[index].Name : null) { Spatial = types[index].Spatial }).ToArray();
         HashSet<string> dependencies;
         IReadOnlyList<string> calls;
         string body;
@@ -186,7 +186,7 @@ internal static class SqlDefinitionBinder
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderDeclareDomainSqlPlanning, create.Name), create.Location);
         }
         var type = ResolveType(create.BaseType, environment, create.Location);
-        if (type.IsDomain && !type.IsEnum || type.IsPseudo || type.Storage.Type == DatabaseType.Array)
+        if (type.IsDomain && !type.IsEnum && type.Spatial is null || type.IsPseudo || type.Storage.Type == DatabaseType.Array)
         {
             throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BinderDeclareDomainSqlPlanning2, create.Name), create.Location);
         }
@@ -202,7 +202,7 @@ internal static class SqlDefinitionBinder
             literal = SqlPersistedExpression.Canonicalize(value, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DomainDefaultSubject, create.Name));
             if (value is not SqlLiteralExpression { LiteralType: SqlLiteralType.Null })
             {
-                var column = new SqlCatalogColumn(create.Name, type.Storage, !create.IsNotNull, literal) { Enum = type.Enum };
+                var column = new SqlCatalogColumn(create.Name, type.Storage, !create.IsNotNull, literal) { Enum = type.Enum, Spatial = type.Spatial };
                 _ = SqlPlanExecutor.ResolveDefault(column, SqlPersistedExpression.LoadDefaultValue(literal, create.Name));
             }
         }
@@ -211,7 +211,7 @@ internal static class SqlDefinitionBinder
         var dependencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (create.Check is { } predicate)
         {
-            var column = new SqlCatalogColumn("VALUE", type.Storage, domainName: type.IsEnum ? type.Name : null) { Enum = type.Enum };
+            var column = new SqlCatalogColumn("VALUE", type.Storage, domainName: type.IsEnum ? type.Name : null) { Enum = type.Enum, Spatial = type.Spatial };
             var table = new SqlCatalogTable(0, SqlPlanner.DefaultSchema, create.Name, [column]);
             SqlPlanExecutor.ValidateCheck(predicate, table, collation, environment, SqlBindingContext.Domain);
             var scope = new SqlExpressionEvaluator([column], null, defaultCollation: collation, functions: environment,
@@ -220,7 +220,7 @@ internal static class SqlDefinitionBinder
             calls = FunctionCalls(predicate, scope);
             check = SqlPersistedExpression.Canonicalize(predicate, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DomainCheckSubject, create.Name));
         }
-        if (type.IsEnum) { dependencies.Add(DomainKey(type.Name)); }
+        if (type.IsDomain) { dependencies.Add(DomainKey(type.Name)); }
         return new SqlCatalogDomain(create.Name, type.Name, literal, create.IsNotNull, create.ConstraintName, check,
             dependencies.Order(StringComparer.Ordinal).ToArray(), schema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, schema, calls, []);
     }
@@ -383,6 +383,7 @@ internal static class SqlDefinitionBinder
         return new SqlExpressionFunction(function.Name, types, result, Volatility(function.Volatility, location), function.IsStrict,
             body, unresolved, notNullCheck, bodyCollation: collation, bindBody: body is null ? BindBody : null)
         {
+            ChecksParentDomain = bindingContext == SqlBindingContext.Domain && types[0].Check is not null,
             ReadsRelation = function.BodyFunctionCalls.Any(identity => environment.Catalog.OfType<SqlExpressionFunction>()
                 .Any(callee => callee.ReadsRelation && Key(callee).Equals(identity, StringComparison.OrdinalIgnoreCase))),
             MayUseArrayOrJsonbOperators = mayUseArrayOrJsonbOperators,
@@ -400,7 +401,7 @@ internal static class SqlDefinitionBinder
             // PostgreSQL: src/backend/executor/functions.c:496-505.
             var columns = function.ParameterNames.Select((name, index) => new SqlCatalogColumn(name, types[index].Storage,
                 collation: (types[index].Storage.ElementType ?? types[index].Storage).Type is DatabaseType.String or DatabaseType.Character ? inputCollation : null,
-                domainName: types[index].IsDomain ? types[index].Name : null)).ToArray();
+                domainName: types[index].IsDomain ? types[index].Name : null) { Spatial = types[index].Spatial }).ToArray();
             var bodyScope = new SqlExpressionEvaluator(columns, null, defaultCollation: collation, functions: environment,
                 cancellationToken: bindingToken, bindingContext: bindingContext);
             PinCalls(expression, bodyScope, function.BodyFunctionCalls);

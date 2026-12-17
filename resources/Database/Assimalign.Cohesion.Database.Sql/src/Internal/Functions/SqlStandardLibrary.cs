@@ -57,6 +57,7 @@ internal static class SqlStandardLibrary
     private static readonly SqlFunction[] _functions =
     [
         .. TextFunctions(),
+        .. SqlSpatial.Functions(),
         new SqlBuiltinScalarFunction("UPPER", [SqlType.Text], SqlType.Text),
         new SqlBuiltinScalarFunction("LOWER", [SqlType.Text], SqlType.Text),
         new SqlBuiltinScalarFunction("LENGTH", [SqlType.Text], SqlType.Integer),

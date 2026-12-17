@@ -27,7 +27,7 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
 {
     // Scalar casts are indexed by storage type. Arrays carry a separate
     // element descriptor and use the array conversion path instead.
-    private const int storageTypeCount = (int)DatabaseType.Character + 1;
+    private const int storageTypeCount = (int)DatabaseType.Geography + 1;
 
     private readonly SqlType[] _types;
     private readonly SqlCast[] _casts;
@@ -131,6 +131,17 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
     internal SqlType? Resolve(string text, out string? error)
     {
         error = null;
+        if (text.StartsWith("GEOMETRY(", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("GEOGRAPHY(", StringComparison.OrdinalIgnoreCase))
+        {
+            var family = SqlTypeModifiers.StorageType(text[..text.IndexOf('(')])!.Value;
+            if (SqlSpatialModifierParser.Parse(family, text) is { } modifier)
+            {
+                return SqlType.WithSpatialModifier(family, modifier);
+            }
+            error = ErrorMessages.InvalidSpatialDeclaration;
+            return null;
+        }
         if (text.EndsWith(']') && SqlTypeNames.TryResolve(text, null, null, null, out var array))
         {
             return SqlType.ForStorage(array);

@@ -48,6 +48,13 @@ GQL selectors ANY/ALL, ANY/ALL SHORTEST and counted shortest paths/groups now pa
 EXPLAIN with endpoint-pair partitions and separate search prefilters
 under the statement work/memory budgets; see [selector execution](DESIGN.md#gql-path-selectors-execution-1734-gq-sp2sp3).
 
+CREATE POINT INDEX filters a single point property on a node label or relationship
+type by distance, bounding box or equality. See [point indexing](DESIGN.md#point-indexes).
+
+CREATE VECTOR INDEX covers a single vector property on one label or relationship
+type. SEARCH supports cosine and Euclidean scoring and an optional predicate
+inside the search. See [vector indexing](DESIGN.md#vector-indexes).
+
 CREATE FULLTEXT INDEX covers one or more labels or relationship types and one or more
 string properties. SEARCH runs the selected analyzer and binds an optional
 Float64 score. Results arrive in descending rank with element ID breaking ties.
@@ -56,7 +63,7 @@ See [full-text indexing](DESIGN.md#full-text-indexes).
 CREATE TEXT INDEX builds ordinal, case-sensitive Unicode trigram postings for string equality,
 CONTAINS, STARTS WITH and ENDS WITH. Every seek rechecks the stored value; patterns shorter
 than three code points use a label scan. EXPLAIN reports the choice for bound parameters.
-Catalog v7 refuses earlier catalogs without writing; entity format remains 6. See
+Catalog v9 refuses earlier catalogs without writing. Entity format remains 6. See
 [the text-index design](DESIGN.md#trigram-text-indexes-1644-ix-r1).
 
 `GraphSchema.Open` supplies session-bound label/type discovery, property metadata, ownership
@@ -66,7 +73,7 @@ index/constraint drops preserve snapshot visibility. Its immutable GraphType mod
 typed set/add/alter/drop/get, text ALTER CURRENT GRAPH TYPE, canonical SHOW CURRENT GRAPH TYPE,
 and node/edge rules for implied labels, scalar types, NOT NULL and directed endpoints. A type
 starts OPEN. Closing it validates all stored elements and then refuses undeclared data and token
-discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. Catalog v7 refuses earlier catalogs. `AddGraph(name, graph => ...)` captures
+discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. Catalog v9 refuses earlier catalogs. `AddGraph(name, graph => ...)` captures
 construction through `IDatabaseApplicationBuilder` and returns that builder. At Build the callback
 configures the sealed `GraphDatabaseEngineBuilder`: its `Options` (copied at build), the databases
 it declares (`AddDatabase(name)`: opened or created by the build, never dropped while declared), a
@@ -136,7 +143,7 @@ The Catalog component is part of `Assimalign.Cohesion.Database.Graph`, with publ
 
 The `src/Catalog/` component provides durable discovery and definition metadata
 for one logical graph database. It records node labels, relationship types, property keys, and
-named exact and trigram node indexes and full-text indexes over labels or relationship types. Labels and relationship types carry `DatabaseObjectOwner` and
+named exact and trigram node indexes and full-text, vector and point indexes over labels or relationship types. Labels and relationship types carry `DatabaseObjectOwner` and
 an optional owning schema.
 
 Open the catalog with `GraphCatalog.Open(storage, coordinator)` after the shared coordinator
@@ -164,7 +171,8 @@ The Storage component is part of `Assimalign.Cohesion.Database.Graph`, with publ
 ### Storage: Graph storage component
 
 The `src/Storage/` component stores property-graph nodes, relationships,
-endpoint adjacency, MVCC label and relationship-type postings, secondary node-property indexes and full-text posting trees. Filtered incident reads seek by
+endpoint adjacency, MVCC label and relationship-type postings, secondary node-property indexes,
+full-text posting trees, vector graphs and point cell indexes. Filtered incident reads seek by
 node, direction and catalog type GUID before decoding relationships; self-loops appear once. It targets .NET 11, is AOT
 compatible, and uses explicit binary codecs without reflection.
 

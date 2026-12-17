@@ -7,6 +7,8 @@ using System.Text;
 using Assimalign.Cohesion.Database.Graph.Language;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
@@ -41,7 +43,10 @@ internal static partial class GraphExpressionEvaluator
         for (int i = 0; i < values.Length; i++)
         {
             if ((GraphScalarFunctions.Argument(function, i) & GraphScalarFunctions.Kind(values[i])) == 0)
-            { throw new GraphPlanningException("CG02013", string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, GraphScalarFunctions.Name(function), i + 1)); }
+            {
+                if (function is GqlScalarFunction.PointDistance or GqlScalarFunction.PointWithinBBox) { return null; }
+                throw new GraphPlanningException("CG02013", string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, GraphScalarFunctions.Name(function), i + 1));
+            }
         }
         object? firstArgument = values.Length > 0 ? values[0] : null;
         object? second = values.Length > 1 ? values[1] : null;
@@ -53,6 +58,10 @@ internal static partial class GraphExpressionEvaluator
             {
                 GqlScalarFunction.ElementId => first is GraphNode node ? node.Id.Value.ToString(CultureInfo.InvariantCulture) : ((GraphRelationship)first).Id.Value.ToString(CultureInfo.InvariantCulture),
                 GqlScalarFunction.Labels => ((GraphNode)first).Labels.Order(StringComparer.Ordinal).Cast<object?>().ToArray(),
+                GqlScalarFunction.VectorSimilarityCosine => GraphVectors.Score(VectorMetric.Cosine, (DatabaseVector)first, (DatabaseVector)second!),
+                GqlScalarFunction.VectorSimilarityEuclidean => GraphVectors.Score(VectorMetric.L2, (DatabaseVector)first, (DatabaseVector)second!),
+                GqlScalarFunction.PointDistance => GraphPoints.Distance((GraphPoint)first, (GraphPoint)second!),
+                GqlScalarFunction.PointWithinBBox => GraphPoints.WithinBox((GraphPoint)first, (GraphPoint)second!, (GraphPoint)third!),
                 GqlScalarFunction.Point => Point((IReadOnlyDictionary<string, object?>)first),
                 GqlScalarFunction.Vector => Vector((object?[])first, context),
                 GqlScalarFunction.Type => ((GraphRelationship)first).Type,

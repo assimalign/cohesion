@@ -523,7 +523,7 @@ internal sealed class SqlBoundTableCache
                 // Character assignment retains its established trimming/padding.
                 var storageType = column.Type.ElementType is not null ? column.Type : new DatabaseTypeInfo(column.Type.Type,
                     column.Type.Type is DatabaseType.String or DatabaseType.Character ? column.Type.MaxLength : null, scale: column.Type.Scale);
-                var frozen = new SqlCatalogColumn(column.Name, storageType, true, text, column.Collation) { Enum = column.Enum };
+                var frozen = new SqlCatalogColumn(column.Name, storageType, true, text, column.Collation) { Enum = column.Enum, Spatial = column.Spatial };
                 if (!SqlPersistedExpression.IsDefaultLiteral(SqlPersistedExpression.Load(text, "Missing value")))
                 {
                     throw new SqlExecutionException(SqlExecutionException.DamagedDefinitionCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MissingValueNotLiteral, column.Name));

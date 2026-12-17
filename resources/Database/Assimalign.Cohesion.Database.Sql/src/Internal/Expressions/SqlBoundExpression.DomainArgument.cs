@@ -23,7 +23,7 @@ internal sealed class SqlBoundDomainArgument : SqlBoundExpression
     {
         Operand = operand;
         _domain = domain;
-        _column = new SqlCatalogColumn(domain.Name, domain.Storage) { Enum = domain.Enum };
+        _column = new SqlCatalogColumn(domain.Name, domain.Storage) { Enum = domain.Enum, Spatial = domain.Spatial };
         _functionName = functionName;
         _collation = collation;
         _database = database;

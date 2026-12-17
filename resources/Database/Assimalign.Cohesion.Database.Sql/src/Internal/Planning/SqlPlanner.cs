@@ -425,6 +425,7 @@ internal sealed partial class SqlPlanner
             if (scope.HasOutputValues) { ValidateOrderingCalls(orderBy[index].Expression, scope); }
             var key = scope.Bind(orderBy[index].Expression, out SqlBoundCollation collation);
             var syntax = orderBy[index];
+            scope.RequireComparable(syntax.Expression, key);
             if (collectionAggregate && scope.StaticTypeOf(syntax.Expression) == DatabaseType.Json)
             { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateDistinctType, syntax.Expression.Location); }
             bool nullsFirst = collectionAggregate && syntax.NullPlacement == SqlNullPlacement.Default ? syntax.IsDescending : NullsFirst(syntax);
@@ -1190,7 +1191,7 @@ internal sealed partial class SqlPlanner
             // PRIMARY KEY columns are implicitly NOT NULL.
             bool nullable = definition.IsNullable && !definition.IsPrimaryKey && identity is null;
             columns.Add(new SqlCatalogColumn(definition.ColumnName, typeInfo, nullable, defaultLiteral,
-                ResolveColumnCollation(definition, typeInfo), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum });
+                ResolveColumnCollation(definition, typeInfo), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum, Spatial = type.Spatial });
 
             if (definition.IsPrimaryKey)
             {
@@ -1213,6 +1214,7 @@ internal sealed partial class SqlPlanner
             var column = columns[i];
             if (primaryKey.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             {
+                SqlSpatial.RequireComparable(column.Type.Type);
                 columns[i] = new SqlCatalogColumn(column.Name, column.Type, false, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault, Enum = column.Enum };
             }
         }
@@ -1425,6 +1427,7 @@ internal sealed partial class SqlPlanner
                 continue;
             }
             RequireStoredKey(table.Columns[ordinal]);
+            SqlSpatial.RequireComparable(table.Columns[ordinal].Type.Type);
         }
 
         string[] included = Array.Empty<string>();
@@ -1515,7 +1518,7 @@ internal sealed partial class SqlPlanner
         return new SqlAlterColumnPlan(table, new SqlCatalogColumn(previous.Name, previous.Type, nullable ?? previous.IsNullable,
             text, previous.Collation, previous.DomainName, value is not null ? DefaultCalls(text) : dropDefault ? [] : previous.DefaultFunctionCalls,
             previous.Identity, previous.MissingValueLiteral)
-            { RecastDefault = value is null && !dropDefault && previous.RecastDefault, Generation = previous.Generation }, AllowDefaultChange: value is not null || dropDefault);
+            { RecastDefault = value is null && !dropDefault && previous.RecastDefault, Generation = previous.Generation, Spatial = previous.Spatial }, AllowDefaultChange: value is not null || dropDefault);
     }
 
     private SqlAlterColumnPlan PlanAlterColumn(SqlTableReference reference, SqlAlterColumnAction change)
@@ -1562,7 +1565,7 @@ internal sealed partial class SqlPlanner
         var column = new SqlCatalogColumn(change.Column.ColumnName, type.Storage,
             change.Column.IsNullable, defaultText,
             collation, type.IsDomain ? type.Name : null,
-            DefaultCalls(defaultText), previous.Identity, previous.MissingValueLiteral) { RecastDefault = previous.RecastDefault, Enum = previous.Enum };
+            DefaultCalls(defaultText), previous.Identity, previous.MissingValueLiteral) { RecastDefault = previous.RecastDefault, Enum = previous.Enum, Spatial = type.Spatial };
         return RequiresColumnRewrite(previous, column)
             ? PlanColumnRewrite(table, column, type, null, reference, recastDefault: false)
             : new SqlAlterColumnPlan(table, column);
@@ -1581,7 +1584,7 @@ internal sealed partial class SqlPlanner
             ? ResolveDefaultLiteral(add.Column, $"{schema}.{table}") : null;
         var column = new SqlCatalogColumn(add.Column.ColumnName, type.Storage,
             add.Column.IsNullable && !add.Column.IsPrimaryKey && identity is null, defaultLiteral,
-            ResolveColumnCollation(add.Column, type.Storage), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum };
+            ResolveColumnCollation(add.Column, type.Storage), type.IsDomain ? type.Name : null, DefaultCalls(defaultLiteral), identity) { Enum = type.Enum, Spatial = type.Spatial };
         if (add.Column.GenerationExpression is { } expression)
         {
             var provisional = new SqlCatalogTable(current.ObjectId, schema, table, [.. current.Columns, column]);
@@ -1624,7 +1627,7 @@ internal sealed partial class SqlPlanner
     /// <exception cref="SqlEvaluationException">The name is neither a built-in type nor a registered domain (<c>CS02010</c>).</exception>
     private SqlType ResolveColumnType(SqlColumnDefinition column)
     {
-        if (column.ResolvedType is { } builtIn) { return SqlType.ForStorage(builtIn); }
+        if (column.ResolvedType is { } builtIn && !SqlSpatialModifier.IsSpatial(builtIn.Type)) { return SqlType.ForStorage(builtIn); }
         string dataType = column.DataType;
         string columnName = column.ColumnName;
         // The parser normalizes the arguments; the catalog guards the planner seam so a malformed
@@ -1657,7 +1660,7 @@ internal sealed partial class SqlPlanner
         if (cast.TargetType.Equals("TSVECTOR", StringComparison.OrdinalIgnoreCase)) { return SqlType.TsVector; }
         if (cast.TargetType.Equals("TSQUERY", StringComparison.OrdinalIgnoreCase)) { return SqlType.TsQuery; }
         if (cast.TargetType.Equals("REGCLASS", StringComparison.OrdinalIgnoreCase)) { return SqlType.BigInt; }
-        if (cast.TargetTypeInfo is { } builtIn)
+        if (cast.TargetTypeInfo is { } builtIn && !SqlSpatialModifier.IsSpatial(builtIn.Type))
         {
             return SqlType.ForStorage(builtIn);
         }

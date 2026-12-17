@@ -91,6 +91,14 @@ public sealed partial class GraphDatabase : DatabaseInstance
         Catalog = GraphCatalog.Open(storage, Coordinator);
         Store = GraphStore.Open(storage, Coordinator);
         Store.AnalyzeText = AnalyzeText;
+        Store.ReadPointKey = (name, snapshot, record) =>
+            Catalog.FindIndex(name, snapshot) is { Kind: GraphIndexKind.Point } index
+                ? GraphPointCells.Member(index, record)
+                : throw DatabaseException.CreateGraphFailure("CG06006", ErrorMessages.TextIndexKindInvalid);
+        Store.ReadVector = (name, snapshot, record) =>
+            Catalog.FindIndex(name, snapshot) is { Kind: GraphIndexKind.Vector } index
+                ? GraphVectors.Member(index, record)
+                : throw DatabaseException.CreateGraphFailure("CG06006", ErrorMessages.VectorIndexUnavailable);
         Store.IndexBuildStarted = owner => GraphDatabaseEventSource.Log.IndexBuildBegan(storage, owner);
         Store.IndexBuildStopped = (owner, succeeded) => GraphDatabaseEventSource.Log.IndexBuildEnded(storage, owner, succeeded);
         Store.IndexPagesReclaimed = (owner, pages) => GraphDatabaseEventSource.Log.PagesReclaimed(storage, owner, pages);
@@ -352,7 +360,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         {
             await LockWriterAsync(operation, cancellationToken).ConfigureAwait(false);
             bool found = Store.FindNode(id.Value, operation.Context.Snapshot) is not null;
-            if (Store.HasTextIndexes)
+            if (Store.HasBudgetedIndexes)
             {
                 var budget = operation.EnsureQueryBudget();
                 using var memory = new GraphMemoryOwner(budget.Memory);
@@ -416,7 +424,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         {
             await LockWriterAsync(operation, cancellationToken).ConfigureAwait(false);
             bool found = Store.FindRelationship(id.Value, operation.Context.Snapshot) is not null;
-            if (Store.HasFullTextIndexes)
+            if (Store.HasSearchIndexes)
             {
                 var budget = operation.EnsureQueryBudget();
                 using var memory = new GraphMemoryOwner(budget.Memory);
@@ -547,10 +555,11 @@ public sealed partial class GraphDatabase : DatabaseInstance
             ValidateClosedNodeWrite(operation, labels, properties, false, token);
         }
         else { await ValidateOpenNodeAsync(operation, labels, properties, token).ConfigureAwait(false); }
-        if (Store.HasTextIndexes)
+        if (Store.HasBudgetedIndexes)
         {
             var budget = operation.EnsureQueryBudget();
             using var memory = new GraphMemoryOwner(budget.Memory);
+            if (Store.HasVectorIndexes) { memory.Add(GraphStore.VectorWorkspace); }
             return Materialize(await Store.CreateNodeAsync(new StoredGraphNode((ulong)DataStorage.ReserveTransactionSequence(), labels, properties ?? new Dictionary<string, object?>()),
                 NodeLabelIds(labels, operation), operation.Context, token, budget.Consume, memory.Add).ConfigureAwait(false));
         }
@@ -637,10 +646,11 @@ public sealed partial class GraphDatabase : DatabaseInstance
             typeId = await ValidateOpenRelationshipAsync(operation, type, properties, token, edgeType).ConfigureAwait(false);
         }
         Action<StoredGraphNode, StoredGraphNode>? validate = edgeType is null ? null : EdgeEndpointValidator(edgeType, properties);
-        if (Store.HasFullTextIndexes)
+        if (Store.HasSearchIndexes)
         {
             var budget = operation.EnsureQueryBudget();
             using var memory = new GraphMemoryOwner(budget.Memory);
+            if (Store.HasVectorIndexes) { memory.Add(GraphStore.VectorWorkspace); }
             return Materialize(await Store.CreateRelationshipAsync(new StoredGraphRelationship((ulong)DataStorage.ReserveTransactionSequence(),
                 from.Value, to.Value, type, properties ?? new Dictionary<string, object?>()), typeId, operation.Context, token, validate,
                 budget.Consume, memory.Add).ConfigureAwait(false));

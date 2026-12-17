@@ -81,6 +81,7 @@ internal sealed class SqlBuiltinScalarFunction : SqlScalarFunction
         {
             throw new SqlPlanningException("CK00001", ErrorMessages.ScalarFunctionComputeSqlPlanning);
         }
+        if (Name.StartsWith("ST_", StringComparison.Ordinal)) { return SqlSpatial.Invoke(Name, in args); }
         switch (Name)
         {
             case "TO_TSVECTOR" or "TO_TSQUERY" or "PLAINTO_TSQUERY" or "PHRASETO_TSQUERY" or "WEBSEARCH_TO_TSQUERY" or "TS_RANK" or "TS_RANK_CD":

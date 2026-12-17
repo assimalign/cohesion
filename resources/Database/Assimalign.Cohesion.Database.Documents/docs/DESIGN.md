@@ -2807,6 +2807,10 @@ disposes the transport and completes/removes the registry entry. ObjectDisposedE
 draining input means the transport closed, including a TLS reader closed by output completion;
 it is not SessionCleanupFailed.
 
+From the moment a session appears in `Sessions`, its `Completion` task belongs to that
+session's pump. Both `Completion` and `DisposeAsync` wait for teardown, including rollback
+of any open transaction, removal from `Sessions` and the `SessionClosed` event.
+
 StopCoreAsync intentionally joins all session and rejection completions after hard abort,
 without another timeout. Abort must release transport I/O, and teardown must join that I/O
 before disposing its token sources, transport and engine session. Abandoning the final join
@@ -3559,13 +3563,24 @@ UNIQUE checks are immediate, under the caller's database writer lock, before the
 statement bracket. A latest-state snapshot includes the caller's own earlier writes and
 excludes committed contexts from its in-flight set, including during the interval between
 writer-lock release and coordinator untracking. A cursor
-probes equal keys while excluding the document's own previous entry. Build detects duplicate
-encoded keys before creating any tree or registration. Keys containing NULL or MISSING never
+probes equal keys while excluding the document's own previous entry. A build checks adjacent
+encoded keys in the completed tree before publishing its definition. Keys containing NULL or MISSING never
 conflict (PostgreSQL's NULLS DISTINCT default, `doc/src/sgml/ref/create_index.sgml:340-347`),
 including trailing NULL/MISSING. This differs from Cohesion SQL's equal-NULL index policy.
 Arrays and objects in an indexed UNIQUE key fail with CD02021 naming the index and path.
 Duplicate writes/builds raise CD03020 (SQLSTATE 23505, PostgreSQL
-`src/backend/utils/errcodes.txt:239`), naming the collection and index without echoing key data.
+`src/backend/utils/errcodes.txt:239`). For example, `Unique index 'uq' on collection 'items' rejects key (a, b) = (1.00, true) held by document 'one' and duplicated by document 'two'.`
+The paths appear in declaration order and are always complete. When two stored spellings
+give the same key (`1` and `1.00`, an escaped and a literal character), the message uses
+the duplicating document's stored JSON spelling even if the holder's text differs. It includes no other document content. The value list
+includes quotes, escapes and comma-space separators in its 128 UTF-16 code unit limit.
+Longer lists end with an ellipsis after the last complete character or JSON escape that
+fits, keeping escaped surrogate pairs together.
+On a build the earlier ID in ordinal scan order is the holder. On a write the holder is the
+document found by the uniqueness probe and the incoming document supplies the values.
+The build releases its cursor before using the two entry references to resolve the IDs.
+Only the duplicate's content is read for display. Its byte buffer, JSON metadata and path
+workspace use the same memory charges as index extraction.
 Both use the public `DocumentConstraintViolationException : DatabaseException` owned by this
 catalog package. The physical B+Trees deliberately stay nonunique: the catalog implements
 NULLS DISTINCT and arbitration. Kind 4 and kind 5 retain the UNIQUE flag across restart.
@@ -3611,7 +3626,7 @@ or retained definition into receipts after all format/liveness checks pass.
 
 Scalar and array builds use the shared 64-posting loop with a durable root/registration bracket, durable chunks
 and one final definition publication. The logical transaction and writer reservation span all
-chunks. An exact-size array snapshots references to existing catalog names (24 + 8 bytes per name), preserving ordinal validation order. Visible versions resolve briefly under the catalog monitor once per source chunk. The build retains only a bounded chunk and one document's extracted keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys without a collection-wide set. Build state shares the configured statement memory budget; direct raw catalogs default to 256 MiB. Duplicate refusal keeps CD03020 and still names the same index and collection.
+chunks. An exact-size array snapshots references to existing catalog names (24 + 8 bytes per name), preserving ordinal validation order. Visible versions resolve briefly under the catalog monitor once per source chunk. The build retains only a bounded chunk and one document's extracted keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys without a collection-wide set. It retains the previous entry reference and resolves the two document IDs only on a collision. Build state shares the configured statement memory budget; direct raw catalogs default to 256 MiB.
 The existing CD05018 retained-memory refusal applies. Start/stop events 15/16 carry database,
 physical objectId and succeeded on stop; event 17 reports committed pages reclaimed. No values
 are emitted and no new diagnostic identity or wire layout is added. Crash boundaries are root
@@ -4339,7 +4354,11 @@ IndexBuildBegan and IndexBuildEnded report build lifetimes without EventSource S
 
 Before direct open records a receipt for an unknown index owner, it loads every page of that owner through checksum verification. Ordinary registered owners incur no extra reads. The reserved owner enters the retirement queue before the root bracket. Its active creator pins the retirement horizon, so early purge passes only requeue it. A failed root bracket with no registration records its receipt during live retirement after the creator ends, so its allocated page does not wait for reopen.
 
-Index builds read immutable stored content with chain checksum verification and skip its write-time JSON validation pass. Extraction reserves its own DOM; measured wide-object cases include 100,000 and 700,000 distinct property names. UNIQUE validation additionally reserves its bounded cursor batch using the 64 largest built key lengths, with bounded charged bookkeeping and separate continuation/previous-key space. Non-scalar or oversized keys anywhere refuse before duplicate detection in the completed tree; the existing CD02021, CD02026 and CD03020 identities remain.
+Index builds read immutable stored content with chain checksum verification and skip its write-time JSON validation pass. Extraction reserves its own DOM; measured wide-object cases include 100,000 and 700,000 distinct property names. UNIQUE validation additionally reserves its bounded cursor batch using the 64 largest built key lengths, with bounded charged bookkeeping and separate continuation/previous-key space.
+The build skips non-scalar (CD02021) and oversized (CD02026) UNIQUE keys while remembering
+the first such error in scan order. A duplicate among valid keys takes precedence (CD03020).
+Otherwise the build raises the saved error before publishing the definition. Cancellation,
+storage failures and memory refusals still stop the build immediately.
 
 During a build, extraction bounds scalar and composite encodings from borrowed JSON bytes before decoding strings or allocating key buffers. An oversized scalar encoding is recorded without allocating its key bytes; CD02026 is raised only when a key is formed, so an empty or filtered array can produce no postings. Scalar validation still reaches a later non-scalar UNIQUE component first (CD02021). Permitted component and composite workspace is reserved before allocation. Bounded scalar string decoding uses stack UTF-8 and UTF-16 buffers, so escaped keys do not rent an uncharged unescaping buffer. WHEN string equality and inequality compare borrowed JSON bytes with ValueEquals, including escapes; ordered comparisons reserve an upper bound for the decoded UTF-16 string and any pooled unescaping buffer before GetString. Transient WHEN scratch is charged through a per-document high-water mark: constant transcoding, pooled unescaping and the ordered comparison's decoded string contribute only the largest single comparison, rather than accumulating per array element. Predicate paths are charged once per document. Every accessed key or WHEN string that the stored extractor decodes is validated without heap decoding, including oversized components and components after an oversized one; invalid UTF-8 or unpaired surrogate escapes retain the stored extractor's InvalidOperationException refusal. Ordinary writes use the existing stored-content extractor and early-stopping TryGetProperty walk to retain their allocation floors. Raw OpenWrite content receives CK06003 for malformed JSON, a duplicate of an accessed property, or an accessed number that fails the exact decimal round-trip rule of ValidateContent. Number validation uses borrowed UTF-8 and fixed stack space. Duplicates and numbers off the accessed path are no longer refused at build time. Duplicate detection walks only the accessed object and uses no property-name set. The cumulative DOM growth charge intentionally refuses a document with about 1.4 million small tokens under the default 64 MiB grant; the former peak-only estimate admitted that case.
 

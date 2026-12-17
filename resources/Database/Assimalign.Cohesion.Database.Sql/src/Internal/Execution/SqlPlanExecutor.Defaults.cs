@@ -278,6 +278,7 @@ internal sealed partial class SqlPlanExecutor
     {
         null => "NULL",
         bool boolean => boolean ? "TRUE" : "FALSE",
+        DatabaseGeometry or DatabaseGeography => "'" + SqlSpatial.Shape(value!).ToWkt(true) + "'",
         SqlArray array => "'" + array.Format().Replace("'", "''", StringComparison.Ordinal) + "'",
         DateOnly date => "DATE '" + date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "'",
         TimeOnly time => "TIME '" + time.ToString("HH:mm:ss.fffffff", CultureInfo.InvariantCulture) + "'",

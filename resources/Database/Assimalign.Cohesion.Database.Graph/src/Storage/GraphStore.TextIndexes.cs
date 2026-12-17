@@ -19,7 +19,7 @@ public sealed partial class GraphStore
     // Kind-3 definitions already have a persisted revision word. v4 catalog admission fences
     // its text discriminator (1); entity record layout and version remain unchanged.
     private static IEnumerable<IndexKey> PropertyKeys(GraphRecord definition, object? value, ulong node,
-        CancellationToken token, Action<long>? reserve = null, Action? visit = null)
+        CancellationToken token, Action<long>? reserve = null, Action<int>? visit = null)
     {
         if (definition.Revision == 0) { yield return Composite(GraphRecordCodec.Key(value), node); yield break; }
         if (value is not string text) { yield break; }
@@ -27,7 +27,7 @@ public sealed partial class GraphStore
     }
 
     private static (ulong Id, IndexKey Key)[] TextChanges(GraphRecord[] definitions, StoredGraphNode node,
-        CancellationToken token, Action<long>? reserve, Action? visit)
+        CancellationToken token, Action<long>? reserve, Action<int>? visit)
         => definitions.Where(index => node.Labels.Contains(index.Label!, StringComparer.Ordinal)
             && node.Properties.ContainsKey(index.PropertyKey!))
             .SelectMany(index => PropertyKeys(index, node.Properties[index.PropertyKey!], node.Id, token, reserve, visit)
@@ -213,6 +213,8 @@ public sealed partial class GraphStore
             return deleter == TransactionSequence.None ? 0 : 2;
         }
     }
+
+    internal bool HasBudgetedIndexes => _vectors is not null || HasPointIndexes || HasTextIndexes;
 
     internal bool HasTextIndexes
     {

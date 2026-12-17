@@ -80,6 +80,9 @@ public sealed class GraphDatabaseServer : DatabaseServer
     /// </summary>
     internal GraphDatabaseServerOptions ServerOptions => _options;
 
+    // Tests can pause after publication and before the pump takes its first step.
+    internal Func<GraphDatabaseServerSession, Task>? BeforeSessionPump { get; set; }
+
     /// <inheritdoc />
     public override IReadOnlyCollection<DatabaseServerSession> Sessions => [.. _sessions.Values];
 
@@ -235,16 +238,17 @@ public sealed class GraphDatabaseServer : DatabaseServer
             }
 
             var session = new GraphDatabaseServerSession(this, connection, _options, _engine, _authenticator);
-
-            // The server-session gauge follows the registry exactly: up once here, down once when
-            // OnSessionCompleted removes the session.
-            if (_sessions.TryAdd(session.Id, session))
-            {
-                GraphDatabaseEventSource.Log.SessionAccepted(_engine, session, activeSessions + 1);
-            }
-
-            session.Start(softStop, hardAbort);
+            await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
         }
+    }
+
+    internal bool TryRegisterSession(GraphDatabaseServerSession session, int activeSessions)
+    {
+        if (!_sessions.TryAdd(session.Id, session)) { return false; }
+
+        // OnSessionCompleted balances the gauge only for the session we added.
+        GraphDatabaseEventSource.Log.SessionAccepted(_engine, session, activeSessions);
+        return true;
     }
 
     /// <summary>
@@ -309,7 +313,7 @@ public sealed class GraphDatabaseServer : DatabaseServer
 
     internal void OnSessionCompleted(GraphDatabaseServerSession session)
     {
-        if (_sessions.TryRemove(session.Id, out _))
+        if (_sessions.TryRemove(new KeyValuePair<Guid, GraphDatabaseServerSession>(session.Id, session)))
         {
             GraphDatabaseEventSource.Log.SessionClosed(session, session.CloseReason, session.AcceptedTimestamp);
         }

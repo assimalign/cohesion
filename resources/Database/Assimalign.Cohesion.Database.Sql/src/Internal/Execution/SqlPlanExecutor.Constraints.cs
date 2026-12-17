@@ -1292,7 +1292,11 @@ internal sealed partial class SqlPlanExecutor
             foreach (string column in definition.Columns)
             {
                 int ordinal = FindColumnOrdinal(table, column);
-                if (definition.Kind != SqlConstraintKind.Check) { SqlPlanner.RequireStoredKey(table.Columns[ordinal]); }
+                if (definition.Kind != SqlConstraintKind.Check)
+                {
+                    SqlPlanner.RequireStoredKey(table.Columns[ordinal]);
+                    SqlSpatial.RequireComparable(table.Columns[ordinal].Type.Type);
+                }
             }
 
             if (definition.Kind is SqlConstraintKind.Unique or SqlConstraintKind.PrimaryKey)
@@ -1438,7 +1442,9 @@ internal sealed partial class SqlPlanExecutor
             if (expression is SqlParameterExpression or SqlSubqueryExpression or SqlExistsExpression or SqlStarExpression
                 or SqlInExpression { Subquery: not null } || (_declaring &&
                     expression is SqlCastExpression cast && cast.TargetTypeInfo?.ElementType is null &&
-                    _scope.StaticTypeOf(cast.Operand) != DatabaseType.Array && cast.Operand is not SqlArraySubscriptExpression &&
+                    !SqlSpatialModifier.IsSpatial(cast.TargetTypeInfo?.Type ?? DatabaseType.Null) &&
+                    _scope.StaticTypeOf(cast.Operand) is not (DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography) &&
+                    cast.Operand is not SqlArraySubscriptExpression &&
                     !(element && cast.TargetTypeInfo is not null)))
             {
                 throw new SqlExecutionException(expression is SqlSubqueryExpression or SqlExistsExpression or SqlInExpression { Subquery: not null }

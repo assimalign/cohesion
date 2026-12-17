@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static class GraphCatalogCodec
 {
-    internal const byte FormatVersion = 7;
+    internal const byte FormatVersion = 9;
     internal const int MaxFullTextProperties = 127;
 
     private static readonly UTF8Encoding _utf8 = new(false, true);
@@ -45,7 +45,22 @@ internal static class GraphCatalogCodec
         {
             WriteString(binary, index.Properties[0]);
             binary.Write((byte)index.Kind);
-            if (index.Kind == GraphIndexKind.FullText)
+            if (index.Kind == GraphIndexKind.Vector)
+            {
+                binary.Write((byte)index.ElementKind);
+                binary.Write(index.Dimension!.Value);
+                binary.Write((byte)index.Similarity!.Value);
+            }
+            else if (index.Kind == GraphIndexKind.Point)
+            {
+                var extent = index.Extent!;
+                binary.Write((byte)index.ElementKind);
+                binary.Write(extent.MinX);
+                binary.Write(extent.MinY);
+                binary.Write(extent.MaxX);
+                binary.Write(extent.MaxY);
+            }
+            else if (index.Kind == GraphIndexKind.FullText)
             {
                 binary.Write((byte)index.ElementKind);
                 WriteString(binary, index.Analyzer);
@@ -199,10 +214,21 @@ internal static class GraphCatalogCodec
         string firstKey = ReadKey(reader);
         var method = (GraphIndexKind)reader.ReadByte();
         if (!Enum.IsDefined(method)) { throw new GraphCatalogException("CG06006", ErrorMessages.TextIndexKindInvalid); }
-        if (method != GraphIndexKind.FullText) { return new GraphIndexMetadata(id, name, firstKey, method); }
+        if (method is GraphIndexKind.Exact or GraphIndexKind.Text) { return new GraphIndexMetadata(id, name, firstKey, method); }
 
         var element = (GraphIndexElementKind)reader.ReadByte();
         if (!Enum.IsDefined(element)) { throw new GraphCatalogException("CG06006", ErrorMessages.TextIndexKindInvalid); }
+        if (method == GraphIndexKind.Point)
+        {
+            var extent = new GraphPointExtent(reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble());
+            return new GraphIndexMetadata(name, method, element, [id], [firstKey], null, extent: extent);
+        }
+        if (method == GraphIndexKind.Vector)
+        {
+            int dimension = reader.ReadInt32();
+            var similarity = (GraphVectorSimilarity)reader.ReadByte();
+            return new GraphIndexMetadata(name, method, element, [id], [firstKey], null, dimension, similarity);
+        }
         string? analyzer = ReadString(reader);
 
         // Counts exclude the first owner and key. Leave room for the key count after the fixed-width IDs.
@@ -257,6 +283,10 @@ internal static class GraphCatalogCodec
             if (!Enum.IsDefined(index.Kind) || !Enum.IsDefined(index.ElementKind) || index.DefinitionIds.Contains(Guid.Empty) ||
                 index.DefinitionIds.Distinct().Count() != index.DefinitionIds.Count ||
                 index.Properties.Distinct(StringComparer.Ordinal).Count() != index.Properties.Count ||
+                index.Kind == GraphIndexKind.Point && (index.DefinitionIds.Count != 1 || index.Properties.Count != 1 ||
+                    index.Extent is not { Valid: true }) ||
+                index.Kind == GraphIndexKind.Vector && (index.DefinitionIds.Count != 1 || index.Properties.Count != 1 ||
+                    index.Dimension is not (>= 1 and <= 2000) || index.Similarity is not { } metric || !Enum.IsDefined(metric)) ||
                 index.Kind == GraphIndexKind.FullText && (index.Analyzer is not ("simple" or "english") || index.Properties.Count > MaxFullTextProperties))
             { throw new ArgumentException(ErrorMessages.TextIndexKindInvalid); }
         }
@@ -302,6 +332,8 @@ internal static class GraphCatalogCodec
         if (record.Index is { } index)
         {
             size += StringSize(index.Properties[0]) + 1;
+            if (index.Kind == GraphIndexKind.Point) { return size + 33; }
+            if (index.Kind == GraphIndexKind.Vector) { return size + 6; }
             if (index.Kind != GraphIndexKind.FullText) { return size; }
             foreach (var key in index.Properties.Skip(1)) { size += StringSize(key); }
             return size + 9 + StringSize(index.Analyzer) + 16L * (index.DefinitionIds.Count - 1);

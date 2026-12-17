@@ -172,8 +172,7 @@ public sealed partial class DocumentCatalog
         var encoded = DocumentCatalogCodec.Encode(new CatalogRecord(null, null, metadata), context.Sequence);
         if (encoded.Length > SlottedPage.MaxRecordSize)
         { throw new DocumentCatalogException("CD03026", ErrorMessages.IndexDefinitionTooLarge); }
-        var memory = new IndexBuildBudget(IndexBuildMemoryBudget, cancellationToken, limit =>
-            new DocumentCatalogException("CD05018", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, limit)));
+        var memory = CreateIndexBudget(cancellationToken);
         memory.Charge(128L + encoded.Length + 8L * metadata.Keys.Count);
         string[] names;
         lock (_sync)
@@ -237,6 +236,7 @@ public sealed partial class DocumentCatalog
             }, cancellationToken).ConfigureAwait(false);
             AfterIndexRetirementMutation?.Invoke("build-root");
             int applied = 0;
+            ExceptionDispatchInfo? invalidKey = null;
             IEnumerable<(Reference Reference, IndexKey Key)> Entries()
             {
                 const int documentChunkSize = 16;
@@ -264,7 +264,16 @@ public sealed partial class DocumentCatalog
                     {
                         if (reference is null) { continue; }
                         using var extraction = memory.Reserve();
-                        var keys = KeysFor(document, metadata, out _, cancellationToken, extraction.Charge);
+                        HashSet<IndexKey> keys;
+                        try { keys = KeysFor(document, metadata, out _, cancellationToken, extraction.Charge); }
+                        catch (Exception error) when (isUnique && error is
+                            DocumentConstraintViolationException { Path: not null } or DocumentCatalogException { Code: "CD02026" })
+                        {
+                            // Keep the first key refusal in scan order. The remaining valid
+                            // entries can still prove a duplicate before publication.
+                            invalidKey ??= ExceptionDispatchInfo.Capture(error);
+                            continue;
+                        }
                         IndexBuildStateCaptured?.Invoke("keys", keys, extraction.Bytes);
                         IndexBuildPostingsBuffered?.Invoke(keys.Count);
                         foreach (var key in keys) { yield return (reference, key); }
@@ -300,6 +309,7 @@ public sealed partial class DocumentCatalog
                 AfterIndexRetirementMutation?.Invoke("build-chunk");
             }, async token =>
             {
+                (ulong Previous, ulong Current)? conflict = null;
                 if (isUnique)
                 {
                     // Cursor entries, owned batch keys, continuation, and the
@@ -311,6 +321,7 @@ public sealed partial class DocumentCatalog
                     // key, rather than a collection-wide UNIQUE preflight hash set.
                     await using var cursor = index.OpenCursor(context.Snapshot, IndexKeyRange.All, cancellationToken: token);
                     IndexKey? previous = null;
+                    ulong previousReference = 0;
                     while (await cursor.MoveNextAsync(token).ConfigureAwait(false))
                     {
                         var key = cursor.CurrentKey;
@@ -320,10 +331,25 @@ public sealed partial class DocumentCatalog
                             int offset = component == 0 ? 0 : DocumentIndexKeys.OrderPrefix(key, component).Length;
                             if (key.Encoded.Span[offset] is 0 or 1) { unknown = true; break; }
                         }
-                        if (!unknown && previous is { } last && last.Equals(key)) { throw Duplicate(metadata, context.Snapshot); }
+                        if (!unknown && previous is { } last && last.Equals(key))
+                        {
+                            conflict = (previousReference, cursor.CurrentEntryReference);
+                            break;
+                        }
                         previous = unknown ? null : key;
+                        previousReference = cursor.CurrentEntryReference;
                     }
                 }
+                // Release the cursor and its grant before admitting the duplicate's content.
+                if (conflict is { } pair)
+                {
+                    var holder = IndexDocument(metadata, pair.Previous, context.Snapshot);
+                    var duplicate = IndexDocument(metadata, pair.Current, context.Snapshot);
+                    // Restore ordinal scan order for entries tied by physical reference.
+                    if (string.CompareOrdinal(holder.Id, duplicate.Id) > 0) { (holder, duplicate) = (duplicate, holder); }
+                    throw Duplicate(metadata, context.Snapshot, holder, duplicate, memory, token);
+                }
+                invalidKey?.Throw();
                 var location = await ApplyAsync(context, bracket =>
                 {
                     var inserted = _storage.InsertEntry(bracket, encoded);
@@ -639,11 +665,30 @@ public sealed partial class DocumentCatalog
         }
     }
 
-    private DocumentConstraintViolationException Duplicate(DocumentIndexMetadata metadata, TransactionSnapshot snapshot)
-        => DocumentConstraintViolationException.Duplicate(metadata.Name,
-            GetCollections(snapshot).First(collection => collection.Id == metadata.CollectionId).Name);
+    private IndexBuildBudget CreateIndexBudget(CancellationToken cancellationToken)
+        => new(IndexBuildMemoryBudget, cancellationToken, limit =>
+            new DocumentCatalogException("CD05018", string.Format(CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, limit)));
 
-    private async ValueTask CheckUniqueAsync(List<IndexChange> changes,
+    private DocumentCatalogEntry IndexDocument(DocumentIndexMetadata metadata, ulong reference, TransactionSnapshot snapshot)
+        => PostingDocument(metadata.CollectionId, reference, snapshot)
+            ?? throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid);
+
+    private DocumentConstraintViolationException Duplicate(DocumentIndexMetadata metadata, TransactionSnapshot snapshot,
+        DocumentCatalogEntry holder, DocumentCatalogEntry duplicate, IndexBuildBudget memory, CancellationToken cancellationToken)
+    {
+        // The metadata lookup also supplied the immutable content reference. Read only
+        // the duplicate's chain, under the same bounds as build key extraction.
+        using var grant = memory.Reserve();
+        grant.Charge(32L + duplicate.Length);
+        var reference = new DocumentContentReference(duplicate.HeadLocation, duplicate.Length, duplicate.Checksum);
+        var content = _storage.ReadContentForTraversal(reference);
+        string values = DocumentUniqueKeyFormatter.Values(content, metadata.Paths, grant.Charge, cancellationToken);
+        return DocumentConstraintViolationException.Duplicate(metadata.Name,
+            GetCollections(snapshot).First(collection => collection.Id == metadata.CollectionId).Name,
+            string.Join(", ", metadata.Paths), values, holder.Id, duplicate.Id);
+    }
+
+    private async ValueTask CheckUniqueAsync(List<IndexChange> changes, DocumentCatalogEntry document,
         TransactionContext context, CancellationToken cancellationToken)
     {
         TransactionSnapshot? latest = null;
@@ -658,7 +703,11 @@ public sealed partial class DocumentCatalog
             await using var cursor = ResolveIndex(change.Metadata).OpenCursor(latest, new IndexKeyRange(key, key, true, true), cancellationToken: cancellationToken);
             while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (cursor.CurrentEntryReference != change.OldLocation) { throw Duplicate(change.Metadata, latest); }
+                if (cursor.CurrentEntryReference != change.OldLocation)
+                {
+                    var holder = IndexDocument(change.Metadata, cursor.CurrentEntryReference, latest);
+                    throw Duplicate(change.Metadata, latest, holder, document, CreateIndexBudget(cancellationToken), cancellationToken);
+                }
             }
         }
     }

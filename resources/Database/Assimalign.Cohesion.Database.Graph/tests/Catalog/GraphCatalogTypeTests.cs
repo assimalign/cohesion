@@ -14,6 +14,19 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog.Tests;
 
 public sealed class GraphCatalogTypeTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Reject malformed vector index fields")]
+    [InlineData(6)] [InlineData(5)] [InlineData(1)]
+    public void Decode_InvalidVectorField_ShouldRefuseCorruption(int fromEnd)
+    {
+        var index = new GraphIndexMetadata("ix", GraphIndexKind.Vector, GraphIndexElementKind.Relationship,
+            [Guid.NewGuid()], ["v"], null, 64, GraphVectorSimilarity.Cosine);
+        var bytes = GraphCatalogCodec.Encode(new CatalogRecord(index: index), new TransactionSequence(1));
+        GraphCatalogCodec.Decode(bytes).Index.ShouldBe(index);
+        bytes[^fromEnd] = fromEnd == 5 ? (byte)0 : byte.MaxValue;
+        var error = Should.Throw<GraphCatalogException>(() => GraphCatalogCodec.Decode(bytes));
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - SQL arrays cannot be stored in property or constraint records")]
     [InlineData(false)]
     [InlineData(true)]
@@ -101,7 +114,7 @@ public sealed class GraphCatalogTypeTests
         }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v7")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v9")]
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
@@ -121,7 +134,7 @@ public sealed class GraphCatalogTypeTests
         var decoded = GraphCatalogCodec.Decode(bytes);
 
         // Assert
-        bytes[17].ShouldBe((byte)7);
+        bytes[17].ShouldBe((byte)9);
         decoded.Kind.ShouldBe(kind);
         decoded.Id.ShouldBe(GraphCatalog.GraphTypeId);
         decoded.Name.ShouldBe(record.Name);

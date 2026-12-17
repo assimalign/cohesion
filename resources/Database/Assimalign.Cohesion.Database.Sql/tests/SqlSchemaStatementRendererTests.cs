@@ -24,8 +24,7 @@ public class SqlSchemaStatementRendererTests
             {
                 if (type != DatabaseType.Array)
                 {
-                    Should.Throw<SqlCatalogException>(() => new SqlCatalogColumn("v", new DatabaseTypeInfo(type)))
-                        .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+                    new SqlCatalogColumn("v", new DatabaseTypeInfo(type)).Type.Type.ShouldBe(type);
                 }
                 var column = new CompiledSchemaColumn("items", type, true, CustomType: "INT");
                 var invalid = new CompiledSchemaTable("types", "Row", [column], null, [], []);

@@ -6,7 +6,7 @@ Environment.Exit skips unwinding the live brackets. Engine tests invoke this pro
 all refused files byte for byte, or tear journal-covered pages and verify exact recovery.
 Graph cases include format-4 entities and physical registrations (CG06017), catalog versions
 (CG06019) and B-tree root stamps (CK06101).
-Graph catalog seeds use v7 as current and v3 as legacy. Graph entity format remains 6.
+Graph catalog seeds use v9 as current and v3 as legacy. Graph entity format remains 6.
 The legacy-index2 and clean-legacy-index2 modes combine each model's older marker with
 B-tree page format 2, pinning the first refusal when both gates could reject the image.
 

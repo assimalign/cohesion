@@ -68,7 +68,7 @@ internal sealed partial class SqlPlanExecutor
         {
             // Character assignment may trim or pad. Keep that existing facet
             // contract; joint character-width changes use physical replacement.
-            var frozen = new SqlCatalogColumn(column.Name, column.Type, true, missing, column.Collation) { Enum = column.Enum };
+            var frozen = new SqlCatalogColumn(column.Name, column.Type, true, missing, column.Collation) { Enum = column.Enum, Spatial = column.Spatial };
             try
             {
                 BindDefaultExpression(frozen, $"Missing value of column '{column.Name}' on '{plan.Table.Name}'",

@@ -24,6 +24,7 @@ internal sealed partial class GraphPlanner
         GraphStagePlan => "Stage",
         GqlSetStage => "Set",
         GqlRemoveStage => "Remove",
+        GraphSearchPlan { Search.Kind: GqlSearchIndexKind.Vector } => "VectorSearch",
         GraphSearchPlan => "FullTextSearch",
         GraphMatchClausePlan { Optional: true } => "OptionalMatch",
         GraphMatchClausePlan => "Match",
@@ -35,6 +36,7 @@ internal sealed partial class GraphPlanner
         GraphGroupingPlan => "GroupAggregate",
         GraphSortKeyPlan => "SortKey",
         GraphSortPagePlan => "SortPage",
+        GraphAnchor { Value: GraphPointAnchor } => "PointIndexSeek",
         GraphAnchor { RelationshipTypes: not null } => "RelationshipTypeScan",
         GraphAnchor { Value: GraphTextAnchor text } => text.CanSeek ? "TextIndexSeek" : "LabelScan",
         GraphAnchor { Property: not null } => "IndexSeek",
@@ -129,7 +131,9 @@ internal sealed partial class GraphPlanner
                 if (clause is GraphSearchPlan search)
                 {
                     Add(DescribeOperator(search), rootId, search.Search.Variable, search.Index.Name,
-                        $"analyzer={search.Index.Analyzer}; limit={search.Limit?.ToString(CultureInfo.InvariantCulture) ?? "ALL"}; score={search.Search.Score}");
+                        search.Search.Kind == GqlSearchIndexKind.Vector
+                        ? $"similarity={search.Index.Similarity?.ToString().ToLowerInvariant()}; k={search.Limit}; in_scan_filter={search.HasScanFilter}; score={search.Search.Score}"
+                        : $"analyzer={search.Index.Analyzer}; limit={search.Limit?.ToString(CultureInfo.InvariantCulture) ?? "ALL"}; score={search.Search.Score}");
                     continue;
                 }
                 // Preserve the familiar single mandatory MATCH description; multiple clauses and
@@ -158,7 +162,10 @@ internal sealed partial class GraphPlanner
                         pathId = Add("PathSearch", pathId, detail: $"element_predicates={shape.ElementPrefilterCount}; path_predicates={shape.PathPrefilterCount}; work_limit={budget?.WorkLimit ?? GraphPlanExecutor.ExpansionBudget.PhysicalLimit}; state_and_output_memory_limit={budget?.Memory.Limit ?? 268435456}; work_refusal=CG05004; memory_refusal=CG05020; statement_pairs={budget?.SelectorPairs ?? 0}; statement_states={budget?.SelectorStates ?? 0}; statement_candidates={budget?.SelectorCandidates ?? 0}; statement_selected={budget?.SelectorSelected ?? 0}");
                         DescribePrefilters(shape, pathId, "root");
                     }
-                    int parent = anchor.RelationshipTypes is { } types
+                    int parent = anchor.Value is GraphPointAnchor point
+                        ? Add(DescribeOperator(anchor), pathId, anchor.Label ?? anchor.RelationshipTypes![0], point.Index.Name,
+                            $"property={point.Index.Properties[0]}; predicate={point.Predicate}; recheck=WHERE; decision=execution", anchor.EstimatedRows)
+                        : anchor.RelationshipTypes is { } types
                         ? Add(DescribeOperator(anchor), pathId, string.Join("|", types),
                             detail: $"edge={anchor.NodeIndex}; direction={shape.Segments[anchor.NodeIndex].Body.Edge!.Direction}; postings=(type_id,relationship); combine=union; physical=visited_postings; viable=accepted_hops; physical_limit={budget?.WorkLimit ?? GraphPlanExecutor.ExpansionBudget.PhysicalLimit}",
                             estimate: anchor.EstimatedRows)

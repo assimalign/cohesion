@@ -10,7 +10,7 @@ public enum GqlSearchIndexKind
     /// </summary>
     FullText,
     /// <summary>
-    /// A vector index, currently unsupported.
+    /// A vector index.
     /// </summary>
     Vector
 }
@@ -25,4 +25,10 @@ public enum GqlSearchIndexKind
 /// <param name="Limit">The optional result count before the enclosing filter.</param>
 /// <param name="Score">The optional score binding.</param>
 public sealed record GqlSearchClause(string Variable, GqlSearchIndexKind Kind, string Index,
-    GqlExpression Query, GqlExpression? Limit = null, string? Score = null);
+    GqlExpression Query, GqlExpression? Limit = null, string? Score = null)
+{
+    /// <summary>
+    /// Gets the optional vector search predicate evaluated before the inner limit.
+    /// </summary>
+    public GqlExpression? Predicate { get; init; }
+}

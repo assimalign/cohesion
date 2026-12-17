@@ -39,6 +39,14 @@ public static class GqlClauses
     /// Creates a full-text index.
     /// </summary>
     public const string CreateFullTextIndex = "CREATE FULLTEXT INDEX";
+    /// <summary>
+    /// Creates a vector index for a node label or relationship type.
+    /// </summary>
+    public const string CreateVectorIndex = "CREATE VECTOR INDEX";
+    /// <summary>
+    /// Creates a point index for one node label or relationship type.
+    /// </summary>
+    public const string CreatePointIndex = "CREATE POINT INDEX";
 
     /// <summary>
     /// Searches a named index in MATCH.

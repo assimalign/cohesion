@@ -114,7 +114,7 @@ internal sealed partial class SqlPlanner
             .Select(column => new SqlCatalogColumn(column.Name,
                 column.Type.Type == DatabaseType.Null ? new DatabaseTypeInfo(DatabaseType.String) : column.Type,
                 true, collation: column.Collation, domainName: column.DomainName)
-            { HasSynthesizedName = column.HasSynthesizedName }).ToArray();
+            { HasSynthesizedName = column.HasSynthesizedName, Spatial = column.Spatial }).ToArray();
         // parse_cte.c:580-632 resolves unknown anchor output to text before publishing
         // the self-reference. Its identity binds the executor's working-table scan.
         var relation = new SqlDerivedRelation(definition.Name, anchor, columns) { IsCommonTable = true, IsRecursiveReference = true };

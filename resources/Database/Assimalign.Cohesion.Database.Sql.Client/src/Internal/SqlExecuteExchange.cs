@@ -66,7 +66,7 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
                     var decoded = new List<DatabaseClientColumn>(header.Columns.Count);
                     foreach ((string name, byte type, int? maxLength, byte? elementType) in header.Columns)
                     {
-                        if ((DatabaseType)type is DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
+                        if ((DatabaseType)type is DatabaseType.Vector) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
                         decoded.Add(new DatabaseClientColumn(name, (DatabaseType)type, maxLength, (DatabaseType?)elementType));
                     }
                     columns = decoded;
@@ -112,8 +112,10 @@ internal sealed class SqlExecuteExchange : DatabaseProtocolExchange<DatabaseClie
             for (int i = 0; i < columns.Count; i++)
             {
                 var tag = reader.PeekType();
-                if (tag is DatabaseType.Vector or DatabaseType.Geometry or DatabaseType.Geography) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
-                if (tag != DatabaseType.Null && (tag == DatabaseType.Array) != (columns[i].Type == DatabaseType.Array))
+                if (tag is DatabaseType.Vector) { throw new ProtocolException(ErrorMessages.VectorResultUnsupported); }
+                if (tag != DatabaseType.Null && tag != columns[i].Type &&
+                    (tag is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography ||
+                     columns[i].Type is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography))
                 {
                     throw new ProtocolException(ErrorMessages.InvalidRow);
                 }

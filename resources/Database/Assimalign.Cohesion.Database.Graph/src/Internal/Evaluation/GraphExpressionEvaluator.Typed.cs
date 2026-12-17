@@ -9,7 +9,7 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static partial class GraphExpressionEvaluator
 {
-    private static DatabaseVector Vector(object?[] list, GraphEvaluationContext context)
+    internal static DatabaseVector Vector(object?[] list, GraphEvaluationContext context)
     {
         if (list.Length is < 1 or > 16_000) { throw new GraphPlanningException("CG02013", ErrorMessages.VectorInvalid); }
         using var memory = context.Operation?.QueryBudget?.Memory.Reserve(96 + 8L * list.Length);
