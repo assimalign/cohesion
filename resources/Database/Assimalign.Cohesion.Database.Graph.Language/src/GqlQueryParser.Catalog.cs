@@ -30,10 +30,13 @@ public sealed partial class GqlQueryParser
 
     private void FindCatalogMutation()
     {
-        foreach (var token in _tokens)
+        for (int i = 0; i < _tokens.Count; i++)
         {
+            var token = _tokens[i];
             if (token.Type is TokenType.String or TokenType.QuotedIdentifier or TokenType.Comment) { continue; }
-            if (token.Text.ToUpperInvariant() is "INSERT" or "CREATE" or "DELETE" or "DETACH" or "SET" or "REMOVE" or "MERGE" or "DROP" or "ALTER")
+            string word = token.Text.ToUpperInvariant();
+            if (RejectCreatePattern(word, i)) { return; }
+            if (word is "INSERT" or "DELETE" or "DETACH" or "SET" or "REMOVE" or "MERGE" or "DROP" or "ALTER" || IsSchemaStartAt(i))
             {
                 Error("CG00007", ErrorMessages.GqlQueryParserFindCatalogMutationVoid, token);
                 return;

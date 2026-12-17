@@ -26,7 +26,7 @@ Core scalar functions, CAST and UTC transaction-start temporal readers preserve 
 List/map accessors use composite negotiation; entity-valued function results retain the Execute gate.
 Aggregates support implicit or ISO GROUP BY and ordering by aggregate aliases. Count is Int64;
 COLLECT_LIST and its collect alias return lists through GraphValueCodec.
-`ExecuteAsync` sends CREATE, INSERT, DELETE, and DETACH DELETE to the engine and returns its
+`ExecuteAsync` sends INSERT, DELETE, and DETACH DELETE to the engine and returns its
 affected count. The server retains engine ownership, cycle, and database-scoping enforcement.
 
 `QueryPathsAsync` returns a `GraphPathResult` streaming real engine paths for a single bound projection:

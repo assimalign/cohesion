@@ -115,7 +115,7 @@ public sealed class GraphTextIndexReviewTests
         string[] writes =
         [
             "INSERT (:N {k:1,p:'startabcdefend'}),(:Other {k:2,p:'suffixabcdef'}),(:N:Other {k:3,p:'midabcdefmiddle'})",
-            "CREATE (:N {k:4,p:'createdabc'})",
+            "INSERT (:N {k:4,p:'createdabc'})",
             "INSERT (:N {k:12,p:'😀éabc𐐀end'})",
             "MERGE (n:N {p:'mergedabc'}) ON CREATE SET n.k=5 ON MATCH SET n.p='matchedabcdef'",
             "MERGE (n:N {p:'mergedabc'}) ON CREATE SET n.k=5 ON MATCH SET n.p='matchedabcdef'",

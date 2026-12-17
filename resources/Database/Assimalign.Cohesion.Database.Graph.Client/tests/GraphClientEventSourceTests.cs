@@ -55,7 +55,7 @@ public sealed class GraphClientEventSourceTests
         using var recorder = new GraphClientEventRecorder();
 
         // Act
-        long created = await connection.ExecuteAsync("CREATE (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
+        long created = await connection.ExecuteAsync("INSERT (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
         GraphResultSet names = await connection.QueryAsync("MATCH (n:Person) RETURN n.name", cancellationToken: harness.Token);
         var paths = new List<GraphPath>();
         await foreach (GraphPath path in connection.QueryPathsAsync("MATCH (a:Person) RETURN a AS person", cancellationToken: harness.Token))
@@ -112,7 +112,7 @@ public sealed class GraphClientEventSourceTests
 
         // No event carries the statement text or the server's message, which quotes it.
         events.SelectMany(e => e.Payload!).OfType<string>()
-            .ShouldNotContain(value => value.Contains("MATCH", StringComparison.Ordinal) || value.Contains("CREATE", StringComparison.Ordinal) || value == failure.Message);
+            .ShouldNotContain(value => value.Contains("MATCH", StringComparison.Ordinal) || value.Contains("INSERT", StringComparison.Ordinal) || value.Contains("CREATE", StringComparison.Ordinal) || value == failure.Message);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph.Client] - GraphClientEventSource: Should close a path query its caller stopped reading with a Cancelled stop and the paths read")]
@@ -121,7 +121,7 @@ public sealed class GraphClientEventSourceTests
         // Arrange: two paths, of which the caller reads one.
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var setup = await harness.Client.ConnectAsync(harness.Token);
-        await setup.ExecuteAsync("CREATE (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
+        await setup.ExecuteAsync("INSERT (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
         await setup.DisposeAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         using var recorder = new GraphClientEventRecorder();
@@ -148,7 +148,7 @@ public sealed class GraphClientEventSourceTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         var parameters = new Dictionary<string, object?> { ["name"] = new string('x', 512) };
         await connection.ExecuteAsync(
-            "CREATE (:Person {name: $name}), (:Person {name: $name}), (:Person {name: $name}), (:Person {name: $name})",
+            "INSERT (:Person {name: $name}), (:Person {name: $name}), (:Person {name: $name}), (:Person {name: $name})",
             parameters, harness.Token);
         await foreach (GraphPath path in connection.QueryPathsAsync("MATCH (a:Person) RETURN a", cancellationToken: harness.Token))
         {
@@ -236,7 +236,7 @@ public sealed class GraphClientEventSourceTests
         // Arrange: a path query left open after its first path holds the connection's one exchange.
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var setup = await harness.Client.ConnectAsync(harness.Token);
-        await setup.ExecuteAsync("CREATE (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
+        await setup.ExecuteAsync("INSERT (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
         await setup.DisposeAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         using var recorder = new GraphClientEventRecorder();
@@ -293,7 +293,7 @@ public sealed class GraphClientEventSourceTests
         // on the caller's own execution context, so its stop must be written in its start's.
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var setup = await harness.Client.ConnectAsync(harness.Token);
-        await setup.ExecuteAsync("CREATE (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
+        await setup.ExecuteAsync("INSERT (:Person {name: 'Alice'}), (:Person {name: 'Bob'})", cancellationToken: harness.Token);
         await setup.DisposeAsync();
         using var recorder = new GraphClientActivityRecorder();
 

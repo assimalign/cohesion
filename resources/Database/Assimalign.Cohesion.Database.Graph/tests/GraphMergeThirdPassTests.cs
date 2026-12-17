@@ -20,7 +20,7 @@ public sealed class GraphMergeThirdPassTests
 
     public GraphMergeThirdPassTests(ITestOutputHelper output) { _output = output; }
 
-    [Theory(DisplayName = "Cohesion Test [Graph] - overlay label scans ignore unrelated CREATE and MERGE labels (#1735)")]
+    [Theory(DisplayName = "Cohesion Test [Graph] - overlay label scans ignore unrelated INSERT and MERGE labels (#1735)")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -34,7 +34,7 @@ public sealed class GraphMergeThirdPassTests
         await using var engine = GraphDatabaseEngine.Create("third", new() { QueryWorkBudget = measure ? 5_000_000 : 1_000_000 });
         var db = await engine.CreateDatabaseAsync("patterns", token);
         await using var session = await db.CreateSessionAsync(token);
-        await session.ExecuteAsync("CREATE (:Category {name:'category'}), (:Tag {name:'tag'})", cancellationToken: token);
+        await session.ExecuteAsync("INSERT (:Category {name:'category'}), (:Tag {name:'tag'})", cancellationToken: token);
         var schema = GraphSchema.Open(db, session);
         await schema.SaveLabelAsync(new(Guid.NewGuid(), "Person"), token);
         await schema.CreateIndexAsync("Person", "by_id", "id", token);
@@ -42,7 +42,7 @@ public sealed class GraphMergeThirdPassTests
         { ["id"] = (long)i, ["cat"] = "category", ["pid"] = (long)i, ["tag"] = "tag" }).ToArray();
         string source = merge
             ? "UNWIND $rows AS r MERGE (p:Person {id:r.pid}) MERGE (t:Tag {name:r.tag}) RETURN count(*)"
-            : "UNWIND $rows AS r CREATE (:Item {id:r.id}) WITH r MATCH (c:Category {name:r.cat}) RETURN count(*)";
+            : "UNWIND $rows AS r INSERT (:Item {id:r.id}) WITH r MATCH (c:Category {name:r.cat}) RETURN count(*)";
 
         // Act
         try
@@ -99,7 +99,7 @@ public sealed class GraphMergeThirdPassTests
             ["batches"] = Enumerable.Range(0, 1000).Select(i => (object?)(long)i).ToArray(),
             ["offsets"] = Enumerable.Range(0, 100).Select(i => (object?)(long)i).ToArray(),
         };
-        await session.ExecuteAsync("UNWIND $batches AS b UNWIND $offsets AS i CREATE (:Person {id:b*100+i})", parameters, token);
+        await session.ExecuteAsync("UNWIND $batches AS b UNWIND $offsets AS i INSERT (:Person {id:b*100+i})", parameters, token);
         var schema = GraphSchema.Open(db, session);
         await schema.CreateIndexAsync("Person", "by_id", "id", token);
 

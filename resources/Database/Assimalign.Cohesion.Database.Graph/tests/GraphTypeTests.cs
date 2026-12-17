@@ -188,7 +188,7 @@ public sealed class GraphTypeTests
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Graph types: open semantics enforce node rules through every write path")]
     [InlineData("INSERT (:Person {name:'A'})", "CG03012")]
-    [InlineData("CREATE (:Person:Entity)", "CG03003")]
+    [InlineData("INSERT (:Person:Entity)", "CG03003")]
     [InlineData("INSERT (:Person:Entity {name:1})", "CG03003")]
     [InlineData("INSERT (:Person:Entity {name:'A',age:'bad'})", "CG03003")]
     [InlineData("MATCH (n:Person) SET n.name=1", "CG03003")]

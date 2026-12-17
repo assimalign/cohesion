@@ -99,10 +99,10 @@ published in April 2024 and describes its property-graph data structures and ope
 committee process. These are the standard-selection references, not a claim that this MVP implements
 every mandatory ISO feature.
 
-The implemented syntax is an explicitly bounded subset. **`INSERT` is the standard graph-insertion
-verb. `CREATE (pattern)` is a Cohesion compatibility extension**, retained for the phase-5 examples.
-Both compile to an insertion stage. Database-scoped catalog `SHOW` statements are another
-explicit Cohesion extension. Repeated colon labels and `!=` are accepted conveniences: `:A:B`
+The implemented syntax is an explicitly bounded subset. **`INSERT` is the only statement for
+inserting graph patterns.** The parser builds a `GqlInsertStage` and the renderer writes `INSERT`.
+Schema definitions and `MERGE ... ON CREATE SET` use the `CREATE` keyword.
+Database-scoped catalog `SHOW` statements are a Cohesion extension. Repeated colon labels and `!=` are accepted conveniences: `:A:B`
 builds the same tree as ISO `:A&B`. The convenience repeats plain names only, so mixing repeated
 colons with label-expression operators or a wildcard (`:A:B|C`, `:A|B:C`, `:%:A`, `:A:%`) is
 `CG00002`. Applications seeking portable syntax should write `:A&B` and
@@ -202,7 +202,7 @@ flowchart LR
     Executor["Graph executor"] --> Planner
 ```
 
-`GqlQueryExpression.Stages` carries source-ordered MATCH, LET, FILTER, FOR/UNWIND, INSERT/CREATE, MERGE, SET, REMOVE, DELETE, RETURN/WITH and NEXT nodes. `Segments` splits that list at explicit NEXT boundaries. The original constructors retain a single-segment facade for hand-built ASTs. Stage records retain Cypher spellings for conformance checks; the base constructor is private protected, following the Database concrete-first variant rule.
+`GqlQueryExpression.Stages` carries source-ordered MATCH, LET, FILTER, FOR/UNWIND, INSERT, MERGE, SET, REMOVE, DELETE, RETURN/WITH and NEXT nodes. `Segments` splits that list at explicit NEXT boundaries. The original constructors retain a single-segment facade for hand-built ASTs. The stage base constructor is private protected, following the Database concrete-first variant rule.
 
 The flat single-segment facade carries ordered `GqlMatchClause(Paths, Predicate, Optional)` records, insertion paths, deletion variables,
 a detach flag, expression projections, a `GqlSetQuantifier` (ALL by default), `ReturnStar`, and an optional `GqlCatalogSurface` for dedicated metadata statements.
@@ -320,7 +320,6 @@ The function table advertises the aggregates and core scalar functions listed be
 | `REDUCE` | `reduce(acc = init, x IN list | expression)` | Ordered, type-changing accumulator; NULL source returns NULL and empty source returns seed |
 | `LIST PREDICATE` | `all`, `any`, `none`, `single` with `(x IN list WHERE predicate)` | Lexical iterator, three-valued tests, empty identities and decisive short-circuiting |
 | `INSERT` | Scalar value-expression node/path insertion, optionally following a match; a node takes a label conjunction (`:A&B`, `:A:B`), a relationship one type and a directed edge (`-[:T]->`, `<-[:T]-`) | Inserts nodes and relationships transactionally |
-| `CREATE` | Same insertion grammar as `INSERT`; compatibility extension | Same transactional insertion path |
 | `MERGE` | One complete fixed path, followed by zero or more ON CREATE SET or ON MATCH SET actions | Matches every complete path or creates every unbound part; includes fixed undirected relationships, bound node reuse, overlays and Snapshot freshness checks |
 | `SET` | ISO property assignment, literal-map replacement and node labels with IS or colon; D3 `+=` and repeated-colon labels | Applies items left to right per row, with one published replacement per updated entity per statement |
 | `REMOVE` | Property keys or node labels with IS or colon | Removes keys/labels, ignoring OPTIONAL NULL targets |
@@ -370,7 +369,8 @@ schema-type  := BOOLEAN | BOOL | INT8 | INT16 | INT32 | INT64 | INTEGER | INT
               | FLOAT32 | FLOAT64 | FLOAT | DECIMAL | STRING
 standalone-schema-object := CREATE [TEXT] INDEX [name] [IF NOT EXISTS] FOR schema-node ON '(' variable '.' property ')'
               | CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (schema-node | schema-edge) REQUIRE schema-rule
-              | CREATE (LABEL | RELATIONSHIP TYPE) name [IF NOT EXISTS]
+              | CREATE LABEL name [IF NOT EXISTS]
+              | CREATE RELATIONSHIP TYPE name [IF NOT EXISTS]
               | DROP (INDEX | CONSTRAINT | LABEL | RELATIONSHIP TYPE) name [IF EXISTS]
 schema-node  := '(' variable ':' label ')'
 schema-edge  := '()' ('-' | '<-') '[' variable ':' label ']' ('-' | '->') '()'
@@ -382,7 +382,7 @@ stage        := [OPTIONAL] MATCH match-paths [WHERE predicate]
               | FILTER [WHERE] predicate
               | FOR variable IN predicate
               | UNWIND predicate AS variable
-              | (INSERT | CREATE) paths
+              | INSERT paths
               | MERGE path (ON (CREATE | MATCH) SET set-items)*
               | SET set-item (',' set-item)*
               | REMOVE remove-item (',' remove-item)*
@@ -458,10 +458,9 @@ The pattern-comprehension probe requires a relationship before the bar and stops
 item comma; label disjunctions in later list items remain ordinary values. Map key separators
 do not start label scans, so unsupported map values retain their CK00001 diagnostics.
 
-A linear statement may start with MATCH, OPTIONAL MATCH, INSERT/CREATE, LET, FILTER, FOR/UNWIND, WITH or RETURN. Each read segment requires RETURN; a modifying segment may omit it. RETURN is terminal within its segment, and NEXT must have a following segment. WITH requires a following stage. Deletion requires an entity binding.
+A linear statement may start with MATCH, OPTIONAL MATCH, INSERT, LET, FILTER, FOR/UNWIND, WITH or RETURN. Each read segment requires RETURN; a modifying segment may omit it. RETURN is terminal within its segment, and NEXT must have a following segment. WITH requires a following stage. Deletion requires an entity binding.
 Standalone RETURN evaluates against one empty binding, so `RETURN 1 + 1 AS two` returns one row.
-Named assignment is a MATCH-only construct: `INSERT p = (...)` and `CREATE p = (...)` are
-unsupported. `MATCH p = (a)-[r:TYPE]->(b) RETURN p` captures the entire matched trail, including
+Only MATCH supports named path assignment. `INSERT p = (...)` is a syntax error. `MATCH p = (a)-[r:TYPE]->(b) RETURN p` captures the entire matched trail, including
 the order of nodes and relationships when an indexed anchor starts in the middle or a relationship
 is traversed in reverse. A path variable cannot be deleted or used as a scalar property owner;
 the planner rejects `DELETE p` and `RETURN p.name` rather than treating a path as an entity.
@@ -479,7 +478,7 @@ default TRAIL rule permits repeated nodes but forbids repeated relationship iden
 case-insensitively. Modes stay contextual identifiers outside that prefix. Each comma-separated
 path has its own mode. `GqlPathPattern.Mode` is nullable: null preserves implicit TRAIL and an
 explicit enum value records the written mode. Inner paths retain null, so a hand-built explicit
-TRAIL inside a group is distinguishable from an omitted mode. INSERT/CREATE cannot carry modes.
+TRAIL inside a group is distinguishable from an omitted mode. INSERT cannot carry modes.
 
 | Mode | Identity rule over the complete path |
 | --- | --- |
@@ -681,7 +680,7 @@ on entity-valued results still applies to a possibly nonempty group-list project
 as for collect(entity), with CG05001 naming lists of nodes or relationships. A Max=0 group is
 provably empty and projects as `[]`; scalar projections after FOR/UNWIND use the existing wire codec. Named full paths use ExecutePaths.
 
-INSERT/CREATE quantifiers and node quantifiers are CG00002 before writes. Questioned paths
+INSERT quantifiers and node quantifiers are CG00002 before writes. Questioned paths
 after an edge or parenthesized path, subpath assignments and nested quantifiers each produce
 one named CK00001. Inline WHERE executes as a search prefilter above. Elsewhere `?` retains the stray-character
 or unsupported-parameter diagnostic. Path selectors parse, bind, execute and EXPLAIN; explicit outer modes execute (#1733). A `--` touching a subpath's `)` or quantifier's `}`, `+` or `*` is CG00008, just as
@@ -827,7 +826,7 @@ before acquiring the writer lock or applying any mutation.
 ## Inline CALL subqueries (#1807, GQ-N1 and GQ-N2)
 
 [OPTIONAL] CALL [(a, b) | (*) | ()] { query } runs its body once for each incoming row, in input order.
-A body may use MATCH, INSERT/CREATE, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
+A body may use MATCH, INSERT, MERGE, SET, REMOVE and DELETE. A body without a final RETURN must write. An omitted scope imports nothing; () explicitly imports nothing; (*) imports
 all current bindings; a name list imports exactly those names. Imports retain their binding kinds
 and remain visible across inner WITH, NEXT and composite boundaries. Inner declarations stay
 inside the call. Returned bare variables or aliased expressions add bindings to the outer row;
@@ -963,7 +962,7 @@ on Execute, including `EXPLAIN MATCH (a:Person) RETURN a`. ExecutePaths rejects 
 
 WITH WHERE has its own validation scope: DISTINCT/aggregation expose only projected names; other WITH predicates also see incoming names. Aggregate expressions in WHERE are CG05001 even if repeated from the projection; their aliases remain available. ORDER BY retains its separate projected-expression reuse rules.
 
-MATCH map entries are predicates on the bound pattern, including self references and references to later elements of the same path. Evaluation waits for every referenced variable regardless of anchor/expansion direction. INSERT/CREATE maps reference only variables from earlier stages; same-clause references are CG05001 during planning.
+MATCH map entries are predicates on the bound pattern, including self references and references to later elements of the same path. Evaluation waits for every referenced variable regardless of anchor/expansion direction. INSERT maps reference only variables from earlier stages; same-clause references are CG05001 during planning.
 
 ## RETURN expressions and duplicate elimination (#1141)
 
@@ -1065,7 +1064,7 @@ before reads or writes. All values allow depth 64, 65536 total values including 
 16 MiB encoded bytes. Constructors validate these bounds inside the statement transaction with
 CG02013, including in-process execution, so a refused result rolls back its writes. Strings
 count real UTF-8 bytes, zero escaping and framing.
-INSERT/CREATE and MATCH pattern property maps remain scalar-only (CG03003 for composite
+INSERT and MATCH pattern property maps remain scalar-only (CG03003 for composite
 parameters, CK00001 naming storage for list/map syntax); whole-map (n $props) stays CK00001.
 
 Negative list indexes count from the end. Out-of-range indexes, missing map fields and
@@ -1576,7 +1575,7 @@ GqlOrderPagingTests and GraphOrderPagingWireTests pin the executable surface.
 | `CG00005` | Repetition-bound sum exceeded: a path contributes at most 64 relationships through fixed edges and quantified bounds. Label expressions and predicates have no length or nesting limit (#1139 follow-up) |
 | `CG00006` | Duplicate literal property or map-literal key |
 | `CG00007` | `Graph catalog introspection is read-only.`: mutation composed with `SHOW` |
-| `CG00008` | A `--` comment begins exactly where a node/subpath pattern's `)`, an edge pattern's `]`, or a postfix quantifier's `}`, `+` or `*` ends, in `MATCH`, `INSERT` or `CREATE`: a Cypher arrow (`-->`, `--`) that would hide the rest of the line. Reported at the `--`; the message names `->`, `<-` and `-` |
+| `CG00008` | A `--` comment begins exactly where a node/subpath pattern's `)`, an edge pattern's `]`, or a postfix quantifier's `}`, `+` or `*` ends, in `MATCH` or `INSERT`: a Cypher arrow (`-->`, `--`) that would hide the rest of the line. Reported at the `--`; the message names `->`, `<-` and `-` |
 | `CG00009` | The statement nests groups, unary expressions, CASE, subscripts or collection constructors deeper than the parsing thread's stack can follow. Reported at the group, unary, constructor or subscript token that could not be entered; the parse stops there and reports nothing else. The same text parses on a thread with more stack, so the engine's `GraphQueryRequest.FromGql` reports it as `CG05008`, statement too complex, not as a parse error |
 | `CG00010` | Unknown function call; the message names the unregistered spelling |
 | `CG00011` | A counted SHORTEST selector omits a positive Int64 literal count or supplies zero, a sign, a non-integer, a parameter or overflow |
@@ -1618,8 +1617,7 @@ executable, removed them from the table and flipped their corpus cases to suppor
 was read as a path variable, so `MATCH TRAIL (...)` failed with "Expected '='". `ALL SHORTEST`
 reported two diagnostics, `ALL` and `SHORTEST PATH`, and a path mode after a path search prefix
 (`ALL TRAIL`, `ANY SHORTEST TRAIL`) was a second construct; ISO/IEC 39075 makes the whole
-`<path search prefix>` one. `NODETACH` failed with
-"MATCH requires RETURN, INSERT, CREATE, or DELETE.". `STARTS WITH` and `ENDS WITH` are one
+`<path search prefix>` one. `NODETACH DELETE` is one unsupported construct. `STARTS WITH` and `ENDS WITH` are one
 construct each, and a procedure's `YIELD` belongs to its `CALL`. A statement whose first word is
 unsupported, such as `SESSION SET GRAPH g` or `DROP GRAPH g`, is one construct: the scan
 reports that word and nothing after it.
@@ -1644,7 +1642,7 @@ syntax parsing: an operand gets the shared supported-form message, while a trail
 `?` keeps the generic character message. Keyword-shaped host parameters such as `:union`
 receive one CG00002 at the whole reference, without a capability diagnostic for the name.
 Every statement form
-(`MATCH ... RETURN`, `INSERT`, `CREATE`, `DELETE`, `DETACH DELETE`, `SHOW`) rejects leftover
+(`MATCH ... RETURN`, `INSERT`, `DELETE`, `DETACH DELETE`, `SHOW`) rejects leftover
 tokens with `CG00002`, with or without a separating `;`, and `GqlParseStrictnessTests` pins each.
 
 `GqlQueryParserTests` is the executable-subset conformance corpus, with valid and malformed cases
@@ -1654,7 +1652,7 @@ pattern matching (4.11 / 16.4 / 16.7), insertion (13.2), deletion (13.5), matchi
 labeled predicate have their own corpus, `GqlLabelExpressionParserTests`, and the 16.7 edge forms
 `GqlEdgeDirectionParserTests`. The ISO section mapping is independently
 cross-checkable in an implementer's [published GQL feature table](https://neo4j.com/docs/cypher-manual/25/appendix/gql-conformance/supported-mandatory/).
-Compatibility-extension cases are named by their `CREATE` spelling. Separate tests pin the exact
+Separate tests pin the exact
 profile, reject unsupported and cross-database constructs, preserve source locations, and bound
 adversarial nesting and long patterns.
 

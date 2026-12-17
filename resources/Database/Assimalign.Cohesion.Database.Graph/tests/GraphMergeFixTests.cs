@@ -37,7 +37,7 @@ public sealed class GraphMergeFixTests
         await using var engine = GraphDatabaseEngine.Create("fix", new());
         var db = await engine.CreateDatabaseAsync("patterns");
         await using var session = await db.CreateSessionAsync();
-        await session.ExecuteAsync("CREATE (:P {id:1})-[:R]->(:P {id:2})");
+        await session.ExecuteAsync("INSERT (:P {id:1})-[:R]->(:P {id:2})");
 
         // Act / Assert
         foreach (string prefix in new[] { "", "EXPLAIN " })
@@ -118,7 +118,7 @@ public sealed class GraphMergeFixTests
             var error = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(prefix + source, parameters));
             error.Diagnostics[0].Code.ShouldBe("CG03004");
         }
-        var ordinary = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(source.Replace("MERGE", "CREATE", StringComparison.Ordinal), parameters));
+        var ordinary = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync(source.Replace("MERGE", "INSERT", StringComparison.Ordinal), parameters));
         ordinary.Diagnostics[0].Code.ShouldBe("CG03003");
     }
 

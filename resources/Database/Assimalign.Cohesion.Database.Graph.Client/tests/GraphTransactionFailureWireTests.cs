@@ -27,10 +27,10 @@ public sealed class GraphTransactionFailureWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        (await connection.ExecuteAsync("CREATE (:Keep {name: 'k'})-[:LINK]->(:Keep {name: 'j'})", cancellationToken: harness.Token)).ShouldBe(3);
+        (await connection.ExecuteAsync("INSERT (:Keep {name: 'k'})-[:LINK]->(:Keep {name: 'j'})", cancellationToken: harness.Token)).ShouldBe(3);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        (await connection.ExecuteAsync("CREATE (:Pending {name: 'p'})", cancellationToken: harness.Token)).ShouldBe(1);
+        (await connection.ExecuteAsync("INSERT (:Pending {name: 'p'})", cancellationToken: harness.Token)).ShouldBe(1);
 
         // Act
         var failure = await Should.ThrowAsync<GraphClientException>(async () =>
@@ -73,10 +73,10 @@ public sealed class GraphTransactionFailureWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        (await connection.ExecuteAsync("CREATE (:Keep {name: 'k'})-[:LINK]->(:Keep {name: 'j'})", cancellationToken: harness.Token)).ShouldBe(3);
+        (await connection.ExecuteAsync("INSERT (:Keep {name: 'k'})-[:LINK]->(:Keep {name: 'j'})", cancellationToken: harness.Token)).ShouldBe(3);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        (await connection.ExecuteAsync("CREATE (:Pending {name: 'p'})", cancellationToken: harness.Token)).ShouldBe(1);
+        (await connection.ExecuteAsync("INSERT (:Pending {name: 'p'})", cancellationToken: harness.Token)).ShouldBe(1);
 
         // Act
         var labelRead = await connection.QueryAsync("MATCH (n:Missing) RETURN n.name", cancellationToken: harness.Token);
@@ -116,13 +116,13 @@ public sealed class GraphTransactionFailureWireTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Pending {name: 'p'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:Pending {name: 'p'})", cancellationToken: harness.Token);
 
         // Act
         var failure = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.QueryAsync(statement, cancellationToken: harness.Token));
         var refused = await Should.ThrowAsync<GraphClientException>(async () =>
-            await connection.ExecuteAsync("CREATE (:Late)", cancellationToken: harness.Token));
+            await connection.ExecuteAsync("INSERT (:Late)", cancellationToken: harness.Token));
         var faultedState = transaction.State;
         await transaction.RollbackAsync(harness.Token);
 
@@ -158,7 +158,7 @@ public sealed class GraphTransactionFailureWireTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Pending)", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:Pending)", cancellationToken: harness.Token);
 
         // Act
         var failure = await Should.ThrowAsync<GraphClientException>(async () =>
@@ -194,13 +194,13 @@ public sealed class GraphTransactionFailureWireTests
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
         var serverSession = harness.Server.Sessions.ShouldHaveSingleItem();
         var transaction = await serverSession.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:Pending {name: 'p'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:Pending {name: 'p'})", cancellationToken: harness.Token);
         await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.QueryAsync("MATCH (n) RETURN m.name", cancellationToken: harness.Token));
 
         // Act
         var error = await Should.ThrowAsync<DatabaseException>(async () => await transaction.CommitAsync(harness.Token));
-        (await connection.ExecuteAsync("CREATE (:After)", cancellationToken: harness.Token)).ShouldBe(1);
+        (await connection.ExecuteAsync("INSERT (:After)", cancellationToken: harness.Token)).ShouldBe(1);
 
         // Assert
         error.Diagnostics[0].Code.ShouldBe("CG04007");

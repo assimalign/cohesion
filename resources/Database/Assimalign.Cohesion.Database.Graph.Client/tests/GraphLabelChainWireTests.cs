@@ -32,7 +32,7 @@ public sealed class GraphLabelChainWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:" + string.Join("&", _labels) + " {name: 'all'}), (:L0 {name: 'one'}), (:X {name: 'x'})",
+        await connection.ExecuteAsync("INSERT (:" + string.Join("&", _labels) + " {name: 'all'}), (:L0 {name: 'one'}), (:X {name: 'x'})",
             cancellationToken: harness.Token);
         await connection.ExecuteAsync("MATCH (a), (b) WHERE a.name = 'all' AND b.name = 'one' INSERT " +
             string.Join(", ", _types.Select(type => "(a)-[:" + type + " {name: '" + type.ToLowerInvariant() + "'}]->(b)")),
@@ -81,7 +81,7 @@ public sealed class GraphLabelChainWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:L0 {name: 'one'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:L0 {name: 'one'})", cancellationToken: harness.Token);
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
         // Act
@@ -115,7 +115,7 @@ public sealed class GraphLabelChainWireTests
         // Arrange
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:L0 {name: 'one'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:L0 {name: 'one'})", cancellationToken: harness.Token);
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
 
         // Act
@@ -158,7 +158,7 @@ public sealed class GraphLabelChainWireTests
         const int depth = 500_000;
         await using var harness = await GraphClientTestHarness.StartAsync();
         await using var connection = await harness.Client.ConnectAsync(harness.Token);
-        await connection.ExecuteAsync("CREATE (:L0 {name: 'one'})", cancellationToken: harness.Token);
+        await connection.ExecuteAsync("INSERT (:L0 {name: 'one'})", cancellationToken: harness.Token);
         Guid sessionId = harness.Server.Sessions.ShouldHaveSingleItem().Id;
         string gql = string.Format(CultureInfo.InvariantCulture, template,
             string.Concat(Enumerable.Repeat(open, depth)) + leaf + new string(')', depth));

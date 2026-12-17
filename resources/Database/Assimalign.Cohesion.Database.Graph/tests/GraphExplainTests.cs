@@ -54,7 +54,7 @@ public sealed class GraphExplainTests
         var beforeEdges = await RowsAsync(session, "MATCH (a)-[r]->(b) RETURN a.name, b.name");
         var transaction = explicitTransaction ? await session.BeginTransactionAsync(CancellationToken.None) : null;
         // Act
-        foreach (string source in new[] { "INSERT (:Person {name:'Cy'})", "CREATE (:Person {name:'Dee'})-[:KNOWS]->(:Person {name:'Eve'})",
+        foreach (string source in new[] { "INSERT (:Person {name:'Cy'})", "INSERT (:Person {name:'Dee'})-[:KNOWS]->(:Person {name:'Eve'})",
             "MATCH (a:Person) DELETE a", "MATCH (a:Person) DETACH DELETE a" })
         {
             var description = await RowsAsync(session, "EXPLAIN " + source);

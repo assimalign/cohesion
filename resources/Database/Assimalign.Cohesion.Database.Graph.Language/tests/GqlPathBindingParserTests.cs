@@ -26,7 +26,7 @@ public sealed class GqlPathBindingParserTests
     [InlineData("MATCH p (a) RETURN p")]
     [InlineData("MATCH p = RETURN p")]
     [InlineData("MATCH = (a) RETURN a")]
-    [InlineData("CREATE p = (a) RETURN p")]
+    [InlineData("INSERT p = (a)-[:R]->(b) RETURN p")]
     [InlineData("INSERT p = (a) RETURN p")]
     public void Parse_InvalidPathBinding_ReportsSyntaxDiagnostic(string statement)
     {
