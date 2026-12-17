@@ -33,7 +33,7 @@ not an edge.
 | Shipped library/resource projects | 237 |
 | Library areas | 21 |
 | Resource areas | 18 |
-| Declared project references | 598 |
+| Declared project references | 599 |
 | Declared shared-source links | 91 |
 
 ## Ambiguous project names
