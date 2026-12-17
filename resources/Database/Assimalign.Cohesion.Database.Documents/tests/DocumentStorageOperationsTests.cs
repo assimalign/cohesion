@@ -140,10 +140,10 @@ public sealed class DocumentStorageOperationsTests
         unconfirmed.Message.ShouldStartWith("Database 'test' went offline while a transaction was committing", Case.Sensitive);
         unconfirmed.InnerException.ShouldBeOfType<TransactionCommitUnconfirmedException>();
         StorageOfflineException.Find(unconfirmed).ShouldNotBeNull();
-        refusals.ShouldAllBe(refusal => refusal.Code == "CD06102" && refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CD06102" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
+        refusals.ShouldAllBe(refusal => refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CD06102" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
         activeBegin.Message.ShouldBe("A transaction or operation is already active on this session.");
         canceledCalls.ShouldAllBe(refusal => refusal.CancellationToken == canceled.Token);
-        collectionRefusals.ShouldAllBe(refusal => refusal.Code == "CD06102");
+        collectionRefusals.ShouldAllBe(refusal => refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CD06102");
         nullRequest.ParamName.ShouldBe("request");
         blankStatement.ParamName.ShouldBe("statement");
         closedState.ShouldBe(TransactionState.Faulted);

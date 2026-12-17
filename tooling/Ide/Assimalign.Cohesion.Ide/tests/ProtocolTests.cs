@@ -41,7 +41,7 @@ public sealed class ProtocolTests
     }
 
     /// <summary>
-    /// Preserves the order, discriminators and payloads of all eight view types.
+    /// Preserves the order, discriminators and payloads of all nine view types.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide] - Panel: Should preserve all view kinds and their display data")]
     public void Serialize_MixedViews_ShouldRoundTripEachKind()
@@ -58,14 +58,15 @@ public sealed class ProtocolTests
             new MessagesView([new ToolMessage(ToolMessageSeverity.Info, "Inserted", 1.5, 1, new TextRange(3, 8))]),
             new FileTransferView(FileTransferDirection.Upload, "a.bin", "upload", Multiple: true),
             new OpenDocumentView("sql", "db", "SELECT 1;"),
-            new ChoiceView("Continue?", "answer", [choice, new("no", "No")], "confirm")
+            new ChoiceView("Continue?", "answer", [choice, new("no", "No")], "confirm"),
+            new TextView("{\n  \"ok\": true\n}", "json")
         ]);
 
         ToolPanel copy = RoundTrip(panel, _json.ToolPanel);
         JsonElement views = JsonSerializer.SerializeToElement(copy, _json.ToolPanel).GetProperty("views");
 
         views.EnumerateArray().Select(view => view.GetProperty("kind").GetString()).ShouldBe(
-            new[] { "node", "table", "properties", "form", "messages", "fileTransfer", "openDocument", "choice" });
+            new[] { "node", "table", "properties", "form", "messages", "fileTransfer", "openDocument", "choice", "text" });
         views[0].GetProperty("actions")[0].GetProperty("acceptsFiles").GetBoolean().ShouldBeTrue();
         views[1].GetProperty("columns")[0].GetProperty("alignment").GetString().ShouldBe("right");
         views[3].GetProperty("fields")[1].GetProperty("kind").GetString().ShouldBe("filePath");
@@ -78,6 +79,7 @@ public sealed class ProtocolTests
         copy.Views[4].ShouldBeOfType<MessagesView>().Items[0].Range.ShouldBe(new TextRange(3, 8));
         copy.Views[5].ShouldBeOfType<FileTransferView>().Multiple.ShouldBeTrue();
         copy.Views[6].ShouldBeOfType<OpenDocumentView>().TargetNodeId.Value.ShouldBe("db");
+        copy.Views[8].ShouldBeOfType<TextView>().ShouldBe(panel.Views[8]);
         var question = copy.Views[7].ShouldBeOfType<ChoiceView>();
         question.Message.ShouldBe("Continue?");
         question.Field.ShouldBe("answer");

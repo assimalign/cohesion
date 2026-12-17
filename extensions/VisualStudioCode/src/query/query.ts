@@ -1,6 +1,6 @@
 import type { QueryRequest, TextRange, ToolMessage, ToolPanel } from "../host/protocol";
 
-export const languages = ["cohesion-sql", "cohesion-oql", "cohesion-gql"];
+export const languages = ["cohesion-sql", "cohesion-oql", "cohesion-gql", "cohesion-http"];
 
 export interface Target {
     toolId: string;
@@ -65,8 +65,7 @@ export function queryName(label: string, language: string, index: number): strin
 
 export function queryRequest(target: Target, text: string, start: number, end: number): QueryRequest {
     const { language, targetNodeId } = target;
-    return start === end ? { language, targetNodeId, text }
-        : { language, targetNodeId, text, selectionStart: start, selectionEnd: end };
+    return { language, targetNodeId, text, selectionStart: start, selectionEnd: end };
 }
 
 interface Position {

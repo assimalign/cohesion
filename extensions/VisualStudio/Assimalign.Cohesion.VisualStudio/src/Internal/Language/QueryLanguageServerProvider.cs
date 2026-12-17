@@ -27,7 +27,8 @@ internal sealed class QueryLanguageServerProvider : LanguageServerProvider
     public override LanguageServerProviderConfiguration LanguageServerProviderConfiguration =>
         new("%Cohesion.LanguageServer%", [DocumentFilter.FromDocumentType(QueryDocumentTypes.Sql),
             DocumentFilter.FromDocumentType(QueryDocumentTypes.Oql),
-            DocumentFilter.FromDocumentType(QueryDocumentTypes.Gql)]);
+            DocumentFilter.FromDocumentType(QueryDocumentTypes.Gql),
+            DocumentFilter.FromDocumentType(QueryDocumentTypes.Http)]);
 
     public override async Task<IDuplexPipe?> CreateServerConnectionAsync(CancellationToken cancellationToken = default)
     {

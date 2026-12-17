@@ -28,10 +28,11 @@ namespace Assimalign.Cohesion.Web.Hosting.Tests;
 /// which documents are valid.
 /// </summary>
 /// <remarks>
-/// The schema is stricter than the binder in three deliberate ways, so the agreement cases run in one
+/// The schema is stricter than the binder, so the agreement cases run in one
 /// direction (a document the schema accepts binds): it names each endpoint protocol once (the binder
 /// also accepts aliases such as <c>h2</c>), it spells enum values as documented (the binder ignores
-/// case), and it refuses keys nobody reads (the binder ignores them).
+/// case), it refuses unknown HTTP keys, and it expects a Boolean for the Local run file setting
+/// (the host only opts out for Boolean false).
 /// </remarks>
 public class AppConfigSchemaTests
 {
@@ -74,6 +75,7 @@ public class AppConfigSchemaTests
         }
 
         string[] unread = schema.PropertiesUnder(HttpServerConfiguration.DefaultSectionKey)
+            .Concat(schema.PropertiesUnder("Cohesion"))
             .Where(pointer => !visited.Contains(pointer))
             .Order(StringComparer.Ordinal)
             .ToArray();
@@ -85,6 +87,7 @@ public class AppConfigSchemaTests
 
     [Theory(DisplayName = "Cohesion Test [Web.Hosting] - AppConfig schema: Should accept a document the HTTP binder accepts")]
     [InlineData("""{}""")]
+    [InlineData("""{ "Cohesion": { "ConnectionFile": false, "OtherFeature": {} } }""")]
     [InlineData("""{ "$schema": "https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json", "Logging": { "Anything": true }, "Catalog": { "Name": "books" } }""")]
     [InlineData("""{ "Http": { "AllowAlternateSchemes": true, "AddDateHeader": false } }""")]
     [InlineData("""
@@ -212,6 +215,7 @@ public class AppConfigSchemaTests
         using CertificateFiles files = CertificateFiles.Create();
         RecordingConfiguration configuration = new(SeededConfiguration.Build(new Dictionary<string, string?>
         {
+            ["Cohesion:ConnectionFile"] = "false",
             ["Http:AllowAlternateSchemes"] = "false",
             ["Http:AddDateHeader"] = "true",
             ["Http:Endpoints:Plain:Protocol"] = "Http1",
@@ -260,6 +264,7 @@ public class AppConfigSchemaTests
 
         try
         {
+            HttpServerConfiguration.IsConnectionFileEnabled(configuration).ShouldBeFalse();
             HttpServerConfiguration.BindOrDefault(
                 configuration,
                 HttpServerConfiguration.DefaultSectionKey,
@@ -289,6 +294,7 @@ public class AppConfigSchemaTests
 
         try
         {
+            _ = HttpServerConfiguration.IsConnectionFileEnabled(configuration);
             HttpServerConfiguration.BindOrDefault(
                 configuration,
                 HttpServerConfiguration.DefaultSectionKey,

@@ -20,6 +20,25 @@ namespace Assimalign.Cohesion.VisualStudio.Tests;
 public sealed class ResultsViewModelTests
 {
     /// <summary>
+    /// The Results template receives literal text through a binding, including markup.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [VisualStudio] - Show: Text should preserve literal response content")]
+    public void Show_TextView_ShouldKeepTextAsData()
+    {
+        // Arrange
+        var results = CreateModel();
+        const string text = "<Button>literal</Button>\nline 2";
+
+        // Act
+        results.Show(new ToolPanel("p", "Response", [new TextView(text)]), IgnoreFormAsync);
+
+        // Assert
+        var body = results.Selected!.Views.Single().ShouldBeOfType<ResultText>();
+        body.Kind.ShouldBe("Text");
+        body.Text.ShouldBe(text);
+    }
+
+    /// <summary>
     /// Only cells explicitly marked as database nulls use the muted italic style.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [VisualStudio] - Show: Should preserve model and null metadata")]

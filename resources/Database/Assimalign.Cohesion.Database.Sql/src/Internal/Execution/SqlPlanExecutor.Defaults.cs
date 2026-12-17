@@ -188,7 +188,7 @@ internal sealed partial class SqlPlanExecutor
         catch (DatabaseException failure) when (!declaring)
         {
             throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLoadFailed, subject, failure.Message, SqlPersistedExpression.DamagedCatalogHint),
-                SqlExecutionException.DiagnosticsOf(failure, SqlExecutionException.DamagedDefinitionCode, discardLocations: true), failure);
+                SqlExecutionException.WithoutLocations(failure), failure);
         }
     }
 
@@ -377,7 +377,7 @@ internal sealed partial class SqlPlanExecutor
         {
             throw new DatabaseException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultValueStorageFailed, column.Name, column.Type.Type, exception.Message),
-                exception is DatabaseException coded ? SqlExecutionException.DiagnosticsOf(coded) : new SqlExecutionException(
+                exception is DatabaseException coded ? coded.Diagnostics : new SqlExecutionException(
                     SqlExecutionException.ConversionCode(exception), exception.Message).Diagnostics, exception);
         }
     }
