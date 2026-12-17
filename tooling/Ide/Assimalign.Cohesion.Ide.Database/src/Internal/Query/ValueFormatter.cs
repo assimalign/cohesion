@@ -153,6 +153,24 @@ internal static class Bytes
 {
     private static readonly UTF8Encoding _strictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    // Catalog sizes use binary units. Upload summaries keep their localized decimal units.
+    public static string FormatSize(long bytes, bool binary)
+    {
+        ReadOnlySpan<string> units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+        int divisor = binary ? 1024 : 1000;
+        decimal size = bytes;
+        int unit = 0;
+        while (size >= divisor)
+        {
+            size /= divisor;
+            unit++;
+        }
+        // Whole bytes take no decimal place.
+        return binary
+            ? size.ToString(unit == 0 ? "0" : "0.0", CultureInfo.InvariantCulture) + " " + units[unit]
+            : $"{size:0.#} {units[unit]}";
+    }
+
     private static bool TryUtf8(ReadOnlySpan<byte> bytes, out string text)
     {
         try

@@ -11,6 +11,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Blob;
 using Assimalign.Cohesion.Database.Graph;
+using Assimalign.Cohesion.Database.KeyValuePair;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.Ide.Database.Internal;
@@ -201,6 +202,47 @@ public sealed class LocalDatabaseTests
     }
 
     /// <summary>
+    /// Local KeyValueStore discovery gives the database its key spaces and System catalog.
+    /// </summary>
+    /// <returns>The local Key-Value tree check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Scan: Should browse a local Key-Value database and its functions")]
+    public async Task GetChildren_LocalKeyValueDatabase_ShouldShowKeySpacesAndFunctionsAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = KeyValueDatabaseEngine.CreateBuilder("local-keys");
+        builder.Options.RootPath = program.RootPath;
+        builder.Functions.Add(KeyValueFunction.Create<string, int>("Length", text => text.Length));
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        string endpoint = await program.StartAsync(engine, token);
+        Publish(program.RootPath, LocalFile(new DatabaseResource("local-keys", "KeyValueStore",
+            [$"cohesion-db://{endpoint}"], ["smoke"])));
+        await using var tool = new DatabaseTool(program.RootPath, TimeSpan.FromMinutes(1));
+        var local = (await tool.GetChildrenAsync(null, token))[0];
+        var application = (await tool.GetChildrenAsync(local.Id, token)).ShouldHaveSingleItem();
+        var server = (await tool.GetChildrenAsync(application.Id, token)).ShouldHaveSingleItem();
+        var database = (await tool.GetChildrenAsync(server.Id, token)).ShouldHaveSingleItem();
+        engine.Servers.Single().Sessions.ShouldBeEmpty();
+
+        // Act
+        var children = await tool.GetChildrenAsync(database.Id, token);
+        var catalog = await tool.GetChildrenAsync(children.Last().Id, token);
+        var functions = await tool.GetChildrenAsync(catalog[0].Id, token);
+
+        // Assert
+        database.HasChildren.ShouldBeTrue();
+        database.Actions.ShouldHaveSingleItem().Title.ShouldBe("Browse keys");
+        children.Select(node => node.Label).ShouldBe(["key", "System"]);
+        children[0].Properties.ShouldNotBeNull().ShouldContain(new ToolProperty("Database", "smoke"));
+        catalog.Select(node => node.Label).ShouldBe(["Functions", "Statistics"]);
+        catalog[1].Description.ShouldBe("0 entries · 0 B");
+        functions.ShouldHaveSingleItem().Label.ShouldBe("Length(text) → integer");
+        engine.Servers.Single().Sessions.ShouldHaveSingleItem();
+    }
+
+    /// <summary>
     /// A discovered Blob database lists and browses containers through its workspace.
     /// </summary>
     /// <returns>The local Blob discovery check.</returns>
@@ -226,11 +268,13 @@ public sealed class LocalDatabaseTests
         engine.Servers.Single().Sessions.ShouldBeEmpty();
 
         // Act
-        var container = (await tool.GetBranchAsync(database.Id, token)).Children.ShouldHaveSingleItem();
+        var children = (await tool.GetBranchAsync(database.Id, token)).Children;
+        var container = children[0];
         var browser = await tool.OpenPanelAsync(container.Id, "database.blob.browse", token);
 
         // Assert
         database.ReloadOnExpand.ShouldBeTrue();
+        children.Select(node => node.Label).ShouldBe(["files", "System"]);
         container.Id.Value.ShouldBe($"{database.Id}/containers/files");
         container.Label.ShouldBe("files");
         container.Properties.ShouldBe([new ToolProperty("Owner", "Schema"), new("Owning schema", "smoke")]);

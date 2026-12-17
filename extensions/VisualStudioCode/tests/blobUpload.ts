@@ -20,7 +20,7 @@ export async function checkBlobUploads(shell: NonNullable<ReturnType<typeof acti
     assert.equal(database.label, "uploads");
     await shell.tree.reveal(database, { expand: true });
     const containers = await shell.getChildren(database);
-    assert.deepEqual(containers.map(node => node.label), ["archive", "files"]);
+    assert.deepEqual(containers.map(node => node.label), ["archive", "files", "System"]);
     const archive = containers.find(node => node.label === "archive");
     const container = containers.find(node => node.label === "files");
     assert.ok(archive && container);
@@ -130,6 +130,14 @@ export async function checkBlobUploads(shell: NonNullable<ReturnType<typeof acti
         ]);
         assert.deepEqual(errors, []);
         console.log("PASS BlobUpload_TreeDrop_ShouldUploadTwoFiles");
+
+        const [statistics] = await shell.getChildren(containers[2]);
+        assert.equal(statistics.label, "Container statistics");
+        await execute("cohesion.defaultAction", statistics);
+        const preview = shell.views.tabs.at(-1);
+        assert.ok(preview);
+        assert.deepEqual(listing(preview).map(row => row.slice(0, 3)), [["archive", "0", "0"], ["files", "7", "36"]]);
+        console.log("PASS BlobStatistics_ShowStatistics_ShouldIncludeUploadedFiles");
     } finally {
         mock.restoreAll();
     }

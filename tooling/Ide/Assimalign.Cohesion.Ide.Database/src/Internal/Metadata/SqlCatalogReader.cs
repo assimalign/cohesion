@@ -129,11 +129,16 @@ internal static class SqlCatalogReader
         CancellationToken cancellationToken = default)
     {
         var rows = await connection.QueryAsync("""
-            SELECT COLUMN_NAME, ORDINAL_POSITION, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION,
-                   NUMERIC_SCALE, DATETIME_PRECISION, IS_NULLABLE, COLUMN_DEFAULT, IS_IDENTITY,
-                   IDENTITY_GENERATION, IDENTITY_START, IDENTITY_INCREMENT, IDENTITY_MINIMUM, IDENTITY_MAXIMUM, IDENTITY_CYCLE
-            FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table
-            ORDER BY ORDINAL_POSITION;
+            SELECT c.COLUMN_NAME, c.ORDINAL_POSITION, c.DATA_TYPE, c.CHARACTER_MAXIMUM_LENGTH, c.NUMERIC_PRECISION,
+                   c.NUMERIC_SCALE, c.DATETIME_PRECISION, c.IS_NULLABLE, c.COLUMN_DEFAULT, c.IS_IDENTITY,
+                   c.IDENTITY_GENERATION, c.IDENTITY_START, c.IDENTITY_INCREMENT, c.IDENTITY_MINIMUM, c.IDENTITY_MAXIMUM,
+                   c.IDENTITY_CYCLE, e.DATA_TYPE AS ELEMENT_TYPE, e.CHARACTER_MAXIMUM_LENGTH AS ELEMENT_LENGTH,
+                   e.NUMERIC_PRECISION AS ELEMENT_PRECISION, e.NUMERIC_SCALE AS ELEMENT_SCALE
+            FROM INFORMATION_SCHEMA.COLUMNS AS c
+            LEFT JOIN INFORMATION_SCHEMA.ELEMENT_TYPES AS e
+              ON e.OBJECT_CATALOG = c.TABLE_CATALOG AND e.OBJECT_SCHEMA = c.TABLE_SCHEMA AND e.OBJECT_NAME = c.TABLE_NAME
+             AND e.OBJECT_TYPE IN ('TABLE', 'VIEW') AND e.COLLECTION_TYPE_IDENTIFIER = c.DTD_IDENTIFIER
+            WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @table ORDER BY c.ORDINAL_POSITION;
             """, Parameters(name), cancellationToken).ConfigureAwait(false);
 
         return [.. rows.Select(row => new SqlColumnMetadata(row.GetString("COLUMN_NAME"), row.GetInt64("ORDINAL_POSITION"),
@@ -148,8 +153,19 @@ internal static class SqlCatalogReader
                         "NO" => false,
                         _ => null,
                     })
-                : null))];
+                : null, ElementType(row)))];
     }
+
+    private static string? ElementType(SqlRow row) => row["ELEMENT_TYPE"] switch
+    {
+        "CHARACTER VARYING" => row["ELEMENT_LENGTH"] is long length ? FormattableString.Invariant($"VARCHAR({length})") : "TEXT",
+        "CHARACTER" when row["ELEMENT_LENGTH"] is long length => FormattableString.Invariant($"CHAR({length})"),
+        "BINARY VARYING" => "BYTEA",
+        "NUMERIC" when row["ELEMENT_PRECISION"] is long precision && row["ELEMENT_SCALE"] is long scale
+            => FormattableString.Invariant($"NUMERIC({precision},{scale})"),
+        string type => type,
+        _ => null,
+    };
 
     public static async ValueTask<SqlTableDetails> ReadTableAsync(SqlConnection connection, SqlObjectName name,
         IReadOnlyDictionary<(SqlObjectName Table, string Kind, string Name), SqlOwnership> ownership,

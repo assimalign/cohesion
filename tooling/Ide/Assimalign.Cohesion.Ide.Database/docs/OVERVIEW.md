@@ -18,20 +18,35 @@ the server opens the network session.
 
 | Model | Available operations |
 | --- | --- |
-| Sql | Open a SQL document, browse tables and views by schema, or select the first 100 rows. The System folder groups virtual views by schema and lists built-in functions and types. |
+| Sql | Open a SQL document, browse tables and views by schema, or select the first 100 rows. Array columns show their element type, for example `INTEGER[]` or `TEXT[]`, in the tree and Details. The System folder groups virtual views by schema and lists built-in functions and types. |
 | Documents | Open an OQL document, browse collections with sampled fields and indexes, or select the first 100 documents. The System folder lists the four catalog collections. |
 | Graph | Open a GQL document, browse graph definitions, or inspect values and paths. The System folder runs the seven catalog `SHOW` statements. |
-| KeyValue | Scan by prefix, inspect a full value, put or delete a key, and check ETags. |
-| Blob | Expand the database to list containers and view their ownership, or open a container by name. Upload several files, list blobs by prefix, and inspect, download or delete a blob. |
+| KeyValue | Inspect key spaces and their primary indexes. Expand **System** for registered **Functions** and database **Statistics**. **Browse keys** on the database lets you scan by prefix, inspect a full value, put or delete a key, and check ETags. |
+| Blob | Expand the database to list containers and view their ownership, or open a container by name. View **System → Container statistics**, upload several files, list blobs by prefix, and inspect, download or delete a blob. |
 
-**System** is the last, initially collapsed folder for SQL, Documents and Graph, including
+**System** is the last, initially collapsed folder for every database, including
 databases under **Running locally**. SQL lists the engine's virtual views from an IDE inventory
 checked against the real engine and reads column names and types from result headers.
 **Select first 100 rows** opens the SQL preview and its results. Graph's **Run** action opens
 the GQL statement and its results. **Select first 100 documents** on `COHESION_SCHEMA.FIELDS`
 opens an editable query filtered to the first collection because sampling can run across all
-collections. Use **Run Query** after choosing a collection. Key-Value and Blob System folders
-await new engine catalog calls.
+collections. Use **Run Query** after choosing a collection.
+
+Select Key-Value **Statistics** to see the live entry count, the exact sum of key and
+value lengths in bytes and a readable size. This excludes file and index overhead.
+Refresh the database to update the figures.
+
+If a catalog read fails, select **Catalog unavailable** to see the client's message.
+You can still expand **Functions** after a Key-Value statistics error. If a Blob
+listing fails, containers opened by name remain available below the error.
+
+On Blob **Container statistics**, choose **Show statistics** for the first 100 containers
+in server order. The table shows blob counts, total bytes, sizes and the most recent
+modification in UTC. Empty containers have a blank timestamp. Opening the panel reads
+each listed container's metadata and can take longer for large collections of blobs.
+Names opened manually appear in the table only if the server lists them.
+The panel skips containers confirmed deleted during the read and reports other
+failures as error messages.
 
 On a Blob container, choose **Upload files...** to open the file picker. In **Browse blobs**,
 use **Upload files** to set an optional name prefix and content type before choosing files.

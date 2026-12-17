@@ -255,7 +255,7 @@ public sealed class BlobUploadTests
         var database = await ide.ConnectAsync("Blob", await program.StartAsync(engine, cancellationToken), cancellationToken);
         await ide.InvokeAsync(database, "database.container.open", new JsonObject { ["name"] = "images" },
             cancellationToken: cancellationToken);
-        return (await ide.ChildrenAsync(database, cancellationToken)).ShouldHaveSingleItem();
+        return (await ide.ChildrenAsync(database, cancellationToken)).Single(node => node.Context == "container");
     }
 
     private static string WriteFile(DatabaseProgram program, string name, string contents)
