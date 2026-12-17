@@ -154,7 +154,9 @@ public sealed partial class GqlQueryParser
             string variable = Identifier();
             if (!Take(TokenType.Dot)) { return new GqlVariableExpression(variable, Span(start, Previous)); }
             string property = Identifier(allowKeyword: true);
-            if (!Failed && Current.Type == TokenType.Dot) { Unsupported("NESTED PROPERTY ACCESS", Current); }
+            if (!Failed && Current.Type == TokenType.Dot &&
+                _tokens[_position + 1].Text is not ("x" or "y" or "z" or "longitude" or "latitude" or "height" or "crs" or "srid"))
+            { Unsupported("NESTED PROPERTY ACCESS", Current); }
             return new GqlPropertyExpression(variable, property, Span(start, Previous));
         }
         return ParseScalar();

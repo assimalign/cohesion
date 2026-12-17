@@ -206,7 +206,7 @@ internal static partial class GraphPlanExecutor
 
     internal static void ValidateMergeProperty(object? value, Assimalign.Cohesion.Database.Language.Location? location)
     {
-        if (value is not (bool or string or byte or sbyte or short or ushort or int or uint or long or ulong or decimal or float or double) ||
+        if (value is not (Types.DatabaseVector or Protocol.GraphPoint or bool or string or byte or sbyte or short or ushort or int or uint or long or ulong or decimal or float or double) ||
             value is double number && !double.IsFinite(number) || value is float single && !float.IsFinite(single))
         { throw new GraphPlanningException("CG03004", ErrorMessages.MergePropertyInvalid, location); }
     }

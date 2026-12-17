@@ -13,6 +13,8 @@ internal static class GqlScalarFunctions
             ["labels"] = (GqlScalarFunction.Labels, 1, 1),
             ["type"] = (GqlScalarFunction.Type, 1, 1),
             ["properties"] = (GqlScalarFunction.Properties, 1, 1),
+            ["point"] = (GqlScalarFunction.Point, 1, 1),
+            ["vector"] = (GqlScalarFunction.Vector, 1, 1),
             ["keys"] = (GqlScalarFunction.Keys, 1, 1),
             ["startNode"] = (GqlScalarFunction.StartNode, 1, 1),
             ["endNode"] = (GqlScalarFunction.EndNode, 1, 1),

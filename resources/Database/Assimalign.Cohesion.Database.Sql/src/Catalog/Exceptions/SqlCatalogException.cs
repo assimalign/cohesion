@@ -13,15 +13,6 @@ namespace Assimalign.Cohesion.Database.Sql.Catalog;
 /// </summary>
 public sealed class SqlCatalogException : DatabaseException
 {
-    /// <summary>
-    /// Initializes a new <see cref="SqlCatalogException"/> with a message.
-    /// </summary>
-    /// <param name="message">A message describing the violation.</param>
-    public SqlCatalogException(string message)
-        : base(message)
-    {
-    }
-
     internal SqlCatalogException(string message, IReadOnlyList<Diagnostic> diagnostics, Exception innerException)
         : base(message, diagnostics, innerException) { }
 

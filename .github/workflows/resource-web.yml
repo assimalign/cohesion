@@ -7,6 +7,9 @@ on:
       - 'build/TestSupport/**'
       - 'fixtures/ResourceGenerationCheck/**'
       - 'fixtures/Directory.Build.props'
+      # Web.Hosting compiles the run-file module and publishes the run file the schema describes.
+      - 'libraries/Hosting/Assimalign.Cohesion.Hosting/shared/RunFiles/**'
+      - 'assets/schemas/cohesion.run.json'
       # Web.Hosting's tests hold the binder and its published appconfig schema to each other.
       - 'assets/schemas/appconfig.web.schema.json'
       - '!resources/Web/**/*.slnx'

@@ -312,7 +312,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         {
             if (request.Parameters is not null)
             {
-                foreach (var pair in request.Parameters) { GraphCompositeValues.RefuseVectorParameter(pair.Value); }
+                foreach (var pair in request.Parameters) { GraphCompositeValues.ValidateParameterTypes(pair.Value); }
             }
             return ExecuteTransactionControlAsync(request, cancellationToken);
         }
@@ -493,7 +493,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
 
         if (operation is not null)
         {
-            await operation.AbortAsync(new DatabaseException(_errorSessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
+            await operation.AbortAsync(DatabaseException.CreateEngineFailure("CK07004", _errorSessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
         }
     }
 

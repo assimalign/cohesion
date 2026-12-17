@@ -176,7 +176,7 @@ public sealed class SqlPartialIndexThirdPassTests
         var builder = SqlDatabaseEngine.CreateBuilder("partial-failure-retention");
         builder.Functions.Add(SqlScalarFunction.Create<int, bool>("fails", (int value) =>
         {
-            var failure = new DatabaseException("APP001: predicate failure");
+            var failure = DatabaseException.CreateEngineFailure("CS05007", "APP001: predicate failure");
             failures.Add(new WeakReference(failure));
             throw failure;
         }, SqlFunctionVolatility.Immutable));

@@ -277,7 +277,7 @@ public abstract class DatabaseSession : IAsyncDisposable
             {
                 // The transaction object stays with its caller: a later rollback is a no-op, and a
                 // later commit fails with the model's coded error naming the closure.
-                await transaction.CloseAsync(new DatabaseException(_transactionClosureMessage)).ConfigureAwait(false);
+                await transaction.CloseAsync(DatabaseException.CreateRootFailure("CK07004", _transactionClosureMessage)).ConfigureAwait(false);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {

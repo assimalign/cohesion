@@ -65,7 +65,7 @@ public sealed class GraphConcurrencyTests
     [InlineData(DatabaseType.Guid)]
     [InlineData(DatabaseType.Json)]
     [InlineData(DatabaseType.JsonBinary)]
-    [InlineData(DatabaseType.Vector)]
+    [InlineData(DatabaseType.Geography)]
     [InlineData(DatabaseType.Array)]
     public async Task UnsupportedSchemaScalar_ShouldBeRejectedWithoutPublishingMetadata(DatabaseType unsupported)
     {

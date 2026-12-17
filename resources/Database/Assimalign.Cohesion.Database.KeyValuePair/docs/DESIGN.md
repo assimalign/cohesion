@@ -1774,6 +1774,10 @@ DatabaseTypeException as its location-bearing corruption cause. Catalog Load rep
 invalid record kinds and key-reader failures with the physical page and slot, preserving
 KeyValueCatalogException. Iterator I/O stays outside the decoding catch.
 
+Invalid UTF-8 in a stored index registration name follows this path. The catalog
+reports `CV06105`, with the page and slot on `CK06003` and the original `CK02016`
+as its cause. User keys and values are binary and accept arbitrary bytes.
+
 Reference consulted, without copying code: Neo4j
 community/record-storage-engine/src/main/java/org/neo4j/kernel/impl/store/CommonAbstractStore.java:785–792
 retries the page cursor before checking decoding errors; :861–865 checks bounds and cursor errors.
@@ -1878,12 +1882,12 @@ A directly opened missing physical data/catalog set carries CK06005. In-memory a
 strategies share the same condition identities. The orphan-directory format text is resourced
 through this assembly's existing Engine binding; no new public helper or reference is required.
 
-## Model failure producer completion
+## Engine failure diagnostics
 
-Previously uncoded engine refusals now attach an Error diagnostic at their producer. Exception
-types and message detail are preserved; the code stays in Diagnostics. These refusals have no
-statement span, so Start and End remain absent. Existing argument, disposal and cancellation
-exceptions retain their identity, and transaction disposal retains its original abort cause.
+The engine attaches an Error diagnostic to each of the following failures. The code lives
+in `Diagnostics`. These failures have no statement span, so `Start` and `End` are absent.
+Argument, disposal and cancellation exceptions retain their identity. Transaction disposal
+retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |

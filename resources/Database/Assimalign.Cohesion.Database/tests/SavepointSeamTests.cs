@@ -340,6 +340,6 @@ public sealed class SavepointSeamTests
         protected override ValueTask CommitCoreAsync() => KernelCoordinator.CommitAsync(KernelContext);
         protected override ValueTask RollbackCoreAsync() => KernelCoordinator.RollbackAsync(KernelContext);
         protected override DatabaseException? GetOfflineRefusal() => Probe?.Invoke();
-        protected override DatabaseException CreateAbortedException(Exception? cause, bool commit) => new("Aborted", cause);
+        protected override DatabaseException CreateAbortedException(Exception? cause, bool commit) => new("Aborted", [new Types.Diagnostic { Code = "CS04005", Severity = Types.DiagnosticSeverity.Error }], cause);
     }
 }

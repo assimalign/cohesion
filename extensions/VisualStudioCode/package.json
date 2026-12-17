@@ -138,7 +138,7 @@
         "title": "Run Query",
         "category": "Cohesion",
         "icon": "$(play)",
-        "enablement": "editorLangId =~ /^cohesion-(sql|oql|gql)$/"
+        "enablement": "editorLangId =~ /^cohesion-(sql|oql|gql|http)$/"
       }
     ],
     "menus": {
@@ -157,7 +157,7 @@
         },
         {
           "command": "cohesion.runQuery",
-          "when": "editorLangId =~ /^cohesion-(sql|oql|gql)$/"
+          "when": "editorLangId =~ /^cohesion-(sql|oql|gql|http)$/"
         }
       ],
       "view/title": [
@@ -191,14 +191,14 @@
       "editor/title": [
         {
           "command": "cohesion.runQuery",
-          "when": "editorLangId =~ /^cohesion-(sql|oql|gql)$/",
+          "when": "editorLangId =~ /^cohesion-(sql|oql|gql|http)$/",
           "group": "navigation"
         }
       ],
       "editor/context": [
         {
           "command": "cohesion.runQuery",
-          "when": "editorLangId =~ /^cohesion-(sql|oql|gql)$/",
+          "when": "editorLangId =~ /^cohesion-(sql|oql|gql|http)$/",
           "group": "navigation"
         }
       ]
@@ -208,7 +208,7 @@
         "command": "cohesion.runQuery",
         "key": "ctrl+k ctrl+alt+q",
         "mac": "cmd+k cmd+alt+q",
-        "when": "editorTextFocus && editorLangId =~ /^cohesion-(sql|oql|gql)$/"
+        "when": "editorTextFocus && editorLangId =~ /^cohesion-(sql|oql|gql|http)$/"
       }
     ],
     "languages": [
@@ -241,6 +241,16 @@
           ".cgql"
         ],
         "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "cohesion-http",
+        "aliases": [
+          "Cohesion HTTP request"
+        ],
+        "extensions": [
+          ".chttp"
+        ],
+        "configuration": "./http-language-configuration.json"
       }
     ],
     "semanticTokenScopes": [

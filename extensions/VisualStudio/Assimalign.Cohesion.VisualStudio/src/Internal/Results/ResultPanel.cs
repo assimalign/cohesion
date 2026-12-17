@@ -56,6 +56,18 @@ internal abstract class ResultView : NotifyPropertyChangedObject
 }
 
 [DataContract]
+internal sealed class ResultText : ResultView
+{
+    public ResultText(string text) : base("Text")
+    {
+        Text = text;
+    }
+
+    [DataMember]
+    public string Text { get; }
+}
+
+[DataContract]
 internal sealed class ResultLine : ResultView
 {
     public ResultLine(string label, string value, string details = "", bool isError = false, AsyncCommand? navigate = null)

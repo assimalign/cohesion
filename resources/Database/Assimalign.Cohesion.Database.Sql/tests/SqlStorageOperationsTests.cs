@@ -128,7 +128,7 @@ public sealed class SqlStorageOperationsTests
         unconfirmed.Diagnostics.ShouldContain(d => d.Code == "CS04004");
         unconfirmed.Message.ShouldStartWith("Database 'app' went offline while a transaction was committing", Case.Sensitive);
         StorageOfflineException.Find(unconfirmed).ShouldNotBeNull();
-        refusals.ShouldAllBe(refusal => refusal.Code == "CS04004" && refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CS04004" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
+        refusals.ShouldAllBe(refusal => refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CS04004" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
         statementError.Code.ShouldBe(ProtocolErrorCode.Unavailable);
         wire.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         statementError.Message.ShouldStartWith("Database", Case.Sensitive);
@@ -137,7 +137,7 @@ public sealed class SqlStorageOperationsTests
         handshakeError.Message.ShouldStartWith("Database", Case.Sensitive);
         harness.Engine.State.ShouldBe(EngineState.Running);
 
-        staleCommit.Code.ShouldBe("CS04004");
+        staleCommit.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
 
         // Assert: nothing reached either file set after the failure, from the workers or the close.
         catalogOfflineAtOnce.ShouldBeTrue();
@@ -263,7 +263,7 @@ public sealed class SqlStorageOperationsTests
         dataOfflineAtOnce.ShouldBeTrue();
         dataAfterTheWorkers.Data.ShouldBe(dataAtTheFailure.Data);
         dataAfterTheWorkers.Journal.ShouldBe(dataAtTheFailure.Journal);
-        commit.Code.ShouldBe("CS04004");
+        commit.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         engine.OfflineDatabases.ShouldBe([(DatabaseName)name]);
     }
 
@@ -379,7 +379,7 @@ public sealed class SqlStorageOperationsTests
         // Assert: refused with the offline code, and the table is still there.
         dropWaited.ShouldBeTrue();
         var offline = refused.ShouldBeOfType<DatabaseOfflineException>();
-        offline.Code.ShouldBe("CS04004");
+        offline.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         offline.Diagnostics.ShouldContain(d => d.Code == "CS04004");
         offline.Message.ShouldStartWith("Database 'ddl' is offline", Case.Sensitive);
         (await Scalar(observer, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 't'")).ShouldBe(1L);
@@ -512,7 +512,7 @@ public sealed class SqlStorageOperationsTests
         // reservation's identity never reused.
         createWaited.ShouldBeTrue();
         var offline = refused.ShouldBeOfType<DatabaseOfflineException>();
-        offline.Code.ShouldBe("CS04004");
+        offline.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         offline.Diagnostics.ShouldContain(d => d.Code == "CS04004");
         offline.Message.ShouldStartWith("Database 'ddl' is offline", Case.Sensitive);
         (await Scalar(observer, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 'u'")).ShouldBe(0L);
