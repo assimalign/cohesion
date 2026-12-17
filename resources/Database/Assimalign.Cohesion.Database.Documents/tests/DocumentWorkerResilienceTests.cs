@@ -290,7 +290,7 @@ public sealed class DocumentWorkerResilienceTests
         (drain ? faults.JournalWriteFailureThread : faults.JournalFlushFailureThread).ShouldBe(worker.Name + " lane");
         worker.Name.ShouldBe(engine.Name + "/wal-flush");
         (drain ? faults.JournalFlushFailures : faults.JournalWriteFailures).ShouldBe(0);
-        refusal.Code.ShouldBe("CD06102");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06102");
         StorageOfflineException.Find(refusal)!.Cause.ShouldBe(StorageOfflineCause.JournalFlush);
         refusal.Message.ShouldContain("a write or flush of the journal");
         StorageOfflineException.Find(refusal)!.Message.ShouldContain(drain ? "a write of the journal" : "a durable flush of the journal");
@@ -342,7 +342,7 @@ public sealed class DocumentWorkerResilienceTests
 
         // Assert
         offline.ShouldBeTrue();
-        refusals.ShouldAllBe(refusal => refusal.Code == "CD06102" && refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CD06102" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
+        refusals.ShouldAllBe(refusal => refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CD06102" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
         refusals.ShouldAllBe(refusal => refusal.Message.Contains("a write of the file header", StringComparison.Ordinal));
         StorageOfflineException.Find(refusals[0])!.Cause.ShouldBe(StorageOfflineCause.HeaderWrite);
         faults.HeaderWriteFailures.ShouldBe(1);
@@ -420,9 +420,9 @@ public sealed class DocumentWorkerResilienceTests
         queuedWhileOnline.ShouldBeTrue(queuedState);
         offline.ShouldBeTrue();
         ended.ShouldBeTrue("the queued writer was still waiting five seconds after the database went offline");
-        queuedRefusal.ShouldBeOfType<DatabaseOfflineException>().Code.ShouldBe("CD06102");
+        queuedRefusal.ShouldBeOfType<DatabaseOfflineException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06102");
         StorageOfflineException.Find(queuedRefusal)!.Cause.ShouldBe(fault == DeviceFault.HeaderWrite ? StorageOfflineCause.HeaderWrite : StorageOfflineCause.JournalFlush);
-        holderRefusal.ShouldBeOfType<DatabaseOfflineException>().Code.ShouldBe("CD06102");
+        holderRefusal.ShouldBeOfType<DatabaseOfflineException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06102");
         reopened.IsOffline.ShouldBeFalse();
         (await CountAsync(reopened)).ShouldBe(0);
     }
@@ -685,7 +685,7 @@ public sealed class DocumentWorkerResilienceTests
         onlineInsideTheWindow.ShouldBeTrue();
         offline.ShouldBeTrue();
         failedPasses.ShouldBeGreaterThan(passesInsideTheWindow);
-        refusal.Code.ShouldBe("CD06102");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06102");
         refusal.Diagnostics.ShouldContain(d => d.Code == "CD06102");
         refusal.Message.ShouldStartWith("Database", Case.Sensitive);
         refusal.Message.ShouldContain("its checkpoints kept failing");
@@ -754,7 +754,7 @@ public sealed class DocumentWorkerResilienceTests
         // Long before the window: fewer failed passes than the window holds at the backoff.
         failedPasses.ShouldBeLessThan((long)(DatabaseEngine.DefaultWorkerFailureWindow / DatabaseEngineWorker.FailureBackoff));
         failedTwice.ShouldBeTrue();
-        refusal.Code.ShouldBe("CD06102");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06102");
         refusal.Message.ShouldContain("its journal grew past its engine's limit while its checkpoints kept failing");
         var cause = StorageOfflineException.Find(refusal).ShouldNotBeNull();
         cause.Cause.ShouldBe(StorageOfflineCause.JournalSizeLimit);
@@ -1155,7 +1155,7 @@ public sealed class DocumentWorkerResilienceTests
         // Assert
         onlineInsideTheWindow.ShouldBeTrue();
         offline.ShouldBeTrue();
-        refusal.Code.ShouldBe("CD06102");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06102");
         refusal.Message.ShouldContain("its version purge kept failing");
         var cause = StorageOfflineException.Find(refusal).ShouldNotBeNull();
         cause.Cause.ShouldBe(StorageOfflineCause.VersionPurgeFailures);

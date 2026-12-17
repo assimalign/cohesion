@@ -152,6 +152,9 @@ public sealed class WebLocalConsoleLoggingTests : IDisposable
         {
             Environment = environmentName,
             ContentRootPath = FileSystemPath.Parse(_contentRoot.FullName),
-        }, args);
+        }, args)
+        {
+            ConnectionFileDirectory = Path.Combine(_contentRoot.FullName, "run"),
+        };
     }
 }

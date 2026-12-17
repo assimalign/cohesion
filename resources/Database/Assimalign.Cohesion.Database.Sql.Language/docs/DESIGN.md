@@ -389,7 +389,7 @@ cascade and immediate uniqueness before FK or SET action constraint failures, in
 NOT NULL, CHECK, domain and identity. Retained failures skip parent-row locking, preserving
 the statement's diagnostic when an earlier matched parent is stale. Actual target-version conflicts carry
 CS04064; shared RI cascade snapshot and matched-parent version checks, host-ended transactions
-and abandoned lock owners keep their ordinary uncoded abort. The review corpus pins both RI
+and abandoned lock owners report CS04005. The review corpus pins both RI
 checks alongside the existing coded direct-target conflicts.
 The recorded two-session cascade corpus checks transaction-duration old-parent locks when a
 direct child update moves into a cascade, for both commit and rollback.

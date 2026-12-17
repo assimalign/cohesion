@@ -152,6 +152,7 @@ public sealed class BlobLifecycleTests
 
             // Assert
             deleteParked.ShouldBeTrue();
+            deleteError.ShouldBeOfType<DatabaseTransactionAbortedException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB04001");
             deleteError.InnerException.ShouldBeOfType<TransactionAbortedException>();
             properties.ShouldNotBeNull().Length.ShouldBe(content.Length);
             stored.AsSpan().SequenceEqual(content).ShouldBeTrue();

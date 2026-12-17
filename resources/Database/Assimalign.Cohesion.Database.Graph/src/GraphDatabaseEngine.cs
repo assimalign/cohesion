@@ -622,7 +622,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
                     if (!create)
                     {
                         // Preserve absence semantics for a directory without its data file.
-                        throw new DatabaseNotFoundException(refusal.Message, refusal);
+                        throw new DatabaseNotFoundException(refusal.Message, refusal.Diagnostics, refusal);
                     }
                     throw refusal;
                 }
@@ -721,7 +721,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
                 // The storage refused the file set before recovery wrote anything; the refusal
                 // names the formats and the remedy, and this names the database.
                 storage?.Dispose();
-                throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenRefused, name, exception.Message), exception);
+                throw DatabaseException.CreateEngineFailure(StorageFormatException.ErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenRefused, name, exception.Message), exception);
             }
             catch
             {

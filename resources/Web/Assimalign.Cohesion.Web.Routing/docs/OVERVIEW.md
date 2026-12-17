@@ -33,6 +33,9 @@ startup through the returned `IRouterBuilder`, or through `Web.Api`'s `app.MapGe
 verbs. `MapGroup` shares a prefix and metadata; `WithName` enables named links and `RequireHost`
 constrains selection. A host constraint selects a route; use `Web.HostFiltering` for a host allowlist.
 
+A route mapped by `MapOpenApi` carries [OpenApiDocumentMetadata](DESIGN.md#openapi-document-routes).
+Read its `Format` to discover whether the route serves JSON or YAML without fetching the document.
+
 Place middleware that reads endpoint metadata, such as authorization, CORS and rate limiting,
 after `UseRouting`. A handler reads the match through `context.GetRouteMatch()` and metadata
 through `context.GetEndpointMetadata<T>()`. Resolve `context.GetLinkGenerator()` to generate URLs

@@ -658,7 +658,7 @@ public sealed class KeyValueDatabaseEventSourceTests
         // process-wide, so another test may have used the beginning of its current interval.
         var source = KeyValueDatabaseEventSource.Log;
         var session = new StubServerSession();
-        var failure = new DatabaseParseException("test syntax");
+        var failure = new DatabaseParseException("test syntax", [new Types.Diagnostic { Code = "CV00003", Severity = Types.DiagnosticSeverity.Error }]);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var recorder = new EventSourceRecorder(source, EventLevel.Error, TimeSpan.FromMilliseconds(100));
         long before = source.TotalStatementParseFailures;
@@ -692,6 +692,7 @@ public sealed class KeyValueDatabaseEventSourceTests
         var reports = recorder.Events.Where(e => e.EventId == 10).ToArray();
         reports.Length.ShouldBe(2);
         reports[1].PayloadNames.ShouldBe(["sessionId", "database", "code", "exceptionType", "suppressedCount"]);
+        reports[1].Payload![2].ShouldBe("CV00003");
         reports[1].Payload![4].ShouldBe(attempts - atFirst - 1);
         (attempts - atFirst - 1).ShouldBeGreaterThan(0);
         source.TotalStatementParseFailures.ShouldBe(before + attempts);
