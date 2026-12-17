@@ -690,15 +690,15 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// The smallest pre-image budget of a storage transaction: 16 MiB, about 2,700 pre-images of
+    /// The default minimum of 16 MiB admits roughly 2,350 pre-images of
     /// three-quarters-full pages.
     /// </summary>
     internal const long MinimumPreImageBudget = 16L * 1024 * 1024;
 
     /// <summary>
-    /// Gets or sets how many bytes of pre-images one storage transaction keeps in memory before it
-    /// spills the rest to the journal (#1253; Storage DESIGN.md, "The memory bound of
-    /// pre-images"). Zero, the default, means half the buffer pool's capacity in bytes, at least
+    /// Gets or sets the budget for admitting encoded pre-images, including their table.
+    /// The table can grow past it when even spilled locations need more space.
+    /// Zero, the default, means half the buffer pool's capacity in bytes, at least
     /// <see cref="MinimumPreImageBudget"/>: 16 MiB for the default 32 MiB pool. Set it only while no
     /// storage transaction is active (tests).
     /// </summary>
@@ -2695,8 +2695,8 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                 // The base: the LSN of the page's last record, which recovery's rebuilt page carries.
                 BinaryPrimitives.WriteInt64LittleEndian(payload, preImage.BaseLsn);
                 var record = payload.AsSpan(0, PageImageCodec.BaseLsnSize + runsLength);
-                long lsn = _journal!.AppendPageRecord(transaction.Sequence, (PageId)pageId, type, record, out _);
-                _consistency?.CommitRecordJournaled(transaction.Sequence, pageId, type, lsn, record, current);
+                long lsn = _journal!.AppendPageRecord(transaction.Sequence, (PageId)pageId, type, record, out var location);
+                _consistency?.CommitRecordJournaled(transaction.Sequence, pageId, type, location, record, current);
 
                 handle.BeginWrite(transaction);
                 page.Lsn = lsn;
@@ -3523,6 +3523,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
 
         var page = handle.Page;
         var current = new ReadOnlySpan<byte>(page.Pointer, Page.Size);
+        long previousBytes = transaction.PreImageBytes;
         byte[]? scratch = null;
         try
         {
@@ -3537,19 +3538,19 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             // (invariant P). Past the transaction's pre-image budget the image is journaled anyway,
             // so the transaction keeps only where it lies (the spill).
             bool imageNeeded = page.Lsn <= Volatile.Read(ref _redoLsn);
-            bool spill = transaction.PreImageBytes + length + StorageTransaction.PreImageOverhead > PreImageBudget;
+            bool spill = transaction.ShouldSpill(length, PreImageBudget);
             if (imageNeeded || spill)
             {
-                if (imageNeeded)
+                if (_consistency is { } check)
                 {
-                    // The audit for a page with no record since the checkpoint: the image is about
-                    // to make whatever the pool holds committed content, so it must be what the
-                    // checkpoint wrote (an allocation's clear is exempt).
-                    _consistency?.CheckImagingTouch(pageId, current, ReadStoredPage);
+                    // A spill can image a warm page. Compare it with its existing
+                    // shadow before the new image makes those bytes committed.
+                    if (imageNeeded) { check.CheckImagingTouch(pageId, current, ReadStoredPage); }
+                    else { check.CheckUnimagedTouch(pageId, current); }
                 }
 
                 long lsn = _journal!.AppendPageRecord(transaction.Sequence, handle.Id, JournalRecordType.FullPageImage, runs, out var location);
-                _consistency?.ImageJournaled(pageId, lsn, runs);
+                _consistency?.ImageJournaled(pageId, location, runs);
 
                 // Stamp the page so the write-ahead gate makes the image durable before any stolen
                 // write of the page reaches the data file, and keep the stamp: a page evicted clean
@@ -3566,7 +3567,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
                     return true;
                 }
 
-                AccountPreImage(transaction.RecordPreImage(pageId, runs.ToArray(), lsn, allocationOwnerId));
+                transaction.RecordPreImage(pageId, runs.ToArray(), lsn, allocationOwnerId);
                 return true;
             }
 
@@ -3574,7 +3575,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
             // next delta chains onto the LSN it carries. The audit: the pre-image must be exactly
             // what recovery rebuilds at that LSN.
             _consistency?.CheckUnimagedTouch(pageId, current);
-            AccountPreImage(transaction.RecordPreImage(pageId, runs.ToArray(), page.Lsn));
+            transaction.RecordPreImage(pageId, runs.ToArray(), page.Lsn);
             return true;
         }
         catch
@@ -3599,6 +3600,11 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         }
         finally
         {
+            // ShouldSpill can grow the table before the image is recorded. Even
+            // if the append fails, the bracket retains that capacity until it ends.
+            long added = transaction.PreImageBytes - previousBytes;
+            if (added != 0) { AccountPreImage(added); }
+
             if (scratch is not null)
             {
                 ArrayPool<byte>.Shared.Return(scratch);

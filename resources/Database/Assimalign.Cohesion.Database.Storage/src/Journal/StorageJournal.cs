@@ -1054,6 +1054,43 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     // crosses the public reader boundary.
     internal IEnumerable<JournalRecord> ReadSequentialBorrowed() => ReadSequentialCore(borrowPayloads: true);
 
+    // Only the live consistency check needs the complete appended history after
+    // a failed drain. Recovery and ordinary readers must see the medium alone.
+    internal IEnumerable<JournalRecord> ReadConsistencyRecords()
+    {
+        long lastLsn = 0;
+        long frameNumber = 0;
+        foreach (var record in ReadSequentialBorrowed())
+        {
+            lastLsn = record.Lsn;
+            frameNumber++;
+            yield return record;
+        }
+
+        if (!IsOffline) { yield break; }
+
+        // Offline buffers are frozen. Keep disposal from returning the detached
+        // buffer while its frames are borrowed. A partial write may also have put
+        // some complete frames on the medium, so skip those by LSN.
+        lock (_mediumLock)
+        {
+            ThrowIfDisposed();
+            foreach (var (buffer, length) in new[] { (_inFlight, _inFlightLength), (_buffer, _buffered) })
+            {
+                if (length == 0) { continue; }
+                using var tail = new StorageStream(new MemoryStream(buffer, 0, length, writable: false));
+                foreach (var frame in StorageRecoveryJournal.ReadFrames(tail))
+                {
+                    var record = DecodeRecord(frame, frameNumber + 1);
+                    if (record.Lsn <= lastLsn) { continue; }
+                    lastLsn = record.Lsn;
+                    frameNumber++;
+                    yield return record;
+                }
+            }
+        }
+    }
+
     internal IEnumerable<JournalRecord> ReadRecoveryRecords(object replayToken)
         => ReadSequentialCore(borrowPayloads: true, replayToken);
 

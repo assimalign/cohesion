@@ -19,6 +19,213 @@ namespace Assimalign.Cohesion.Database.Storage.Tests;
 /// </summary>
 public sealed class StorageConsistencyCheckTests
 {
+    [Theory(DisplayName = "Cohesion Test [Storage] - Consistency check: a large bracket and its checkpoint share the shadow limit")]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void ConsistencyCheck_ManyPagesWithoutACheckpoint_ShouldBoundShadowsAndCompareEveryPage(int limit)
+    {
+        // Arrange
+        using var storage = TornStorage.Create(consistencyChecks: true);
+        var check = storage.ConsistencyCheck!;
+        check.ShadowLimit = limit;
+
+        // Act
+        for (int i = 0; i < 4; i++)
+        {
+            storage.FillPages(12);
+        }
+        long comparisons = check.Checks;
+        long rebuilds = check.Rebuilds;
+        storage.Checkpoint();
+
+        // Assert
+        check.PeakShadowCount.ShouldBe(limit);
+        check.ShadowCount.ShouldBe(0);
+        comparisons.ShouldBeGreaterThanOrEqualTo(48);
+        (check.Checks - comparisons).ShouldBe(48);
+        (check.Rebuilds - rebuilds).ShouldBeGreaterThanOrEqualTo(48 - limit);
+        rebuilds.ShouldBeGreaterThan(0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Consistency check: an unchanged touch keeps its shadow ahead of an older one")]
+    public void ConsistencyCheck_CacheHit_ShouldEvictTheLeastRecentlyUsedShadow()
+    {
+        // Arrange
+        using var storage = TornStorage.Create(consistencyChecks: true);
+        var check = storage.ConsistencyCheck!;
+        check.ShadowLimit = 2;
+        long first = storage.FillPages(1)[0];
+        long second = storage.FillPages(1)[0];
+
+        // Act
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.OpenPageForWrite(transaction, (PageId)first).Dispose();
+            transaction.Commit();
+        }
+        long third = storage.FillPages(1)[0];
+
+        // Assert
+        check.IsCached(first).ShouldBeTrue();
+        check.IsCached(second).ShouldBeFalse();
+        check.IsCached(third).ShouldBeTrue();
+        check.PeakShadowCount.ShouldBe(2);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Consistency check: corrupting an evicted page after the delta or restore fails the comparison")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public unsafe void ConsistencyCheck_EvictedPageChangedDuringCompletion_ShouldFailTheCommitOrRollback(bool commit)
+    {
+        // Arrange a second page so a failed commit also has a pending first record.
+        using var storage = TornStorage.Create(consistencyChecks: true);
+        var check = storage.ConsistencyCheck!;
+        check.ShadowLimit = 2;
+        long[] pages = storage.FillPages(2);
+        var target = (PageId)pages[1];
+        using var pin = storage.PageManager.GetPage(target);
+        using var transaction = storage.BeginTransaction();
+        storage.Update(transaction, (PageId)pages[0], 0, "one");
+        storage.Update(transaction, target, 0, "two");
+        storage.FillPages(6, owner: 8);
+        check.IsCached(pages[1]).ShouldBeFalse();
+        long rebuilds = check.Rebuilds;
+        int corruptions = 0;
+        check.Rebuilding = id =>
+        {
+            if (id == pages[1])
+            {
+                // After the diff was encoded or the restore finished, before the compare.
+                pin.Page.Pointer[Page.Size - 100] ^= 0xFF;
+                corruptions++;
+            }
+        };
+
+        // Act
+        var failure = Should.Throw<InvalidOperationException>(() =>
+        {
+            if (commit) { transaction.Commit(); }
+            else { transaction.Rollback(); }
+        });
+        check.Rebuilding = null;
+        transaction.Rollback();
+
+        // Assert
+        corruptions.ShouldBe(1);
+        failure.Message.ShouldContain($"page {pages[1]}");
+        failure.Message.ShouldContain($"offset {Page.Size - 100}");
+        failure.Message.ShouldContain(commit ? "from its PageDelta" : "after its rollback");
+        check.Rebuilds.ShouldBeGreaterThan(rebuilds);
+        check.PeakShadowCount.ShouldBe(2);
+        storage.ReadBytes((PageId)pages[0], 0).Length.ShouldBe(7000);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Consistency check: a changed evicted page fails the next touch or checkpoint")]
+    [InlineData(true, 0)]
+    [InlineData(false, 0)]
+    [InlineData(false, 256)]
+    public unsafe void ConsistencyCheck_EvictedPageChangedOutsideABracket_ShouldFailTheNextTouchOrCheckpoint(bool checkpoint, int budget)
+    {
+        // Arrange a chain long enough to require the general journal scan.
+        using var storage = TornStorage.Create(consistencyChecks: true);
+        var check = storage.ConsistencyCheck!;
+        check.ShadowLimit = 2;
+        var (pageId, slot) = storage.Insert("row");
+        for (int i = 0; i < 10; i++)
+        {
+            using var update = storage.BeginTransaction();
+            storage.Update(update, pageId, slot, $"v{i}");
+            update.Commit();
+        }
+        storage.FillPages(6);
+        // At 256 bytes the table pushes even this short row into a spill.
+        storage.PreImageBudget = budget;
+        long lastLsn = storage.Log.LastLsn;
+        check.IsCached((long)pageId).ShouldBeFalse();
+        long rebuilds = check.Rebuilds;
+        using var pin = storage.PageManager.GetPage(pageId);
+        pin.Page.Pointer[Page.Size - 100] ^= 0xFF;
+        pin.MarkDirty();
+
+        // Act
+        var failure = Should.Throw<InvalidOperationException>(() =>
+        {
+            if (checkpoint) { storage.Checkpoint(); }
+            else
+            {
+                using var transaction = storage.BeginTransaction();
+                storage.Update(transaction, pageId, slot, "x");
+            }
+        });
+
+        // Assert
+        failure.Message.ShouldContain($"page {(long)pageId}");
+        failure.Message.ShouldContain($"offset {Page.Size - 100}");
+        failure.Message.ShouldContain(checkpoint ? "at the checkpoint" : "changed outside a storage transaction");
+        check.Rebuilds.ShouldBeGreaterThan(rebuilds);
+        check.PeakShadowCount.ShouldBe(2);
+        storage.IsPageWriteLocked(pageId).ShouldBeFalse();
+        storage.Log.ReadAll().ShouldNotContain(record => record.Type == JournalRecordType.FullPageImage && record.Lsn > lastLsn);
+        pin.Page.Pointer[Page.Size - 100] ^= 0xFF;
+        pin.MarkDirty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Consistency check: a failed drain keeps an evicted page's committed changes available to rollback")]
+    public void Rollback_EvictedShadowAfterAFailedDrain_ShouldCompareAgainstBufferedCommits()
+    {
+        // Arrange a chain longer than the short index. Its changes and commit
+        // records are still in the detached buffer when the journal goes offline.
+        using var storage = TornStorage.Create(consistencyChecks: true);
+        var check = storage.ConsistencyCheck!;
+        check.ShadowLimit = 2;
+        var (pageId, slot) = storage.Insert("v0");
+        for (int i = 1; i <= 9; i++)
+        {
+            using var update = storage.BeginTransaction();
+            storage.Update(update, pageId, slot, $"v{i}");
+            update.Commit(awaitDurability: false);
+        }
+
+        var transaction = storage.BeginTransaction();
+        storage.Update(transaction, pageId, slot, "xx");
+        storage.AllocatePageForWrite(transaction, PageType.Index).Dispose();
+        storage.AllocatePageForWrite(transaction, PageType.Index).Dispose();
+        check.IsCached((long)pageId).ShouldBeFalse();
+        storage.JournalFaults.FailNextWrite();
+        Should.Throw<StorageOfflineException>(() => storage.Log.Flush());
+        long comparisons = check.Checks;
+
+        // Act
+        Should.Throw<StorageOfflineException>(() => transaction.Rollback());
+
+        // Assert only the advisory rollback append failed.
+        transaction.IsActive.ShouldBeFalse();
+        (check.Checks - comparisons).ShouldBe(3);
+        storage.Read(pageId, slot).ShouldBe("v9");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Consistency check: losing an evicted page's image violates invariant P")]
+    public void ConsistencyCheck_EvictedPageWithoutItsJournalImage_ShouldReportInvariantP()
+    {
+        // Arrange a journal truncated without the storage checkpoint that would reset the redo point.
+        var storage = TornStorage.Create(consistencyChecks: true);
+        var check = storage.ConsistencyCheck!;
+        check.ShadowLimit = 2;
+        var (pageId, slot) = storage.Insert("row");
+        storage.FillPages(6);
+        check.IsCached((long)pageId).ShouldBeFalse();
+        storage.Log.Checkpoint([]);
+        using var transaction = storage.BeginTransaction();
+
+        // Act
+        var failure = Should.Throw<InvalidOperationException>(() => storage.Update(transaction, pageId, slot, "new"));
+
+        // Assert
+        failure.Message.ShouldContain($"page {(long)pageId}");
+        failure.Message.ShouldContain("invariant P");
+        storage.IsPageWriteLocked(pageId).ShouldBeFalse();
+    }
+
     [Fact(DisplayName = "Cohesion Test [Storage] - Consistency check: a mixed workload with steals, rollbacks and checkpoints matches its replay")]
     public void ConsistencyCheck_MixedWorkload_ShouldFindNoDifference()
     {
