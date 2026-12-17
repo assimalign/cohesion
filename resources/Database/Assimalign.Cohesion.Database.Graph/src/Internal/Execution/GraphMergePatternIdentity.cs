@@ -84,7 +84,7 @@ internal sealed class GraphMergePatternIdentity
         hash.Add(properties.Count);
         foreach (var property in properties.OrderBy(item => item.Key, StringComparer.Ordinal))
         {
-            if (string.IsNullOrWhiteSpace(property.Key) || property.Value is not (bool or string or
+            if (string.IsNullOrWhiteSpace(property.Key) || property.Value is not (Types.DatabaseVector or Protocol.GraphPoint or bool or string or
                 byte or sbyte or short or ushort or int or uint or long or ulong or decimal or float or double) ||
                 property.Value is double d && !double.IsFinite(d) || property.Value is float f && !float.IsFinite(f))
             { throw InvalidIdentity(); }

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Text;
 
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Protocol.Internal;
 
@@ -102,6 +103,20 @@ internal ref struct GraphProtocolPathWriter
                     WriteByte(14);
                     decimal.GetBits(number, parts);
                     foreach (int part in parts) { WriteInt32(part); }
+                    break;
+                case DatabaseVector vector:
+                    WriteByte(15);
+                    var bytes = Take(GraphTypedEncoding.Size(vector));
+                    if (!_measure)
+                    {
+                        BinaryPrimitives.WriteInt32LittleEndian(bytes, bytes.Length - 4);
+                        DatabaseValueCodec.EncodeComponent(vector).CopyTo(bytes[4..]);
+                    }
+                    break;
+                case GraphPoint point:
+                    WriteByte(16);
+                    var coordinates = Take(GraphTypedEncoding.Size(point));
+                    if (!_measure) { GraphTypedEncoding.Write(coordinates, point); }
                     break;
                 default: throw new ProtocolException(ErrorMessages.PathPropertyUnsupported);
             }

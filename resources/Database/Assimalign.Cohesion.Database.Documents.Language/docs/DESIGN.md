@@ -172,7 +172,8 @@ Lexical recognition preserves the established vocabulary so rejected constructs 
 | `CREATE COLLECTION` | Yes | One database-local collection, optionally `IF NOT EXISTS` |
 | `DROP COLLECTION` | Yes | One database-local collection, optionally `IF EXISTS` |
 | `CREATE INDEX` | Yes | 1..32 ordered scalar paths, one DISTINCT ARRAY key or USING FTS on paths. Scalar B-trees support UNIQUE. All support IF NOT EXISTS |
-| `DROP INDEX` | Yes | One named index in one collection, optional IF EXISTS; ON is required |
+| `CREATE VECTOR INDEX` | Yes | One path marked VECTOR, required dimension and optional similarity. Supports IF NOT EXISTS |
+| `DROP INDEX` or `DROP VECTOR INDEX` | Yes | One named index in one collection, optional IF EXISTS and required ON |
 | `SUBQUERY` | Yes | Parenthesized SELECT returns an array; lexical correlation and DML expression positions execute |
 | `EXISTS` | Yes | Unary collection operator; arrays test nonemptiness, MISSING propagates, other inputs give NULL |
 | `MERGE` | Yes | Lookup and key-equality ANSI forms execute snapshot-staged UPDATE, DELETE and INSERT actions with optional RETURNING (#1804) |
@@ -828,8 +829,12 @@ metadata     := META '(' [identifier] ')' '.' (id | version)
 create-collection := CREATE COLLECTION [IF NOT EXISTS] collection
 drop-collection   := DROP COLLECTION [IF EXISTS] collection
 create-index := CREATE [UNIQUE] INDEX [IF NOT EXISTS] identifier ON collection '(' index-path [INCLUDE MISSING] (',' index-path)* ')'
+create-vector-index := CREATE VECTOR INDEX [IF NOT EXISTS] identifier ON collection '(' index-path VECTOR ')' WITH vector-options
+vector-options := '{' dimension [',' similarity] '}' | '{' similarity ',' dimension '}'
+dimension    := '"dimension"' ':' integer
+similarity   := '"similarity"' ':' string
 index-path   := (identifier | '[' string ']') ('.' identifier | '[' integer ']' | '[' string ']')*
-drop-index   := DROP INDEX [IF EXISTS] identifier ON collection
+drop-index   := DROP [VECTOR] INDEX [IF EXISTS] identifier ON collection
 collection   := identifier | COHESION_SCHEMA '.' identifier
 projection   := expression [AS label]
 label        := identifier | quoted-identifier | reserved-word
@@ -1173,9 +1178,22 @@ The engine design records atomicity, serialization and duplicate/conflict behavi
 
 ## Index DDL (#1135)
 
+`CREATE VECTOR INDEX` extends `OqlCreateIndexExpression` with nullable
+`VectorDimension` and `VectorSimilarity`. A vector definition always has both,
+with the metric canonicalized and its default resolved. The parser checks one
+document path followed by contextual VECTOR, the 1–2,000 dimension and the two
+literal WITH options. Other options use CD02029 and incompatible key or clause
+placement uses CD03029. DROP with or without VECTOR produces the same
+`OqlDropIndexExpression`. No new reserved word or wire field is needed.
+
+The two distance functions and their aliases use `OqlCallExpression` with exactly
+three arguments. The metric position also accepts a double-quoted string.
+The engine validates explicit string operands and metrics, resolves parameter
+arrays and chooses the access path. See [Vector indexes and nearest neighbors](DIALECT.md#vector-indexes-and-nearest-neighbors).
+
 The optional `USING FTS` suffix sets `OqlCreateIndexExpression.FullTextAnalyzer` to the
-analyzer name, including `simple` when WITH is absent. A null property preserves ordinary
-index behavior. Both suffix words remain contextual. Capability validation admits WITH
+analyzer name, including `simple` when WITH is absent. Other index kinds leave this property null.
+Both suffix words remain contextual. Capability validation admits WITH
 immediately after this suffix. A small option-object parser admits only a string analyzer
 here and a string index name for SEARCH. Both functions reuse `OqlCallExpression` and
 ordinary parameters and paths. The language checks arity, option shape and the query

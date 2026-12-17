@@ -89,6 +89,8 @@ internal static class GraphValueEncoding
             size = 5;
             foreach (var child in list) { size += Measure<TMessages>(child, depth + 1, ref count); }
         }
+        else if (value is DatabaseVector vector) { size = 1 + GraphTypedEncoding.Size(vector); }
+        else if (value is GraphPoint point) { size = 1 + GraphTypedEncoding.Size(point); }
         else { size = value is decimal ? 17 : ScalarLength<TMessages>(value) + (value is byte or ushort or uint or ulong ? 0 : 5L); }
         if (size > MaxPayloadLength) { throw new DatabaseTypeException(TMessages.CompositeLimit); }
         return (int)size;
@@ -106,7 +108,8 @@ internal static class GraphValueEncoding
             GraphNode or GraphRelationship or GraphPath => 1, // In-process results may contain entities.
             decimal number => DecimalLength(number),
             DatabaseGeometry or DatabaseGeography => DatabaseValueCodec.EncodeComponent(value).Length,
-            DatabaseVector vector => 5 + sizeof(float) * vector.Dimension,
+            DatabaseVector vector => GraphTypedEncoding.Size(vector) + 1,
+            GraphPoint point => GraphTypedEncoding.Size(point) + 1,
             DateOnly => 5, TimeOnly or TimeSpan => 9, DateTime => 10, DateTimeOffset => 11, Guid => 17,
             _ => throw new DatabaseTypeException(TMessages.CompositeRequired),
         };
@@ -161,6 +164,19 @@ internal static class GraphValueEncoding
             case ushort number: writer.Write((byte)4); writer.Write(number); break;
             case uint number: writer.Write((byte)5); writer.Write(number); break;
             case ulong number: writer.Write((byte)6); writer.Write(number); break;
+            case DatabaseVector vector:
+                scalarWriter.Reset();
+                scalarWriter.AppendVector(vector);
+                writer.Write((byte)8);
+                writer.Write(scalarWriter.Length);
+                writer.Write(scalarWriter.WrittenSpan);
+                break;
+            case GraphPoint point:
+                Span<byte> coordinates = stackalloc byte[GraphTypedEncoding.Size(point)];
+                GraphTypedEncoding.Write(coordinates, point);
+                writer.Write((byte)9);
+                writer.Write(coordinates);
+                break;
             case decimal number:
                 writer.Write((byte)7);
                 Span<int> bits = stackalloc int[4];
@@ -229,6 +245,7 @@ internal static class GraphValueEncoding
             payload = payload[16..];
             return number;
         }
+        if (tag is 8 or 9) { return GraphTypedEncoding.Read<TMessages>(ref payload, tag == 8); }
         if (tag is not (1 or 2) || payload.Length < 4) { throw new ProtocolException(TMessages.CompositeMalformed); }
         int items = BinaryPrimitives.ReadInt32LittleEndian(payload); payload = payload[4..];
         // Check counts, minimum bytes and depth before any container allocation.

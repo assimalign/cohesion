@@ -10,7 +10,7 @@ internal sealed class GraphUnsupportedPropertyException : ArgumentException
 {
     internal const string Code = "CG03003";
 
-    internal GraphUnsupportedPropertyException() : base(ErrorMessages.VectorUnsupported)
+    internal GraphUnsupportedPropertyException() : base(ErrorMessages.PropertyKindUnsupported)
     {
         Data[nameof(Diagnostic.Code)] = Code;
     }

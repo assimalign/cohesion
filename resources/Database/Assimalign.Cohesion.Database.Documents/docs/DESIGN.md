@@ -724,10 +724,10 @@ CD00007 for the same count rule at parse and plan time:
 | `CD01058` | SEARCH requires a covering full-text index |
 | `CD01059` | Invalid SEARCH receiver or filter context |
 | `CD01060` | SEARCH_SCORE has no valid matching search in this query block |
-| `CD02029` | Invalid search argument or option object |
+| `CD02029` | Invalid search argument, option object or vector metric |
 | `CD02030` | Malformed query text, query limit or prefix expansion limit |
 | `CD02031` | Analyzed document exceeds the vector payload limit |
-| `CD03029` | USING FTS combined with UNIQUE, DISTINCT ARRAY, INCLUDE MISSING or WHERE |
+| `CD03029` | Unsupported full-text or vector index key, option placement or clause |
 | `CD03030` | Unknown full-text analyzer |
 
 `DocumentQueryRequest.FromOql` and a directly constructed typed query with parse errors
@@ -746,7 +746,7 @@ and these virtual OQL sources.
 
 | Source | Document properties | Cardinality |
 | --- | --- | --- |
-| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING`, `INDEX_KIND`, `ANALYZER` | INDEX_KIND is BTREE or FTS. ANALYZER is NULL or the analyzer name. One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
+| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING`, `INDEX_KIND`, `ANALYZER`, `DIMENSION`, `SIMILARITY` | INDEX_KIND is BTREE, FTS or VECTOR. ANALYZER is the FTS analyzer name. DIMENSION and SIMILARITY hold vector options. Inapplicable options are NULL. One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One document per visible collection; `OBJECT_TYPE` is `COLLECTION` |
 | `COHESION_SCHEMA.COLLECTIONS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OWNER`, `OWNING_SCHEMA`, `INDEX_COUNT` | One document per visible collection. The count includes its visible index definitions |
 | `COHESION_SCHEMA.FIELDS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `FIELD_PATH`, `FIELD_DEPTH`, `DATA_TYPE`, `DOCUMENT_COUNT`, `SAMPLED_DOCUMENTS`, `IS_SAMPLE_COMPLETE`, `IS_PATH_LIST_COMPLETE` | One document per sampled collection, field path and JSON kind |
@@ -1115,7 +1115,7 @@ repeatedly. Expansion checks cancellation and transaction activity for every row
 and structural-equality loops also observe cancellation. The expansion method is internal for
 the owning test assembly to cancel from borrowed JSON reads and verify per-element checks.
 No reflection or runtime code generation is involved. No catalog, storage or wire layout
-changes, format bump or upgrade path are needed for these expressions; the current index record format is v5 (v3 introduced array descriptors in #1530).
+changes, format bump or upgrade path are needed for these expressions; the current index record format is v6 (v3 introduced array descriptors in #1530).
 
 #### ARRAY and FIRST comprehensions (#1728)
 
@@ -1551,7 +1551,7 @@ columns retain long values. JSON numeric equality and wire digits are unchanged 
 The supported clause matrix lives in the language package's
 [DESIGN.md](../../Assimalign.Cohesion.Database.Documents.Language/docs/DESIGN.md).
 SELECT (ALL/DISTINCT and VALUE/RAW), object/array constructors, expression/derived FROM, UNNEST, key JOIN/NEST, quantified predicates, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET, CREATE COLLECTION, DROP COLLECTION,
-CREATE INDEX, DROP INDEX, INSERT, UPSERT, UPDATE, UNSET, DELETE, VALUES, UNION/INTERSECT/EXCEPT [ALL], IN, BETWEEN, LIKE and CASE are executed. OQL retains its name with a SQL++ basis.
+CREATE INDEX, CREATE VECTOR INDEX, DROP INDEX, DROP VECTOR INDEX, INSERT, UPSERT, UPDATE, UNSET, DELETE, VALUES, UNION/INTERSECT/EXCEPT [ALL], IN, BETWEEN, LIKE and CASE are executed. OQL retains its name with a SQL++ basis.
 Retired ODMG constructs are rejected positionally; general joins, deferred document mutations
 and server statements are rejected with `CK00001`. Expression subqueries execute as described above.
 The parser advertises only clauses this executor supports.
@@ -1647,7 +1647,7 @@ an absent value has `IsMissing(ordinal) == true`, `IsNull(ordinal) == false`, an
 `GetValue(ordinal) == null`. Explicit NULL has the reverse predicates. SELECT * keeps the
 whole source value. SQL, Graph and KeyValuePair leaves keep the default unsupported capability.
 The evaluator's sentinel remains internal to Documents; no catalog value or public sentinel
-type is introduced. Index definitions and physical registrations use v5; collections,
+type is introduced. Index definitions and physical registrations use v6; collections,
 documents and content retain their current versions. Leading MISSING omits a sparse index entry; the typed catalog IncludeMissing mode retains it;
 trailing MISSING and NULL have distinct component tags. See the catalog's key-layout contract.
 Unary NULL/MISSING/VALUED tests never select an index seek.
@@ -1968,6 +1968,86 @@ is recorded for owner review; P8 (#1264) later absorbs the description into its 
 
 ## Index planning and writes
 
+### Vector indexes
+
+A vector definition selects one document-relative path, dimension and similarity.
+See [Vector indexes and nearest neighbors](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#vector-indexes-and-nearest-neighbors)
+for the OQL syntax, metric names, NULL semantics, diagnostics and limits. DDL on an
+ad hoc collection creates one ad hoc definition. The same collection ownership check
+protects schema-owned definitions on CREATE and DROP. `OBJECT_OWNERSHIP` continues to
+report collections. No separate index owner, code declaration or deployment action is
+introduced. The two physical owners count as one visible index in `COLLECTIONS` and
+`INDEXES`.
+
+#### Representation and maintenance
+
+`DocumentVectorValue` reads numeric JSON arrays as OQL decimals and converts each coordinate
+to float32 with the CLR decimal cast. It rejects nonfinite results. Both the graph and
+the distance functions use this conversion. COSINE maps to cosine distance, DOT to
+negative inner product and both Euclidean metrics to L2. The squared form squares the
+measured distance before conversion to an OQL decimal. Its catalog tag stays distinct
+for planning. A zero-norm operand has NULL cosine distance.
+
+Every visible document version contributes its packed catalog page and slot exactly
+once. An in-range array of the declared dimension goes into HNSW. A missing field,
+NULL, wrong dimension, nonnumeric member or any other unusable vector goes under
+one constant key in a nonunique B-tree. Its page owner is the positive Int64 graph
+generation with bit 63 set. Bit 63 alone remains reserved for content. Both owners
+resolve to the same definition versions and use the original generation at the
+retirement horizon.
+
+An update deletes the old reference and inserts the new one even when coordinates
+agree. Deletes leave snapshot-visible versions until purge. Each graph or tree
+mutation runs in the document statement bracket and records undo before the next
+mutation. The issuing transaction sees its writes. Rollback and savepoint rollback
+reverse these receipts. Graph registration joins the shared manager's recovery and
+purge work, including neighbor repair. Both roots use the signed registration protocol
+on build, recovery, index DROP and collection DROP. Old readers keep their generation
+until their snapshots drain.
+
+#### Build and memory
+
+The builder sorts a charged array of catalog name references and reads one visible
+version at a time. It creates detached HNSW and companion roots with negative receipts,
+uses the shared build loop with chunks of at most 64 references and values, then flips
+both roots positive and publishes one definition in the same durable bracket. Failed
+or cancelled builds leave reclaimable receipts. The graph uses the core defaults
+of 16 upper-layer neighbors and construction breadth 64.
+
+For dimension d, insertion reserves 96 KiB plus 136d bytes for the beam, visited
+table, rank and neighbor selection scratch. Maintenance checks the remaining
+statement grant, accounting for both versions and receipts across definitions and
+the largest sequential workspace. The build additionally reserves 16 KiB for
+initialization and charges chunk storage before filling it. Extraction charges
+content bytes, JSON traversal, path and coordinate buffers before use. Cancellation
+is checked between documents, coordinates, graph operations and scan batches.
+Exceeding the statement budget gives CD05018.
+
+#### Planning and filtered pages
+
+Only a leading ascending approximate distance with a matching collection path,
+literal similarity and query dimension can select `HnswScan`. The query vector must
+be a literal array or an array parameter. The planner keeps grouped, distinct,
+windowed and expanded input on the ordinary path. Exact calls, DESC, a preceding
+key, no matching index or a missing or oversized LIMIT also use ordinary evaluation.
+EXPLAIN records the reason in `ExactVectorDistance`. Other ordering and seek
+selection skips vector definitions.
+
+The demand is LIMIT plus OFFSET, up to 4,096. Unfiltered searches use the larger
+of 200 and demand. WHERE uses breadth 4,096 to give sparse predicates more candidates
+before the incremental scan advances its distance boundary. The executor reserves
+64 bytes per visit for up to 20,000 lifetime visits, plus query and row workspace.
+It checks the full predicate on each visible candidate before counting it toward
+demand. If a visit limit, late discovery or natural exhaustion leaves a short page,
+the executor releases the candidate workspace and evaluates the entire query exactly
+at the same snapshot. This also supplies any required NULLS LAST tail.
+
+Default ascending order scans the filtered companion entries first and retains the
+whole NULL tie for secondary sort keys. The executor also retains boundary ties
+from the graph, restores ordinal document identity order, then uses the ordinary
+projection, sort and paging stages. Distances are recomputed on the stored vectors.
+Only membership among finite-distance candidates can be approximate.
+
 ### Full-text indexes
 
 The engine supplies `DocumentTextAnalysis.Read` to the catalog, keeping the analyzer dependency
@@ -2026,7 +2106,7 @@ before choosing the first visible covering FTS definition in ordinal name order,
 the optional name. Compile clauses with its analyzer to positional `TextQuery` nodes. A
 clause over all paths becomes a disjunction of path-local expressions. Conjoin positive
 clauses within each alternative and subtract the union of its exclusions. Ordinary index
-selection skips FTS definitions. EXPLAIN emits `FullTextSearch` with the selected name.
+selection skips FTS and vector definitions. EXPLAIN emits `FullTextSearch` with the selected name.
 
 An execution stores visible hit sets by call identity and resolves scores by source binding.
 A positive mandatory conjunct on the driving collection can seed candidate reads. Choose the
@@ -2060,9 +2140,9 @@ count positions and compare scores within absolute error `0.000002`.
 
 ### Scalar and array indexes
 
-Index definition and physical registration records use catalog v5; other record kinds
+Index definition and physical registration records use catalog v6; other record kinds
 retain their current versions. Startup validates metadata and tree formats before the recovery
-scrub. V1 through v4 index catalogs are refused with a recreate remedy; no legacy reader or upgrade exists.
+scrub. V1 through v5 index catalogs are refused with a recreate remedy; no legacy reader or upgrade exists.
 The engine-level preflight refusal names the database before constructing its coordinator and leaves
 clean or crashed file sets byte-identical, for both older definition and registration records.
 
@@ -3221,17 +3301,19 @@ The fields below appear consecutively beginning at offset 18. No trailing fields
 | --- | --- | --- |
 | 1 collection | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
 | 2 document | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 IEEE CRC-32 |
-| 4 index definition (v5) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS); UInt64 physical generation identity |
-| 5 physical registration (v5) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index) |
+| 4 index definition (v6) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS, 16 for a vector followed by UInt16 dimension and byte similarity), UInt64 physical generation identity |
+| 5 physical registration (v6) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index, 3 HNSW) |
 
-Kinds 1 and 2 remain v1. Every index uses v5, including scalar-only definitions and physical
-registrations. V1 through v4 index records are refused at the pre-recovery fence with CD06105,
+Kinds 1 and 2 remain v1. Every index uses v6, including scalar-only definitions and physical
+registrations. V1 through v5 index records are refused at the pre-recovery fence with CD06105,
 found/supported versions and a recreate remedy. There is no upgrade path or legacy reader.
-Earlier readers refuse v5 at their fences. The shared storage and B-tree page formats
+Earlier readers refuse v6 at their fences. The shared storage and B-tree page formats
 are unchanged. Engines predating the fence must never open these files.
 
 FTS uses only scalar path descriptors. Its flag fixes analyzer version 1 with accent folding disabled.
-Other flag combinations are invalid. The posting registration names the shared posting root.
+The posting registration names the shared posting root. Flag 16 requires a single scalar
+path and a dimension from 1 through 2,000. Similarity tags are 1 COSINE, 2 DOT, 3 L2 and
+4 L2_SQUARED. The companion registration has kind 0. Other flag combinations are invalid.
 
 Each key descriptor is a byte kind (0 scalar path, 1 DISTINCT array), then a string path.
 For an array key the path is element-relative (empty means the element itself), followed by
@@ -3279,7 +3361,7 @@ Each index has 1..32 ordered keys and immutable UNIQUE and IncludeMissing flags.
 matches PostgreSQL `src/include/pg_config_manual.h:79` (INDEX_MAX_KEYS). Paths retain the
 lossless dotted/bracket-string encoding: `customer.address.zip`, `items[0].price`, and
 `['root.name']`. Wildcards and sort directions remain unsupported. The typed catalog API additionally admits one DISTINCT array key (#1530).
-The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v5.
+The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v6.
 
 A scalar-only document index emits one entry when the leading path is not MISSING, or when IncludeMissing is true. Absent members, incompatible
 shapes, navigation through NULL and out-of-range subscripts yield MISSING; reading a NULL
@@ -3431,7 +3513,7 @@ creation; those snapshots use scans.
 
 #### Catalog: Retired trees and bounded builds (#1808)
 
-Index definitions and registrations now use version 5. Earlier versions are refused by the
+Index definitions and registrations now use version 6. Earlier versions are refused by the
 recovered read-only fence before any write. The layout adds signed-root semantics: a positive
 root attaches a tree; a negative root is a committed retirement receipt and is never opened.
 A receipt with a recovered live definition, including an abandoned DROP deleter, is damage
