@@ -821,8 +821,10 @@ internal sealed class GraphUpdates : IDisposable
     internal async ValueTask<long> PublishAsync(CancellationToken token)
     {
         long count = 0;
-        var budget = _database.Store.HasTextIndexes ? _operation.EnsureQueryBudget() : null;
-        Action? visit = budget is null ? null : budget.Consume;
+        if (_database.Store.HasVectorIndexes && (_nodes.Count != 0 || _relationships.Count != 0))
+        { Charge(GraphStore.VectorWorkspace); }
+        var budget = _database.Store.HasBudgetedIndexes ? _operation.EnsureQueryBudget() : null;
+        Action<int>? visit = budget is null ? null : budget.Consume;
         Action<long>? reserve = visit is null ? null : Charge;
         foreach (var node in _nodes.Values)
         {

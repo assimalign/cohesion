@@ -550,16 +550,18 @@ and fixed root page. It supplies a pinned statement snapshot for each operation.
 (1–2,000), metric (the four numbered values above), upper-layer degree m (4–16, default 16)
 and construction breadth (m–1,024, default 64) are immutable. Argument range guards reject
 an invalid definition before allocating pages. Unsupported graph roots raise CK06101. A damaged page or missing edge target raises CK06102 during traversal. The graph can
-start empty and requires no training data. The shared core has no model or query-language dependency. Model integration
-is separate work under #1638 and #1639.
+start empty and requires no training data. The shared core has no model or query-language dependency. [Graph](../../Assimalign.Cohesion.Database.Graph/docs/DESIGN.md#vector-indexes)
+uses this graph for node and relationship search. Its model references identify
+element versions and its two metrics are cosine and L2.
 
 ### Model format gate and graph format 2
 
 Before publishing a graph, an adopting model must bump the catalog or data-storage
 format marker that its older engines check on open. Those engines then refuse the store
-before attaching an index. No model currently publishes graph registrations.
-On open, the adopting model checks its marker, then calls `HnswIndexManager.EnsureFormat`
-on the recovered read-only view before attaching any graphs. An unknown root kind or version
+before attaching an index. Graph publishes kind-6 registrations behind its catalog format 8 gate.
+On open, Graph calls `HnswIndexManager.EnsureFormat` on the recovered read-only view
+alongside the other root checks. The catalog gate follows those checks. Both precede
+writable recovery and graph attachment. An unknown root kind or version
 raises CK06101. The check also validates each graph's reference dictionary root. Graph format 1 is refused before attachment. The slot stride, vacancy encoding and side-page header changed in format 2.
 Storage continues to use its existing file and journal formats. Ownership is reconstructed
 from standard Index page headers. The structure directory maintains its adapters in memory.
@@ -1783,7 +1785,7 @@ upgrades are #1152). How each model surfaces the refusal:
 When both the model marker and B-tree page stamp are old, refusal order is stable for clean
 and abruptly stopped images: SQL reports CS06041, KeyValuePair CV06107, Documents CD06105,
 and Graph CK06101. SQL/KeyValuePair check their catalog marker first; Documents checks catalog
-headers before roots; Graph checks entity/registration and root formats before catalog v7.
+headers before roots; Graph checks entity/registration and root formats before catalog v8.
 Graph's CK06101 retains its existing message-only carrier. FormatOrderIntegrationTests in
 each model repeats the open and compares every file byte (#1809, #1644).
 

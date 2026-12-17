@@ -15,6 +15,8 @@ internal static class GqlScalarFunctions
             ["properties"] = (GqlScalarFunction.Properties, 1, 1),
             ["point"] = (GqlScalarFunction.Point, 1, 1),
             ["vector"] = (GqlScalarFunction.Vector, 1, 1),
+            ["vector.similarity.cosine"] = (GqlScalarFunction.VectorSimilarityCosine, 2, 2),
+            ["vector.similarity.euclidean"] = (GqlScalarFunction.VectorSimilarityEuclidean, 2, 2),
             ["keys"] = (GqlScalarFunction.Keys, 1, 1),
             ["startNode"] = (GqlScalarFunction.StartNode, 1, 1),
             ["endNode"] = (GqlScalarFunction.EndNode, 1, 1),

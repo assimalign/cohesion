@@ -11,6 +11,14 @@ public sealed record GqlSchemaCommand
     /// Gets the full-text target, or null for other commands.
     /// </summary>
     public GqlFullTextIndex? FullText { get; init; }
+    /// <summary>
+    /// Gets the required vector index dimension, or null for other commands.
+    /// </summary>
+    public int? Dimension { get; init; }
+    /// <summary>
+    /// Gets the normalized explicit vector similarity name, or null when omitted.
+    /// </summary>
+    public string? Similarity { get; init; }
     /// <summary>Gets whether this command drops its target.</summary>
     public bool Drop { get; init; }
     /// <summary>Gets the schema object kind.</summary>
@@ -38,7 +46,7 @@ public sealed record GqlSchemaCommand
     {
         if (GraphType is { } graphType) { return graphType.ToString(); }
         string kind = Kind switch { GqlSchemaObjectKind.RelationshipType => "RELATIONSHIP TYPE", _ => Kind.ToString().ToUpperInvariant() };
-        string prefix = (Drop ? "DROP " : "CREATE ") + (FullText is not null ? "FULLTEXT " : IsText && !Drop ? "TEXT " : "") + kind + (Name is null ? "" : " " + Quote(Name)) +
+        string prefix = (Drop ? "DROP " : "CREATE ") + (Dimension is not null ? "VECTOR " : FullText is not null ? "FULLTEXT " : IsText && !Drop ? "TEXT " : "") + kind + (Name is null ? "" : " " + Quote(Name)) +
             (IfExists ? Drop ? " IF EXISTS" : " IF NOT EXISTS" : "");
         if (Drop || Kind is GqlSchemaObjectKind.Label or GqlSchemaObjectKind.RelationshipType) { return prefix; }
         string variable = Quote(Variable ?? "n");
@@ -52,6 +60,12 @@ public sealed record GqlSchemaCommand
         }
         string pattern = variable + ":" + Quote(Definition ?? "");
         string property = variable + "." + Quote(Property ?? "");
+        if (Dimension is { } dimension)
+        {
+            return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +
+                " ON (" + property + ") OPTIONS {dimension: " + dimension.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                (Similarity is null ? "" : ", similarity: '" + Similarity + "'") + "}";
+        }
         return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +
             (Kind == GqlSchemaObjectKind.Index ? " ON (" + property + ")" : " REQUIRE " + property +
                 (Type is null ? " IS NOT NULL" : " IS :: " + Type.Value.ToString().ToUpperInvariant()));

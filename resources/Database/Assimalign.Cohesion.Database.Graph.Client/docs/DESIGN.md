@@ -75,15 +75,18 @@ CALL regressions pin Int64 result-header types for both required values and opti
 on InMemory and TCP. The current header contains only names and type bytes; it carries no
 nullability field. Static column nullability remains an in-process engine metadata contract.
 
-## Full-text results
+## Ranked search results
 
-The client sends CREATE FULLTEXT INDEX, SEARCH and DROP INDEX as ordinary GQL.
-The query string can use a string parameter. SCORE AS returns a Float64 column
+The client sends CREATE FULLTEXT INDEX, CREATE VECTOR INDEX, SEARCH and DROP INDEX as ordinary GQL.
+Full-text queries take strings. Vector queries accept a DatabaseVector or numeric
+array parameter, including a CLR float array. SCORE AS returns a Float64 column
 through the existing result encoding on InMemory and TCP. SHOW INDEXES appends
-INDEX_KIND, ELEMENT_KIND and ANALYZER to DATABASE_NAME, LABEL_ID, LABEL_NAME,
+INDEX_KIND, ELEMENT_KIND, ANALYZER, DIMENSION and SIMILARITY to DATABASE_NAME, LABEL_ID, LABEL_NAME,
 INDEX_NAME, PROPERTY_KEY and IS_UNIQUE. Each label or type and property pair
 occupies one row. The label columns identify the type for RELATIONSHIP rows.
-ANALYZER is null for EXACT and TEXT. These columns use the existing framing and tags.
+ANALYZER applies only to FULLTEXT. VECTOR supplies DIMENSION (Int32) and
+SIMILARITY (String, cosine or euclidean). Other kinds return NULL in both columns.
+These columns use the existing framing and tags.
 
 ## Trigram text indexes (#1644)
 

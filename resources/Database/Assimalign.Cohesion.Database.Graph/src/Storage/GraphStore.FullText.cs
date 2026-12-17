@@ -19,54 +19,54 @@ public sealed partial class GraphStore
     // The engine resolves the catalog generation and applies its analyzer. Storage
     // sees only the version and encoded terms, including an empty document marker.
     internal delegate (PostingTerm[] Terms, int Length)? TextReader(string name, TransactionSnapshot snapshot,
-        GraphRecord record, Action? visit, Action<long>? reserve, CancellationToken token);
+        GraphRecord record, Action<int>? visit, Action<long>? reserve, CancellationToken token);
 
     internal TextReader? AnalyzeText { get; set; }
 
     private static PostingIndexRegistration PostingRegistration(BTreeIndexRegistration registration)
         => new(registration.ObjectId, treeName, registration.RootPageId);
 
-    private volatile bool _hasFullTextIndexes;
-    internal bool HasFullTextIndexes => _hasFullTextIndexes;
+    private volatile bool _hasSearchIndexes;
+    internal bool HasSearchIndexes => _hasSearchIndexes;
 
     // Keep the accounting callbacks out of the ordinary insert closure.
     private ValueTask<ulong> ApplyInsertAsync(TransactionContext context, Func<StorageTransaction, ValueTask<ulong>> insert,
-        GraphRecord record, Action? visit, Action<long>? reserve, CancellationToken token)
-        => HasFullTextIndexes ? InsertWithPostingsAsync(context, insert, record, visit, reserve, token)
+        GraphRecord record, Action<int>? visit, Action<long>? reserve, CancellationToken token)
+        => HasSearchIndexes ? InsertWithSearchIndexesAsync(context, insert, record, visit, reserve, token)
             : ApplyAsync(context, insert, token);
 
-    private ValueTask<ulong> InsertWithPostingsAsync(TransactionContext context, Func<StorageTransaction, ValueTask<ulong>> insert,
-        GraphRecord record, Action? visit, Action<long>? reserve, CancellationToken token)
+    private ValueTask<ulong> InsertWithSearchIndexesAsync(TransactionContext context, Func<StorageTransaction, ValueTask<ulong>> insert,
+        GraphRecord record, Action<int>? visit, Action<long>? reserve, CancellationToken token)
         => ApplyAsync(context, async bracket =>
         {
             ulong location = await insert(bracket).ConfigureAwait(false);
-            await ApplyFullTextAsync(record, location, true, context, token, visit, reserve).ConfigureAwait(false);
+            await ApplySearchIndexesAsync(record, location, true, context, token, visit, reserve).ConfigureAwait(false);
             return location;
         }, token);
 
     private PostingIndex Postings(ulong owner) => _postings.TryGetIndex(owner, treeName, out var index)
         ? index : throw new StorageCorruptionException(ErrorMessages.RegistrationIdentityInvalid);
 
-    private Found? FullTextDefinition(string name, TransactionSnapshot snapshot)
+    private Found? SearchDefinition(string name, TransactionSnapshot snapshot, ulong revision)
     {
         foreach (ulong id in Ids(3))
         {
-            if (Find(3, id, snapshot) is { Record.Revision: 2 } found && found.Record.Label == name) { return found; }
+            if (Find(3, id, snapshot) is { } found && found.Record.Revision == revision && found.Record.Label == name) { return found; }
         }
         return null;
     }
 
     internal PostingIndex? FindPostings(string name, TransactionSnapshot snapshot)
-        => FullTextDefinition(name, snapshot) is { } found ? Postings(found.Record.Id) : null;
+        => SearchDefinition(name, snapshot, 2) is { } found ? Postings(found.Record.Id) : null;
 
     internal GraphRecord? PostingElement(ulong location, TransactionSnapshot snapshot) => ReadAt(location, snapshot)?.Record;
 
-    private ValueTask ChangeFullTextAsync(GraphRecord record, ulong location, bool insert, TransactionContext context,
-        CancellationToken token, Action? visit, Action<long>? reserve)
-        => HasFullTextIndexes ? ApplyFullTextAsync(record, location, insert, context, token, visit, reserve) : default;
+    private ValueTask ChangeSearchIndexesAsync(GraphRecord record, ulong location, bool insert, TransactionContext context,
+        CancellationToken token, Action<int>? visit, Action<long>? reserve)
+        => HasSearchIndexes ? ApplySearchIndexesAsync(record, location, insert, context, token, visit, reserve) : default;
 
-    private async ValueTask ApplyFullTextAsync(GraphRecord record, ulong location, bool insert, TransactionContext context,
-        CancellationToken token, Action? visit, Action<long>? reserve)
+    private async ValueTask ApplySearchIndexesAsync(GraphRecord record, ulong location, bool insert, TransactionContext context,
+        CancellationToken token, Action<int>? visit, Action<long>? reserve)
     {
         var analyze = AnalyzeText ?? throw new InvalidOperationException(ErrorMessages.FullTextUnavailable);
         var latest = Latest(context);
@@ -81,6 +81,12 @@ public sealed partial class GraphStore
                 snapshot = context.Snapshot;
                 definition = Find(3, id, snapshot);
             }
+            if (definition is { Record.Revision: 3 } vector)
+            {
+                await ChangeVectorAsync(id, vector.Record.Label!, snapshot, record, location, insert, context, latest,
+                    visit, reserve, token).ConfigureAwait(false);
+                continue;
+            }
             if (definition is not { Record.Revision: 2 } found) { continue; }
             if (analyze(found.Record.Label!, snapshot, record, visit, reserve, token) is not { } text) { continue; }
             var index = Postings(id);
@@ -93,10 +99,10 @@ public sealed partial class GraphStore
         }
     }
 
-    internal async ValueTask DropFullTextAsync(string name, TransactionContext context, CancellationToken token)
+    internal async ValueTask DropSearchIndexAsync(string name, bool vector, TransactionContext context, CancellationToken token)
     {
         using var mutation = await EnterMutationAsync(context, token).ConfigureAwait(false);
-        var found = FullTextDefinition(name, context.Snapshot) ?? throw new StorageCorruptionException(ErrorMessages.RegistrationIdentityInvalid);
+        var found = SearchDefinition(name, context.Snapshot, vector ? 3UL : 2UL) ?? throw new StorageCorruptionException(ErrorMessages.RegistrationIdentityInvalid);
         EnsureUnchanged(3, found.Record.Id, context);
         await ApplyAsync(context, bracket =>
         {
@@ -107,7 +113,7 @@ public sealed partial class GraphStore
     }
 
     internal async ValueTask CreateFullTextAsync(string name, IReadOnlyList<string> owners, bool relationship,
-        TransactionContext context, Action visit, Action<long> reserve, CancellationToken token)
+        TransactionContext context, Action<int> visit, Action<long> reserve, CancellationToken token)
     {
         using var mutation = await EnterMutationAsync(context, token).ConfigureAwait(false);
         var snapshot = Latest(context);
@@ -142,11 +148,11 @@ public sealed partial class GraphStore
         }
         if (relationship)
         {
-            foreach (var edge in StreamRelationshipTypes(owners, snapshot, token, visit, reserve)) { Stage(2, edge.Id); }
+            foreach (var edge in StreamRelationshipTypes(owners, snapshot, token, () => visit(1), reserve)) { Stage(2, edge.Id); }
         }
         else
         {
-            foreach (var node in StreamLabels(owners, snapshot, token, visit, reserve)) { Stage(1, node.Id); }
+            foreach (var node in StreamLabels(owners, snapshot, token, () => visit(1), reserve)) { Stage(1, node.Id); }
         }
         documents.Sort(static (left, right) => left.Reference.CompareTo(right.Reference));
         postings.Sort(static (left, right) =>

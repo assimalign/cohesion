@@ -45,7 +45,7 @@ and existence constraints are independently droppable; creation checks existing 
 entity writes enforce the effective rules. SHOW PROPERTY KEYS reports their combined type and
 required state; SHOW OBJECT OWNERSHIP includes named CONSTRAINT rows with parent ownership.
 The existing column contracts remain fixed. D2 adds the schema commands and transaction policy below. Duplicate names use CG03008, conflicting rules CG03009,
-invalid existing data CG03010 and an absent named drop CG01021. Graph catalogs before v7 refuse with CG06019.
+invalid existing data CG03010 and an absent named drop CG01021. Graph catalogs before v8 refuse with CG06019.
 
 A named constraint may repeat an identical unnamed property rule. The declarations are
 independent: dropping that constraint preserves the unnamed rule. Typed GetPropertyKeysAsync
@@ -151,7 +151,7 @@ InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with C
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Only the typed `DropGraphTypeAsync()` can restore absence; no text command does so. Explicit-transaction DDL
 remains CG04025. GraphTypeDdlTests, GraphTypeWireTests and GqlGraphTypeParserTests extend the
-conformance corpus. Catalog format 7 records the graph-type mode. Other catalog versions refuse
+conformance corpus. Catalog format 8 records the graph-type mode. Other catalog versions refuse
 with CG06019 before any write, without an upgrade path. Graph entities use format 6.
 
 Standalone commands run on the session's database:
@@ -160,6 +160,8 @@ Standalone commands run on the session's database:
 - `CREATE TEXT INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property)`;
 - `CREATE FULLTEXT INDEX [name] [IF NOT EXISTS] FOR (n:A|B) ON EACH [n.title,n.body] [OPTIONS {analyzer:'simple'}]`
 - `CREATE FULLTEXT INDEX [name] [IF NOT EXISTS] FOR ()-[r:R|S]-() ON EACH [r.title,r.body] [OPTIONS {analyzer:'english'}]`
+- `CREATE VECTOR INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property) OPTIONS {dimension: 64}`
+- `CREATE VECTOR INDEX [name] [IF NOT EXISTS] FOR ()-[r:TYPE]-() ON (r.property) OPTIONS {dimension: 64, similarity: 'euclidean'}`
 - `CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (n:Label) REQUIRE n.property IS NOT NULL`;
 - `CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (n:Label) REQUIRE n.property IS :: type`;
 - constraint relationship patterns use `FOR ()-[r:TYPE]-()` and `REQUIRE r.property`, with
@@ -214,7 +216,7 @@ remain ordinal and case-sensitive across the shared database-wide namespace.
 
 SHOW CONSTRAINTS returns DATABASE_NAME, DEFINITION_TYPE, DEFINITION_ID, DEFINITION_NAME,
 CONSTRAINT_NAME, PROPERTY_KEY, DATA_TYPE and IS_REQUIRED, ordered by label name then constraint
-name, followed by relationship type name then constraint name. SHOW INDEXES includes method, element kind and analyzer as described below. Graph catalog uses v7 and graph entities use format 6.
+name, followed by relationship type name then constraint name. SHOW INDEXES includes method, element kind, analyzer, dimension and similarity as described below. Graph catalog uses v8 and graph entities use format 6.
 
 Read-only statements warn with structured CG01023 for each distinct, ordinal, statically named
 entity property unknown database-wide (#1249, GQ-D3). This includes MATCH node/relationship
@@ -826,7 +828,8 @@ converts each number to finite Float32. The dimension is fixed per value,
 from 1 through 16,000. [Neo4j's vector constructor](https://neo4j.com/docs/cypher-manual/current/values-and-types/vector/)
 also takes a dimension and coordinate type, offers integer and floating types
 and limits vectors to 4,096 dimensions. This dialect has no type or dimension
-arguments, vector arithmetic, distance operations or vector index.
+arguments or vector arithmetic. [Vector indexes and SEARCH](#vector-indexes-and-search)
+support cosine and Euclidean ranking, with exact scalar functions for both.
 
 Equality requires identical dimensions and component values. Signed zero
 compares equal. Following [Neo4j ordering](https://neo4j.com/docs/cypher-manual/current/values-and-types/ordering-equality-comparison/),
@@ -1029,6 +1032,157 @@ Shape analysis includes both the seed and possible repeated body results, so an 
 cannot bypass entity-result admission. Entity-valued wire results retain the existing gate
 until #1662. Lists and maps use GraphValueCodec. See [design and local reference evidence](DESIGN.md#reduce-and-list-predicates-1736-gq-c2).
 
+## Vector indexes and SEARCH
+
+```gql
+CREATE VECTOR INDEX articles IF NOT EXISTS FOR (n:Article) ON (n.embedding)
+  OPTIONS {dimension: 3}
+CREATE VECTOR INDEX messages FOR ()-[r:SENT]-() ON (r.embedding)
+  OPTIONS {dimension: 3, similarity: 'euclidean'}
+
+MATCH (n:Article&Published)
+SEARCH n IN (VECTOR INDEX articles FOR $q WHERE n.year >= $year LIMIT 10) SCORE AS s
+WHERE s > 0.75
+RETURN n.title, s
+
+MATCH ()-[r]->()
+SEARCH r IN (VECTOR INDEX messages FOR [0,1,0] LIMIT $k) SCORE AS s
+RETURN r.subject, s
+```
+
+A vector index belongs to one label or one relationship type and one property.
+The canonical form is `ON (n.v)`. The bare form `ON n.v` is also accepted for
+both nodes and relationships. The relationship pattern can be `()-[r:R]-()`,
+`()-[r:R]->()`, `()<-[r:R]-()` or `()<-[r:R]->()`. Direction has no effect on
+index membership. Rendering always uses the undirected pattern. Neither direction
+nor property parentheses affect the generated name. A composite property list
+gives CK00001, a missing receiver CG00002 and a mismatched receiver CG01022.
+
+The flat OPTIONS map requires one integer
+`dimension` from 1 through 2,000. The optional `similarity` string is case-insensitive
+and accepts `cosine` (default) or `euclidean`. Missing, repeated or invalid values
+give CG00002. The names of these options and functions introduce no reserved words.
+
+Omit the name for an `index_<sha256>` name derived from length-prefixed UTF-8 fields
+Vector, node or relationship, owner, property, decimal dimension and effective
+lowercase similarity. IF NOT EXISTS checks the name. A duplicate rule name gives
+CG03008. Several named vector indexes can share a target, including one covered
+by a full-text index. Use `DROP INDEX name [IF EXISTS]` (absent name CG01021).
+Dropping an unused label or type drops its vector indexes too. As with full-text
+DDL, creation discovers missing schema tokens and requires autocommit (CG04025).
+
+Membership follows the [Neo4j vector index rule](https://neo4j.com/docs/cypher-manual/current/indexes/search-indexes/vector-indexes/)
+for vector values. The element must have the label or type, and the property must
+hold a vector of exactly the declared dimension. Cosine also requires a nonzero
+norm. Missing, NULL, wrong-kind, wrong-size and unrankable values contribute nothing.
+Graph stores no list properties. Assigning a list literal directly fails the
+ordinary composite property check (CK00001). A list parameter assigned as a
+property gives CG03003. Neither failure changes the stored element or index.
+Use `vector(list)` to store a vector.
+
+```gql
+MATCH pattern
+SEARCH variable IN (VECTOR INDEX name FOR expression [WHERE predicate] LIMIT k) [SCORE AS alias]
+[WHERE predicate]
+```
+
+The same [MATCH restrictions](#full-text-indexes-and-search) apply to both families.
+An index-name parameter, inner SKIP or OFFSET, multiple SEARCH clauses on one MATCH
+or an unsupported pattern give CK00001. A missing index, a different index family,
+a wrong element kind or a definition too new for this snapshot gives CG01026,
+including under EXPLAIN. The FOR expression can
+use literals, parameters and earlier bindings. It accepts an existing vector or a
+numeric list converted as by `vector()`, including a float array parameter. NULL
+yields no hits. Other kinds, invalid components, wrong dimensions and a zero cosine
+query give CG02013. Literal errors are checked during planning. Supply an integer
+literal or parameter for k from 0 through 4,096. Missing LIMIT, a negative literal
+or non-integer syntax gives CG00002. Invalid bound values give CG02013. Zero yields
+no hits. Full-text LIMIT remains optional.
+
+The scan tests the element's pattern labels or type and the inner WHERE before
+counting a hit. Only the search variable, literals and parameters are in scope.
+An earlier binding or peer endpoint gives CG01016. The alias becomes available after
+the search. Normal Boolean and NULL rules apply. A WHERE outside the parentheses
+filters the resulting page and cannot refill it. If a relationship pattern includes
+endpoint labels, at least one orientation must satisfy them during the scan.
+Each selected relationship then binds in all matching orientations, so an
+undirected hit can bind twice.
+
+At most k elements are selected per input row in descending score, then ascending
+element id. Neighbor selection is approximate. If the visit bound prevents filling
+the page, Graph ranks qualifying elements exactly under the same snapshot. A short
+scan can also trigger this completion because ordered scans omit late discoveries.
+EXPLAIN reports VectorSearch, the index, similarity, k, score alias and scan filter.
+It cannot predict an exact completion. Work and memory exhaustion fail the statement
+with CG05004 and CG05020.
+
+### Similarity scores
+
+Both SCORE AS and the exact [vector functions](https://neo4j.com/docs/cypher-manual/current/functions/vector/)
+use Float32 components widened to Float64 for distance calculations. Higher is better.
+For cosine similarity `c = dot(a,b) / (norm(a) * norm(b))` clamped to [−1, 1],
+`vector.similarity.cosine(a,b)` returns `(1 + c) / 2`. With Euclidean distance d,
+`vector.similarity.euclidean(a,b)` returns `1 / (1 + d²)`. Each result is Float64.
+Either NULL argument yields NULL. Convert lists explicitly. A statically known
+non-vector gives CG03003, a runtime kind mismatch, unequal dimensions or undefined
+cosine gives CG02013. The functions accept the full stored vector dimension range.
+
+```gql
+MATCH (n:Article)
+RETURN n.title, vector.similarity.cosine(n.embedding, $vector) AS s
+ORDER BY s DESC LIMIT 10
+```
+
+### Differences from Neo4j vector search
+
+- Neo4j permits omitted dimensions, dimensions through 4,096, stored numeric lists
+  and multiple labels or types. Graph fixes one dimension and one owner, requires a
+  vector property and refuses multiple owners or properties (CK00001).
+- Graph accepts literal flat options. A nested `indexConfig` map with dotted keys
+  such as `vector.dimensions` and `vector.similarity_function` gives CK00001.
+  Use `dimension` and `similarity` directly. Option values cannot be parameters.
+- Quantization settings such as `vector.quantization.type` and
+  `vector.quantization.enabled`, search expansion via
+  `vector.default_search_expansion_factor`, HNSW tuning and other unknown settings
+  give CK00001. Graph indexes the original Float32 components.
+- A WITH list of additional filter properties gives CK00001. Filter directly on
+  the element. The deprecated `db.index.vector.queryNodes` and
+  `db.index.vector.queryRelationships` procedures also give CK00001.
+- Neo4j accepts numeric lists as similarity function inputs. Graph's scalar
+  functions require vectors. Only SEARCH performs the implicit list conversion.
+- Graph generates deterministic names and allows multiple indexes on one schema.
+  It completes creation synchronously and makes the transaction's own writes visible.
+- [Cypher 25 SEARCH](https://neo4j.com/docs/cypher-manual/current/clauses/search/)
+  allows OPTIONAL MATCH and k through 2,147,483,647. Graph requires a single required
+  MATCH, a literal index identifier and the smaller page bound above. Graph tests
+  extra pattern labels in the scan. Neo4j post-filters them and restricts the inner
+  predicate to supported operations on declared filter properties. Graph reads the
+  candidate version and accepts ordinary predicates on any of its properties.
+  The outer WHERE follows SEARCH. Graph permits named or label-constrained
+  relationship endpoints under the same rules as full-text search.
+- Graph orders equal scores by element ID and completes a short bounded scan
+  exactly within the remaining grant. An approximate Neo4j search can return
+  fewer than k neighbors even when enough qualify.
+
+### Measured recall at ten
+
+GraphVectorRecallTests compares 32 held-out queries with a brute-force ranking
+over 5,000 vectors of 64 Float32 components in eight clusters (seed 7843). After
+the initial build, ten transactions each insert, replace and delete 20 elements.
+Two transactions roll back. The test reopens the database before searching. For
+each metric and selectivity the denominator is 320 exact neighbors.
+
+| Fraction passing inner WHERE | Cosine recall@10 | Euclidean recall@10 |
+| --- | ---: | ---: |
+| Unfiltered | 1.000000 | 1.000000 |
+| 50% | 1.000000 | 1.000000 |
+| 10% | 1.000000 | 1.000000 |
+| 1% | 0.975000 | 0.968750 |
+
+The unfiltered threshold is 0.95. Filtered recall describes this data set.
+Every page contained ten distinct visible, qualifying elements and each score
+agreed with its scalar function within an absolute tolerance of 1e-14.
+
 ## Full-text indexes and SEARCH
 
 ```gql
@@ -1070,9 +1224,9 @@ posting key, including its field byte when present, fits 1,024 UTF-8 bytes. Exce
 keys and oversized records use CG02009.
 
 `SHOW INDEXES` returns DATABASE_NAME, LABEL_ID, LABEL_NAME, INDEX_NAME, PROPERTY_KEY,
-IS_UNIQUE, INDEX_KIND, ELEMENT_KIND and ANALYZER. The final three columns extend the
-original six. Each owner and property pair has one row. INDEX_KIND is EXACT, TEXT
-or FULLTEXT. ELEMENT_KIND is NODE or RELATIONSHIP. The label columns give the type
+IS_UNIQUE, INDEX_KIND, ELEMENT_KIND, ANALYZER, DIMENSION and SIMILARITY.
+Each owner and property pair has one row. INDEX_KIND is EXACT, TEXT, FULLTEXT or VECTOR.
+Only VECTOR has a non-NULL DIMENSION and SIMILARITY. ELEMENT_KIND is NODE or RELATIONSHIP. The label columns give the type
 identity and name for relationships. Only full-text indexes have an analyzer.
 
 ```gql
@@ -1139,7 +1293,7 @@ multiple parts, multiple hops, quantified paths, an already-bound search variabl
 an earlier write, multiple searches on one MATCH and a search on an endpoint of a hop
 with CK00001. Graph permits named and label-constrained endpoints for relationship
 searches where the Neo4j template limits other variables and predicates. Inner
-SKIP/OFFSET, WITH ANALYZER, index-name parameters, VECTOR INDEX and the deprecated
+SKIP/OFFSET, WITH ANALYZER, index-name parameters and the deprecated
 `db.index.fulltext.*` procedures also use CK00001. SEARCH, SCORE, FULLTEXT, EACH,
 OPTIONS and ANALYZER are contextual and introduce no reserved words.
 
@@ -1169,7 +1323,7 @@ non-string values retain their ordinary predicate semantics and cannot supply a 
 Parameters bind for each execution before anchor selection; execution checks the actual
 pattern again when opening the cursor. EXPLAIN reports TextIndexSeek or LabelScan for that
 binding. A seek reports the predicate, parameter flag, first-trigram anchor and mandatory
-stored-value recheck. Unseekable patterns retain the ordinary LabelScan candidate. Only FULLTEXT indexes support SEARCH and scoring.
+stored-value recheck. Unseekable patterns retain the ordinary LabelScan candidate. FULLTEXT and VECTOR indexes support SEARCH and scoring.
 
 Stored values shorter than three code points contribute no tokens; longer values contribute
 at most N-2 distinct postings. This saves one key, posting and undo entry per short node
@@ -1207,7 +1361,7 @@ Retirement yields to size/interval checkpoints and pending checkpoint requests. 
 build grants remain statement-owned; direct GraphStore callers retain caller-owned accounting.
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
 adds exact-key workspace charges to ordinary INSERT, SET or DELETE, including one on the same label and property.
-Catalog v7 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
+Catalog v8 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
 entities use format 6.
 
 A real text seek shares exact seeks' candidate-dependent error evaluation. For example,

@@ -34,11 +34,13 @@ internal static partial class GraphPlanExecutor
             var query = GraphExpressionEvaluator.Evaluate(search.Query, binding, operation.EvaluationContext, parameters);
             var hits = search.Kind switch
             {
+                GqlSearchIndexKind.Vector => await SearchVectorAsync(database, operation, plan, query, binding, layout, parameters,
+                    budget, memory, token).ConfigureAwait(false),
                 GqlSearchIndexKind.FullText => await SearchFullTextAsync(database.Store, snapshot, plan, query, budget, memory, token).ConfigureAwait(false),
                 _ => throw new GraphPlanningException("CK00001", ErrorMessages.SearchPattern, search.Query.Location),
             };
 
-            // The inner page selects elements before pattern and WHERE filtering.
+            // Expand the selected elements into orientations before applying the outer WHERE.
             int count = Math.Min(hits.Count, plan.Limit ?? int.MaxValue);
             for (int i = 0; i < count && !plan.Empty; i++)
             {

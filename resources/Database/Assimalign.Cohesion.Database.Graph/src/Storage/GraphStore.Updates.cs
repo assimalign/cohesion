@@ -34,7 +34,7 @@ public sealed partial class GraphStore
 
     internal async ValueTask<StoredGraphNode?> UpdateNodeAsync(ulong id, IReadOnlyList<string> labels,
         IReadOnlyDictionary<string, object?> properties, IReadOnlyDictionary<string, Guid> labelIds,
-        TransactionContext context, CancellationToken cancellationToken, Action? visit, Action<long>? reserve)
+        TransactionContext context, CancellationToken cancellationToken, Action<int>? visit, Action<long>? reserve)
     {
         ArgumentNullException.ThrowIfNull(labelIds);
         ArgumentNullException.ThrowIfNull(labels);
@@ -74,8 +74,8 @@ public sealed partial class GraphStore
             }
             foreach (var change in changes)
             { await InsertIndexAsync(change.Id, change.Key, location, context, cancellationToken).ConfigureAwait(false); }
-            await ChangeFullTextAsync(prior.Record, prior.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
-            await ChangeFullTextAsync(record, location, true, context, cancellationToken, visit, reserve).ConfigureAwait(false);
+            await ChangeSearchIndexesAsync(prior.Record, prior.Reference.Location, false, context, cancellationToken, visit, reserve).ConfigureAwait(false);
+            await ChangeSearchIndexesAsync(record, location, true, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             Tombstone(bracket, prior.Reference, context);
             SaveRegistrations(bracket);
             published = PublishMarked(record, location, context.Sequence);
@@ -104,7 +104,7 @@ public sealed partial class GraphStore
 
     internal async ValueTask<StoredGraphRelationship?> UpdateRelationshipAsync(ulong id,
         IReadOnlyDictionary<string, object?> properties, TransactionContext context, CancellationToken cancellationToken,
-        Action? visit, Action<long>? reserve)
+        Action<int>? visit, Action<long>? reserve)
     {
         ArgumentNullException.ThrowIfNull(properties);
         using var mutation = await EnterMutationAsync(context, cancellationToken).ConfigureAwait(false);
@@ -123,7 +123,7 @@ public sealed partial class GraphStore
             await RemoveRelationshipAsync(prior, bracket, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             await InsertAdjacencyAsync(record, location, context, cancellationToken).ConfigureAwait(false);
             await InsertRelationshipTypeAsync(record, location, context, cancellationToken).ConfigureAwait(false);
-            await ChangeFullTextAsync(record, location, true, context, cancellationToken, visit, reserve).ConfigureAwait(false);
+            await ChangeSearchIndexesAsync(record, location, true, context, cancellationToken, visit, reserve).ConfigureAwait(false);
             SaveRegistrations(bracket);
             published = PublishMarked(record, location, context.Sequence);
             return location;

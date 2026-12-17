@@ -7,6 +7,8 @@ using System.Text;
 using Assimalign.Cohesion.Database.Graph.Language;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
+using Assimalign.Cohesion.Database.Indexing;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
@@ -53,6 +55,8 @@ internal static partial class GraphExpressionEvaluator
             {
                 GqlScalarFunction.ElementId => first is GraphNode node ? node.Id.Value.ToString(CultureInfo.InvariantCulture) : ((GraphRelationship)first).Id.Value.ToString(CultureInfo.InvariantCulture),
                 GqlScalarFunction.Labels => ((GraphNode)first).Labels.Order(StringComparer.Ordinal).Cast<object?>().ToArray(),
+                GqlScalarFunction.VectorSimilarityCosine => GraphVectors.Score(VectorMetric.Cosine, (DatabaseVector)first, (DatabaseVector)second!),
+                GqlScalarFunction.VectorSimilarityEuclidean => GraphVectors.Score(VectorMetric.L2, (DatabaseVector)first, (DatabaseVector)second!),
                 GqlScalarFunction.Point => Point((IReadOnlyDictionary<string, object?>)first),
                 GqlScalarFunction.Vector => Vector((object?[])first, context),
                 GqlScalarFunction.Type => ((GraphRelationship)first).Type,

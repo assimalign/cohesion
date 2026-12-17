@@ -42,6 +42,45 @@ public sealed partial class GqlQueryParser
         return new(owners.AsReadOnly(), keys.AsReadOnly(), analyzer);
     }
 
+    private GqlSchemaCommand ParseVectorOptions(GqlSchemaCommand command)
+    {
+        if (Failed) { return command; }
+        if (Is("WITH")) { Unsupported("VECTOR INDEX FILTER PROPERTIES", Current); return command; }
+        Expect("OPTIONS");
+        Expect(TokenType.LeftBrace, "'{'");
+        int? dimension = null;
+        string? similarity = null;
+        while (!Failed && Current.Type != TokenType.RightBrace)
+        {
+            if (Take("DIMENSION"))
+            {
+                Expect(TokenType.Colon, "':'");
+                if (dimension.HasValue || Current.Type != TokenType.Integer ||
+                    !int.TryParse(Current.Text, System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out int count) || count is < 1 or > 2000)
+                { Error("CG00002", ErrorMessages.VectorOptions, Current); break; }
+                dimension = count;
+                Advance();
+            }
+            else if (Take("SIMILARITY"))
+            {
+                Expect(TokenType.Colon, "':'");
+                if (similarity is not null || Current.Type != TokenType.String ||
+                    Current.Text[1..^1].ToLowerInvariant() is not ("cosine" or "euclidean"))
+                { Error("CG00002", ErrorMessages.VectorOptions, Current); break; }
+                similarity = Current.Text[1..^1].ToLowerInvariant();
+                Advance();
+            }
+            else { Unsupported("VECTOR INDEX OPTION", Current); break; }
+            if (!Take(TokenType.Comma)) { break; }
+            if (Current.Type == TokenType.RightBrace) { Error("CG00002", ErrorMessages.VectorOptions, Current); }
+        }
+        if (!Failed && dimension is null) { Error("CG00002", ErrorMessages.VectorOptions, Current); }
+        Expect(TokenType.RightBrace, "'}'");
+        if (!Failed && Is("WITH")) { Unsupported("VECTOR INDEX FILTER PROPERTIES", Current); }
+        return command with { Dimension = dimension, Similarity = similarity };
+    }
+
     private GqlSearchClause? ParseSearch(IReadOnlyList<GqlPathPattern> paths, bool optional)
     {
         var start = Previous;
@@ -59,21 +98,24 @@ public sealed partial class GqlQueryParser
         { Unsupported("SEARCH BINDING", start); return null; }
         Expect("IN");
         Expect(TokenType.LeftParen, "'('");
-        if (Is("VECTOR")) { Unsupported("VECTOR INDEX SEARCH", Current); return null; }
-        Expect("FULLTEXT");
+        bool vector = Take("VECTOR");
+        if (!vector) { Expect("FULLTEXT"); }
         Expect("INDEX");
         if (Current.Type == TokenType.Parameter) { Unsupported("PARAMETER SEARCH INDEX", Current); return null; }
         string index = Identifier(allowKeyword: true);
         Expect("FOR");
         if (Failed) { return null; }
         var query = ParsePredicate();
+        var predicate = vector && !Failed && Take("WHERE") ? ParsePredicate() : null;
         if (!Failed && (Is("WITH") || Is("WHERE") || Is("OFFSET") || Is("SKIP")))
-        { Unsupported("FULLTEXT SEARCH " + Current.Text, Current); return null; }
-        var limit = !Failed && Take("LIMIT") ? ParsePageValue() : null;
+        { Unsupported((vector ? "VECTOR SEARCH " : "FULLTEXT SEARCH ") + Current.Text, Current); return null; }
+        if (vector) { Expect("LIMIT"); }
+        var limit = !Failed && (vector || Take("LIMIT")) ? ParsePageValue() : null;
         Expect(TokenType.RightParen, "')'");
         string? score = null;
         if (!Failed && Take("SCORE")) { Expect("AS"); score = Identifier(); }
         if (!Failed && Is("SEARCH")) { Unsupported("MULTIPLE SEARCH", Current); }
-        return new(variable, GqlSearchIndexKind.FullText, index, query, limit, score);
+        return new(variable, vector ? GqlSearchIndexKind.Vector : GqlSearchIndexKind.FullText, index, query, limit, score)
+        { Predicate = predicate };
     }
 }

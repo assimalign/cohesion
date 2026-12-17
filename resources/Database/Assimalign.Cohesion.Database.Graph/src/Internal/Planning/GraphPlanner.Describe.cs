@@ -24,6 +24,7 @@ internal sealed partial class GraphPlanner
         GraphStagePlan => "Stage",
         GqlSetStage => "Set",
         GqlRemoveStage => "Remove",
+        GraphSearchPlan { Search.Kind: GqlSearchIndexKind.Vector } => "VectorSearch",
         GraphSearchPlan => "FullTextSearch",
         GraphMatchClausePlan { Optional: true } => "OptionalMatch",
         GraphMatchClausePlan => "Match",
@@ -129,7 +130,9 @@ internal sealed partial class GraphPlanner
                 if (clause is GraphSearchPlan search)
                 {
                     Add(DescribeOperator(search), rootId, search.Search.Variable, search.Index.Name,
-                        $"analyzer={search.Index.Analyzer}; limit={search.Limit?.ToString(CultureInfo.InvariantCulture) ?? "ALL"}; score={search.Search.Score}");
+                        search.Search.Kind == GqlSearchIndexKind.Vector
+                        ? $"similarity={search.Index.Similarity?.ToString().ToLowerInvariant()}; k={search.Limit}; in_scan_filter={search.HasScanFilter}; score={search.Search.Score}"
+                        : $"analyzer={search.Index.Analyzer}; limit={search.Limit?.ToString(CultureInfo.InvariantCulture) ?? "ALL"}; score={search.Search.Score}");
                     continue;
                 }
                 // Preserve the familiar single mandatory MATCH description; multiple clauses and

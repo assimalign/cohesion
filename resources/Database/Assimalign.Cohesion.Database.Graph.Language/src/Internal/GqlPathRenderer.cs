@@ -56,7 +56,8 @@ internal static class GqlPathRenderer
                     if (match.Clause.Search is { } search)
                     {
                         Push(" SEARCH ", Name(search.Variable), " IN (", search.Kind == GqlSearchIndexKind.FullText ? "FULLTEXT" : "VECTOR",
-                            " INDEX ", Name(search.Index), " FOR ", search.Query, search.Limit is null ? null : " LIMIT ", search.Limit,
+                            " INDEX ", Name(search.Index), " FOR ", search.Query,
+                            search.Predicate is null ? null : " WHERE ", search.Predicate, search.Limit is null ? null : " LIMIT ", search.Limit,
                             ")", search.Score is null ? null : " SCORE AS " + Name(search.Score));
                     }
                     for (int i = match.Clause.Paths.Count - 1; i >= 0; i--) { Push(i == 0 ? null : ", ", match.Clause.Paths[i]); }
