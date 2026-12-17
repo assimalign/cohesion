@@ -30,13 +30,11 @@ public sealed class WebServerEventSourceTests
     {
         // Arrange
         WebServerEventSource.Log.IsEnabled().ShouldBeFalse();
-        FakeHttpConnectionListener listener = new()
-        {
-            EndPoints = [(new IPEndPoint(IPAddress.Loopback, 8443), HttpScheme.Https)],
-        };
+        FakeHttpConnectionListener listener = new();
         WebApplicationServer server = new(new WebApplicationServerOptions
         {
             Pipeline = new FakePipeline(),
+
         }, listener);
         using CancellationTokenSource timeout = new(_timeout);
 
@@ -48,7 +46,6 @@ public sealed class WebServerEventSourceTests
             // Assert
             listener.BindCount.ShouldBe(1);
             listener.EndPointsReadCount.ShouldBe(0);
-            server.EndPoints.ShouldBeSameAs(listener.EndPoints);
         }
         finally
         {

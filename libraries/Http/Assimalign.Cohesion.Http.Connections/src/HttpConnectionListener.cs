@@ -50,23 +50,21 @@ public sealed class HttpConnectionListener : ConnectionListener<IHttpConnection>
     public override ListenerId Id { get; } = ListenerId.New();
 
     /// <inheritdoc />
-    public IReadOnlyList<(EndPoint EndPoint, HttpScheme Scheme)> EndPoints
+    public IReadOnlyList<EndPoint> EndPoints
     {
         get
         {
-            var endpoints = new (EndPoint, HttpScheme)[_streamListeners.Count + _multiplexedListeners.Count];
+            EndPoint[] endPoints = new EndPoint[_streamListeners.Count + _multiplexedListeners.Count];
             int index = 0;
             foreach (var entry in _streamListeners)
             {
-                HttpScheme scheme = entry.Listener.Capabilities.Security == ConnectionSecurity.Tls
-                    ? HttpScheme.Https : HttpScheme.Http;
-                endpoints[index++] = (entry.Listener.EndPoint, scheme);
+                endPoints[index++] = entry.Listener.EndPoint;
             }
             foreach (var entry in _multiplexedListeners)
             {
-                endpoints[index++] = (entry.Listener.EndPoint, HttpScheme.Https);
+                endPoints[index++] = entry.Listener.EndPoint;
             }
-            return endpoints;
+            return endPoints;
         }
     }
 

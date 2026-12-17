@@ -7,7 +7,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 using Assimalign.Cohesion.Configuration;
-using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Connections.Security;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
@@ -147,7 +146,7 @@ internal static class HttpServerConfiguration
         }
 
         options.UseHttp1(
-            () => TcpConnectionListener.Create(tcp => tcp.EndPoint = developmentEndPoint),
+            () => WebHostingExtensions.CreateTcpListener(options, tcp => tcp.EndPoint = developmentEndPoint),
             http1 => CopyHttp1Limits(limits.Http1, http1.Limits));
     }
 
@@ -431,12 +430,12 @@ internal static class HttpServerConfiguration
         {
             case EndpointProtocol.Http1:
                 options.UseHttp1(
-                    () => TcpConnectionListener.Create(tcp => tcp.EndPoint = bindEndPoint),
+                    () => WebHostingExtensions.CreateTcpListener(options, tcp => tcp.EndPoint = bindEndPoint),
                     http1 => CopyHttp1Limits(limits.Http1, http1.Limits));
                 break;
             case EndpointProtocol.Http2:
                 options.UseHttp2(
-                    () => TcpConnectionListener.Create(tcp => tcp.EndPoint = bindEndPoint),
+                    () => WebHostingExtensions.CreateTcpListener(options, tcp => tcp.EndPoint = bindEndPoint),
                     http2 => CopyHttp2Limits(limits, http2.Limits));
                 break;
             case EndpointProtocol.Https:

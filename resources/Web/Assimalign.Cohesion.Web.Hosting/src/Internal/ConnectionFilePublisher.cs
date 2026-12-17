@@ -3,11 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Threading;
 
 using Assimalign.Cohesion.Hosting.Internal;
-using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Web.Routing;
 using Assimalign.Cohesion.Web.Routing.Metadata;
 using Assimalign.Cohesion.Web.Server;
@@ -26,6 +24,7 @@ internal sealed class ConnectionFilePublisher : RunFilePublisher<WebApplicationC
     }
 
     internal IRouterFeature? Routing { get; set; }
+    internal Dictionary<WebApplicationServer, RunFileListeners> Listeners { get; } = new();
 
     protected override Lock Gate { get; } = new();
     protected override string DirectoryLinkMessage => ErrorMessages.ConnectionDirectoryLink;
@@ -36,12 +35,9 @@ internal sealed class ConnectionFilePublisher : RunFilePublisher<WebApplicationC
         var endpoints = new List<string>();
         foreach (WebApplicationServer server in context.Servers.OfType<WebApplicationServer>())
         {
-            foreach (var (endpoint, scheme) in server.EndPoints)
+            if (Listeners.TryGetValue(server, out var listeners))
             {
-                if (endpoint is IPEndPoint ip)
-                {
-                    endpoints.Add(ConnectionFile.FormatEndpoint(scheme == HttpScheme.Https ? "https" : "http", ip));
-                }
+                listeners.AddBoundUrls(endpoints);
             }
         }
         if (endpoints.Count == 0) { return (null, []); }

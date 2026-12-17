@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -133,18 +132,6 @@ public sealed class WebApplicationServer : IWebApplicationServer
 
         MaxConcurrentConnections = options.MaxConcurrentConnections;
     }
-
-    /// <summary>
-    /// Gets a snapshot of this server's transport endpoints and their HTTP schemes.
-    /// </summary>
-    /// <remarks>
-    /// Read after <see cref="StartAsync"/> completes to obtain the bound addresses and
-    /// assigned ports. The server returns <see cref="IHttpConnectionListener.EndPoints"/>
-    /// in listener order, preserving wildcard addresses and the schemes for direct connections.
-    /// The server retains ownership of the listener.
-    /// </remarks>
-    public IReadOnlyList<(System.Net.EndPoint EndPoint, HttpScheme Scheme)> EndPoints
-        => _listener.EndPoints;
 
     /// <summary>
     /// Gets the cap on concurrently served connections, or <see langword="null"/> when the server is

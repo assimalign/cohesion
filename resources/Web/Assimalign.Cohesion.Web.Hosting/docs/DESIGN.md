@@ -169,6 +169,14 @@ before binding. Application services start too early to see assigned ports. Inst
 `OnStartedAsync` takes one snapshot after all servers start. `OnStoppingAsync` removes
 the file before any server drains, including when disposal initiates shutdown.
 
+When publication is enabled, `WebApplicationServerBuilder` records the listeners created by
+Web.Hosting's TCP, TLS and QUIC factories, including those for configured and default endpoints.
+The factories share the builder's `HttpConnectionListenerOptions` instance. A
+`ConditionalWeakTable` links it to the recorder only while the server constructor runs.
+The publisher keeps the resulting listeners by server and reads their `EndPoint` after binding,
+so a request for port zero reports the assigned port. TLS and HTTP/3 use `https`. Other
+stream listeners use `http`.
+
 The sequence shows the lifetime of a snapshot with a port assigned at bind time.
 
 ```mermaid
@@ -198,7 +206,7 @@ It carries one `web` resource with these fields.
 
 | Field | Startup snapshot |
 | --- | --- |
-| `endpoints` | HTTP and HTTPS URLs from [WebApplicationServer.EndPoints](../../Assimalign.Cohesion.Web.Server/docs/DESIGN.md#public-construction-and-option-snapshots) in server and listener order. Wildcards become `127.0.0.1` or `[::1]`. Custom server implementations and non-IP transports are skipped. |
+| `endpoints` | URLs in server order. Within each server, stream listeners precede HTTP/3 listeners, in registration order within each group. Wildcards become `127.0.0.1` or `[::1]`. The publisher skips non-IP endpoints, servers the application registers through `AddServer` or `UseServer<T>`, and transport instances or factories passed directly to `HttpConnectionListenerOptions`. |
 | `routes` | Ordinary routes in table order. Each has upper-case `methods` (empty means any), the raw `pattern` (empty if unavailable) and the effective `RouteNameMetadata` name when present. |
 | `routesTruncated` | Present and true when the table has more than 4096 ordinary routes. Only the first 4096 are written. |
 | `openApi` | Optional array of `document` patterns and `format` values (`json` or `yaml`). `MapOpenApi` attaches [OpenApiDocumentMetadata](../../Assimalign.Cohesion.Web.Routing/docs/DESIGN.md#openapi-document-routes). Each marked route goes here, even after the ordinary route limit. |
@@ -206,7 +214,7 @@ It carries one `web` resource with these fields.
 Reading the marker requires only Web.Routing. Web.Hosting can distinguish documents from
 other routes excluded from a description without loading Web.OpenApi or generating a document.
 The snapshot omits credentials, certificates, request data and other endpoint metadata.
-With no user profile or no bound IP endpoint there is no file.
+With no user profile or no recorded IP endpoint there is no file.
 
 Hosting's [RunFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/docs/DESIGN.md#local-run-files)
 enforces the 1 MiB file limit, refuses a symbolic link at the run directory, sweeps stale

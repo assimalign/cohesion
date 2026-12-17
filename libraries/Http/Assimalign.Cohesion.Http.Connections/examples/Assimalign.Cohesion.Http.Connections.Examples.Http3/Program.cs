@@ -37,7 +37,7 @@ internal static class Program
         await using HttpConnectionListener listener = CreateListener(certificate);
 
         await listener.BindAsync(cancellationToken).ConfigureAwait(false);
-        int port = ((IPEndPoint)listener.EndPoints[0].EndPoint).Port;
+        int port = ((IPEndPoint)listener.EndPoints[0]).Port;
         Uri serverUri = new($"https://127.0.0.1:{port}/hello?name=http3");
         Task serverTask = RunServerAsync(listener, cancellationToken);
 

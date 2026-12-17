@@ -72,8 +72,7 @@ for event payloads, instrument names, units and tags. Application request spans 
 with the Web host.
 
 HTTP connections implement `IConnection` and expose their single `Protocol` and the wrapped
-transport's `Features`. After `await listener.BindAsync(token)`, each entry in
-`listener.EndPoints` pairs a bound endpoint with its HTTP scheme for direct connections.
+transport's `Features`. Await `listener.BindAsync(token)` before reading its `EndPoints`;
 `AcceptAsync(token)` yields a connection and adds it to `Connections` until it closes.
 
 ## Alternative-service authority

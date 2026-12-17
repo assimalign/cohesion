@@ -20,11 +20,11 @@ public class HttpConnectionListenerTests
     {
         // Arrange
         TestConnectionListener streamListener = new();
-        TestMultiplexedConnectionListener multiplexedListener = new(TestConnection.DefaultCapabilities with { IsMultiplexed = true });
+        TestMultiplexedConnectionListener multiplexedListener = new();
         HttpConnectionListenerOptions options = new();
-        options.UseHttp3(multiplexedListener).UseHttp1(streamListener);
+        options.UseHttp1(streamListener).UseHttp3(multiplexedListener);
 
-        await using IHttpConnectionListener listener = new HttpConnectionListener(options);
+        await using HttpConnectionListener listener = new(options);
 
         // Act
         await listener.BindAsync();
@@ -34,8 +34,6 @@ public class HttpConnectionListenerTests
         streamListener.BindCount.ShouldBe(1);
         multiplexedListener.BindCount.ShouldBe(1);
         streamListener.AcceptCount.ShouldBe(0);
-        listener.EndPoints.ShouldBe([
-            (streamListener.EndPoint, HttpScheme.Http), (multiplexedListener.EndPoint, HttpScheme.Https)]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Http.Connections] - HttpConnectionListener: BindAsync should release listeners after a partial bind failure")]

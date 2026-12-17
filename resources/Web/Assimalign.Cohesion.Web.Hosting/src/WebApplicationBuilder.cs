@@ -70,6 +70,8 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
     // Tests isolate publication and the stale-file sweep from the user's run directory.
     internal string? ConnectionFileDirectory { get; set; }
 
+    internal ConnectionFilePublisher? RunFilePublisher { get; private set; }
+
     public WebApplicationBuilder(WebApplicationOptions options)
         : this(options, args: null)
     {
@@ -236,14 +238,11 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
             ShutdownTimeout = _options.ShutdownTimeout,
             StartupTimeout = _options.StartupTimeout,
         };
-        ConnectionFilePublisher? publisher = null;
-        if (_isEntryPoint && Environment.IsLocal()
+        RunFilePublisher = _isEntryPoint && Environment.IsLocal()
             && HttpServerConfiguration.IsConnectionFileEnabled(Configuration)
-            && (ConnectionFileDirectory ?? ConnectionFile.DefaultDirectory) is { } directory)
-        {
-            publisher = new ConnectionFilePublisher(directory);
-        }
-        WebApplication app = new WebApplication(_context, applicationOptions, publisher);
+            && (ConnectionFileDirectory ?? ConnectionFile.DefaultDirectory) is { } directory
+            ? new ConnectionFilePublisher(directory) : null;
+        WebApplication app = new WebApplication(_context, applicationOptions, RunFilePublisher);
 
         Services.AddSingleton<IHostEnvironment>(Environment);
         Services.AddSingleton<IConfiguration>(Configuration);

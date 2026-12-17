@@ -58,7 +58,7 @@ public class WebTlsHostingIntegrationTests
 
         await using HttpConnectionListener listener = new(options);
         await listener.BindAsync(cancellationToken);
-        int port = ((IPEndPoint)listener.EndPoints[0].EndPoint).Port;
+        int port = ((IPEndPoint)listener.EndPoints[0]).Port;
 
         TaskCompletionSource<HttpScheme> observedScheme = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task serverTask = RunSingleRequestServerAsync(listener, observedScheme, cancellationToken);
@@ -103,7 +103,7 @@ public class WebTlsHostingIntegrationTests
 
         await using HttpConnectionListener listener = new(options);
         await listener.BindAsync(cancellationToken);
-        int port = ((IPEndPoint)listener.EndPoints[0].EndPoint).Port;
+        int port = ((IPEndPoint)listener.EndPoints[0]).Port;
 
         TaskCompletionSource<HttpScheme> observedScheme = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task serverTask = RunSingleRequestServerAsync(listener, observedScheme, cancellationToken);

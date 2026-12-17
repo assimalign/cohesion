@@ -12,7 +12,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Connections.Quic;
 using Assimalign.Cohesion.Connections.Tcp;
-using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
 
@@ -28,14 +27,13 @@ public class HttpListenerEndPointTests
             options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
         await using HttpConnectionListener listener = HttpConnectionListener.Create(options => options.UseHttp1(() => transport));
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(10));
-        listener.EndPoints.ShouldHaveSingleItem().EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBe(0);
+        listener.EndPoints.ShouldHaveSingleItem().ShouldBeOfType<IPEndPoint>().Port.ShouldBe(0);
 
         // Act
         await listener.BindAsync(timeout.Token);
 
         // Assert
-        var (endPoint, scheme) = listener.EndPoints.ShouldHaveSingleItem();
-        scheme.ShouldBe(HttpScheme.Http);
+        EndPoint endPoint = listener.EndPoints.ShouldHaveSingleItem();
         endPoint.ShouldBe(transport.EndPoint);
         endPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBeGreaterThan(0);
         listener.Connections.ShouldBeEmpty();
@@ -68,8 +66,7 @@ public class HttpListenerEndPointTests
         await listener.BindAsync(timeout.Token);
 
         // Assert
-        var (endPoint, scheme) = listener.EndPoints.ShouldHaveSingleItem();
-        scheme.ShouldBe(HttpScheme.Https);
+        EndPoint endPoint = listener.EndPoints.ShouldHaveSingleItem();
         endPoint.ShouldBe(transport.EndPoint);
         endPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBeGreaterThan(0);
         listener.Connections.ShouldBeEmpty();

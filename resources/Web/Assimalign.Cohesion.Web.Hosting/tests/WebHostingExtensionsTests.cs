@@ -107,7 +107,7 @@ public class WebHostingExtensionsTests
         // Act
         Task<IHttpConnection> acceptTask = listener.AcceptAsync(cancellation.Token).AsTask();
         using Socket client = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        await client.ConnectAsync(listener.EndPoints[0].EndPoint, cancellation.Token);
+        await client.ConnectAsync(listener.EndPoints[0], cancellation.Token);
         await using IHttpConnection accepted = await acceptTask;
 
         // Assert

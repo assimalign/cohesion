@@ -83,13 +83,6 @@ client-fault, upgrade and extended-CONNECT coverage is retained; a direct-server
 No shipped assembly can inject an `IHttpConnectionListener`: the fake-listener constructor is
 internal and visible only to Web.Server.Tests.
 
-`WebApplicationServer.EndPoints` returns the snapshot from
-[IHttpConnectionListener.EndPoints](../../../../libraries/Http/Assimalign.Cohesion.Http.Connections/docs/DESIGN.md#bind-lifecycle-accept-loops-and-the-live-connection-model).
-Read it after start to get each bound endpoint and its HTTP scheme for direct connections.
-The snapshot preserves wildcard addresses. The server owns the listener, and `IWebApplicationServer`
-has no discovery requirement. The [Local run file](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file)
-turns IP endpoints into URLs for local clients.
-
 The server adds its five reserved feature slots to `Listener.ExchangeFeatureCapacity` and rounds
 once using `RoundExchangeFeatureCapacity` to the ordinary dictionary growth sequence (3, 7, 17,
 37, 89, 197, 431, 919). The reserve covers request telemetry, starting/response-client-fault,
@@ -103,8 +96,7 @@ Web lifecycle contract. The hosting wrapper owns its own service id and forwards
 it never disposes the server. Direct usage is shown in [OVERVIEW.md](OVERVIEW.md#direct-use).
 
 `UseServer<TServer>` accepts any `IWebApplicationServer`. The server's EventSource, Meter and
-ActivitySource all use `Assimalign.Cohesion.Web.Server`. Web.Hosting's own event source,
-`Assimalign.Cohesion.Web.Hosting`, reports only run-file publication.
+ActivitySource all use `Assimalign.Cohesion.Web.Server`. Web.Hosting raises no events of its own.
 
 ## Why the contracts share one package
 
@@ -1054,8 +1046,7 @@ feature reads for payloads happen only while the corresponding event level is en
 | 13 | ConnectionCapReached | Verbose | serverId:long, maxConcurrentConnections:int |
 | 14 | TelemetryListenerFaulted | Warning | exceptionType, exceptionMessage, suppressedCount:int |
 
-After binding, `endPoints` contains the comma-separated `EndPoint` values from
-`IHttpConnectionListener.EndPoints`. The event omits the schemes.
+`endPoints` comma-joins `IHttpConnectionListener.EndPoints` after binding completes.
 The internal `ServerBound` wrapper reads `EndPoints` only inside its Informational
 `IsEnabled` branch, so disabled diagnostics do not allocate an endpoint snapshot.
 The transport listener supplies its actual endpoint, so TCP, TLS and QUIC port-zero
@@ -1090,9 +1081,9 @@ a proxy it is the proxy. Pipeline failures belong to
 [ErrorHandling](../../Assimalign.Cohesion.Web.ErrorHandling/docs/DESIGN.md#diagnostics), while
 pre-dispatch rejections and protocol/client-fault classifications belong to Http.Connections.
 
-Web.Hosting reports [Local run file operations](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#diagnostics)
-on its own source. The server keeps its `EventThrottle` local. No throttle instance, source provider
-or shipped visibility grant crosses an assembly boundary. The entry-point host's default `Assimalign.Cohesion.Web.`
+Web.Hosting raises no events of its own. Each
+assembly keeps a local `EventThrottle`; no throttle instance, source provider or shipped visibility
+grant crosses an assembly boundary. The entry-point host's default `Assimalign.Cohesion.Web.`
 forwarding prefix covers this provider, while
 an application constructing this server directly chooses its own diagnostics listeners.
 

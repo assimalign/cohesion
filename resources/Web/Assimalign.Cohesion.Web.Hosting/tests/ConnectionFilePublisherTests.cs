@@ -1,10 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Net.Quic;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,7 +21,6 @@ using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Hosting.Internal;
-using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.JsonSchema;
 using Assimalign.Cohesion.Web.Api;
@@ -26,6 +29,7 @@ using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
 using Assimalign.Cohesion.Web.OpenApi;
 using Assimalign.Cohesion.Web.Routing;
 using Assimalign.Cohesion.Web.Server;
+using HttpMethod = Assimalign.Cohesion.Http.HttpMethod;
 
 namespace Assimalign.Cohesion.Web.Hosting.Tests;
 
@@ -47,10 +51,11 @@ public sealed class ConnectionFilePublisherTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var certificate = SelfSignedCertificateFactory.Create("localhost");
         var builder = program.CreateBuilder();
-        var tcp = TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Any, 0));
         builder.Server.UseServer(options =>
         {
-            options.UseHttp1(() => tcp);
+            options.UseHttp1(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Any, 0));
+            // A raw factory between hosted listeners must not displace either URL.
+            options.UseHttp1(() => TcpConnectionListener.Create(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0)));
             options.UseHttps(tls => tls.EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
                 new TlsServerOptions { AuthenticationOptions = { ServerCertificate = certificate } });
         });
@@ -87,14 +92,19 @@ public sealed class ConnectionFilePublisherTests
         file.CohesionVersion.ShouldBe(typeof(WebApplication).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', 2)[0]);
         var web = file.Resources.ShouldHaveSingleItem().ShouldBeOfType<WebResource>();
-        int port = tcp.EndPoint.ShouldBeOfType<IPEndPoint>().Port;
-        port.ShouldBeGreaterThan(0);
-        var endpoints = app.Context.Servers.OfType<WebApplicationServer>().Single().EndPoints;
-        endpoints[0].Scheme.ShouldBe(HttpScheme.Http);
-        endpoints[1].Scheme.ShouldBe(HttpScheme.Https);
-        int securePort = endpoints[1].EndPoint.ShouldBeOfType<IPEndPoint>().Port;
-        securePort.ShouldBeGreaterThan(0);
-        web.Endpoints.ShouldBe([$"http://127.0.0.1:{port}", $"https://127.0.0.1:{securePort}"]);
+        web.Endpoints.Length.ShouldBe(2);
+        AssertBoundUrl(web.Endpoints[0], "http://127.0.0.1");
+        AssertBoundUrl(web.Endpoints[1], "https://127.0.0.1");
+        using var client = new HttpClient(new HttpClientHandler
+        {
+            UseProxy = false,
+            ServerCertificateCustomValidationCallback = (_, remote, _, _) => certificate.Equals(remote),
+        });
+        foreach (string url in web.Endpoints)
+        {
+            using var response = await client.GetAsync($"{url}/status", timeout.Token);
+            response.IsSuccessStatusCode.ShouldBeTrue();
+        }
         web.Routes.Length.ShouldBe(2);
         web.Routes[0].Methods.ShouldBe(["GET", "PATCH"]);
         web.Routes[0].Pattern.ShouldBe("/orders/{id:int}");
@@ -176,7 +186,13 @@ public sealed class ConnectionFilePublisherTests
         // Arrange
         using var program = new LocalWebProgram();
         var builder = program.CreateBuilder();
-        ((IWebApplicationBuilder)builder).AddServer(new ObservingServer(program.RunDirectory));
+        var options = new HttpConnectionListenerOptions();
+        options.UseHttp1(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        builder.Server.UseServer<WebApplicationServer>(services => new WebApplicationServer(new WebApplicationServerOptions
+        {
+            Pipeline = services.GetRequiredService<IWebApplicationPipeline>(),
+            Listener = options,
+        }));
         await using IHost app = builder.Build();
 
         // Act
@@ -184,6 +200,134 @@ public sealed class ConnectionFilePublisherTests
 
         // Assert
         Directory.Exists(program.RunDirectory).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Raw transports bind as usual but supply no URLs for the run file.
+    /// </summary>
+    /// <returns>The raw transport check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Start: raw listener instances and factories are skipped")]
+    public async Task StartAsync_RawTransports_ShouldSkipBothRegistrationsAsync()
+    {
+        // Arrange
+        using var program = new LocalWebProgram();
+        var builder = program.CreateBuilder();
+        var instance = TcpConnectionListener.Create(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        var fromFactory = TcpConnectionListener.Create(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        builder.Server.UseServer(options => options.UseHttp1(instance).UseHttp1(() => fromFactory));
+        await using IHost app = builder.Build();
+
+        // Act
+        await app.StartAsync(CancellationToken.None);
+
+        // Assert
+        instance.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBeGreaterThan(0);
+        fromFactory.EndPoint.ShouldBeOfType<IPEndPoint>().Port.ShouldBeGreaterThan(0);
+        Directory.Exists(program.RunDirectory).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Each server contributes its own listeners in the order the host starts the servers.
+    /// </summary>
+    /// <param name="protocol">The configured cleartext protocol on the second server.</param>
+    /// <returns>The server order check.</returns>
+    [Theory(DisplayName = "Cohesion Test [Web.Hosting] - Start: two composed servers publish URLs in server order")]
+    [InlineData("Http1")]
+    [InlineData("Http2")]
+    public async Task StartAsync_TwoComposedServers_ShouldPublishInServerOrderAsync(string protocol)
+    {
+        // Arrange
+        using var program = new LocalWebProgram();
+        using var certificate = SelfSignedCertificateFactory.Create("localhost");
+        var builder = program.CreateBuilder($"--Http:Endpoints:Main:Protocol={protocol}",
+            "--Http:Endpoints:Main:Host=127.0.0.1", "--Http:Endpoints:Main:Port=0");
+        builder.Server.UseServer(options => options.UseHttp1s(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0),
+            new TlsServerOptions { AuthenticationOptions = { ServerCertificate = certificate } }));
+        new WebApplicationServerBuilder(builder).UseConfiguration(builder.Configuration);
+        await using WebApplication app = builder.Build();
+
+        // Act
+        await ((IHost)app).StartAsync(CancellationToken.None);
+
+        // Assert
+        app.Context.Servers.Count().ShouldBe(2);
+        var web = ReadWebResource(program);
+        web.Endpoints.Length.ShouldBe(2);
+        AssertBoundUrl(web.Endpoints[0], "https://127.0.0.1");
+        AssertBoundUrl(web.Endpoints[1], "http://127.0.0.1");
+    }
+
+    /// <summary>
+    /// Materializing the factories needs no native QUIC support or open sockets.
+    /// </summary>
+    /// <returns>The registration order check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Listener factories: IP streams precede HTTP/3 in registration order")]
+    [SupportedOSPlatform("windows")]
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macos")]
+    public async Task AddBoundUrls_InterleavedRegistrations_ShouldGroupIpListenersAsync()
+    {
+        // Arrange
+        var options = new HttpConnectionListenerOptions();
+        options.UseHttp3(quic => quic.EndPoint = new IPEndPoint(IPAddress.IPv6Any, 8443));
+        options.UseHttp2s(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 443), new TlsServerOptions());
+        options.UseHttp1(tcp => tcp.EndPoint = new DnsEndPoint("localhost", 8000));
+        options.UseHttp3(quic => quic.EndPoint = new IPEndPoint(IPAddress.Loopback, 4433), new TlsServerOptions());
+        options.UseHttp2(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 8080));
+        var urls = new List<string>();
+
+        // Act
+        var listeners = RunFileListeners.Begin(options);
+        try
+        {
+            await using var listener = new HttpConnectionListener(options);
+            listeners.AddBoundUrls(urls);
+        }
+        finally
+        {
+            RunFileListeners.End(options);
+        }
+
+        // Assert
+        urls.ShouldBe(["https://127.0.0.1:443", "http://127.0.0.1:8080",
+            "https://[::1]:8443", "https://127.0.0.1:4433"]);
+    }
+
+    /// <summary>
+    /// A QUIC registration made first still follows all TCP listeners in the published snapshot.
+    /// </summary>
+    /// <returns>The bound QUIC endpoint check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Start: HTTP/3 publishes its assigned HTTPS port after stream listeners")]
+    [SupportedOSPlatform("windows")]
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("macos")]
+    public async Task StartAsync_Http3BeforeHttp1_ShouldPublishHttpsLastAsync()
+    {
+        if (!QuicListener.IsSupported) { return; }
+
+        // Arrange
+        using var program = new LocalWebProgram();
+        using var certificate = SelfSignedCertificateFactory.Create("localhost");
+        var builder = program.CreateBuilder();
+        builder.Server.UseServer(options =>
+        {
+            options.UseHttp3(quic =>
+            {
+                quic.EndPoint = new IPEndPoint(IPAddress.Loopback, 0);
+                quic.ServerAuthenticationOptions.ServerCertificate = certificate;
+            });
+            options.UseHttp1(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0));
+        });
+        await using IHost app = builder.Build();
+
+        // Act
+        await app.StartAsync(CancellationToken.None);
+
+        // Assert
+        var web = ReadWebResource(program);
+        web.Endpoints.Length.ShouldBe(2);
+        AssertBoundUrl(web.Endpoints[0], "http://127.0.0.1");
+        AssertBoundUrl(web.Endpoints[1], "https://127.0.0.1");
     }
 
     /// <summary>
@@ -204,9 +348,8 @@ public sealed class ConnectionFilePublisherTests
         await app.StartAsync(CancellationToken.None);
 
         // Assert
-        ConnectionFile.TryRead(Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem(), out var file).ShouldBeTrue();
-        var web = file.ShouldNotBeNull().Resources.ShouldHaveSingleItem().ShouldBeOfType<WebResource>();
-        web.Endpoints.ShouldHaveSingleItem();
+        var web = ReadWebResource(program);
+        AssertBoundUrl(web.Endpoints.ShouldHaveSingleItem(), "http://127.0.0.1");
         web.Routes.ShouldBeEmpty();
     }
 
@@ -286,12 +429,8 @@ public sealed class ConnectionFilePublisherTests
         await ((IHost)app).StartAsync(CancellationToken.None);
 
         // Assert
-        var endpoint = app.Context.Servers.Single().ShouldBeOfType<WebApplicationServer>()
-            .EndPoints.ShouldHaveSingleItem().EndPoint.ShouldBeOfType<IPEndPoint>();
-        endpoint.Port.ShouldBeGreaterThan(0);
-        ConnectionFile.TryRead(Directory.GetFiles(program.RunDirectory).Single(), out var file).ShouldBeTrue();
-        var web = file.ShouldNotBeNull().Resources.Single().ShouldBeOfType<WebResource>();
-        web.Endpoints.ShouldBe([$"http://[::1]:{endpoint.Port}"]);
+        var web = ReadWebResource(program);
+        AssertBoundUrl(web.Endpoints.ShouldHaveSingleItem(), "http://[::1]");
         web.Routes.ShouldBeEmpty();
         web.OpenApi.ShouldBeEmpty();
     }
@@ -354,5 +493,18 @@ public sealed class ConnectionFilePublisherTests
         web.Routes.Select(route => route.Pattern).ShouldBe(Enumerable.Range(0, 4096).Select(index => $"/items/{index}"));
         web.RoutesTruncated.ShouldBe(truncated);
         web.OpenApi.ShouldBe([new OpenApiRoute("/openapi/v1.json", "json"), new OpenApiRoute("/late.yaml", "yaml")]);
+    }
+
+    private static WebResource ReadWebResource(LocalWebProgram program)
+    {
+        ConnectionFile.TryRead(Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem(), out var file).ShouldBeTrue();
+        return file.ShouldNotBeNull().Resources.ShouldHaveSingleItem().ShouldBeOfType<WebResource>();
+    }
+
+    private static void AssertBoundUrl(string url, string origin)
+    {
+        int port = new Uri(url).Port;
+        port.ShouldBeGreaterThan(0);
+        url.ShouldBe($"{origin}:{port}");
     }
 }
