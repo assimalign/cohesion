@@ -45,7 +45,7 @@ and existence constraints are independently droppable; creation checks existing 
 entity writes enforce the effective rules. SHOW PROPERTY KEYS reports their combined type and
 required state; SHOW OBJECT OWNERSHIP includes named CONSTRAINT rows with parent ownership.
 The existing column contracts remain fixed. D2 adds the schema commands and transaction policy below. Duplicate names use CG03008, conflicting rules CG03009,
-invalid existing data CG03010 and an absent named drop CG01021. Graph catalogs before v6 refuse with CG06019.
+invalid existing data CG03010 and an absent named drop CG01021. Graph catalogs before v7 refuse with CG06019.
 
 A named constraint may repeat an identical unnamed property rule. The declarations are
 independent: dropping that constraint preserves the unnamed rule. Typed GetPropertyKeysAsync
@@ -151,13 +151,15 @@ InMemory and TCP. AS and YIELD variants of SHOW CURRENT GRAPH TYPE refuse with C
 This three-column shape and absent state depart from Neo4j's single `specification` column and initially empty type.
 Only the typed `DropGraphTypeAsync()` can restore absence; no text command does so. Explicit-transaction DDL
 remains CG04025. GraphTypeDdlTests, GraphTypeWireTests and GqlGraphTypeParserTests extend the
-conformance corpus. Catalog format 6 records the graph-type mode. Other catalog versions refuse
-with CG06019 before any write, without an upgrade path. Graph entities use format 5.
+conformance corpus. Catalog format 7 records the graph-type mode. Other catalog versions refuse
+with CG06019 before any write, without an upgrade path. Graph entities use format 6.
 
 Standalone commands run on the session's database:
 
 - `CREATE INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property)`;
 - `CREATE TEXT INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property)`;
+- `CREATE FULLTEXT INDEX [name] [IF NOT EXISTS] FOR (n:A|B) ON EACH [n.title,n.body] [OPTIONS {analyzer:'simple'}]`
+- `CREATE FULLTEXT INDEX [name] [IF NOT EXISTS] FOR ()-[r:R|S]-() ON EACH [r.title,r.body] [OPTIONS {analyzer:'english'}]`
 - `CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (n:Label) REQUIRE n.property IS NOT NULL`;
 - `CREATE CONSTRAINT [name] [IF NOT EXISTS] FOR (n:Label) REQUIRE n.property IS :: type`;
 - constraint relationship patterns use `FOR ()-[r:TYPE]-()` and `REQUIRE r.property`, with
@@ -172,7 +174,7 @@ FLOAT32, FLOAT64 (alias FLOAT), DECIMAL, STRING, VECTOR and POINT. Type rules al
 existence rules require non-NULL. Matching uses the stored scalar type without coercion.
 These spellings follow the approved Neo4j-style DDL surface, with Cohesion's existing scalar
 storage types. INTEGER/INT mean Int64 here; CAST retains its documented Int32 meaning.
-UNIQUE, composite constraints/indexes, relationship property indexes, ISO CREATE GRAPH TYPE and
+UNIQUE, composite constraints, composite or relationship exact and trigram indexes, ISO CREATE GRAPH TYPE and
 unsupported constraint types refuse with CK00001 naming the form. A mismatched FOR variable is CG01022.
 No DDL parameters, query composition or EXPLAIN are admitted; identifiers retain ordinary quoting.
 
@@ -198,7 +200,10 @@ still reports CG03008 and incompatible rules CG03009. IF EXISTS suppresses an ab
 A real create/drop reports affected count 1, a conditional no-op 0. Nonempty definitions
 cannot be dropped (CG03003); a label used as an identifying or implied label of the current
 graph type, or a declared relationship type, also refuses DROP with CG03003 even without
-members. Dropping an unused empty definition removes its child rules and indexes.
+members. `DROP LABEL` and `DROP RELATIONSHIP TYPE` also refuse with CG03003 if a
+full-text index covers the named definition and at least one other label or type.
+The diagnostic names the index. Use `DROP INDEX name` first. Dropping an unused
+empty definition removes its child rules and all indexes that cover only that definition.
 
 Generated names are `index_<sha256>` or `constraint_<sha256>`, with all 64 lowercase hexadecimal
 digest characters. SHA-256 hashes UTF-8 concatenated fields, each prefixed by its invariant
@@ -209,8 +214,7 @@ remain ordinal and case-sensitive across the shared database-wide namespace.
 
 SHOW CONSTRAINTS returns DATABASE_NAME, DEFINITION_TYPE, DEFINITION_ID, DEFINITION_NAME,
 CONSTRAINT_NAME, PROPERTY_KEY, DATA_TYPE and IS_REQUIRED, ordered by label name then constraint
-name, followed by relationship type name then constraint name. Other SHOW column contracts
-stay fixed. Graph catalog uses v6 and graph entities use format 5.
+name, followed by relationship type name then constraint name. SHOW INDEXES includes method, element kind and analyzer as described below. Graph catalog uses v7 and graph entities use format 6.
 
 Read-only statements warn with structured CG01023 for each distinct, ordinal, statically named
 entity property unknown database-wide (#1249, GQ-D3). This includes MATCH node/relationship
@@ -1025,6 +1029,120 @@ Shape analysis includes both the seed and possible repeated body results, so an 
 cannot bypass entity-result admission. Entity-valued wire results retain the existing gate
 until #1662. Lists and maps use GraphValueCodec. See [design and local reference evidence](DESIGN.md#reduce-and-list-predicates-1736-gq-c2).
 
+## Full-text indexes and SEARCH
+
+```gql
+CREATE FULLTEXT INDEX articles FOR (n:Article|Note) ON EACH [n.title,n.body]
+CREATE FULLTEXT INDEX messages FOR ()-[r:SENT|REPLIED]-() ON EACH [r.subject,r.text]
+  OPTIONS {analyzer:'english'}
+
+MATCH (n:Article)
+SEARCH n IN (FULLTEXT INDEX articles FOR $query LIMIT 20) SCORE AS relevance
+WHERE relevance > 0
+RETURN n.title, relevance ORDER BY relevance DESC LIMIT 5
+
+LET phrase = '"fast train"'
+MATCH ()-[r]->()
+SEARCH r IN (FULLTEXT INDEX messages FOR phrase) SCORE AS s
+RETURN r.subject, s
+```
+
+Each CREATE names one or more distinct labels or types separated by `|` and one or more
+distinct properties of the pattern variable. Missing or repeated names are CG00002.
+Mismatched property receivers are CG01022. As with exact indexes, an explicit schema
+command discovers missing tokens even under a CLOSED graph type. This leaves the
+closed data-write rules intact (CG03014).
+`DROP INDEX name [IF EXISTS]` uses the common namespace. Multiple names may describe
+the same full-text target, including a pair already covered by exact and trigram
+indexes. IF NOT EXISTS tests the index name. A generated `index_<sha256>` hashes
+the length-prefixed fields FullText, node or relationship, effective analyzer, decimal
+owner count, owners in declaration order and then properties in declaration order.
+
+The shared analyzers are `simple` (default) and `english`. Names are case-sensitive
+(CG03015). A full-text index covers string properties. A property holding any other
+value contributes nothing. Graph does not store list property values. An element
+qualifies under any owner if at least one indexed property holds a string, including
+an empty string. An element with no terms still has a length entry. Phrases stay
+within one field. Boolean operands can match across fields.
+
+A full-text definition allows at most 127 properties. A normalized
+posting key, including its field byte when present, fits 1,024 UTF-8 bytes. Excessive
+keys and oversized records use CG02009.
+
+`SHOW INDEXES` returns DATABASE_NAME, LABEL_ID, LABEL_NAME, INDEX_NAME, PROPERTY_KEY,
+IS_UNIQUE, INDEX_KIND, ELEMENT_KIND and ANALYZER. The final three columns extend the
+original six. Each owner and property pair has one row. INDEX_KIND is EXACT, TEXT
+or FULLTEXT. ELEMENT_KIND is NODE or RELATIONSHIP. The label columns give the type
+identity and name for relationships. Only full-text indexes have an analyzer.
+
+```gql
+MATCH pattern
+SEARCH variable IN (FULLTEXT INDEX name FOR stringExpression [LIMIT k]) [SCORE AS alias]
+[WHERE predicate]
+```
+
+SEARCH follows one required MATCH and precedes its filter. Use a fresh named node
+in a single node pattern or the fresh relationship variable of one hop. Labels,
+types, endpoint bindings and directions are supported. An undirected match can
+return two orientations of a relationship, or one for a self-loop. The query can
+use a literal, parameter or expression over earlier bindings. NULL produces no hits.
+The index must be an identifier. Planning and EXPLAIN check the visible definition,
+method and element kind (CG01026), including for transactions older than creation.
+EXPLAIN shows FullTextSearch, index name, analyzer, inner limit and score binding.
+
+For each input row the index orders hits by descending shared frequency/proximity
+rank with default weights and no normalization, then ascending element ID. These
+scores differ from Lucene's numbers. SCORE AS binds a Float64. The inner limit
+selects elements before label, type, endpoint and WHERE filtering. Supply an integer
+literal or parameter from zero through 2,147,483,647. Negative literal syntax is
+CG00002. Invalid values and non-string queries use CG02013. Ordinary binding,
+WHERE, further MATCH, projection, ORDER BY and outer LIMIT rules then apply.
+
+Query strings use [the shared Lucene subset](../../Assimalign.Cohesion.Database.Types.Text/docs/DESIGN.md#lucene-query-string-subset).
+Bare terms default to OR. Quoted phrases, trailing prefix stars, groups, required,
+optional and prohibited clauses, Boolean spellings and escapes follow that parser.
+Empty and all-prohibited queries return no rows. Malformed strings or unsupported
+constructs, including field selectors, fuzzy terms, proximity, boosts, ranges,
+comparisons, regular expressions and unsupported wildcards, report CG02018 with the
+construct or syntax error and zero-based UTF-16 offset. Each prefix is limited to
+128 terms and 1,024 dictionary visits (CG02019). Graph work and memory limits
+apply even with a small inner LIMIT (CG05004 and CG05020).
+
+With the default 1,000,000 work units and 256 MiB, the first refusals below use CG05004.
+The single-property fixture pads each value and the query with trailing spaces to the
+specified character count. Each test executes both adjacent sizes and checks rollback.
+
+| Operation | Value length | Query length | Last success | First refusal |
+| --- | ---: | ---: | ---: | ---: |
+| CREATE FULLTEXT INDEX on N.p containing red | 3,996 | — | 249 | 250 |
+| SET n.p from red to blue | 3,996 each | — | 125 | 126 |
+| SEARCH red returning key and score | 3,996 | 999,750 | 125 | 126 |
+
+### Differences from Neo4j
+
+The current [full-text index manual](https://neo4j.com/docs/cypher-manual/current/indexes/semantic-indexes/full-text-indexes/)
+allows omitted names and assigns a random name. Graph generates a deterministic
+name. Its default analyzer is simple. Neo4j defaults to standard-no-stop-words.
+Graph permits multiple named full-text indexes on the same schema. Neo4j checks
+schema equivalence as well as names. Graph completes backfill before returning from
+CREATE, advertises no POPULATING state and updates synchronously in the element transaction.
+Graph accepts only the flat analyzer option. Nested indexConfig, eventual consistency
+and other options use CK00001. Graph requires an identifier where Neo4j allows an
+index-name parameter in CREATE and DROP. Graph schema DDL
+is autocommit only (CG04025).
+
+The [Cypher 25 SEARCH template](https://neo4j.com/docs/cypher-manual/current/clauses/search/)
+shows a required limit and allows a parameter for the index name. Graph allows an unlimited
+search and requires a literal identifier. Graph rejects OPTIONAL MATCH, explicit path
+selectors including ALL, path variables, path modes, inline property maps or predicates,
+multiple parts, multiple hops, quantified paths, an already-bound search variable,
+an earlier write, multiple searches on one MATCH and a search on an endpoint of a hop
+with CK00001. Graph permits named and label-constrained endpoints for relationship
+searches where the Neo4j template limits other variables and predicates. Inner
+SKIP/OFFSET, WITH ANALYZER, index-name parameters, VECTOR INDEX and the deprecated
+`db.index.fulltext.*` procedures also use CK00001. SEARCH, SCORE, FULLTEXT, EACH,
+OPTIONS and ANALYZER are contextual and introduce no reserved words.
+
 ## Text indexes (#1644)
 
 CREATE TEXT INDEX builds a nonunique node-label/property index over Unicode code-point
@@ -1032,8 +1150,7 @@ trigrams, with no case folding or Unicode normalization. Exact and text indexes 
 on the same pair; each kind permits one physical index. IF NOT EXISTS suppresses an existing
 index name; otherwise equivalence compares the kind as well as label/property. Names retain the shared
 ordinal schema-rule namespace. Omitted names are deterministic and distinguish text indexes.
-DROP INDEX name drops either kind; SHOW INDEXES retains its existing column shape, and typed
-GraphIndexMetadata.IsText identifies the kind.
+DROP INDEX name drops a named index of any method. GraphIndexMetadata.Kind identifies the method.
 
 A direct n.property string equality, CONTAINS, ENDS WITH or STARTS WITH on a required label in a MATCH AND
 chain can seek the text index; inline {p:'x'} equalities and MERGE use the same selection.
@@ -1052,7 +1169,7 @@ non-string values retain their ordinary predicate semantics and cannot supply a 
 Parameters bind for each execution before anchor selection; execution checks the actual
 pattern again when opening the cursor. EXPLAIN reports TextIndexSeek or LabelScan for that
 binding. A seek reports the predicate, parameter flag, first-trigram anchor and mandatory
-stored-value recheck. Unseekable patterns retain the ordinary LabelScan candidate. No SEARCH, scoring or full-text tokenizer is introduced.
+stored-value recheck. Unseekable patterns retain the ordinary LabelScan candidate. Only FULLTEXT indexes support SEARCH and scoring.
 
 Stored values shorter than three code points contribute no tokens; longer values contribute
 at most N-2 distinct postings. This saves one key, posting and undo entry per short node
@@ -1090,8 +1207,8 @@ Retirement yields to size/interval checkpoints and pending checkpoint requests. 
 build grants remain statement-owned; direct GraphStore callers retain caller-owned accounting.
 Exact-key workspace is reserved only by builds, through their high-water mark. No text index
 adds exact-key workspace charges to ordinary INSERT, SET or DELETE, including one on the same label and property.
-Catalog v6 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
-entities use format 5.
+Catalog v7 admits this index kind and refuses earlier versions with CG06019 before writing. Graph
+entities use format 6.
 
 A real text seek shares exact seeks' candidate-dependent error evaluation. For example,
 MATCH (n:N) WHERE n.p CONTAINS 'abc' AND n.q + 1 > 0 RETURN n.k can avoid CG02013 on
@@ -1108,7 +1225,8 @@ Names bind by their exact, case-sensitive bare name; one leading sigil on a map 
 Normalized-key collisions fail with CG01014, missing bindings with CG05001, and unsupported
 or non-finite values with CG03003, all while planning. EXPLAIN applies the same checks.
 Runtime scalar types are preserved (including Int32 and Decimal); schema type matching uses the
-typed graph API's promotion. Lists/maps are admitted in value positions; pattern property maps remain scalar-only. See
+typed graph API's promotion. Value expressions admit lists and maps. Pattern property
+maps remain scalar-only. See
 [DESIGN.md](DESIGN.md#named-scalar-parameters-1102-1138) for the complete contract and hand-offs.
 `$$name` and `(n $props)` remain CK00001; bare sigils and parameters in
 identifier/DELETE positions are CG00002. #1102's `?` and `:name` diagnostics are unchanged.

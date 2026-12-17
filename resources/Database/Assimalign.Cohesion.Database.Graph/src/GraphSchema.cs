@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -243,7 +242,8 @@ public sealed partial class GraphSchema
     /// <exception cref="ObjectDisposedException">The database has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     /// <exception cref="DatabaseException">
-    /// The label is unknown (<c>CG01002</c>) or in use (<c>CG03003</c>); the session is closed,
+    /// The label is unknown (<c>CG01002</c>), in use or shares a full-text index (<c>CG03003</c>).
+    /// The session is closed,
     /// another statement holds it, or its transaction refuses statements (<c>CG04007</c>); or the
     /// transaction ended while the statement waited for the writer lock.
     /// </exception>
@@ -260,14 +260,7 @@ public sealed partial class GraphSchema
         {
             var label = Label(name, op);
             EnsureMutable(label.Name, label.Owner, label.OwningSchema, "DROP LABEL");
-            using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
-            RefuseGraphTypeUse(op, name, false, memory);
-            if (_database.Store.StreamLabels([name], _database.LatestSnapshot(op.Context), cancellationToken, op.QueryBudget.Consume, memory.Add).Any()) { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.GraphSchemaDropLabelAsyncDatabase); }
-            foreach (var index in _database.Catalog.GetIndexes(label.Id, op.Context.Snapshot))
-            {
-                await _database.Store.DropIndexAsync(name, index.PropertyKey, op.Context, cancellationToken, index.IsText).ConfigureAwait(false);
-            }
-            await _database.Catalog.DeleteLabelAsync(label.Id, op.Context, cancellationToken).ConfigureAwait(false);
+            await DropDefinitionCoreAsync(op, name, label.Id, false, cancellationToken).ConfigureAwait(false);
         }, cancellationToken);
     }
 
@@ -280,7 +273,8 @@ public sealed partial class GraphSchema
     /// <exception cref="ObjectDisposedException">The database has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     /// <exception cref="DatabaseException">
-    /// The type is unknown (<c>CG01002</c>) or in use (<c>CG03003</c>); the session is closed,
+    /// The type is unknown (<c>CG01002</c>), in use or shares a full-text index (<c>CG03003</c>).
+    /// The session is closed,
     /// another statement holds it, or its transaction refuses statements (<c>CG04007</c>); or the
     /// transaction ended while the statement waited for the writer lock.
     /// </exception>
@@ -299,12 +293,7 @@ public sealed partial class GraphSchema
                 [new Types.Diagnostic { Code = "CG01002", Message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
                     ErrorMessages.RelationshipTypeUnknown, name), Severity = Types.DiagnosticSeverity.Error }]);
             EnsureMutable(type.Name, type.Owner, type.OwningSchema, "DROP RELATIONSHIP TYPE");
-            var latest = _database.LatestSnapshot(op.Context);
-            using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
-            RefuseGraphTypeUse(op, name, true, memory);
-            if (_database.Store.StreamRelationshipTypes([name], latest, cancellationToken, op.QueryBudget.Consume, memory.Add).Any())
-            { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.DropRelationshipTypeAsyncDatabase); }
-            await _database.Catalog.DeleteRelationshipTypeAsync(type.Id, op.Context, cancellationToken).ConfigureAwait(false);
+            await DropDefinitionCoreAsync(op, name, type.Id, true, cancellationToken).ConfigureAwait(false);
         }, cancellationToken);
     }
 

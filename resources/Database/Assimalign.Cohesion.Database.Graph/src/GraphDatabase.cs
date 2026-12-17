@@ -90,6 +90,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         var recovery = recover ? Coordinator.AnalyzeAndScrub() : null;
         Catalog = GraphCatalog.Open(storage, Coordinator);
         Store = GraphStore.Open(storage, Coordinator);
+        Store.AnalyzeText = AnalyzeText;
         Store.IndexBuildStarted = owner => GraphDatabaseEventSource.Log.IndexBuildBegan(storage, owner);
         Store.IndexBuildStopped = (owner, succeeded) => GraphDatabaseEventSource.Log.IndexBuildEnded(storage, owner, succeeded);
         Store.IndexPagesReclaimed = (owner, pages) => GraphDatabaseEventSource.Log.PagesReclaimed(storage, owner, pages);
@@ -415,7 +416,13 @@ public sealed partial class GraphDatabase : DatabaseInstance
         {
             await LockWriterAsync(operation, cancellationToken).ConfigureAwait(false);
             bool found = Store.FindRelationship(id.Value, operation.Context.Snapshot) is not null;
-            await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken).ConfigureAwait(false);
+            if (Store.HasFullTextIndexes)
+            {
+                var budget = operation.EnsureQueryBudget();
+                using var memory = new GraphMemoryOwner(budget.Memory);
+                await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken, budget.Consume, memory.Add).ConfigureAwait(false);
+            }
+            else { await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken).ConfigureAwait(false); }
             return found;
         }, cancellationToken);
 
@@ -630,6 +637,14 @@ public sealed partial class GraphDatabase : DatabaseInstance
             typeId = await ValidateOpenRelationshipAsync(operation, type, properties, token, edgeType).ConfigureAwait(false);
         }
         Action<StoredGraphNode, StoredGraphNode>? validate = edgeType is null ? null : EdgeEndpointValidator(edgeType, properties);
+        if (Store.HasFullTextIndexes)
+        {
+            var budget = operation.EnsureQueryBudget();
+            using var memory = new GraphMemoryOwner(budget.Memory);
+            return Materialize(await Store.CreateRelationshipAsync(new StoredGraphRelationship((ulong)DataStorage.ReserveTransactionSequence(),
+                from.Value, to.Value, type, properties ?? new Dictionary<string, object?>()), typeId, operation.Context, token, validate,
+                budget.Consume, memory.Add).ConfigureAwait(false));
+        }
         return Materialize(await Store.CreateRelationshipAsync(new StoredGraphRelationship((ulong)DataStorage.ReserveTransactionSequence(), from.Value, to.Value, type, properties ?? new Dictionary<string, object?>()), typeId, operation.Context, token, validate).ConfigureAwait(false));
     }
 

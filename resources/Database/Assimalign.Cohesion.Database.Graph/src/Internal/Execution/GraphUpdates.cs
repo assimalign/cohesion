@@ -841,10 +841,10 @@ internal sealed class GraphUpdates : IDisposable
                     : _database.Catalog.GetEdgeTypeForWrite(edge.Type, _operation.Context.Snapshot, _database.LatestSnapshot(_operation.Context));
                 Action<StoredGraphNode, StoredGraphNode>? validate = type is null ? null : GraphDatabase.EdgeEndpointValidator(type, edge.Properties);
                 await _database.Store.CreateRelationshipAsync(new StoredGraphRelationship(edge.Id.Value, edge.From.Value, edge.To.Value, edge.Type, edge.Properties),
-                    _createdTypes[edge.Id.Value], _operation.Context, token, validate).ConfigureAwait(false);
+                    _createdTypes[edge.Id.Value], _operation.Context, token, validate, visit, reserve).ConfigureAwait(false);
             }
             else
-            { await _database.Store.UpdateRelationshipAsync(edge.Id.Value, edge.Properties, _operation.Context, token).ConfigureAwait(false); }
+            { await _database.Store.UpdateRelationshipAsync(edge.Id.Value, edge.Properties, _operation.Context, token, visit, reserve).ConfigureAwait(false); }
             if (_changed.Contains((false, edge.Id.Value)) && !_created.Contains((false, edge.Id.Value))) { count++; }
         }
         return count;

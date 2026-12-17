@@ -17,7 +17,6 @@ internal sealed record CatalogRecord
     // growing every ordinary property/index record to carry the new variants. Boxed label/type
     // structs still cost less than retaining both nullable structs in every catalog record.
     private readonly GraphPropertyKeyMetadata? _property;
-    private static readonly object _textIndex = new();
     private readonly IndexFields? _index;
     private readonly object? _definition;
 
@@ -29,16 +28,15 @@ internal sealed record CatalogRecord
             ? new GraphPropertyKeyMetadata(rule.DefinitionId, rule.PropertyKey, rule.Type) : property;
         _index = constraint is { } named
             ? new IndexFields(named.DefinitionId, named.Name, named.PropertyKey)
-            : index is { } fields ? new IndexFields(fields.LabelId, fields.Name, fields.PropertyKey) : null;
+            : null;
         _definition = (object?)graphType ?? (object?)nodeType ?? (object?)edgeType ?? (object?)label ?? (object?)relationshipType
-            ?? (index is { IsText: true } ? _textIndex : null);
+            ?? index;
     }
 
     public GraphLabelMetadata? Label => _definition is GraphLabelMetadata label ? label : null;
     public GraphRelationshipTypeMetadata? RelationshipType => _definition is GraphRelationshipTypeMetadata type ? type : null;
     public GraphPropertyKeyMetadata? Property => _index is null ? _property : null;
-    public GraphIndexMetadata? Index => _property is null && _index is { } fields
-        ? new GraphIndexMetadata(fields.LabelId, fields.Name, fields.PropertyKey, ReferenceEquals(_definition, _textIndex)) : null;
+    public GraphIndexMetadata? Index => _definition is GraphIndexMetadata index ? index : null;
     public GraphConstraintMetadata? Constraint => _property is { } property && _index is { } index
         ? new GraphConstraintMetadata(index.LabelId, index.Name, index.PropertyKey, property.Type) : null;
     public GraphTypeDeclaration? GraphType => _definition as GraphTypeDeclaration;
@@ -48,10 +46,10 @@ internal sealed record CatalogRecord
     internal byte Kind => _definition is GraphTypeDeclaration ? (byte)6 : _definition is GraphNodeTypeDeclaration ? (byte)7 : _definition is GraphEdgeTypeDeclaration ? (byte)8
         : Label is not null ? (byte)1 : RelationshipType is not null ? (byte)2
         : _property is not null ? _index is not null ? (byte)5 : (byte)3 : (byte)4;
-    internal Guid Id => Kind >= 6 ? GraphCatalog.GraphTypeId : Label?.Id ?? RelationshipType?.Id ?? _property?.DefinitionId ?? _index!.Value.LabelId;
+    internal Guid Id => Kind >= 6 ? GraphCatalog.GraphTypeId : Label?.Id ?? RelationshipType?.Id ?? _property?.DefinitionId ?? Index!.Value.DefinitionIds[0];
     internal Guid Parent => Kind is <= 2 or 6 ? Guid.Empty : Id;
     internal string Name => GraphType is not null ? "CURRENT" : NodeType?.IdentifyingLabel ?? EdgeType?.RelationshipType
-        ?? Label?.Name ?? RelationshipType?.Name ?? _index?.Name ?? _property!.Value.Name;
+        ?? Label?.Name ?? RelationshipType?.Name ?? Index?.Name ?? _index?.Name ?? _property!.Value.Name;
     internal DatabaseObjectOwner Owner => Label?.Owner ?? RelationshipType?.Owner ?? DatabaseObjectOwner.Adhoc;
     internal string? OwningSchema => Label?.OwningSchema ?? RelationshipType?.OwningSchema;
 

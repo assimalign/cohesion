@@ -46,6 +46,16 @@ public sealed class GqlUpdateParserTests
         }
     }
 
+    [Fact(DisplayName = "Cohesion Test [GQL] - INSERT rejects a list property even when all items are text")]
+    public void Parse_InsertListProperty_ShouldReportStorageRestriction()
+    {
+        var statement = new GqlQueryParser().Parse("INSERT (:A {p:['a','b']})");
+
+        var error = statement.Diagnostics.ShouldHaveSingleItem();
+        error.Code.ShouldBe("CK00001");
+        error.Message.ShouldBe("List-valued properties are unsupported by graph storage.");
+    }
+
     [Theory(DisplayName = "Cohesion Test [GQL] - SET/REMOVE: excluded forms report precise diagnostics (#1149)")]
     [InlineData("SET a.x=1", "CG00002")]
     [InlineData("REMOVE a.x", "CG00002")]

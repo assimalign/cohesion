@@ -32,7 +32,8 @@ internal static class GraphRecordCodec
         if (bytes[16] == 3)
         {
             if (bytes.Length < 34) { throw Corrupt(page, slot, ErrorMessages.RecordTruncated); }
-            if (BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(26)) > 1)
+            ulong method = BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(26));
+            if (method > 2 || method == 2 && (bytes.Length < 37 || bytes[^1] != 0))
             { throw Corrupt(page, slot, ErrorMessages.TextIndexKindInvalid); }
         }
     }

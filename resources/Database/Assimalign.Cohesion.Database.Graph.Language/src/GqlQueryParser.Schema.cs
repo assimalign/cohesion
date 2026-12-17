@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Assimalign.Cohesion.Database.Language;
 
 namespace Assimalign.Cohesion.Database.Graph.Language;
@@ -8,7 +9,7 @@ public sealed partial class GqlQueryParser
     private bool IsSchemaStartAt(int index) =>
         IsWordAt(index, "ALTER") && IsWordAt(index + 1, "CURRENT") && IsWordAt(index + 2, "GRAPH") && IsWordAt(index + 3, "TYPE") ||
         (IsWordAt(index, GqlClauses.Create) || IsWordAt(index, "DROP")) &&
-        (IsWordAt(index + 1, "INDEX") || IsWordAt(index, GqlClauses.Create) && IsWordAt(index + 1, "TEXT") || IsWordAt(index + 1, "CONSTRAINT") ||
+        (IsWordAt(index + 1, "INDEX") || IsWordAt(index, GqlClauses.Create) && (IsWordAt(index + 1, "TEXT") || IsWordAt(index + 1, "FULLTEXT")) || IsWordAt(index + 1, "CONSTRAINT") ||
          IsWordAt(index + 1, "LABEL") || IsWordAt(index + 1, "RELATIONSHIP") ||
          IsWordAt(index + 1, "UNIQUE") || IsWordAt(index + 1, "CLOSED") ||
          IsWordAt(index + 1, "GRAPH") && IsWordAt(index + 2, "TYPE"));
@@ -19,9 +20,10 @@ public sealed partial class GqlQueryParser
         var start = Current;
         bool drop = Take("DROP");
         if (!drop) { Expect("CREATE"); }
-        bool text = !drop && Take("TEXT");
+        bool fullText = !drop && Take("FULLTEXT");
+        bool text = !drop && !fullText && Take("TEXT");
         GqlSchemaObjectKind kind;
-        if (text) { Expect("INDEX"); kind = GqlSchemaObjectKind.Index; }
+        if (fullText || text) { Expect("INDEX"); kind = GqlSchemaObjectKind.Index; }
         else if (Take("INDEX")) { kind = GqlSchemaObjectKind.Index; }
         else if (Take("CONSTRAINT")) { kind = GqlSchemaObjectKind.Constraint; }
         else if (Take("LABEL")) { kind = GqlSchemaObjectKind.Label; }
@@ -46,6 +48,18 @@ public sealed partial class GqlQueryParser
             string variable = Identifier();
             Expect(TokenType.Colon, "':'");
             string definition = Identifier(allowKeyword: true);
+            List<string>? owners = null;
+            if (fullText)
+            {
+                owners = [definition];
+                while (!Failed && Take(TokenType.Pipe))
+                {
+                    var owner = Current;
+                    string next = Identifier(allowKeyword: true);
+                    if (!Failed && owners.Contains(next)) { Error("CG00002", ErrorMessages.FullTextDuplicate, owner); }
+                    owners.Add(next);
+                }
+            }
             if (relationship)
             {
                 Expect(TokenType.RightBracket, "']'");
@@ -53,9 +67,15 @@ public sealed partial class GqlQueryParser
                 Expect(TokenType.LeftParen, "'('"); Expect(TokenType.RightParen, "')'");
             }
             else { Expect(TokenType.RightParen, "')'"); }
-            if (relationship && kind == GqlSchemaObjectKind.Index)
+            if (relationship && !fullText && kind == GqlSchemaObjectKind.Index)
             { Unsupported("RELATIONSHIP PROPERTY INDEX", start); return EmptyExpression(); }
             Expect(kind == GqlSchemaObjectKind.Index ? "ON" : "REQUIRE");
+            if (owners is not null)
+            {
+                var index = ParseFullTextFields(variable, owners);
+                return new GqlQueryExpression(Array.Empty<GqlStage>(), Span(start, Previous))
+                { SchemaCommand = command with { Variable = variable, Relationship = relationship, FullText = index } };
+            }
             bool parens = Take(TokenType.LeftParen);
             var propertyStart = Current;
             string reference = Identifier();

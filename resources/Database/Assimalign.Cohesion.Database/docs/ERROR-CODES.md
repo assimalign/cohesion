@@ -594,13 +594,16 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG01023 | Warning — statically named entity property is unknown database-wide in a read-only statement |
 | CG01024 | Binding/names — a CALL result shadows an outer binding, including imported names and star expansion |
 | CG01025 | Warning — OPTIONAL modifies a unit CALL, which already preserves each incoming row |
-| CG02009 | Graph element size limit, including the 8,092-byte ordinary fields and 16 MiB logical record |
+| CG01026 | SEARCH requires a visible full-text index for the selected element kind |
+| CG02009 | Graph size limit including 8,092-byte ordinary fields, 16 MiB logical records, 127 full-text fields and 1,024-byte encoded terms |
 | CG02013 | Value error including invalid point coordinates, CRS, point member, vector dimension or component, and vector inequality |
 | CG02014 | Values/types — invalid list-operation source or numeric slice-bound kind/range |
 | CG02015 | Values/types — reduce or list predicate source is neither list nor NULL |
 | CG02016 | Values/types — runtime correlated argument has an incompatible entity kind |
 | CG02017 | Composite operand result shapes are incompatible |
-| CG03003 | Schema, parameter or constraint mismatch, invalid GraphPoint construction, unsupported exact index key including point or vector, and inspecting, updating, matching or returning an entity deleted earlier in a statement with a writing CALL |
+| CG02018 | Unsupported or malformed Lucene query string with a UTF-16 offset |
+| CG02019 | Full-text prefix expansion exceeded its dictionary bound |
+| CG03003 | Schema, parameter or constraint mismatch, dropping a label or type that shares a full-text index, invalid GraphPoint construction, unsupported exact index key including point or vector, and inspecting, updating, matching or returning an entity deleted earlier in a statement with a writing CALL |
 | CG03004 | Constraints — MERGE equality is null, non-finite or non-scalar |
 | CG03005 | Constraints — bound MERGE node is null, absent or incompatible with its node pattern |
 | CG03006 | Constraints — repeated or already-bound MERGE node has labels or properties |
@@ -612,15 +615,16 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG03012 | Constraints — a node write omits an implied label required by its node type |
 | CG03013 | Constraints — a relationship or endpoint-label write violates its edge type's source/target node-type membership |
 | CG03014 | Constraints — a data write under a CLOSED graph type requires a new token, leaves a node without a matching node type, or leaves an undeclared label, relationship type or property on an element |
+| CG03015 | Unknown full-text analyzer |
 | CG04007 | Transactions/locking |
 | CG04022 | Transactions/locking |
 | CG04023 | Transactions/locking |
 | CG04024 | Transactions/locking — retryable stale Snapshot MERGE pattern decision |
 | CG04025 | Transactions — schema DDL inside an explicit transaction (Cohesion policy) |
 | CG05001 | Execution/budgets |
-| CG05004 | Execution/budgets — physical work or qualifying 65th hop, including selector search |
+| CG05004 | Execution/budgets — physical work or qualifying 65th hop, including selectors and full-text operations |
 | CG05008 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open |
-| CG05020 | Execution/budgets — retained statement memory, including vectors, points, selector history and output |
+| CG05020 | Execution/budgets — retained statement memory, including vectors, points, selector history, full-text workspace and output |
 | CG05022 | Execution — selected shortest-path record is absent while reconstruction's operation remains active |
 | CG05023 | Execution — invalid bound MERGE pattern lock identity |
 | CG05024 | Execution — aggregate inside a list comprehension predicate or projection |
@@ -633,11 +637,11 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05031 | Internal statement lookup unexpectedly lacks its key; original cause is retained |
 | CG05032 | EXCEPT or INTERSECT retained frames/rows/hash state exceeds the statement memory budget |
 | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
-| CG06006 | Storage/durability |
+| CG06006 | Storage/durability, including malformed catalog index records |
 | CG06012 | Storage/durability |
 | CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
 | CG06018 | Storage/durability |
-| CG06019 | Format — the graph catalog record version differs from 6. Recreate the database. The engine has no legacy reader |
+| CG06019 | Format — the graph catalog record version differs from 7. Recreate the database. The engine has no legacy reader |
 | CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
 | CG08021 | Configuration |
 | CG09019 | Lifecycle |

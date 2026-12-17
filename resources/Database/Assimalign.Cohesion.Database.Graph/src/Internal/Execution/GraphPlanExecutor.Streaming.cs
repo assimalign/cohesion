@@ -157,7 +157,14 @@ internal static partial class GraphPlanExecutor
         }
     }
 
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamMatchClauseAsync(GraphDatabase database,
+    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamMatchClauseAsync(GraphDatabase database,
+        GraphOperation operation, GraphMatchClausePlan clause, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> input,
+        GraphBindingLayout layout, ExpansionBudget budget, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token)
+        => clause is GraphSearchPlan search
+            ? StreamSearchAsync(database, operation, search, input, layout, budget, parameters, token)
+            : StreamPatternAsync(database, operation, clause, input, layout, budget, parameters, token);
+
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamPatternAsync(GraphDatabase database,
         GraphOperation operation, GraphMatchClausePlan clause, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> input,
         GraphBindingLayout layout, ExpansionBudget budget, IReadOnlyDictionary<string, object?>? parameters,
         [EnumeratorCancellation] CancellationToken token)

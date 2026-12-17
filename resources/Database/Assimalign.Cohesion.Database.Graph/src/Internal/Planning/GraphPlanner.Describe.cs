@@ -24,6 +24,7 @@ internal sealed partial class GraphPlanner
         GraphStagePlan => "Stage",
         GqlSetStage => "Set",
         GqlRemoveStage => "Remove",
+        GraphSearchPlan => "FullTextSearch",
         GraphMatchClausePlan { Optional: true } => "OptionalMatch",
         GraphMatchClausePlan => "Match",
         GraphPathSelectionPlan => "SelectPaths",
@@ -125,6 +126,12 @@ internal sealed partial class GraphPlanner
             int rootId = Add(rootName ?? root, parentId, detail: $"filter={plan.MatchClauses.Any(clause => clause.Predicate is not null)}; matches_nothing={plan.MatchesNothing}");
             foreach (var clause in plan.MatchClauses)
             {
+                if (clause is GraphSearchPlan search)
+                {
+                    Add(DescribeOperator(search), rootId, search.Search.Variable, search.Index.Name,
+                        $"analyzer={search.Index.Analyzer}; limit={search.Limit?.ToString(CultureInfo.InvariantCulture) ?? "ALL"}; score={search.Search.Score}");
+                    continue;
+                }
                 // Preserve the familiar single mandatory MATCH description; multiple clauses and
                 // optionals expose their ordered join boundary and local filter/null extension.
                 int clauseId = plan.MatchClauses.Count == 1 && !clause.Optional ? rootId
@@ -142,7 +149,7 @@ internal sealed partial class GraphPlanner
                     if (anchor.Property is not null && _database.Catalog.FindLabel(anchor.Label!, _snapshot) is { } label)
                     {
                         index = _database.Catalog.GetIndexes(label.Id, _snapshot)
-                            .Where(candidate => candidate.PropertyKey == anchor.Property && candidate.IsText == (anchor.Value is GraphTextAnchor))
+                            .Where(candidate => candidate.Properties[0] == anchor.Property && candidate.Kind == (anchor.Value is GraphTextAnchor ? Catalog.GraphIndexKind.Text : Catalog.GraphIndexKind.Exact))
                             .OrderBy(candidate => candidate.Name, StringComparer.Ordinal).FirstOrDefault().Name ?? index;
                     }
                     var shape = path.Shape ?? GraphPathShape.Create(path.Pattern);

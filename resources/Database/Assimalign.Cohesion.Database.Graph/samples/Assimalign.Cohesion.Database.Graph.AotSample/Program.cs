@@ -67,6 +67,9 @@ await Check("MATCH (n:TextSmoke) WHERE n.p STARTS WITH 'abc' RETURN n.k ORDER BY
 await Check("MATCH (n:TextSmoke) WHERE n.p='abcd' RETURN n.k", [[2L]]);
 await Check("MATCH (n:TextSmoke) WHERE n.p CONTAINS '😀😀' RETURN n.k", [[3L]]);
 await session.ExecuteAsync("DROP INDEX text_smoke", cancellationToken: CancellationToken.None);
+await session.ExecuteAsync("CREATE FULLTEXT INDEX ranked FOR (n:TextSmoke) ON EACH [n.p]", cancellationToken: CancellationToken.None);
+await Check("MATCH (n) SEARCH n IN (FULLTEXT INDEX ranked FOR 'ABCD' LIMIT 1) SCORE AS s RETURN n.k, s>0", [[2L,1L]]);
+await session.ExecuteAsync("DROP INDEX ranked", cancellationToken: CancellationToken.None);
 await Check("FOR x IN [1,1] RETURN x UNION FOR x IN [1,2] RETURN x", [[1L],[2L]]);
 await Check("RETURN 1 AS x UNION DISTINCT RETURN 1.0 AS x UNION RETURN 2 AS x", [[1L],[2L]]);
 await Check("FOR x IN [1,1,2] RETURN x EXCEPT ALL RETURN 1 AS x", [[1L],[2L]]);
@@ -286,7 +289,7 @@ foreach (string query in new[] { "INSERT (:SchemaSmoke)", "MATCH (n:SchemaSmoke)
     checks++;
 }
 if ((await schema.GetConstraintsAsync(CancellationToken.None)).Count != 2 ||
-    (await schema.FindIndexAsync("schema_index", CancellationToken.None))?.LabelId != schemaLabel)
+    (await schema.FindIndexAsync("schema_index", CancellationToken.None))?.DefinitionIds[0] != schemaLabel)
 { throw new InvalidOperationException("Named schema AOT discovery failed."); }
 checks++;
 await schema.DropConstraintAsync("schema_exists", CancellationToken.None);

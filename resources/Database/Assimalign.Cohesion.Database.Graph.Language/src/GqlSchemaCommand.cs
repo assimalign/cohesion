@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace Assimalign.Cohesion.Database.Graph.Language;
 
 /// <summary>A standalone schema mutation; names use ordinal, case-sensitive comparison.</summary>
@@ -5,6 +7,10 @@ public sealed record GqlSchemaCommand
 {
     /// <summary>Gets a current graph-type alteration, or null for ordinary schema DDL.</summary>
     public GqlGraphTypeCommand? GraphType { get; init; }
+    /// <summary>
+    /// Gets the full-text target, or null for other commands.
+    /// </summary>
+    public GqlFullTextIndex? FullText { get; init; }
     /// <summary>Gets whether this command drops its target.</summary>
     public bool Drop { get; init; }
     /// <summary>Gets the schema object kind.</summary>
@@ -32,10 +38,18 @@ public sealed record GqlSchemaCommand
     {
         if (GraphType is { } graphType) { return graphType.ToString(); }
         string kind = Kind switch { GqlSchemaObjectKind.RelationshipType => "RELATIONSHIP TYPE", _ => Kind.ToString().ToUpperInvariant() };
-        string prefix = (Drop ? "DROP " : "CREATE ") + (IsText && !Drop ? "TEXT " : "") + kind + (Name is null ? "" : " " + Quote(Name)) +
+        string prefix = (Drop ? "DROP " : "CREATE ") + (FullText is not null ? "FULLTEXT " : IsText && !Drop ? "TEXT " : "") + kind + (Name is null ? "" : " " + Quote(Name)) +
             (IfExists ? Drop ? " IF EXISTS" : " IF NOT EXISTS" : "");
         if (Drop || Kind is GqlSchemaObjectKind.Label or GqlSchemaObjectKind.RelationshipType) { return prefix; }
         string variable = Quote(Variable ?? "n");
+        if (FullText is { } index)
+        {
+            string target = variable + ":" + string.Join("|", index.LabelsOrTypes.Select(Quote));
+            string keys = string.Join(", ", index.Properties.Select(key => variable + "." + Quote(key)));
+            return prefix + " FOR " + (Relationship ? "()-[" + target + "]-()" : "(" + target + ")") +
+                " ON EACH [" + keys + "]" + (index.Analyzer is null ? "" :
+                    " OPTIONS {analyzer: '" + index.Analyzer.Replace("'", "''", System.StringComparison.Ordinal) + "'}");
+        }
         string pattern = variable + ":" + Quote(Definition ?? "");
         string property = variable + "." + Quote(Property ?? "");
         return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +

@@ -223,7 +223,7 @@ public sealed partial class GraphStore
             lock (_sync)
             {
                 foreach (ulong id in _definitionIds)
-                { if (_records.TryGetValue((3, id), out var versions) && versions.Head.Revision == 1) { return true; } }
+                { if (_records.TryGetValue((3, id), out var versions) && versions.Head.Revision is 1 or 2) { return true; } }
                 return false;
             }
         }
