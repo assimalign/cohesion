@@ -101,9 +101,9 @@ equal the document's variable table exactly, in order, and no line containing `C
 string literal, or comment) may appear outside that file in the `src/` C# files of `libraries/Core`
 or `libraries/Hosting`. XML docs name a
 variable with `<see cref="AppEnvironment.Variables.X"/>` instead.
-The platform supplies the full resource ID and the running tier and revision. The kernel agent
-uses the control-plane endpoint to identify managed programs and reads the bootstrap credential
-and transport trust bundle from the supplied paths.
+The platform supplies the full resource ID and the running tier and revision. The control-plane
+endpoint, bootstrap credential path and trust bundle path are reserved: the kernel agent that read
+them was removed (2026-12-17).
 
 The contract lives on `AppEnvironment` because that type was always meant to hold it: it has been
 Cohesion's process-environment reader since the initial push, `ResourceEnvironment` was created

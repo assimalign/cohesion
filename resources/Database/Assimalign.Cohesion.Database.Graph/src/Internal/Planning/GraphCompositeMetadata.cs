@@ -10,6 +10,7 @@ internal static class GraphCompositeMetadata
         null => DatabaseType.Null, bool => DatabaseType.Boolean, sbyte => DatabaseType.Int8,
         byte or short => DatabaseType.Int16, ushort or int => DatabaseType.Int32, uint or long => DatabaseType.Int64,
         float => DatabaseType.Float32, double => DatabaseType.Float64, decimal or ulong => DatabaseType.Decimal,
+        DatabaseVector => DatabaseType.Vector, Protocol.GraphPoint => DatabaseType.Geometry,
         string => DatabaseType.String, DateOnly => DatabaseType.Date, DateTimeOffset => DatabaseType.DateTimeOffset,
         _ => DatabaseType.Null,
     };

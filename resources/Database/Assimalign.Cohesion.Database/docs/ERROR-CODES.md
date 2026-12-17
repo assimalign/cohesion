@@ -590,13 +590,13 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG01023 | Warning — statically named entity property is unknown database-wide in a read-only statement |
 | CG01024 | Binding/names — a CALL result shadows an outer binding, including imported names and star expansion |
 | CG01025 | Warning — OPTIONAL modifies a unit CALL, which already preserves each incoming row |
-| CG02009 | Values/types |
-| CG02013 | Values/types |
+| CG02009 | Graph element size limit, including the 8,092-byte ordinary fields and 16 MiB logical record |
+| CG02013 | Value error including invalid point coordinates, CRS, point member, vector dimension or component, and vector inequality |
 | CG02014 | Values/types — invalid list-operation source or numeric slice-bound kind/range |
 | CG02015 | Values/types — reduce or list predicate source is neither list nor NULL |
 | CG02016 | Values/types — runtime correlated argument has an incompatible entity kind |
 | CG02017 | Composite operand result shapes are incompatible |
-| CG03003 | Schema/constraints, including inspecting, updating, matching or returning an entity deleted earlier in a statement with a writing CALL |
+| CG03003 | Schema, parameter or constraint mismatch, invalid GraphPoint construction, unsupported exact index key including point or vector, and inspecting, updating, matching or returning an entity deleted earlier in a statement with a writing CALL |
 | CG03004 | Constraints — MERGE equality is null, non-finite or non-scalar |
 | CG03005 | Constraints — bound MERGE node is null, absent or incompatible with its node pattern |
 | CG03006 | Constraints — repeated or already-bound MERGE node has labels or properties |
@@ -616,7 +616,7 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05001 | Execution/budgets |
 | CG05004 | Execution/budgets — physical work or qualifying 65th hop, including selector search |
 | CG05008 | Statement parsing, planning or execution needs more execution stack than the executing thread has left; the statement fails and the session stays open |
-| CG05020 | Execution/budgets — retained statement memory, including selector history and output |
+| CG05020 | Execution/budgets — retained statement memory, including vectors, points, selector history and output |
 | CG05022 | Execution — selected shortest-path record is absent while reconstruction's operation remains active |
 | CG05023 | Execution — invalid bound MERGE pattern lock identity |
 | CG05024 | Execution — aggregate inside a list comprehension predicate or projection |
@@ -631,10 +631,10 @@ transaction-state diagnostics; it allocates no new identity. These changes add n
 | CG05033 | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
 | CG06006 | Storage/durability |
 | CG06012 | Storage/durability |
-| CG06017 | Storage/durability |
+| CG06017 | Unsupported Graph record or tree registration version, including format 5 during clean or crash open |
 | CG06018 | Storage/durability |
 | CG06019 | Format — the graph catalog record version differs from 6. Recreate the database. The engine has no legacy reader |
-| CG07005 | Protocol/transport |
+| CG07005 | Protocol or transport error including malformed typed values and invalid result headers |
 | CG08021 | Configuration |
 | CG09019 | Lifecycle |
 
@@ -787,7 +787,8 @@ failures use the binding category; return-type failures use the value category.
 `SpatialErrorCode` independently. `IsValid` reports a `SpatialValidity`
 reason for invalid topology without throwing.
 
-Geometry and geography remain unsupported in model columns and parameters.
+General geometry and geography remain unsupported in model columns and parameters.
+Graph accepts its own point value with a shared XY coordinate and optional Z.
 The model refusal codes are `CS05057` for SQL, `CD02008` for Documents,
 `CG03003` for Graph and `CV02017` for KeyValuePair. SQL compiled schemas
 report `UnsupportedType`.
