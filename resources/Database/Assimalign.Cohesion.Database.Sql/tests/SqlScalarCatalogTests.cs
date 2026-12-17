@@ -118,7 +118,9 @@ public sealed partial class SqlScalarCatalogTests
                 actual.ShouldNotBe(reference, line);
             }
         }
-        differences.ShouldBe(62);
+        // The reference server lacked PostGIS. The two spatial types now bind,
+        // so each of the eight nonspatial signatures fails at overload resolution.
+        differences.ShouldBe(78);
     }
 
     private sealed class NiladicFunction : SqlScalarFunction

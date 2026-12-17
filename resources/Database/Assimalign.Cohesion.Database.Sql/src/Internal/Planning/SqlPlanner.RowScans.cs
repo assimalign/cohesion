@@ -187,7 +187,7 @@ internal sealed partial class SqlPlanner
             { throw new SqlPlanningException("CS01069", ErrorMessages.JsonFunctionSignature, expression.Location); }
             outputs.Add(new SqlCatalogColumn(name, type.Storage,
                 collation: type.Storage.Type is DatabaseType.String or DatabaseType.Character ? _catalog.DefaultCollation : null,
-                domainName: type.IsDomain ? type.Name : null));
+                domainName: type.IsDomain ? type.Name : null) { Spatial = type.Spatial });
         }
         var children = new SqlJsonTableScan[path.Nested.Count];
         int depth = 1;
@@ -207,7 +207,8 @@ internal sealed partial class SqlPlanner
         {
             if (string.IsNullOrWhiteSpace(names[i])) { throw new SqlPlanningException("CS05013", ErrorMessages.DerivedColumnName); }
             var column = columns[i];
-            columns[i] = new SqlCatalogColumn(names[i], column.Type, column.IsNullable, collation: column.Collation, domainName: column.DomainName);
+            columns[i] = new SqlCatalogColumn(names[i], column.Type, column.IsNullable, collation: column.Collation, domainName: column.DomainName)
+                { Spatial = column.Spatial };
         }
     }
 }

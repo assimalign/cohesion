@@ -1,5 +1,12 @@
 # Assimalign.Cohesion.Database.Sql.Protocol design
 
+## Spatial cells
+
+Execute parameters and result rows carry the shared self-delimiting
+EWKB component with tag 22 for geometry or 23 for geography. ResultHeader
+uses the same byte and no extra element field. NULL uses the ordinary null
+component. The receiving client checks the family against the header.
+
 ## Array cells in Execute and results
 
 ResultHeader begins with a big-endian Int32 column count. Each entry has a name,

@@ -52,6 +52,10 @@ internal static class SqlValueComparer
             return left is SqlEnumValue firstLabel && right is SqlEnumValue secondLabel
                 ? SqlEnumOperations.Compare(firstLabel, secondLabel) : throw SqlEnumOperations.Mismatch();
         }
+        if (left is DatabaseGeometry or DatabaseGeography || right is DatabaseGeometry or DatabaseGeography)
+        {
+            throw new SqlExecutionException(SqlExecutionException.UnsupportedCode, ErrorMessages.SpatialComparison);
+        }
         if (left is SqlArray firstArray && right is SqlArray secondArray) { return firstArray.Compare(secondArray, collation); }
         if (left is SqlCharacter firstCharacter) { left = firstCharacter.Text; }
         if (right is SqlCharacter secondCharacter) { right = secondCharacter.Text; }

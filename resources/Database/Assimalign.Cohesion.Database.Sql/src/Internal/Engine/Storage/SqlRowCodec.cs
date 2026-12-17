@@ -58,7 +58,7 @@ internal static class SqlRowCodec
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
     /// row layouts and physical index registrations, including posting trees and analyzers.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 48;
+    internal const int RecordSpaceFormatVersion = 49;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
@@ -219,7 +219,6 @@ internal static class SqlRowCodec
                 if (next < dropped.Count && dropped[next] == physical)
                 {
                     next++;
-                    ValidateStorageType(reader.PeekType());
                     reader.Skip();
                     continue;
                 }
@@ -358,7 +357,6 @@ internal static class SqlRowCodec
     /// </summary>
     internal static void AppendValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation? collation = null)
     {
-        ValidateStorageType(type);
         if (value is null)
         {
             writer.AppendNull();
@@ -368,6 +366,8 @@ internal static class SqlRowCodec
         switch (type)
         {
             case DatabaseType.String when value is SqlEnumValue label: writer.AppendInt32(label.Label.Id); break;
+            case DatabaseType.Geometry: writer.AppendGeometry((DatabaseGeometry)value); break;
+            case DatabaseType.Geography: writer.AppendGeography((DatabaseGeography)value); break;
             case DatabaseType.Array: DatabaseValueCodec.Append(writer, ((SqlArray)value).ToClr()); break;
             case DatabaseType.Boolean: writer.AppendBoolean((bool)value); break;
             case DatabaseType.Int8: writer.AppendInt8((sbyte)value); break;
@@ -402,25 +402,13 @@ internal static class SqlRowCodec
         _ => 0,
     };
 
-    // The shared reader understands spatial components. The SQL variable-width
-    // length walk only knows scalar terminators and must never scan an EWKB body.
-    private static void ValidateStorageType(DatabaseType type)
-    {
-        if (type is DatabaseType.Geometry or DatabaseType.Geography)
-        {
-            throw new SqlExecutionException(SqlExecutionException.UnsupportedCode,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnStorageUnsupported, type));
-        }
-    }
-
     internal static int ComponentLength(ReadOnlySpan<byte> source)
     {
         var reader = new DatabaseKeyReader(source);
         var type = reader.PeekType();
-        ValidateStorageType(type);
-        if (type == DatabaseType.Array)
+        if (type is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography)
         {
-            // Joint rewrite sizing can encounter arrays in dropped positions.
+            // Joint rewrites can encounter arrays and EWKB in dropped positions.
             // The scalar length walk below assumes one tag per payload.
             return DatabaseValueCodec.EncodeComponent(DatabaseValueCodec.Read(ref reader)).Length;
         }
@@ -479,7 +467,6 @@ internal static class SqlRowCodec
     /// <exception cref="DatabaseTypeException">The component is malformed, truncated, or of another type.</exception>
     internal static object? ReadValue(ref DatabaseKeyReader reader, DatabaseType type, DatabaseTypeInfo? element = null)
     {
-        ValidateStorageType(type);
         if (reader.PeekType() == DatabaseType.Null)
         {
             return reader.ReadNull();
@@ -487,6 +474,8 @@ internal static class SqlRowCodec
 
         return type switch
         {
+            DatabaseType.Geometry => reader.ReadGeometry(),
+            DatabaseType.Geography => reader.ReadGeography(),
             DatabaseType.Array when element is not null => ReadArray(ref reader, element),
             DatabaseType.Boolean => reader.ReadBoolean(),
             DatabaseType.Int8 => reader.ReadInt8(),

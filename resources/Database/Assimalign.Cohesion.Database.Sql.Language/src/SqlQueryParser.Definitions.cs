@@ -53,8 +53,15 @@ public sealed partial class SqlQueryParser
         {
             AddTypeModifierDiagnostic(subject, ErrorMessages.TextExpressionOnly, start, _lastTokenEnd, "CS05100");
         }
+        string baseName = type;
         type += arguments;
-        if (_parseDiagnostics.Count == diagnosticsBeforeType &&
+        if (arguments.Length != 0 && SqlTypeModifiers.IsSpatial(baseName))
+        {
+            // The normalized type text retains the subtype and SRID. A shared
+            // DatabaseTypeInfo carries only the family for a spatial value.
+            resolvedType = new DatabaseTypeInfo(SqlTypeModifiers.StorageType(baseName)!.Value);
+        }
+        else if (_parseDiagnostics.Count == diagnosticsBeforeType &&
             SqlTypeModifiers.TrySplit(type, out string name, out int? first, out int? second))
         {
             if (SqlTypeModifiers.GetError(name, first, second, out string code, isDelimited: type.StartsWith('"')) is { } error)
@@ -76,7 +83,7 @@ public sealed partial class SqlQueryParser
                 if (lexer.Current.Type == TokenType.Integer) { Advance(ref lexer); }
                 Expect(ref lexer, TokenType.RightBracket, _errorArrayTypeClosingExpected);
             }
-            if (resolvedType is null || lexer.Current.Type == TokenType.LeftBracket || IsWord(ref lexer, "ARRAY"))
+            if (resolvedType is null || resolvedType.Type is DatabaseType.Geometry or DatabaseType.Geography || lexer.Current.Type == TokenType.LeftBracket || IsWord(ref lexer, "ARRAY"))
             {
                 AddTypeModifierDiagnostic(subject, ErrorMessages.SqlQueryParserParseDefinitionTypeVoid, arrayStart, _lastTokenEnd, "CK00001");
                 resolvedType = null;

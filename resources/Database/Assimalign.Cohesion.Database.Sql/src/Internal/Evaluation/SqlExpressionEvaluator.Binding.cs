@@ -243,6 +243,29 @@ internal sealed partial class SqlExpressionEvaluator
         }
         var left = Bind(binary.Left, out SqlCollationCandidate leftCollation, statisticsInput: statisticsInput);
         var right = Bind(binary.Right, out SqlCollationCandidate rightCollation, statisticsInput: statisticsInput);
+        if (binary.Operator is SqlBinaryOperator.QueryPhrase or SqlBinaryOperator.DoubleAmpersand)
+        {
+            var first = StaticTypeOf(binary.Left);
+            var second = StaticTypeOf(binary.Right);
+            if (SqlSpatialModifier.IsSpatial(first) || SqlSpatialModifier.IsSpatial(second))
+            {
+                // An untyped WKT literal takes the family of the other operand.
+                if (binary.Left is SqlLiteralExpression { LiteralType: SqlLiteralType.String } && left is SqlBoundConstant { Value: string a })
+                {
+                    left = new SqlBoundConstant(SqlSpatial.Input(a, second));
+                }
+                else if (binary.Right is SqlLiteralExpression { LiteralType: SqlLiteralType.String } && right is SqlBoundConstant { Value: string b })
+                {
+                    right = new SqlBoundConstant(SqlSpatial.Input(b, first));
+                }
+                else if (first != second && first != DatabaseType.Null && second != DatabaseType.Null)
+                {
+                    throw new SqlPlanningException("CS02055", ErrorMessages.SpatialPairRequired, binary.Location);
+                }
+                collation = default;
+                return new SqlBoundBinary(binary.Operator, left, right, new SqlBoundCollation(Collation.Binary), binary.Location);
+            }
+        }
         // A query selects the search signature in either position. Its other
         // operand must be a query or an unknown literal that can become one.
         if (binary.Operator is SqlBinaryOperator.TextMatch or SqlBinaryOperator.QueryPhrase ||
@@ -365,6 +388,7 @@ internal sealed partial class SqlExpressionEvaluator
 
     private static SqlBoundExpression BindCharacterComparand(SqlExpression syntax, SqlBoundExpression bound, DatabaseType otherType)
     {
+        SqlSpatial.RequireComparable(otherType);
         if (otherType != DatabaseType.Character) { return bound; }
         while (syntax is SqlCollateExpression collate) { syntax = collate.Operand; }
         // Untyped literals/parameters take the CHAR operand's identity without length coercion.
@@ -1121,8 +1145,28 @@ internal sealed partial class SqlExpressionEvaluator
         {
             arguments = BindArguments(call.Arguments, out collation, statisticsInput: function is SqlStatisticsFunction);
         }
+        if (function.Name is "MIN" or "MAX" || call.Quantifier == SqlSetQuantifier.Distinct)
+        {
+            for (int i = 0; i < arguments.Length; i++) { RequireComparable(call.Arguments[i], arguments[i]); }
+        }
         BindParameterCoercions(function, call.Arguments, arguments, collation);
         return arguments;
+    }
+
+    // Use the binding we already paid for. Resolving a qualified column or a
+    // function overload a second time would allocate on ordinary GROUP/ORDER BY.
+    internal void RequireComparable(SqlExpression syntax, SqlBoundExpression bound)
+    {
+        var type = bound switch
+        {
+            SqlBoundColumn column when _valueOrdinals?.ContainsKey(syntax) != true &&
+                (uint)(column.Ordinal - GenerationOffset) < (uint)_columns.Count =>
+                _columns[column.Ordinal - GenerationOffset].Type.Type,
+            SqlBoundCall call when !call.Function.ReturnType.IsPseudo => call.Function.ReturnType.Storage.Type,
+            SqlBoundCast cast => cast.Target.Storage.Type,
+            _ => StaticTypeOf(syntax),
+        };
+        SqlSpatial.RequireComparable(type);
     }
 
     /// <summary>Resolves named types before CHAR bounds, domain checks and STRICT dispatch.</summary>

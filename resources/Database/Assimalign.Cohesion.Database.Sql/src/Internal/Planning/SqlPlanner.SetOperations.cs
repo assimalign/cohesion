@@ -70,6 +70,8 @@ internal sealed partial class SqlPlanner
         {
             var a = SetColumn(first.Projections[i], first.Columns);
             var b = SetColumn(second.Projections[i], second.Columns);
+            SqlSpatial.RequireComparable(a.Type.Type);
+            SqlSpatial.RequireComparable(b.Type.Type);
             // PostgreSQL parse_coerce.c:1362-1387,1455-1457: unknowns do not choose
             // a category; an all-unknown pair becomes text. Domains survive identical inputs.
             var type = a.Unknown

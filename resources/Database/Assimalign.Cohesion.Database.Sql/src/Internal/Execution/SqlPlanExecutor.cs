@@ -2318,6 +2318,10 @@ internal sealed partial class SqlPlanExecutor
             {
                 throw SqlEnumOperations.Mismatch();
             }
+            if (SqlSpatialModifier.IsSpatial(column.Type.Type))
+            {
+                return SqlSpatial.Input(value, column.Type.Type, column.Spatial, column.Name);
+            }
             if (column.Type.Type == DatabaseType.Array) { return SqlArray.ConvertTo(value, column.Type, explicitCast); }
             if (value is SqlArray) { throw SqlArray.Invalid(); }
             object converted = column.Type.Type switch

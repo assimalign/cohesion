@@ -243,6 +243,8 @@ internal sealed partial class SqlPlanner
                         var leftColumn = previous?.Column ?? allColumns[leftOrdinal];
                         var previousRight = scope.MergedColumn(rightOrdinal);
                         var rightColumn = previousRight?.Column ?? allColumns[rightOrdinal];
+                        SqlSpatial.RequireComparable(leftColumn.Type.Type);
+                        SqlSpatial.RequireComparable(rightColumn.Type.Type);
                         var common = UsingType(leftColumn.Type, rightColumn.Type, name, statement);
                         bool sameDomain = string.Equals(leftColumn.DomainName, rightColumn.DomainName, StringComparison.OrdinalIgnoreCase);
                         string? domain = leftColumn.DomainName;
@@ -397,7 +399,7 @@ internal sealed partial class SqlPlanner
 
         static SqlCatalogColumn Nullable(SqlCatalogColumn column) => column.IsNullable ? column
             : new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral,
-                column.Collation, column.DomainName, column.DefaultFunctionCalls) { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation };
+                column.Collation, column.DomainName, column.DefaultFunctionCalls) { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation, Spatial = column.Spatial };
 
         void Add(SqlRelationReference reference, bool nullable, HashSet<int>? inaccessible)
         {
@@ -418,7 +420,7 @@ internal sealed partial class SqlPlanner
             bindings.Add(new SqlRelationBinding(source, reference, allColumns.Count));
             allColumns.AddRange(source.Columns.Select(column => nullable && !column.IsNullable
                 ? new SqlCatalogColumn(column.Name, column.Type, true, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls)
-                    { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation }
+                    { HasSynthesizedName = column.HasSynthesizedName, Generation = column.Generation, Spatial = column.Spatial }
                 : column));
         }
     }

@@ -14,6 +14,10 @@ internal sealed partial class SqlPlanner
     private IReadOnlyList<SqlBoundOrdering> BindSelectOrdering(SqlSelectExpression select, SqlExpressionEvaluator scope,
         IReadOnlyList<SqlProjection> projections, Dictionary<SqlExpression, int> outputs, int width)
     {
+        if (select.IsDistinct && select.DistinctOn.Count == 0)
+        {
+            for (int i = 0; i < projections.Count; i++) { SqlSpatial.RequireComparable(projections[i].Type); }
+        }
         return select.DistinctOn.Count == 0 ? BindOrdering(select.OrderBy, scope.ForOrdering(projections, outputs, width))
             : BindDistinctOnOrdering(select, projections, outputs, scope, width);
     }
@@ -62,6 +66,7 @@ internal sealed partial class SqlPlanner
         {
             if (orderingScope.HasOutputValues) { ValidateOrderingCalls(expression, orderingScope); }
             var value = orderingScope.Bind(expression, out var collation);
+            orderingScope.RequireComparable(expression, value);
             result.Add(new SqlBoundOrdering(value, descending, nullsFirst, collation));
             result.HasComputedColumn |= value is SqlBoundColumn && UnwrapCollation(expression) is not SqlColumnReferenceExpression;
         }

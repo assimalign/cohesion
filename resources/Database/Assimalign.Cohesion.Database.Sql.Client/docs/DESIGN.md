@@ -1,5 +1,14 @@
 # Database.Sql.Client — Design
 
+## Spatial parameters and results
+
+Pass `DatabaseGeometry` or `DatabaseGeography` through the ordinary SQL
+parameter collection. Execute and result rows use shared component tags
+22 and 23 with EWKB, on both in-memory and TCP connections. The result
+header carries the same family tag. A non-NULL spatial cell must match its
+header. `GetValue` and `GetFieldValue<T>` return the immutable public value.
+A vector result remains a protocol error.
+
 ## Array parameters and results
 
 The Execute exchange accepts one-dimensional arrays of supported CLR

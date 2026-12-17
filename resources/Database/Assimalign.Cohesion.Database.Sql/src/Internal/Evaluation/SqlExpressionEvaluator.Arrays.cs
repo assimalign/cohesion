@@ -21,7 +21,7 @@ internal sealed partial class SqlExpressionEvaluator
         var type = StaticTypeOf(input);
         if (type == DatabaseType.Null || UntypedArrayArgument(input))
         { throw SqlEvaluationException.FunctionArgumentTypeMismatch(call.FunctionName, ErrorMessages.ArrayAggregateUnknown, "ARRAY_AGG(value)"); }
-        if (type == DatabaseType.Array || SourceDomain(input) is not null) { throw SqlArray.Invalid(); }
+        if (type == DatabaseType.Array || SqlSpatialModifier.IsSpatial(type) || SourceDomain(input) is not null) { throw SqlArray.Invalid(); }
         if (type == DatabaseType.Json && call.Quantifier == SqlSetQuantifier.Distinct)
         { throw new SqlPlanningException("CS05032", ErrorMessages.JsonAggregateDistinctType, input.Location); }
         return new SqlArrayAggregateFunction(OutputTypeInfo(input) ?? new DatabaseTypeInfo(type));
@@ -35,7 +35,7 @@ internal sealed partial class SqlExpressionEvaluator
         {
             RejectEnumElement(element);
             type = CombineRowType(type, element);
-            if (type == DatabaseType.Array || SourceDomain(element) is not null) { throw SqlArray.Invalid(); }
+            if (type == DatabaseType.Array || SqlSpatialModifier.IsSpatial(type) || SourceDomain(element) is not null) { throw SqlArray.Invalid(); }
         }
         return new DatabaseTypeInfo(type == DatabaseType.Null ? DatabaseType.String : type);
     }
@@ -240,7 +240,7 @@ internal sealed partial class SqlExpressionEvaluator
         RejectEnumElement(syntax);
         var type = StaticTypeOf(syntax);
         if (type == DatabaseType.Int64) { type = TableArgumentType(syntax); }
-        if (type == DatabaseType.Array) { throw SqlArray.Invalid().At(syntax.Location); }
+        if (type == DatabaseType.Array || SqlSpatialModifier.IsSpatial(type)) { throw SqlArray.Invalid().At(syntax.Location); }
         return type == DatabaseType.Null ? null : new DatabaseTypeInfo(type);
     }
 

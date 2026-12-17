@@ -25,9 +25,9 @@ namespace Assimalign.Cohesion.Database.Sql;
 /// <b>A domain</b> (PostgreSQL's <c>CREATE DOMAIN</c>, <c>src/backend/commands/typecmds.c</c>) is a
 /// named base type with an optional check: a column of the domain stores the base type, and every
 /// write that assigns the domain, and every CAST to it, evaluates the check, as a column CHECK is
-/// evaluated: only FALSE refuses the value, so NULL and a NULL result pass. A domain is always over a
-/// built-in type in this iteration, and its base type's length, precision and scale bound its
-/// values. A function parameter or result of a domain type is its base type: overload resolution
+/// evaluated. Only FALSE refuses the value. SQL domains can also extend enums and constrained
+/// spatial domains. Base type bounds and spatial modifiers apply before domain checks.
+/// A function parameter or result of a domain type is its base type: overload resolution
 /// and signature identity reduce a domain to its base, as PostgreSQL's <c>func_get_detail</c> does.
 /// </para>
 /// <para>
@@ -58,13 +58,20 @@ public sealed class SqlType : IEquatable<SqlType>
         Check = check;
     }
 
-    internal SqlEnumDefinition? Enum { get; private set; }
+    // Built-in modifiers and a domain's enum definition are mutually exclusive.
+    private object? _definition;
+    internal SqlSpatialModifier? Spatial => _definition as SqlSpatialModifier;
+
+    internal static SqlType WithSpatialModifier(DatabaseType type, SqlSpatialModifier modifier)
+        => new(modifier.Format(type), new DatabaseTypeInfo(type), isPseudo: false) { _definition = modifier };
+
+    internal SqlEnumDefinition? Enum => _definition as SqlEnumDefinition;
     internal bool IsEnum => Enum is not null && BaseType == Text;
 
     internal static SqlType CreateEnum(SqlEnumDefinition definition)
     {
         var type = CreateSqlDomain(definition.Name, Text, null, null, false);
-        type.Enum = definition;
+        type._definition = definition;
         return type;
     }
 
@@ -74,11 +81,11 @@ public sealed class SqlType : IEquatable<SqlType>
 
     internal static SqlType CreateSqlDomain(string name, SqlType baseType, SqlScalarFunction? check, string? defaultLiteral, bool notNull)
     {
-        var domain = CreateDomainCore(name, baseType, check, sqlDefined: true);
-        domain.DefaultLiteral = defaultLiteral;
-        domain.IsNotNull = notNull;
+        var domain = CreateDomainCore(name, baseType, check ?? baseType.Check, sqlDefined: true);
+        domain.DefaultLiteral = defaultLiteral ?? baseType.DefaultLiteral;
+        domain.IsNotNull = notNull || baseType.IsNotNull;
         domain.IsSqlDefined = true;
-        domain.Enum = baseType.Enum;
+        domain._definition = baseType._definition;
         return domain;
     }
 
@@ -191,11 +198,14 @@ public sealed class SqlType : IEquatable<SqlType>
     /// </summary>
     public static SqlType AnyNumeric { get; } = new("ANYNUMERIC", new DatabaseTypeInfo(DatabaseType.Null), isPseudo: true);
 
+    internal static SqlType Geometry { get; } = Create("GEOMETRY", DatabaseType.Geometry);
+    internal static SqlType Geography { get; } = Create("GEOGRAPHY", DatabaseType.Geography);
+
     /// <summary>Gets the built-in storage types, in declaration order; the pseudo-types are not among them.</summary>
     internal static SqlType[] BuiltIn { get; } =
     [
         Boolean, TinyInt, SmallInt, Integer, BigInt, Real, Double, Numeric, Text, Character, Binary,
-        Date, Time, Timestamp, TimestampTz, Interval, Uuid, Json, Jsonb,
+        Date, Time, Timestamp, TimestampTz, Interval, Uuid, Json, Jsonb, Geometry, Geography,
     ];
 
     /// <summary>Creates <c>NUMERIC(precision, scale)</c>.</summary>
@@ -300,7 +310,7 @@ public sealed class SqlType : IEquatable<SqlType>
             throw new ArgumentException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlTypeCreateDomainCoreArgument, name, baseType.Name), nameof(baseType));
         }
-        if (baseType.IsDomain && !(sqlDefined && baseType.IsEnum))
+        if (baseType.IsDomain && !(sqlDefined && (baseType.IsEnum || baseType.Spatial is not null)))
         {
             throw new ArgumentException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlTypeCreateDomainCoreArgument2, name, baseType.Name, baseType.BaseType!.Name), nameof(baseType));

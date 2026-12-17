@@ -422,7 +422,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05108 | Rank weight array has fewer than four entries (2202E) |
 | CS05109 | Rank weight array contains NULL (22004) |
 | CS05110 | Indexed term exceeds 1,024 UTF-8 bytes (54000) |
-| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 48. The marker check precedes any file write |
+| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 49. The marker check precedes any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.
