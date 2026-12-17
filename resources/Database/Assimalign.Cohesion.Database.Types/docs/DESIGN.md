@@ -219,6 +219,11 @@ references makes cross-model ordering a compile-time fact rather than a conventi
   hashes. The reader returns the canonical comparison value for folding collations;
   row/value storage retains original spelling. Binary keys keep their prior bytes.
 - **Collation identifiers.** Only 0, 2 and 3 are valid. Reading or skipping a key validates its identifier.
+- **Strict UTF-8.** A string component in a key, value or array must contain complete,
+  well-formed UTF-8 after zero unescaping. Invalid bytes raise `DatabaseTypeException`
+  with `CK02016`. An encoded U+FFFD is valid. `Skip` checks each run between escaped
+  zeros in place, since U+0000 can only occur between complete scalars. Binary
+  components and bytewise index bounds have no UTF-8 requirement.
 - **Decimal as normalized scientific notation** (sign byte, biased base-10 exponent,
   significant digits `+1`, terminator; negatives stored complemented) rather than
   scaled-integer bit tricks. `System.Decimal`'s 96-bit mantissa + scale

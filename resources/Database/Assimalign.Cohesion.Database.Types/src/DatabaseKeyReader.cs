@@ -15,6 +15,8 @@ namespace Assimalign.Cohesion.Database.Types;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Types.DatabaseKeyReader.DebugView))]
 public ref struct DatabaseKeyReader
 {
+    private static readonly UTF8Encoding _strictUtf8 = new(false, true);
+
     private readonly ReadOnlySpan<byte> _source;
     private int _position;
 
@@ -38,8 +40,8 @@ public ref struct DatabaseKeyReader
     /// self-delimiting, so a caller that does not need a component (the SQL engine's
     /// rows skip the component a dropped column left behind) walks past it without
     /// allocating its string or byte payload or parsing its digits. The component is
-    /// checked as strictly as the typed read would check it: its type tag, its collation
-    /// for a string, its escape sequences and terminator, and its length.
+    /// checked as strictly as the typed read, including the tag, collation and UTF-8
+    /// for a string, escape sequences, terminator and length.
     /// </summary>
     /// <exception cref="DatabaseTypeException">
     /// The reader is at the end of the key, or the component is malformed or truncated.
@@ -90,7 +92,7 @@ public ref struct DatabaseKeyReader
                 break;
             case DatabaseType.String:
                 Collation.FromId(Take());
-                KeyComponentEncoding.SkipEscaped(_source, ref _position);
+                KeyComponentEncoding.SkipEscaped(_source, ref _position, validateUtf8: true);
                 break;
             case DatabaseType.Binary:
                 KeyComponentEncoding.SkipEscaped(_source, ref _position);
@@ -260,6 +262,7 @@ public ref struct DatabaseKeyReader
     /// </summary>
     /// <param name="collation">The collation the component was encoded under.</param>
     /// <returns>The canonical comparison value; folding collations do not preserve original spelling.</returns>
+    /// <exception cref="DatabaseTypeException">The component is malformed or contains invalid UTF-8.</exception>
     public string ReadString(out Collation collation)
     {
         Expect(DatabaseType.String);
@@ -269,7 +272,15 @@ public ref struct DatabaseKeyReader
     private string ReadStringPayload(out Collation collation)
     {
         collation = Collation.FromId(Take());
-        return Encoding.UTF8.GetString(KeyComponentEncoding.ReadEscaped(_source, ref _position));
+        byte[] bytes = KeyComponentEncoding.ReadEscaped(_source, ref _position);
+        try
+        {
+            return _strictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new DatabaseTypeException(ErrorMessages.StringUtf8Invalid, exception);
+        }
     }
 
     /// <summary>

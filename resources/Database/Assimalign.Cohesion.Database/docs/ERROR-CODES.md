@@ -709,6 +709,7 @@ and invariant exceptions and lower child-root typed failures retain their docume
 | CK02013 | Invalid or inconsistent spatial reference identifier | — |
 | CK02014 | Unsupported geographic SRID or out-of-range longitude or latitude | — |
 | CK02015 | Length, precision or scale on a spatial type descriptor | — |
+| CK02016 | Invalid UTF-8 in a string component read or skipped in a key, value or array | — |
 | CK03001 | Logical database or storage already exists | — |
 | CK03002 | Logical database is absent | — |
 | CK04001 | Requested isolation level is unsupported | — |

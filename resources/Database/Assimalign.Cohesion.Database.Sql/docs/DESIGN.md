@@ -13013,6 +13013,12 @@ older/newer format refusals from a damaged marker-free/current-format catalog. F
 require this common corruption classification, retained causes and unchanged files; the
 six superseded exception-type assertions are strengthened to this contract, not bypassed.
 
+Invalid UTF-8 in a typed string raises `CK02016` in the component reader. Heap rows,
+script data receipts and covered index keys or included values report `CK06003`
+with the row location and retain the type exception. Catalog reads follow the
+same located corruption path as other malformed components. Index separators
+and range bounds are compared as bytes and never decoded as row values.
+
 ## Cascade lock retries (#1420, D2)
 
 DELETE prepares its complete cascade and SET NULL/DEFAULT work before the coordinator's
