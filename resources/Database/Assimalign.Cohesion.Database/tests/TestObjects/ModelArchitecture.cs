@@ -163,6 +163,9 @@ internal static class ModelArchitecture
         if (normalized.Contains("/Assimalign.Cohesion.Database.Indexing/shared/Build/", StringComparison.Ordinal)) { return Layer.Storage; }
         if (normalized.Contains("/src/Internal/Storage/", StringComparison.Ordinal) || normalized.Contains("/src/Storage/", StringComparison.Ordinal)) { return Layer.Storage; }
         if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal) || normalized.Contains("/src/Catalog/", StringComparison.Ordinal)) { return Layer.Catalog; }
+        // Event throttles and their shared test assertions are infrastructure for every layer.
+        if (normalized.EndsWith("/Assimalign.Cohesion.Database/shared/EventThrottle/DatabaseEventThrottle.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/Assimalign.Cohesion.Database/shared/EventThrottleTests/EventThrottleAssertions.cs", StringComparison.Ordinal)) { return Layer.Infrastructure; }
         // Resources, assembly attributes and their generated accessors are shared infrastructure.
         if (normalized.Contains("/Properties/", StringComparison.Ordinal) || normalized.EndsWith("/ErrorMessages.g.cs", StringComparison.Ordinal) || normalized.EndsWith("/Resources.g.cs", StringComparison.Ordinal)
             || normalized.EndsWith(".AssemblyInfo.cs", StringComparison.Ordinal) || normalized.EndsWith(".AssemblyAttributes.cs", StringComparison.Ordinal)) { return Layer.Infrastructure; }

@@ -21,6 +21,7 @@ using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Tests;
 
 using Assimalign.Cohesion.Database.Sql.Protocol;
 
@@ -36,7 +37,48 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 [Collection(nameof(SqlDatabaseEventSourceCollection))]
 public sealed partial class SqlDatabaseEventSourceTests
 {
+    public SqlDatabaseEventSourceTests()
+    {
+        // A previous test may have reported any of these process-wide events.
+        SqlDatabaseEventSource.Log.ResetThrottlesForTest();
+    }
+
     private static readonly string[] _sessionClosedPayload = ["sessionId", "reason", "durationMilliseconds"];
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Each repeatable event has its own interval and exact total")]
+    public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
+    {
+        var source = SqlDatabaseEventSource.Log;
+        await using var engine = SqlDatabaseEngine.Create(UniqueEngineName(), new SqlDatabaseEngineOptions());
+        var session = new StubServerSession();
+        var database = new DatabaseName("db");
+
+        EventThrottleAssertions.Verify(source, 2, EventLevel.Warning, () => source.TotalRejectedSessions,
+            timestamp => source.SessionRejected(engine, "SessionLimit", 1, 1, timestamp));
+        EventThrottleAssertions.Verify(source, 3, EventLevel.Warning, () => source.TotalRefusedHandshakes,
+            timestamp => source.HandshakeRefused(session, "db", "user", ProtocolErrorCode.AuthenticationFailed, "refused", timestamp));
+        EventThrottleAssertions.Verify(source, 4, EventLevel.Warning, () => source.TotalHandshakeTimeouts,
+            timestamp => source.HandshakeTimedOut(session, TimeSpan.FromSeconds(1), timestamp));
+        EventThrottleAssertions.Verify(source, 6, EventLevel.Warning, () => source.TotalProtocolViolations,
+            timestamp => source.SessionProtocolViolation(session, "violation", timestamp));
+        EventThrottleAssertions.Verify(source, 11, EventLevel.Warning, () => source.TotalStatementComplexityRefusals,
+            timestamp => source.StatementTooComplex(database, 64, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Each unexpected session fault remains visible")]
+    public void SessionFaulted_RepeatedFault_ShouldReportBothOccurrences()
+    {
+        var source = SqlDatabaseEventSource.Log;
+        var session = new StubServerSession();
+        var failure = new InvalidOperationException("failure");
+        using var recorder = new Assimalign.Cohesion.Testing.EventSourceRecorder(source, EventLevel.Error);
+
+        source.SessionFaulted(session, failure);
+        source.SessionFaulted(session, failure);
+
+        recorder.Events.Count(e => e.EventId == 7 && Equals(e.Payload![0], session.Id)).ShouldBe(2);
+        recorder.Events.ShouldNotContain(e => e.EventId == 0);
+    }
 
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - StatementPlanned: Should report final metrics once for a real statement")]
     public async Task StatementPlanned_ExecutedStatement_ShouldReportItsFinalMetricsOnce()
@@ -111,7 +153,7 @@ public sealed partial class SqlDatabaseEventSourceTests
         }
 
         // Assert
-        var refused = NewEvent(recorder, 11, "StatementTooComplex", "database", "depth");
+        var refused = NewEvent(recorder, 11, "StatementTooComplex", "database", "depth", "suppressedCount");
         refused.Payload![0].ShouldBe("depth");
         // The parser stops before entering the forbidden level and records the deepest level
         // reached; the typed request retains its caller's complete measure.
@@ -183,7 +225,7 @@ public sealed partial class SqlDatabaseEventSourceTests
 
         // Assert
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS05004");
-        NewEvent(recorder, 11, "StatementTooComplex", "database", "depth").Payload.ShouldBe(["stack", -1]);
+        NewEvent(recorder, 11, "StatementTooComplex", "database", "depth", "suppressedCount").Payload.ShouldBe(["stack", -1, 0]);
         NewEvent(recorder, 10, "StatementPlanned", "database", "accessPath", "recordsExamined");
         recorder.Events.SelectMany(entry => entry.Payload ?? []).ShouldNotContain("private statement content");
     }
@@ -432,8 +474,8 @@ public sealed partial class SqlDatabaseEventSourceTests
         recorder.Events.Where(e => e.EventId == 2 && Equals(e.Payload![0], engineName)).ShouldHaveSingleItem();
         rejected.EventName.ShouldBe("SessionRejected");
         rejected.Level.ShouldBe(EventLevel.Warning);
-        rejected.PayloadNames.ShouldBe(["engineName", "reason", "activeSessions", "maxSessions"]);
-        rejected.Payload.ShouldBe([engineName, "SessionLimit", 1, 1]);
+        rejected.PayloadNames.ShouldBe(["engineName", "reason", "activeSessions", "maxSessions", "suppressedCount"]);
+        rejected.Payload.ShouldBe([engineName, "SessionLimit", 1, 1, 0]);
         SqlDatabaseEventSource.Log.TotalRejectedSessions.ShouldBe(rejectedBefore + 1);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
@@ -491,7 +533,7 @@ public sealed partial class SqlDatabaseEventSourceTests
         var refused = recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem();
         refused.EventName.ShouldBe("HandshakeRefused");
         refused.Level.ShouldBe(EventLevel.Warning);
-        refused.PayloadNames.ShouldBe(["sessionId", "database", "principal", "code", "detail"]);
+        refused.PayloadNames.ShouldBe(["sessionId", "database", "principal", "code", "detail", "suppressedCount"]);
         refused.Payload![1].ShouldBe(refusal == "StartupExpected" ? string.Empty : database);
         refused.Payload[2].ShouldBe(refusal == "StartupExpected" ? string.Empty : "mallory");
         refused.Payload[3].ShouldBe(code);
@@ -519,7 +561,7 @@ public sealed partial class SqlDatabaseEventSourceTests
         var timedOut = recorder.Events.Where(e => IsFor(e, 4, sessionId)).ShouldHaveSingleItem();
         timedOut.EventName.ShouldBe("HandshakeTimedOut");
         timedOut.Level.ShouldBe(EventLevel.Warning);
-        timedOut.PayloadNames.ShouldBe(["sessionId", "timeoutMilliseconds"]);
+        timedOut.PayloadNames.ShouldBe(["sessionId", "timeoutMilliseconds", "suppressedCount"]);
         timedOut.Payload![1].ShouldBe(200d);
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("HandshakeTimedOut");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -576,7 +618,7 @@ public sealed partial class SqlDatabaseEventSourceTests
 
         // Assert
         var refused = recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem();
-        refused.Payload.ShouldBe([sessionId, new string('d', 256) + "...", new string('p', 256) + "...", nameof(ProtocolErrorCode.UnsupportedVersion), error.Message]);
+        refused.Payload.ShouldBe([sessionId, new string('d', 256) + "...", new string('p', 256) + "...", nameof(ProtocolErrorCode.UnsupportedVersion), error.Message, 0]);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
 
@@ -614,7 +656,7 @@ public sealed partial class SqlDatabaseEventSourceTests
             error.Code.ShouldBe(ProtocolErrorCode.Unavailable);
             error.Message.ShouldContain("uses data-storage format 3");
             var refused = recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem();
-            refused.Payload.ShouldBe([sessionId, "format-db", "ada", nameof(ProtocolErrorCode.Unavailable), error.Message]);
+            refused.Payload.ShouldBe([sessionId, "format-db", "ada", nameof(ProtocolErrorCode.Unavailable), error.Message, 0]);
             recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("HandshakeRefused");
             recorder.Events.Where(e => IsForSession(e, sessionId)).Select(e => e.EventId).ShouldBe([3, 5]);
             recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -690,7 +732,7 @@ public sealed partial class SqlDatabaseEventSourceTests
         var violation = recorder.Events.Where(e => IsFor(e, 6, sessionId)).ShouldHaveSingleItem();
         violation.EventName.ShouldBe("SessionProtocolViolation");
         violation.Level.ShouldBe(EventLevel.Warning);
-        violation.PayloadNames.ShouldBe(["sessionId", "exceptionMessage"]);
+        violation.PayloadNames.ShouldBe(["sessionId", "exceptionMessage", "suppressedCount"]);
         violation.Payload![1].ShouldBe(error.Message);
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("ProtocolViolation");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -768,7 +810,8 @@ public sealed partial class SqlDatabaseEventSourceTests
     public async Task Counters_EnabledWithInterval_ShouldPublishServerSessionCounters()
     {
         // Arrange
-        string[] counters = ["current-server-sessions", "total-server-sessions", "total-rejected-sessions"];
+        string[] counters = ["current-server-sessions", "total-server-sessions", "total-rejected-sessions",
+            "total-refused-handshakes", "total-handshake-timeouts", "total-protocol-violations", "total-statement-complexity-refusals"];
 
         // Act
         using var recorder = new EventSourceRecorder(SqlDatabaseEventSource.Log, EventLevel.LogAlways, counterInterval: TimeSpan.FromMilliseconds(100));

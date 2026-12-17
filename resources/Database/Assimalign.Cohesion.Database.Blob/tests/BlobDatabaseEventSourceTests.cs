@@ -15,6 +15,7 @@ using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Blob.Internal;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Tests;
 
 using Assimalign.Cohesion.Database.Blob.Protocol;
 
@@ -31,7 +32,53 @@ namespace Assimalign.Cohesion.Database.Blob.Tests;
 [Collection(nameof(BlobDatabaseEventSourceCollection))]
 public sealed class BlobDatabaseEventSourceTests
 {
+    public BlobDatabaseEventSourceTests()
+    {
+        // A previous test may have reported any of these process-wide events.
+        BlobDatabaseEventSource.Log.ResetThrottlesForTest();
+    }
+
     private static readonly string[] _sessionClosedPayload = ["sessionId", "reason", "durationMilliseconds"];
+
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each repeatable event has its own interval and exact total")]
+    public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
+    {
+        var source = BlobDatabaseEventSource.Log;
+        await using var engine = BlobDatabaseEngine.Create(UniqueEngineName(), new BlobDatabaseEngineOptions());
+        var session = new StubServerSession();
+        var database = new DatabaseName("db");
+        var failure = new DatabaseException("failure");
+
+        EventThrottleAssertions.Verify(source, 2, EventLevel.Warning, () => source.TotalRejectedSessions,
+            timestamp => source.SessionRejected(engine, "SessionLimit", 1, 1, timestamp));
+        EventThrottleAssertions.Verify(source, 3, EventLevel.Warning, () => source.TotalRefusedHandshakes,
+            timestamp => source.HandshakeRefused(session, "db", "user", ProtocolErrorCode.AuthenticationFailed, "refused", timestamp));
+        EventThrottleAssertions.Verify(source, 4, EventLevel.Warning, () => source.TotalHandshakeTimeouts,
+            timestamp => source.HandshakeTimedOut(session, TimeSpan.FromSeconds(1), timestamp));
+        EventThrottleAssertions.Verify(source, 6, EventLevel.Warning, () => source.TotalProtocolViolations,
+            timestamp => source.SessionProtocolViolation(session, "violation", timestamp));
+        EventThrottleAssertions.Verify(source, 10, EventLevel.Warning, () => source.TotalDatabaseRefusals,
+            timestamp => source.DatabaseRefused(session, database, "Handshake", "refused", timestamp));
+        EventThrottleAssertions.Verify(source, 11, EventLevel.Warning, () => source.TotalEngineRefusals,
+            timestamp => source.EngineRefused(engine, "Exchange", EngineState.Disposed, timestamp));
+        EventThrottleAssertions.Verify(source, 13, EventLevel.Error, () => source.TotalFailedTransfers,
+            timestamp => source.TransferFailed(session, "files", ProtocolErrorCode.ExecutionFailure, failure, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - Each unexpected session fault remains visible")]
+    public void SessionFaulted_RepeatedFault_ShouldReportBothOccurrences()
+    {
+        var source = BlobDatabaseEventSource.Log;
+        var session = new StubServerSession();
+        var failure = new InvalidOperationException("failure");
+        using var recorder = new Assimalign.Cohesion.Testing.EventSourceRecorder(source, EventLevel.Error);
+
+        source.SessionFaulted(session, failure);
+        source.SessionFaulted(session, failure);
+
+        recorder.Events.Count(e => e.EventId == 7 && Equals(e.Payload![0], session.Id)).ShouldBe(2);
+        recorder.Events.ShouldNotContain(e => e.EventId == 0);
+    }
 
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - BlobDatabaseEventSource: Should be named for its assembly")]
     public void GetName_BlobDatabaseEventSource_ShouldEqualAssemblyName()
@@ -65,6 +112,7 @@ public sealed class BlobDatabaseEventSourceTests
         using var recorder = new EventSourceRecorder(BlobDatabaseEventSource.Log, EventLevel.Verbose);
         long currentBefore = BlobDatabaseEventSource.Log.CurrentServerSessions;
         long totalBefore = BlobDatabaseEventSource.Log.TotalServerSessions;
+        long failedBefore = BlobDatabaseEventSource.Log.TotalFailedTransfers;
         long currentWhileOpen;
 
         // Act
@@ -85,6 +133,7 @@ public sealed class BlobDatabaseEventSourceTests
         currentWhileOpen.ShouldBe(currentBefore + 1);
         BlobDatabaseEventSource.Log.CurrentServerSessions.ShouldBe(currentBefore);
         BlobDatabaseEventSource.Log.TotalServerSessions.ShouldBe(totalBefore + 1);
+        BlobDatabaseEventSource.Log.TotalFailedTransfers.ShouldBe(failedBefore);
         recorder.Events.ShouldNotContain(e => e.EventId == 0, "EventSource reported an instrumentation error.");
 
         var accepted = recorder.Events.Where(e => e.EventId == 1 && Equals(e.Payload![0], engineName)).ShouldHaveSingleItem();
@@ -123,8 +172,8 @@ public sealed class BlobDatabaseEventSourceTests
         recorder.Events.Where(e => e.EventId == 2 && Equals(e.Payload![0], engineName)).ShouldHaveSingleItem();
         rejected.EventName.ShouldBe("SessionRejected");
         rejected.Level.ShouldBe(EventLevel.Warning);
-        rejected.PayloadNames.ShouldBe(["engineName", "reason", "activeSessions", "maxSessions"]);
-        rejected.Payload.ShouldBe([engineName, "SessionLimit", 1, 1]);
+        rejected.PayloadNames.ShouldBe(["engineName", "reason", "activeSessions", "maxSessions", "suppressedCount"]);
+        rejected.Payload.ShouldBe([engineName, "SessionLimit", 1, 1, 0]);
         BlobDatabaseEventSource.Log.TotalRejectedSessions.ShouldBe(rejectedBefore + 1);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
@@ -182,7 +231,7 @@ public sealed class BlobDatabaseEventSourceTests
         var refused = recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem();
         refused.EventName.ShouldBe("HandshakeRefused");
         refused.Level.ShouldBe(EventLevel.Warning);
-        refused.PayloadNames.ShouldBe(["sessionId", "database", "principal", "code", "detail"]);
+        refused.PayloadNames.ShouldBe(["sessionId", "database", "principal", "code", "detail", "suppressedCount"]);
         refused.Payload![1].ShouldBe(refusal == "StartupExpected" ? string.Empty : database);
         refused.Payload[2].ShouldBe(refusal == "StartupExpected" ? string.Empty : "mallory");
         refused.Payload[3].ShouldBe(code);
@@ -210,7 +259,7 @@ public sealed class BlobDatabaseEventSourceTests
         var timedOut = recorder.Events.Where(e => IsFor(e, 4, sessionId)).ShouldHaveSingleItem();
         timedOut.EventName.ShouldBe("HandshakeTimedOut");
         timedOut.Level.ShouldBe(EventLevel.Warning);
-        timedOut.PayloadNames.ShouldBe(["sessionId", "timeoutMilliseconds"]);
+        timedOut.PayloadNames.ShouldBe(["sessionId", "timeoutMilliseconds", "suppressedCount"]);
         timedOut.Payload![1].ShouldBe(200d);
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("HandshakeTimedOut");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -267,7 +316,7 @@ public sealed class BlobDatabaseEventSourceTests
 
         // Assert
         var refused = recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem();
-        refused.Payload.ShouldBe([sessionId, new string('d', 256) + "...", new string('p', 256) + "...", nameof(ProtocolErrorCode.UnsupportedVersion), error.Message]);
+        refused.Payload.ShouldBe([sessionId, new string('d', 256) + "...", new string('p', 256) + "...", nameof(ProtocolErrorCode.UnsupportedVersion), error.Message, 0]);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
 
@@ -327,7 +376,7 @@ public sealed class BlobDatabaseEventSourceTests
         var violation = recorder.Events.Where(e => IsFor(e, 6, sessionId)).ShouldHaveSingleItem();
         violation.EventName.ShouldBe("SessionProtocolViolation");
         violation.Level.ShouldBe(EventLevel.Warning);
-        violation.PayloadNames.ShouldBe(["sessionId", "exceptionMessage"]);
+        violation.PayloadNames.ShouldBe(["sessionId", "exceptionMessage", "suppressedCount"]);
         violation.Payload![1].ShouldBe(error.Message);
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("ProtocolViolation");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -405,7 +454,9 @@ public sealed class BlobDatabaseEventSourceTests
     public async Task Counters_EnabledWithInterval_ShouldPublishServerSessionCounters()
     {
         // Arrange
-        string[] counters = ["current-server-sessions", "total-server-sessions", "total-rejected-sessions"];
+        string[] counters = ["current-server-sessions", "total-server-sessions", "total-rejected-sessions",
+            "total-refused-handshakes", "total-handshake-timeouts", "total-protocol-violations",
+            "total-database-refusals", "total-engine-refusals", "total-failed-transfers"];
 
         // Act
         using var recorder = new EventSourceRecorder(BlobDatabaseEventSource.Log, EventLevel.LogAlways, counterInterval: TimeSpan.FromMilliseconds(100));
@@ -474,6 +525,7 @@ public sealed class BlobDatabaseEventSourceTests
         var handshakeRefusal = ProtocolErrorMessage.Decode((await refused.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         Guid refusedSession = await AcceptedSessionAsync(recorder, engineName);
 
+        BlobDatabaseEventSource.Log.ResetThrottlesForTest();
         worker.Failure = null;
         worker.RunIteration(TestTimeout.Token(30));
         await using var served = await harness.DialAsync();
@@ -494,12 +546,12 @@ public sealed class BlobDatabaseEventSourceTests
         var atHandshake = recorder.Events.Where(e => IsFor(e, 10, refusedSession)).ShouldHaveSingleItem();
         atHandshake.EventName.ShouldBe("DatabaseRefused");
         atHandshake.Level.ShouldBe(EventLevel.Warning);
-        atHandshake.PayloadNames.ShouldBe(["sessionId", "database", "phase", "detail"]);
-        atHandshake.Payload.ShouldBe([refusedSession, "failing", "Handshake", handshakeRefusal.Message]);
+        atHandshake.PayloadNames.ShouldBe(["sessionId", "database", "phase", "detail", "suppressedCount"]);
+        atHandshake.Payload.ShouldBe([refusedSession, "failing", "Handshake", handshakeRefusal.Message, 0]);
         recorder.Events.Where(e => IsFor(e, 3, refusedSession)).ShouldHaveSingleItem().Payload![3].ShouldBe(nameof(ProtocolErrorCode.Unavailable));
         recorder.Events.Where(e => IsFor(e, 5, refusedSession)).ShouldHaveSingleItem().Payload![1].ShouldBe("HandshakeRefused");
         var atExchange = recorder.Events.Where(e => IsFor(e, 10, servedSession)).ShouldHaveSingleItem();
-        atExchange.Payload.ShouldBe([servedSession, "failing", "Exchange", exchangeRefusal.Message]);
+        atExchange.Payload.ShouldBe([servedSession, "failing", "Exchange", exchangeRefusal.Message, 0]);
         recorder.Events.Where(e => IsFor(e, 5, servedSession)).ShouldHaveSingleItem().Payload![1].ShouldBe("ExchangeRefused");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
@@ -522,6 +574,7 @@ public sealed class BlobDatabaseEventSourceTests
         var handshakeRefusal = ProtocolErrorMessage.Decode((await accepted.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         (await accepted.ReadAsync()).ShouldBeNull();
         await recorder.WaitForAsync(e => IsFor(e, 5, sessionId), TestTimeout.Token(30));
+        BlobDatabaseEventSource.Log.ResetThrottlesForTest();
         await using var rejected = await harness.DialAsync();
         var acceptRefusal = ProtocolErrorMessage.Decode((await rejected.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         await recorder.WaitForAsync(e => e.EventId == 2 && Equals(e.Payload![0], engineName), TestTimeout.Token(30));
@@ -533,20 +586,39 @@ public sealed class BlobDatabaseEventSourceTests
         refusals.Length.ShouldBe(2);
         refusals[0].EventName.ShouldBe("EngineRefused");
         refusals[0].Level.ShouldBe(EventLevel.Warning);
-        refusals[0].PayloadNames.ShouldBe(["engineName", "phase", "state"]);
-        refusals[0].Payload.ShouldBe([engineName, "Handshake", nameof(EngineState.Disposed)]);
-        refusals[1].Payload.ShouldBe([engineName, "Accept", nameof(EngineState.Disposed)]);
+        refusals[0].PayloadNames.ShouldBe(["engineName", "phase", "state", "suppressedCount"]);
+        refusals[0].Payload.ShouldBe([engineName, "Handshake", nameof(EngineState.Disposed), 0]);
+        refusals[1].Payload.ShouldBe([engineName, "Accept", nameof(EngineState.Disposed), 0]);
         recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem().Payload![4].ShouldBe(handshakeRefusal.Message);
         recorder.Events.Where(e => e.EventId == 2 && Equals(e.Payload![0], engineName)).ShouldHaveSingleItem()
-            .Payload.ShouldBe([engineName, "EngineRefused", 0, 100]);
+            .Payload.ShouldBe([engineName, "EngineRefused", 0, 100, 0]);
         BlobDatabaseEventSource.Log.TotalRejectedSessions.ShouldBe(rejectedBefore + 1);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Blob] - A failed exchange counts even when the pump skips the detailed report")]
+    public async Task TransferFailed_NoListener_ShouldCountFailedExchangeOnce()
+    {
+        var source = BlobDatabaseEventSource.Log;
+        source.IsEnabled().ShouldBeFalse();
+        long before = source.TotalFailedTransfers;
+        await using var harness = await BlobServerHarness.StartAsync(engineName: UniqueEngineName());
+        await using var client = await harness.DialAsync();
+        await client.HandshakeAsync();
+        var session = harness.Server.Sessions.ShouldHaveSingleItem().ShouldBeOfType<BlobDatabaseServerSession>();
+
+        await client.SendAsync(BlobProtocolMessageType.Read, new BlobReadMessage(BlobServerHarness.ContainerName, "missing").Encode());
+        await client.ExpectAsync(ProtocolMessageType.Error);
+        await session.Completion.WaitAsync(TestTimeout.Token(30));
+
+        source.TotalFailedTransfers.ShouldBe(before + 1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - BlobDatabaseEventSource: Should report a failed exchange once with its container, code and type and no blob name, and the session closed for it")]
     public async Task TransferFailed_MissingBlob_ShouldBeReportedOnceWithItsContainerAndNoBlobName()
     {
         // Arrange
+        long before = BlobDatabaseEventSource.Log.TotalFailedTransfers;
         string engineName = UniqueEngineName();
         using var recorder = new EventSourceRecorder(BlobDatabaseEventSource.Log, EventLevel.Verbose);
         await using var harness = await BlobServerHarness.StartAsync(engineName: engineName);
@@ -563,17 +635,51 @@ public sealed class BlobDatabaseEventSourceTests
         // Assert: the client gets the engine's message; the event names the container but not the
         // blob, which may be user data (plan D8, Q3).
         error.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        BlobDatabaseEventSource.Log.TotalFailedTransfers.ShouldBe(before + 1);
         client.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CB01002");
         error.Message.ShouldBe("Blob 'missing' does not exist.");
         var failed = recorder.Events.Where(e => IsFor(e, 13, sessionId)).ShouldHaveSingleItem();
         failed.EventName.ShouldBe("TransferFailed");
         failed.Level.ShouldBe(EventLevel.Error);
-        failed.PayloadNames.ShouldBe(["sessionId", "container", "code", "exceptionType"]);
-        failed.Payload.ShouldBe([sessionId, BlobServerHarness.ContainerName, nameof(ProtocolErrorCode.ExecutionFailure), typeof(DatabaseException).FullName]);
+        failed.PayloadNames.ShouldBe(["sessionId", "container", "code", "exceptionType", "suppressedCount"]);
+        failed.Payload.ShouldBe([sessionId, BlobServerHarness.ContainerName, nameof(ProtocolErrorCode.ExecutionFailure), typeof(DatabaseException).FullName, 0]);
         recorder.Events.Where(e => IsForSession(e, sessionId)).SelectMany(e => e.Payload!).OfType<string>().ShouldNotContain(text => text.Contains("missing", StringComparison.Ordinal));
         recorder.Events.Where(e => IsForSession(e, sessionId)).Select(e => e.EventId).ShouldBe([13, 5]);
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("ExchangeFailed");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Blob] - A guarded stream counts its completion failure once after a failed read")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TransferFailed_GuardedStreamAfterFailedRead_ShouldCountCompletionFailureOnce(bool disposeAsync)
+    {
+        var source = BlobDatabaseEventSource.Log;
+        source.IsEnabled().ShouldBeFalse();
+        await using var engine = BlobDatabaseEngine.Create(UniqueEngineName(), new());
+        var database = await engine.CreateDatabaseAsync("db");
+        await using var session = await database.CreateSessionAsync();
+        var container = await session.CreateContainerAsync("files");
+        await using (var upload = await container.OpenWriteAsync("content"))
+        {
+            await upload.WriteAsync(new byte[4]);
+        }
+        var stream = await container.OpenReadAsync("content");
+        long before = source.TotalFailedTransfers;
+        await Should.ThrowAsync<OperationCanceledException>(async () =>
+            await stream.ReadExactlyAsync(new byte[4], new CancellationToken(canceled: true)));
+        source.TotalFailedTransfers.ShouldBe(before);
+
+        if (disposeAsync)
+        {
+            await stream.DisposeAsync();
+        }
+        else
+        {
+            stream.Dispose();
+        }
+
+        source.TotalFailedTransfers.ShouldBe(before + 1);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.Blob] - BlobDatabaseEventSource: Should write a transfer failure without its message and bound the container")]
@@ -590,7 +696,7 @@ public sealed class BlobDatabaseEventSourceTests
 
         // Assert
         var failed = recorder.Events.Where(e => e.EventId == 13 && Equals(e.Payload![0], session.Id)).ShouldHaveSingleItem();
-        failed.Payload.ShouldBe([session.Id, new string('c', 256) + "...", nameof(ProtocolErrorCode.ExecutionFailure), typeof(DatabaseException).FullName]);
+        failed.Payload.ShouldBe([session.Id, new string('c', 256) + "...", nameof(ProtocolErrorCode.ExecutionFailure), typeof(DatabaseException).FullName, 0]);
         failed.Payload!.OfType<string>().ShouldNotContain(text => text.Contains("ledger", StringComparison.Ordinal));
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
