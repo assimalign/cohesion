@@ -11,14 +11,17 @@ using Assimalign.Cohesion.Database.Storage.Units;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
+using Assimalign.Cohesion.Database.Graph.Protocol;
 using Assimalign.Cohesion.Database.Graph.Storage;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static class GraphRecordCodec
 {
-    // One graph format fence, shared by open and recovery; #1633 requires type postings.
-    internal const byte FormatVersion = 5;
+    // Entity and tree registration records share one version fence during open and recovery.
+    internal const byte FormatVersion = 6;
+    internal const int MaxVectorBytes = 64_005;
+    internal const int MaxLogicalSize = 16 * 1024 * 1024;
     private static readonly UTF8Encoding _utf8 = new(false, true);
     internal static void EnsureFormat(ReadOnlySpan<byte> bytes, PageId? page = null, int slot = 0)
     {
@@ -51,12 +54,13 @@ internal static class GraphRecordCodec
         output.Write(FormatVersion);
         output.Write(record.Id);
         output.Write(record.Revision);
+        long typedBytes = 0;
         if (record.Node is { } node)
         {
             output.Write(node.Labels.Count);
             for (int i = 0; i < node.Labels.Count; i++)
             { output.Write(node.Labels[i]); output.Write(record.LabelIds![i].ToByteArray()); }
-            Properties(output, node.Properties, record.Kind);
+            typedBytes = Properties(output, node.Properties, record.Kind);
         }
         else if (record.Relationship is { } relationship)
         {
@@ -64,19 +68,18 @@ internal static class GraphRecordCodec
             output.Write(relationship.TargetId);
             output.Write(record.TypeId.ToByteArray());
             output.Write(relationship.Type);
-            Properties(output, relationship.Properties, record.Kind);
+            typedBytes = Properties(output, relationship.Properties, record.Kind);
         }
         else
         {
             output.Write(record.Label!);
             output.Write(record.PropertyKey!);
         }
-        if (stream.Length > SlottedPage.MaxRecordSize)
+        if (stream.Length - typedBytes > SlottedPage.MaxRecordSize)
         {
-            // One record holds the whole element, so its size is the user's input, not a store
-            // fault: a typed failure lets the engine fail the statement and keep the session.
+            // The original scalar portion must still fit without the new values.
             throw new GraphElementTooLargeException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphRecordCodecEncodeFailure, Element(record.Kind), stream.Length, SlottedPage.MaxRecordSize));
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GraphRecordCodecEncodeFailure, Element(record.Kind), stream.Length - typedBytes, SlottedPage.MaxRecordSize));
         }
         return stream.ToArray();
     }
@@ -130,7 +133,7 @@ internal static class GraphRecordCodec
             if (id == 0 || stream.Position != stream.Length) { throw Corrupt(page, slot, ErrorMessages.RecordPayloadInvalid); }
             return record with { Revision = revision };
         }
-        catch (Exception error) when (error is EndOfStreamException or DecoderFallbackException or FormatException or ArgumentException or OverflowException)
+        catch (Exception error) when (error is DatabaseTypeException or EndOfStreamException or DecoderFallbackException or FormatException or ArgumentException or OverflowException)
         {
             throw Corrupt(page, slot, string.Format(CultureInfo.CurrentCulture, ErrorMessages.RecordDecodeFailed, error.Message), error);
         }
@@ -147,8 +150,9 @@ internal static class GraphRecordCodec
         return count;
     }
 
-    private static void Properties(BinaryWriter output, IReadOnlyDictionary<string, object?> properties, byte kind)
+    private static long Properties(BinaryWriter output, IReadOnlyDictionary<string, object?> properties, byte kind)
     {
+        long typedBytes = 0;
         output.Write(properties.Count);
         foreach (var property in properties.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
@@ -175,10 +179,60 @@ internal static class GraphRecordCodec
                 case decimal value: output.Write((byte)11); output.Write(value); break;
                 case double value when double.IsFinite(value): output.Write((byte)12); output.Write(value); break;
                 case float value when float.IsFinite(value): output.Write((byte)13); output.Write(value); break;
-                case DatabaseVector or DatabaseGeometry or DatabaseGeography or Array: throw new GraphUnsupportedPropertyException();
+                case DatabaseVector vector:
+                    byte[] encoded = DatabaseValueCodec.EncodeComponent(vector);
+                    output.Write((byte)14);
+                    output.Write(encoded.Length);
+                    output.Write(encoded);
+                    typedBytes += 5 + encoded.Length;
+                    break;
+                case GraphPoint point:
+                    output.Write((byte)15);
+                    output.Write(point.Srid);
+                    output.Write(point.Z.HasValue ? (byte)3 : (byte)2);
+                    output.Write(point.X);
+                    output.Write(point.Y);
+                    if (point.Z is { } z) { output.Write(z); }
+                    typedBytes += point.Z.HasValue ? 30 : 22;
+                    break;
+                case DatabaseGeometry or DatabaseGeography or Array: throw new GraphUnsupportedPropertyException();
                 default: throw new ArgumentException(ErrorMessages.GraphRecordCodecPropertiesArgument);
             }
+            if (output.BaseStream.Length > MaxLogicalSize)
+            { throw new GraphElementTooLargeException(ErrorMessages.GraphLogicalSize); }
         }
+        return typedBytes;
+    }
+
+    private static GraphPoint ReadPoint(BinaryReader input, PageId? page, int slot)
+    {
+        int srid = input.ReadInt32();
+        byte dimension = input.ReadByte();
+        if (dimension is not (2 or 3)) { throw Corrupt(page, slot, ErrorMessages.RecordPayloadInvalid); }
+
+        double x = input.ReadDouble();
+        double y = input.ReadDouble();
+        double? z = dimension == 3 ? input.ReadDouble() : null;
+        var point = GraphPoint.Create(srid, x, y, z);
+
+        // Stored ordinates must already be canonical, including the sign of zero.
+        if (!SameBits(x, point.X) || !SameBits(y, point.Y) || !SameBits(z, point.Z))
+        { throw Corrupt(page, slot, ErrorMessages.RecordPayloadInvalid); }
+        return point;
+
+        static bool SameBits(double? stored, double? actual)
+            => stored.HasValue == actual.HasValue &&
+               BitConverter.DoubleToInt64Bits(stored.GetValueOrDefault()) == BitConverter.DoubleToInt64Bits(actual.GetValueOrDefault());
+    }
+
+    private static DatabaseVector ReadVector(BinaryReader input, PageId? page, int slot)
+    {
+        int length = input.ReadInt32();
+        if (length is < 9 or > MaxVectorBytes || length > input.BaseStream.Length - input.BaseStream.Position)
+        { throw Corrupt(page, slot, ErrorMessages.RecordPayloadInvalid); }
+        byte[] bytes = input.ReadBytes(length);
+        if (bytes[0] != (byte)DatabaseType.Vector) { throw Corrupt(page, slot, ErrorMessages.RecordPayloadInvalid); }
+        return (DatabaseVector)DatabaseValueCodec.DecodeComponent(bytes)!;
     }
 
     private static IReadOnlyDictionary<string, object?> Properties(BinaryReader input, PageId? page, int slot)
@@ -193,6 +247,7 @@ internal static class GraphRecordCodec
                 0 => null, 1 => input.ReadBoolean(), 2 => input.ReadString(), 3 => input.ReadSByte(), 4 => input.ReadByte(),
                 5 => input.ReadInt16(), 6 => input.ReadUInt16(), 7 => input.ReadInt32(), 8 => input.ReadUInt32(),
                 9 => input.ReadInt64(), 10 => input.ReadUInt64(), 11 => input.ReadDecimal(), 12 => input.ReadDouble(), 13 => input.ReadSingle(),
+                14 => ReadVector(input, page, slot), 15 => ReadPoint(input, page, slot),
                 _ => throw Corrupt(page, slot, ErrorMessages.RecordScalarTagInvalid)
             };
             if (value is double number && !double.IsFinite(number) || value is float single && !float.IsFinite(single))
@@ -251,7 +306,7 @@ internal static class GraphRecordCodec
             string text => IndexKey.From(writer.AppendBinary(Encoding.BigEndianUnicode.GetBytes(text))),
             decimal or byte or sbyte or short or ushort or int or uint or long or ulong or double or float
                 => IndexKey.From(writer.AppendFloat64(NumberKey(value))),
-            DatabaseVector or DatabaseGeometry or DatabaseGeography or Array => throw new GraphUnsupportedPropertyException(),
+            DatabaseVector or GraphPoint or DatabaseGeometry or DatabaseGeography or Array => throw new GraphUnsupportedPropertyException(),
             _ => throw new ArgumentException(ErrorMessages.GraphRecordCodecTryKeyArgument, nameof(value))
         };
         return key.Length <= MaximumKeyPrefix;

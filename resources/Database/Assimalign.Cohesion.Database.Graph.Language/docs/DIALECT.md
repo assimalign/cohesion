@@ -137,7 +137,7 @@ Inline IS KEY / IS UNIQUE, element-level IS or REQUIRE, graph-type constraint sp
 a mode before a declaration body, ISO CREATE [CLOSED] GRAPH TYPE and CREATE GRAPH ... TYPED
 remain CK00001.
 Property types accept only unquoted BOOLEAN/BOOL, INT8, INT16, INT32, INT64/INTEGER/INT,
-FLOAT32, FLOAT64/FLOAT, DECIMAL and STRING. Nonempty quoted spellings, unions and `!` nullability
+FLOAT32, FLOAT64/FLOAT, DECIMAL, STRING, VECTOR and POINT. Nonempty quoted spellings, unions and `!` nullability
 suffixes refuse with CK00001, including standalone `IS :: type` constraints.
 Unsupported identifier names also use CK00001; missing, numeric or punctuation type tokens use CG00002.
 An empty delimited type name (`IS :: ""` or `{p :: ""}`) is CG00002, "An identifier cannot be empty."
@@ -168,7 +168,7 @@ Standalone commands run on the session's database:
   `CREATE RELATIONSHIP TYPE name [IF NOT EXISTS]`, and their `DROP ... [IF EXISTS]` forms.
 
 Types are BOOLEAN (alias BOOL), INT8, INT16, INT32, INT64 (aliases INTEGER and INT),
-FLOAT32, FLOAT64 (alias FLOAT), DECIMAL and STRING. Type rules allow absent/NULL properties;
+FLOAT32, FLOAT64 (alias FLOAT), DECIMAL, STRING, VECTOR and POINT. Type rules allow absent/NULL properties;
 existence rules require non-NULL. Matching uses the stored scalar type without coercion.
 These spellings follow the approved Neo4j-style DDL surface, with Cohesion's existing scalar
 storage types. INTEGER/INT mean Int64 here; CAST retains its documented Int32 meaning.
@@ -748,7 +748,7 @@ RETURN aliases and projected expressions. ASC is the default. NULL sorts last in
 first in DESC (Cypher); explicit placement overrides it. This differs from Cohesion SQL's
 NULL-first ASC. NULLS, FIRST and LAST are contextual words and remain available as names.
 Strings sort ordinally and numbers compare exactly. The ascending family order is map,
-node, relationship, list, path, string, Boolean, number, NULL. Lists are lexicographic;
+node, relationship, list, path, vector, point, timestamp, date, string, Boolean, number, NULL. Lists are lexicographic;
 maps compare count, sorted ordinal keys, then corresponding values. Nested NULL sorts last.
 Equal keys retain input order. CASE, COALESCE and composite values can supply keys.
 
@@ -771,6 +771,79 @@ can only lower those ceilings. TraverseAsync also uses these grants and now has 
 1,000,000-unit physical-work ceiling (CG05004), where it previously had no cap. Row and path
 requests share this stage (#1533, D4).
 Standalone ORDER BY/page statements before RETURN remain CK00001. WITH and aggregate ordering execute through the same per-stage pipeline. See [ordering design](DESIGN.md#ordering-and-paging-1142).
+
+## Point and vector values
+
+Both constructors take one argument and propagate NULL. The profile adds `point`
+and `vector` as functions. The same contextual names serve as property types
+in closed graph types and type constraints. No reserved words are needed.
+
+```gql
+INSERT (:Place {position:point({longitude:12,latitude:51,height:6}), v:vector([2,3.5])})
+MATCH (n:Place) RETURN n.position.latitude, n.position.crs, n.v
+LET p=point({x:1,y:2,z:3}) RETURN p.x,p.y,p.z,p.srid
+```
+
+**Points**
+
+`point({x, y [, z] [, crs]})` takes a map with numeric coordinates. The default
+is Cartesian. `point({longitude, latitude [, height]})` defaults to WGS-84.
+The geographic form also accepts z for height. Use a case-insensitive CRS name
+or an integral `srid` to select a reference. An unknown field fails with CG02013 even when its value is NULL.
+If all field names are recognized, a NULL field returns NULL.
+
+| CRS name returned by p.crs | p.srid | Coordinates |
+| --- | --- | --- |
+| unspecified | 0 | x, y and optional z |
+| wgs-84 | 4326 | longitude and latitude, or x and y |
+| wgs-84-3d | 4979 | longitude, latitude and height, or x, y and z |
+| cartesian | 7203 | x and y |
+| cartesian-3d | 9157 | x, y and z |
+
+`wgs-84-2d` also selects 4326. WGS-84 longitude wraps to [−180, 180].
+Latitude must lie in [−90, 90]. The unspecified reference is an extension to
+[Neo4j point values](https://neo4j.com/docs/cypher-manual/current/values-and-types/spatial/).
+The functions here accept maps. General geometry and geography values cannot be
+used as points. There are no distance or spatial predicate functions.
+
+`p.x`, `p.y`, `p.z`, `p.crs` and `p.srid` work for all references.
+`p.longitude`, `p.latitude` and `p.height` work for WGS-84. A missing third
+coordinate returns NULL. These eight names can follow a stored property.
+Equality checks SRID and every coordinate including the presence of Z.
+Point inequalities return NULL, even for identical points. ORDER BY compares
+the numeric SRID and then X, Y and Z, with absent Z first for SRID 0.
+
+**Vectors**
+
+`vector([1, -2.5, 3])` creates a dense vector. A `DatabaseVector` parameter
+already has this type. A numeric list or CLR float array remains a list until
+converted. The constructor infers the dimension from its single list and
+converts each number to finite Float32. The dimension is fixed per value,
+from 1 through 16,000. [Neo4j's vector constructor](https://neo4j.com/docs/cypher-manual/current/values-and-types/vector/)
+also takes a dimension and coordinate type, offers integer and floating types
+and limits vectors to 4,096 dimensions. This dialect has no type or dimension
+arguments, vector arithmetic, distance operations or vector index.
+
+Equality requires identical dimensions and component values. Signed zero
+compares equal. Following [Neo4j ordering](https://neo4j.com/docs/cypher-manual/current/values-and-types/ordering-equality-comparison/),
+ORDER BY compares dimensions first, then coordinates lexicographically.
+The relational operators `<`, `<=`, `>` and `>=` refuse vectors with CG02013.
+
+**Refusals and storage**
+
+* Invalid call arity in GQL is CG00002. A statically incompatible argument is
+  CG03003. A runtime kind or conversion error is CG02013.
+* CG02013 covers missing, mixed, unknown or nonnumeric coordinate fields, two
+  vertical coordinates, nonfinite numbers, invalid latitude, unknown CRS or SRID,
+  both reference selectors, mismatched dimension or reference, unknown point
+  members and geographic member access on a nongeographic point.
+* CG02013 also covers empty or oversized vectors, NULL or nonnumeric components,
+  overflow to infinity and underflow of a nonzero component to zero.
+* Exact property indexes refuse point or vector keys with CG03003 at creation
+  or write. Text indexes skip them. A declared property type mismatch is CG03003.
+* Names and ordinary fields still fit 8,092 bytes. The complete logical record
+  including typed values fits 16 MiB. Larger elements fail with CG02009.
+  Retained statement memory exhaustion raises CG05020.
 
 ## Core functions and CAST
 
@@ -848,7 +921,7 @@ Parameters accept IList (object arrays and List<long>, excluding binary byte[]) 
 IReadOnlyDictionary<string, object?> maps, and preserve scalar element types. Results use
 object arrays and read-only ordinal maps. Negative indexes count from the end; out-of-range
 indexes and missing fields yield NULL. {k:{j:1}}.k.j and $m.k access fields; $l[0] indexes
-a list. Invalid index/key/container types use CG02013. Stored a.b.c remains CK00001. INSERT composite properties stay unsupported: syntax is
+a list. Invalid index/key/container types use CG02013. Stored a.b.c remains CK00001 except for the eight point members. INSERT composite properties stay unsupported: syntax is
 CK00001 naming graph storage, parameters are CG03003. (n $props) remains CK00001.
 
 Equality is structural and three-valued: differing lengths/key sets or a FALSE field yields
@@ -866,7 +939,7 @@ Constructed values exceeding depth 64, 65,536 values or 16 MiB fail with CG02013
 statement transaction, including in process; the statement's writes roll back.
 
 GraphValueCodec encodes parameters and composite result values. The codec bounds are depth 64, 65536 total values and 16777216 bytes.
-Malformed components are ProtocolViolation. Path result encoding is unchanged.
+Malformed components are ProtocolViolation. Path properties use dedicated tags for vectors and points.
 
 ## Pattern comprehensions
 
@@ -1047,7 +1120,7 @@ NULL/TRUE/FALSE/UNKNOWN, numeric + - * /, % (Cypher MOD spelling), `||`, string 
 labeled predicates and parentheses. IN [items], STARTS WITH, ENDS WITH and CONTAINS
 are Cohesion extensions. String predicates are ordinal, case-sensitive and UNKNOWN unless
 both operands are strings. IN accepts a list-valued expression, including parameters. LIKE, BETWEEN, =~,
-parenthesized EXISTS, quantified predicates and nested property access remain CK00001;
+parenthesized EXISTS, quantified predicates and nested property access outside the point members remain CK00001;
 the [braced EXISTS and NOT EXISTS forms](#exists-and-not-exists) are supported. IN (1, 2)
 is CG00002 naming a list value.
 

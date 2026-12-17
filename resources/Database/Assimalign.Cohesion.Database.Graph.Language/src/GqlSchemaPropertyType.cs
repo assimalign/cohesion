@@ -21,4 +21,12 @@ public enum GqlSchemaPropertyType
     Decimal,
     /// <summary>A Unicode string.</summary>
     String,
+    /// <summary>
+    /// The point property type.
+    /// </summary>
+    Point,
+    /// <summary>
+    /// The Float32 vector property type.
+    /// </summary>
+    Vector,
 }

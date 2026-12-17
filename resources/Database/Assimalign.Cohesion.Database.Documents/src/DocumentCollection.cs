@@ -124,7 +124,8 @@ public sealed class DocumentCollection
     // The caller already owns its session operation. All writes share the lock, conflict,
     // version, content and index-maintenance path without entering a second operation.
     internal async ValueTask<Document> WriteAsync(TransactionContext context, DocumentId id, byte[] bytes,
-        DocumentVersion? expectedVersion, bool insertOnly, CancellationToken cancellationToken, ulong? reservedVersion = null)
+        DocumentVersion? expectedVersion, bool insertOnly, CancellationToken cancellationToken, ulong? reservedVersion = null,
+        long remainingMemory = long.MaxValue)
     {
         await _database.LockWriterAsync(context, cancellationToken).ConfigureAwait(false);
         EnsureCollection(context, writing: true);
@@ -139,7 +140,7 @@ public sealed class DocumentCollection
         // Use the durable kernel allocator: versions never repeat, even after delete/reinsert or restart.
         ulong version = reservedVersion ?? (ulong)_database.DataStorage.ReserveTransactionSequence();
         var entry = new DocumentCatalogEntry(_collection.Id, id.Value, version, reference.Head, reference.Length, reference.Checksum);
-        await _database.Catalog.SaveDocumentAsync(entry, context, cancellationToken).ConfigureAwait(false);
+        await _database.Catalog.SaveDocumentAsync(entry, context, cancellationToken, remainingMemory).ConfigureAwait(false);
         return new Document(id, new DocumentVersion(version), bytes);
     }
 
@@ -174,7 +175,7 @@ public sealed class DocumentCollection
     // The caller owns the statement, as with WriteAsync. Content tombstones and index
     // removal use its one context, so failure undoes every document in statement DML.
     internal async ValueTask<bool> DeleteAsync(TransactionContext context, DocumentId id,
-        DocumentVersion? expectedVersion, CancellationToken cancellationToken)
+        DocumentVersion? expectedVersion, CancellationToken cancellationToken, long remainingMemory = long.MaxValue)
     {
         await _database.LockWriterAsync(context, cancellationToken).ConfigureAwait(false);
         EnsureCollection(context, writing: true);
@@ -182,7 +183,7 @@ public sealed class DocumentCollection
         EnsureCurrent(context, id, previous, expectedVersion);
         if (previous is null) { return false; }
         await _database.DataStorage.TombstoneContentAsync(_database.Coordinator, context, DocumentDatabase.Content(previous.Value), cancellationToken).ConfigureAwait(false);
-        await _database.Catalog.DeleteDocumentAsync(_collection.Id, id.Value, context, cancellationToken).ConfigureAwait(false);
+        await _database.Catalog.DeleteDocumentAsync(_collection.Id, id.Value, context, cancellationToken, remainingMemory).ConfigureAwait(false);
         return true;
     }
 
