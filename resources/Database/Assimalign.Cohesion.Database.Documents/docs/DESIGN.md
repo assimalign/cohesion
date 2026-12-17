@@ -3407,9 +3407,9 @@ including trailing NULL/MISSING. This differs from Cohesion SQL's equal-NULL ind
 Arrays and objects in an indexed UNIQUE key fail with CD02021 naming the index and path.
 Duplicate writes/builds raise CD03020 (SQLSTATE 23505, PostgreSQL
 `src/backend/utils/errcodes.txt:239`). For example, `Unique index 'uq' on collection 'items' rejects key (a, b) = (1.00, true) held by document 'one' and duplicated by document 'two'.`
-The paths appear in declaration order and are always complete. When the index collation
-treats two keys as equal, the message uses the duplicating document's stored JSON spelling
-even if the holder's text differs. It includes no other document content. The value list
+The paths appear in declaration order and are always complete. When two stored spellings
+give the same key (`1` and `1.00`, an escaped and a literal character), the message uses
+the duplicating document's stored JSON spelling even if the holder's text differs. It includes no other document content. The value list
 includes quotes, escapes and comma-space separators in its 128 UTF-16 code unit limit.
 Longer lists end with an ellipsis after the last complete character or JSON escape that
 fits, keeping escaped surrogate pairs together.

@@ -51,7 +51,7 @@ public sealed partial class SqlJointTypeMigrationTests
         => await VerifyCatalogDropAsync(tcp: false);
 
     [Fact(DisplayName = "Cohesion Test [Sql] - TCP catalog DROP keeps the name on rollback and releases it before reclamation")]
-    private Task DropIndexAsync_CatalogOnlyDrop_ShouldAllowTcpRecreation()
+    public Task DropIndexAsync_CatalogOnlyDrop_ShouldAllowTcpRecreation()
         => VerifyCatalogDropAsync(tcp: true);
 
     private static async Task VerifyCatalogDropAsync(bool tcp, CancellationToken cancellationToken = default)
