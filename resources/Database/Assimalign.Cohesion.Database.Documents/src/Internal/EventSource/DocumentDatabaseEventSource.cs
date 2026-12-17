@@ -372,7 +372,7 @@ internal sealed class DocumentDatabaseEventSource : EventSource
             StatementParseFailed(
                 session.Id,
                 database.ToString(),
-                exception is DatabaseOfflineException offline ? offline.Code : string.Empty,
+                exception is DatabaseOfflineException offline ? offline.Diagnostics[0].Code! : string.Empty,
                 exception.GetType().FullName ?? exception.GetType().Name, suppressedCount);
         }
     }

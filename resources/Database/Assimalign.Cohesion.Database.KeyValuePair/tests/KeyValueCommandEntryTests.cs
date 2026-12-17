@@ -72,7 +72,7 @@ public sealed class KeyValueCommandEntryTests
                 error.ShouldBeAssignableTo<OperationCanceledException>().CancellationToken.ShouldBe(cancellation.Token);
                 break;
             case "Offline":
-                error.ShouldBeOfType<DatabaseOfflineException>().Code.ShouldBe("CV06102");
+                error.ShouldBeOfType<DatabaseOfflineException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06102");
                 break;
             case "Transaction":
                 error.ShouldBeAssignableTo<DatabaseException>().Diagnostics[0].Code.ShouldBe("CV04101");

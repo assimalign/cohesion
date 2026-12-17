@@ -1,5 +1,3 @@
-using System;
-
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Types;
 
@@ -15,14 +13,14 @@ internal sealed class SqlUnsupportedQueryException : DatabaseException
     /// Initializes a new instance of the <see cref="SqlUnsupportedQueryException"/> class.
     /// </summary>
     /// <param name="message">The unsupported form and its supported boundary.</param>
-    /// <param name="innerException">The binding failure that identified the form.</param>
-    public SqlUnsupportedQueryException(string message, Exception? innerException = null, Location? location = null)
+    /// <param name="location">The unsupported expression location, when available.</param>
+    internal SqlUnsupportedQueryException(string message, Location? location)
         : base(message, [new Diagnostic
         {
             Code = "CK00001", Message = message, Severity = DiagnosticSeverity.Error,
             Start = location?.Start, End = location?.End, Line = location?.StartLine ?? 1,
             Location = location is null ? null : DiagnosticLocation.Absolute,
-        }], innerException)
+        }])
     {
     }
 }
