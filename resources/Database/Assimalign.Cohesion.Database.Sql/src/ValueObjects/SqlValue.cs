@@ -469,7 +469,7 @@ public readonly struct SqlValue : IEquatable<SqlValue>
         uint number => FromInt64(number),
         ulong number => FromDecimal(number),
         char character => FromString(character.ToString()),
-        _ => throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlValueFromOtherObjectDatabase, value.GetType().Name)),
+        _ => throw DatabaseException.CreateEngineFailure("CS02055", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlValueFromOtherObjectDatabase, value.GetType().Name)),
     };
 
     /// <summary>

@@ -314,6 +314,24 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
 
     private sealed record BaselineFile(int Ordinal, string Path);
 
+    internal static void ParseMigrationStatement(string text)
+    {
+        // Match SqlMigrationScriptStep: validate both directions at the dialect's ceiling,
+        // even though a migration file carries forward statements only.
+        var statement = new SqlQueryParser(new SqlQueryParserOptions
+        {
+            ExpressionNestingLimit = SqlQueryParserOptions.MaximumExpressionNestingLimit,
+        }).Parse(text);
+        var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        if (error is null) { return; }
+        string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExecuteStatementCoreAsyncFailure, error.Code, error.Message);
+        if (error.Code == "CS00007")
+        {
+            throw new DatabaseException(ErrorMessages.StatementStackInsufficient, statement.Diagnostics, new InsufficientExecutionStackException(message));
+        }
+        throw new DatabaseException(message, statement.Diagnostics);
+    }
+
     private static class SqlMigrationWriter
     {
         internal static string Write(string migrationName, SqlSchemaMigrationPlan plan)
@@ -385,24 +403,6 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
                 default:
                     throw Unsupported(operation, ErrorMessages.MigrationKindUnknown);
             }
-        }
-
-        private static void ParseMigrationStatement(string text)
-        {
-            // Match SqlMigrationScriptStep: validate both directions at the dialect's ceiling,
-            // even though a migration file carries forward statements only.
-            var statement = new SqlQueryParser(new SqlQueryParserOptions
-            {
-                ExpressionNestingLimit = SqlQueryParserOptions.MaximumExpressionNestingLimit,
-            }).Parse(text);
-            var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-            if (error is null) { return; }
-            string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExecuteStatementCoreAsyncFailure, error.Code, error.Message);
-            if (error.Code == "CS00007")
-            {
-                throw new DatabaseException(ErrorMessages.StatementStackInsufficient, new InsufficientExecutionStackException(message));
-            }
-            throw new DatabaseException(message);
         }
 
         private static void WriteAddTable(StringBuilder builder, CompiledSchemaTable table)

@@ -279,7 +279,7 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
         {
             if (_live.ContainsKey(key))
             {
-                throw new DatabaseException($"Crash-capture storage for '{key}' already exists.");
+                throw DatabaseException.CreateEngineFailure("CK03001", $"Crash-capture storage for '{key}' already exists.");
             }
 
             // Data write-through: the worst case for steal (every page write is
@@ -317,7 +317,7 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
         {
             if (!_images.TryGetValue(key, out var image))
             {
-                throw new DatabaseException($"Crash-capture storage for '{key}' does not exist.");
+                throw DatabaseException.CreateEngineFailure("CK06005", $"Crash-capture storage for '{key}' does not exist.");
             }
 
             if (readOnly) { return ProbeStorage(databaseName, catalog)!.Open(); }

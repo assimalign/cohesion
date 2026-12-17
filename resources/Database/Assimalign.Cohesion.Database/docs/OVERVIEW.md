@@ -96,7 +96,7 @@ the source boundary while the existing public construction and execution APIs re
 - **Error root** — `DatabaseException` for the contract root and everything built above it;
   `DatabaseNotFoundException` for the exact missing-database outcome of
   `DatabaseEngine.OpenDatabaseAsync`; `DatabaseParseException` for statement text a session's
-  language rejects; `DatabaseOfflineException` (with its model code in `Diagnostics` and the existing `Code` getter) for every operation on a
+  language rejects; `DatabaseOfflineException` (with its model code in `Diagnostics[0].Code`) for every operation on a
   database whose journal or data fsync (#1243), journal drain (#1252) or header slot write
   (#1268) failed, or whose engine gave up on it (owner decision 25), until it is reopened, and
   `DatabaseTransactionCommitUnconfirmedException` for work that may have committed when it did.

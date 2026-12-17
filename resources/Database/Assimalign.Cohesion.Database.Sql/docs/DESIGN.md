@@ -6409,7 +6409,7 @@ still precede the precheck; every lock wait remains outside the apply gate.
 In MERGE's row-concurrency path, CS04064 identifies a failed target recheck or an apply-phase
 EnsureLatestVersion check on a row being modified. Cascade snapshot crosschecks
 (EnsureSnapshotSeesCascadeRow) and matched-parent EnsureLatestVersion checks retain plain
-DML's uncoded transaction-abort contract, as do host-ended transactions and abandoned lock owners.
+DML's CS04005 transaction-abort diagnostic, as do host-ended transactions and abandoned lock owners.
 A MERGE-only constraint-state subtype and call-site filtering preserve ordinary DML object
 sizes and the existing Release allocation budgets.
 SET NULL/DEFAULT refreshes only added or changed final rows. Mutable constraint projections
@@ -8008,7 +8008,7 @@ writes the operating system already dropped. The engine stops the database, not 
   (`RecordTransactionCommit`, `src/backend/access/transam/xact.c:1470-1583`, `XLogFlush` at
   `:1544`); an error before it aborts the transaction.
 - Every later operation on the database is refused with `DatabaseOfflineException`, code
-  `CS04004` (`Diagnostics` and the existing `Code` getter), carrying the storage's
+  `CS04004` in `Diagnostics[0].Code`, carrying the storage's
   `StorageOfflineException`: a new session, every statement on an existing one, BEGIN, and the
   COMMIT or ROLLBACK of a transaction that was open at the failure. A statement already
   running fails with the same error when it next reaches the storage.
@@ -9326,10 +9326,10 @@ narrowing and #1232. A hosting-aware factory configures the same sealed builder 
 
 ## Diagnostics carrier and executable functions (#1103)
 
-`DatabaseException.Diagnostics` is a non-null, read-only snapshot of the complete diagnostic
-list, ordered stably by start offset (unlocated entries follow located entries). Legacy
-constructors supply an empty list. `Diagnostic`, its severity and location enum remain plain
-data in `Database.Types`; no reflection or runtime discovery is involved.
+Every `DatabaseException` carries at least one diagnostic. Each diagnostic must have a
+nonblank code from the [error registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md).
+`Diagnostics` is a read-only snapshot, ordered stably by start offset with unlocated entries
+last. The diagnostic, severity and location types live in `Database.Types`.
 
 SQL, OQL and GQL text factories, including `GraphPathsQueryRequest.FromGql`, retain their
 first-error Message and carry every diagnostic on `DatabaseParseException`. A session rejects
@@ -9354,7 +9354,7 @@ MigrationLowering owns ALTER COLUMN phase order, rewrite classification and stat
 this engine and SDK Tasks, and type/identifier rendering for all engine DDL. ALTER DEFAULT
 admission shares scalar-carrier parsing, literal-only and persisted-sequence refusals. The engine
 binding keeps its exception carriers, diagnostics and literal tree round trip. The SDK binding
-raises DatabaseException without structured CS diagnostics and requires a render fixed point after ceiling
+raises `DatabaseException` with the same SQL diagnostic codes and requires a render fixed point after ceiling
 reparsing. Both consumers parse forward and rollback statements at the ceiling. SDK files contain
 forward statements only and a joint-publication header, without an engine reference.
 The golden corpus pins forward/compensation SQL and refusals, including domains, DEFAULT-only
@@ -9370,9 +9370,10 @@ SqlExecutionException covers cardinality, store assignment, DDL admission, persi
 damage and executor invariants; scalar evaluation keeps SqlEvaluationException. CS02046–CS02067
 and their PostgreSQL SQLSTATE mappings are listed in the SQL dialect. Invalid store text reuses
 CS02022, numeric overflow keeps CS02002, and NOT NULL keeps CS03024. Catalog DDL
-guards use the same codes without depending on engine-layer types. An otherwise uncoded catalog
-or plain DatabaseException escaping statement execution receives CS05060 (XX000); ownership
-refusals receive CS03066 (42501), preserving DatabaseObjectLockedException metadata.
+guards use the same codes without depending on engine-layer types. Each producer supplies
+its diagnostics. Internal execution failures carry CS05060 (XX000). SQL ownership guards
+supply CS03066 (42501), and shared ownership checks default to CK03003. Both preserve
+DatabaseObjectLockedException metadata.
 The session uses its existing catch slot to attach the enclosing statement span to unlocated
 diagnostics, retaining a more precise current-statement expression span and concrete constraint/catalog/ownership
 exception types. Already translated storage failures and aborted-transaction refusals retain
@@ -11394,7 +11395,7 @@ Implicit CREATE TABLE / ADD COLUMN identity-sequence candidates skip pending joi
 including suffixed candidates. PostgreSQL similarly checks its shared relation
 namespace before creation (src/backend/catalog/heap.c:1191-1198) and rename
 (src/backend/commands/tablecmds.c:4362-4367); SQL retains its own table/view/sequence namespace.
-Permanent portable-policy and binding/dependency/type/collation/key refusals use CS03105 in the thrown diagnostic before an intent is saved. Refusals that reach the planning boundary without a diagnostic (schema name and unsupported shapes, catalog ownership, planner policy) and script-generation refusals are re-coded CS03105 and also report Provisioning; refusals that already carry a diagnostic (declared binding failures such as a non-literal compiled DEFAULT, and the explicit-apply rollback refusal) leave Provisioning unset. A reservation timeout throws CS03402 with its lock-manager cause. Imperative interruption clears
+Permanent portable-policy and binding/dependency/type/collation/key refusals use CS03105 in the thrown diagnostic before an intent is saved. Schema name, unsupported shape, catalog ownership, planner policy and script-generation refusals also report CS03105 through Provisioning. Declared binding failures such as a non-literal compiled DEFAULT and explicit-apply rollback refusals leave Provisioning unset. A reservation timeout throws CS03402 with its lock-manager cause. Imperative interruption clears
 Provisioning; a deferred job's failure remains sticky.
 
 Space admission uses the boundary after database open/recovery and object reservations, before the kind-9 write.
@@ -13769,14 +13770,12 @@ data. Existing message text, codes and source-span policy are preserved for thes
 Handshake refusal prose uses these resources too, preserving its numeric protocol categories and
 current-culture formatting.
 
-Owned catalog producers no longer depend on the public message-only SqlCatalogException
-constructor. Malformed persisted catalog metadata reports CS06059 (SQLSTATE XX001); unsupported
-catalog metadata formats/versions report CS06060 (0A000). Table/index declaration, stale identity,
+`SqlCatalogException` carries a diagnostic for each catalog refusal. Malformed persisted
+catalog metadata reports CS06059 (SQLSTATE XX001). Unsupported catalog metadata formats
+or versions report CS06060 (0A000). Table/index declaration, stale identity,
 identity range/type and script-state refusals use their existing specific identities. A truncated
 typed decode receives CS06059 at the catalog boundary while retaining the same SqlCatalogException,
-StorageCorruptionException, original cause, page and slot. Existing authored carriers remain intact.
-The public legacy constructor, refusal behavior, storage versions and lack of upgrade readers are
-unchanged. Runtime regressions pin the new carriers alongside existing message/location checks.
+StorageCorruptionException, original cause, page and slot.
 
 ## Shared lifecycle diagnostic completion
 

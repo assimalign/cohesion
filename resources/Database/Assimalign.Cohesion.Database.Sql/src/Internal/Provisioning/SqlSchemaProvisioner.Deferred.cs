@@ -29,7 +29,7 @@ internal sealed partial class SqlSchemaProvisioner
         }
         if (!string.Equals(schema.Hash, pending.Schema.Hash, StringComparison.Ordinal))
         {
-            throw new SqlSchemaMigrationException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlSchemaProvisionerApplyAsyncFailure, SqlProvisioningCodes.PolicyRefused, Describe()));
+            throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlSchemaProvisionerApplyAsyncFailure, SqlProvisioningCodes.PolicyRefused, Describe()));
         }
         return new SqlSchemaMigrationResult(null, schema.Hash, 0, WasAlreadyApplied: false);
     }

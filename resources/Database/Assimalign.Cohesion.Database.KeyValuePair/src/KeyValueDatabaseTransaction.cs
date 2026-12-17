@@ -173,8 +173,8 @@ public sealed class KeyValueDatabaseTransaction : DatabaseTransaction
     {
         TransactionCommitUnconfirmedException unconfirmed => _database.CreateUnconfirmedCommit(unconfirmed),
         _ when _database.TranslateFailure(error) is var offline && !ReferenceEquals(offline, error) => offline,
-        TransactionDeadlockException => new DatabaseTransactionDeadlockException(error.Message, error),
-        TransactionAbortedException => new DatabaseTransactionAbortedException(error.Message, error),
+        TransactionDeadlockException => DatabaseTransactionDeadlockException.CreateEngineDeadlock(error),
+        TransactionAbortedException => DatabaseTransactionAbortedException.CreateEngineAbort("CV04101", error),
         _ => error,
     };
 

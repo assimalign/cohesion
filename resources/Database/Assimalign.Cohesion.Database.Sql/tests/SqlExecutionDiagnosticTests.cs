@@ -22,18 +22,86 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlExecutionDiagnosticTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - A statement distinguishes a missing apply bracket from a missing catalog snapshot")]
+    public async Task Resolve_UnpreparedStatement_ShouldIdentifyMissingState()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("statement", new());
+        var database = await engine.CreateDatabaseAsync("db", TestTimeout.Token());
+        var transaction = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot, TestTimeout.Token());
+        try
+        {
+            var statement = new SqlStatementContext(transaction, database.Coordinator);
+
+            // Act
+            var bracket = Should.Throw<DatabaseException>(() => SqlDatabase.ResolveStatementBracket(database.Coordinator, transaction));
+            var snapshot = Should.Throw<DatabaseException>(() => statement.RequireCatalogSnapshot());
+
+            // Assert
+            bracket.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK04003");
+            snapshot.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05060");
+        }
+        finally { await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Unexpected function input types carry a datatype mismatch")]
+    public void Convert_InvalidFunctionArguments_ShouldReportDatatypeMismatch()
+    {
+        // Arrange
+        var function = new SqlSumFunction(average: false);
+        var text = SqlValue.FromString("text");
+        var accumulator = function.CreateAccumulator(default);
+
+        // Act / Assert
+        Should.Throw<DatabaseException>(() => SqlValue.FromObject(new object()))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02055");
+        Should.Throw<DatabaseException>(() => SqlFunctionResolver.Coerce(text, DatabaseType.Int32, function, 0))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02055");
+        Should.Throw<DatabaseException>(() => accumulator.Add(new SqlArguments([text])))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02055");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - An unavailable subquery frame or result is an execution invariant failure")]
+    public void Evaluate_MissingSubqueryState_ShouldReportInternalError()
+    {
+        // Arrange
+        var frame = new SqlSubqueryValues();
+
+        // Act / Assert
+        Should.Throw<DatabaseException>(() => frame.FindScope(1)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05060");
+        Should.Throw<DatabaseException>(() => SqlSubqueryValues.Get(null, 0)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05060");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - An unsupported row column carries the storage capability diagnostic")]
+    public void AppendValue_UnsupportedColumn_ShouldReportUnsupportedType()
+    {
+        // Act / Assert
+        Should.Throw<DatabaseException>(() => SqlRowCodec.AppendValue(new DatabaseKeyWriter(), DatabaseType.Null, 1))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - A declared script cannot control transactions")]
+    public void DeclaredScript_TransactionControl_ShouldReportScriptRefusal()
+    {
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => new SqlDeclaredScript("init", "BEGIN;", new SqlQueryParserOptions()));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03203");
+        failure.Message.ShouldStartWith("CS03203:", Case.Sensitive);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - Diagnostics: coded resources never carry a second code prefix (#1653)")]
     public void Resources_CodedCarrierMessages_ShouldHaveNoCodePrefix()
     {
         // Arrange / Act
         var messages = ErrorMessages.ResourceManager.GetResourceSet(CultureInfo.InvariantCulture, true, true)!;
 
-        // Literal message-only script refusals joined these resources in #1470. Preserve
-        // that contract, validate each prefix exactly once, and keep carrier templates bare.
+        // Script messages include their diagnostic code exactly once.
         foreach (DictionaryEntry entry in messages)
         {
             if (entry.Key is not string name || entry.Value is not string message) { continue; }
-            string? messageOnlyCode = name switch
+            string? scriptCode = name switch
             {
                 nameof(ErrorMessages.ScriptNamespaceTypedObjects) => "CS03205",
                 nameof(ErrorMessages.ValidateScriptOwnershipFailure) => "CS03205",
@@ -49,9 +117,9 @@ public sealed class SqlExecutionDiagnosticTests
                 nameof(ErrorMessages.SqlDeclaredScriptDatabase) => "CS03203",
                 _ => null,
             };
-            if (messageOnlyCode is not null)
+            if (scriptCode is not null)
             {
-                message.ShouldStartWith(messageOnlyCode + ": ", Case.Sensitive, name);
+                message.ShouldStartWith(scriptCode + ": ", Case.Sensitive, name);
                 Regex.Matches(message, @"(?:COH[A-Z]+\d+|C[KSDBGVC]\d{5}):\s").Count.ShouldBe(1, name);
             }
             else

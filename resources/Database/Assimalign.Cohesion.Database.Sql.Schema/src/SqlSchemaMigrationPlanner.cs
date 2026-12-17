@@ -23,7 +23,7 @@ public static class SqlSchemaMigrationPlanner
         StringComparer identifiers = StringComparer.OrdinalIgnoreCase;
         if (current is not null && !identifiers.Equals(current.Name, desired.Name))
         {
-            throw new SqlSchemaMigrationException(
+            throw PolicyRefusal(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlSchemaMigrationPlannerPlanFailure, current.Name, desired.Name));
         }
 
@@ -50,7 +50,7 @@ public static class SqlSchemaMigrationPlanner
             string qualifiedName = destructive.ParentName is null
                 ? destructive.ObjectName
                 : $"{destructive.ParentName}.{destructive.ObjectName}";
-            throw new SqlSchemaMigrationException(
+            throw PolicyRefusal(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlSchemaMigrationPlannerPlanFailure2, destructive.Kind, qualifiedName));
         }
 
@@ -457,6 +457,9 @@ public static class SqlSchemaMigrationPlanner
     }
 
     private static SqlSchemaMigrationException UnsupportedMetadata(string schemaName)
-        => new(
+        => PolicyRefusal(
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.PlannerUnsupportedMetadataFailure, schemaName));
+
+    private static SqlSchemaMigrationException PolicyRefusal(string message)
+        => new(message, [new Diagnostic { Code = "CS03105", Message = message, Severity = DiagnosticSeverity.Error }]);
 }

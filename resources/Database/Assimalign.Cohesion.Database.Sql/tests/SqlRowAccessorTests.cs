@@ -26,7 +26,7 @@ public sealed class SqlRowAccessorTests
         row.GetBytes(0).IsEmpty.ShouldBeTrue();
         var absent = Should.Throw<DatabaseException>(() => row.GetInt32(0));
         absent.Message.ShouldBe("Field 0 is NULL.");
-        absent.Diagnostics.ShouldBeEmpty();
+        absent.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK02002");
         Should.Throw<DatabaseException>(() => row.GetInt64(0));
         Should.Throw<DatabaseException>(() => row.GetDouble(0));
         Should.Throw<DatabaseException>(() => row.GetBoolean(0));
@@ -45,6 +45,7 @@ public sealed class SqlRowAccessorTests
         row.GetString(3).ShouldBe("True");
         row.GetBytes(4).ToArray().ShouldBe(new byte[] { 1, 2 });
         var bytesFailure = Should.Throw<DatabaseException>(() => row.GetBytes(1));
+        bytesFailure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK02001");
         bytesFailure.Message.ShouldBe("Field 1 is not binary.");
         Should.Throw<FormatException>(() => row.GetInt32(6));
         Should.Throw<FormatException>(() => row.GetBoolean(1));
