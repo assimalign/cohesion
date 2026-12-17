@@ -593,6 +593,12 @@ path to the CRC of the page with its field zeroed, the RFC 3720 B.4 vectors and 
 `123456789` check value, and every length from 0 to 9,000 bytes at all 8 alignments against
 a bitwise reference (run incrementally, one byte at a time, so every prefix costs one pass).
 
+For large inputs the checksum loop interleaves three independent 512-byte blocks. The first
+starts with the incoming state and the others with zero. Before the final XOR, appending a
+block advances the incoming CRC through 512 zeros and XORs in the zero-seeded block CRC.
+Four byte lookups implement that advance. The ordinary loop consumes the remainder. This
+hides instruction latency on page images while preserving the checksum and format.
+
 ## File handles, positional I/O, and durability
 
 Storage file opening accepts an `IFileSystem`; omitting it selects the physical
@@ -1294,9 +1300,10 @@ Neo4j `54a7dcf7c25` and RavenDB `83399cb8bc8`.
     this journal does not. A storage bracket committed with `awaitDurability: false` (a statement
     bracket, an undo batch) is not acknowledged and stays buffered until the outer commit drains it,
     which is exactly the window in which it was always unproven.
-  - **every reader.** `ReadAll` and `ReadSequential` drain under the lock they read under, so
-    `StorageRecovery`, `TransactionRecovery.Analyze` and every test reading the journal see every
-    appended record. An offline journal is read as the file holds it.
+  - **every reader.** `ReadAll`, `ReadSequential` and a live `GetRecoverySummary` scan drain
+    under the medium lock. An offline reader sees only the file. Appending invalidates the
+    open-time summary before releasing the append lock, so a buffered commit participates
+    in the next classification.
   - **the write-ahead gate** lets a page reach the data file: `EnsureDurable(pageLsn)` when the
     storage flushes durably, `EnsureWritten(pageLsn)` under `None`, so the full page image a
     stolen page is rebuilt from is never still in the process when the page is on the file.
@@ -2071,9 +2078,9 @@ engine) added three storage-side rules that keep the logical layer sound:
 - **Checkpoints carry logical writers; the open-time checkpoint is deferrable.**
   `Checkpoint(ReadOnlySpan<long>)` embeds the in-flight *logical* sequences it is given
   in the truncating checkpoint record and, first, in the header's checkpoint anchor
-  (their begin records are being destroyed; `TransactionRecovery.Analyze` reads them
-  back so an unproven sequence still classifies as aborted, even when the record itself
-  was lost; see "Checkpoints"). The transaction layer passes only its writers: a reader
+  before their begin records disappear. `TransactionRecovery.Analyze` combines the anchor
+  with the journal summary so an unproven writer still classifies as aborted even if the
+  checkpoint record was lost (see "Checkpoints"). The transaction layer passes only its writers: a reader
   stamps nothing. Storage-level brackets must still be quiescent — the
   active-count interlock is unchanged, and logical actives are the caller's to
   supply because storage cannot see above its own layer. Symmetrically,
@@ -2198,19 +2205,41 @@ the page's image, so replay rebuilds a page from the journal alone and never rea
 for it. And the write-ahead gate, which makes the journal durable through a page's LSN before the
 page is written, has made that image durable before any stolen write of the page reached the file.
 
-**Memory.** Initialization verifies frames and collects committed brackets, the checkpoint,
-and each page's last applicable record. One streaming pass then replays records in file order.
-During initialization, unproven brackets retain their last record identity per page until their
-commit promotes it. A rollback releases its pending page entries and recycles their dictionary;
-only its sequence identity remains. Fresh sequences resume above the recovered maximum and
-header floor, but the adopted-sequence and journal APIs permit reuse before recovery. If a later
-commit reuses a rolled-back sequence, a fresh planning pass preserves the original rule that
-any commit admits all changes of that sequence. Other pending identities are discarded at the
-end. File ordinals keep a late commit from promoting an older record over a later full page image.
-A page is cached from its image to its last record and written then. When more pages are open at
-once than the cache holds (the buffer pool's capacity), the least
-recently used is written early, checksum-stamped, and read back — checksum- and LSN-verified — by
-its next record. Memory follows page identities plus the cache, not the journal's size.
+**Planning in the verification pass.** One scan verifies each frame before decoding it.
+It records the physical sequence floor, the checkpoint LSN, the transaction identities
+described below and each page's last applicable LSN and applicable record count. A page
+plan starts at an image. For its current writer the plan tracks the unconditional images
+and the outcome if all that writer's changes commit. On a change of writer, or at end
+of input, the commit set decides which outcome survives. File order decides the last
+LSN even for duplicate or decreasing LSNs. A change before the first image costs just
+the writer identity. If that writer commits, or a later commit proves a discarded
+writer, planning repeats over the verified prefix with the complete commit set.
+This preserves both the missing-image error and the rule that any commit admits all
+changes of a reused sequence. The replan performs no further CRC or classification work.
+
+**Bounded redo.** A writable open also applies verified page records in file order into
+private buffers. Each range spans at most the pool capacity, 4,096 pages or one
+sixteenth of the managed heap budget, whichever is smallest. Returned blocks can
+remain in the shared array pool while scrub fills the storage buffer pool. On a
+64 MiB heap this leaves just 4 MiB for candidate pages and a large Blob journal
+uses streaming replay. The first range uses pooled blocks of up to 32 pages.
+A second range keeps counts and LSNs and checks the same chains and byte runs
+using one scratch page. No candidate
+reaches the data file until the entire scan and header coverage check have succeeded.
+The plan excludes page zero, protected anchors and uncommitted extensions. For each
+remaining page the candidate saw every record, and the plan admits a subset. Equal
+counts prove the two histories identical. A missing base, malformed run, unequal count,
+non-increasing page-record LSN, invalidated analysis or third range sends the original
+journal through ordered, commit-gated replay. This also keeps an invalid uncommitted
+payload from causing a refusal.
+
+With that proof, recovery stamps each final checksum and writes adjacent selected pages
+together, stopping at each gap or block boundary. The second range, when present,
+reuses those buffers in one sequential replay. Each page's changes depend only on its
+own earlier bytes. The journal survives through the data flush and the existing
+checkpoint interlock, so an interrupted write can always be rebuilt from the same image.
+The general replay retains its bounded least-recently-used cache. Eviction writes a
+checksum-stamped page and the next change reads it back and checks its checksum and LSN.
 
 Recovery runs on open, writes directly to the data stream (bypassing the pool — a corrupt page
 must be overwritable), and finishes with a checkpoint unless the caller defers it.
@@ -2246,8 +2275,9 @@ cancellation and probe disposal issue no writes, truncation, checkpoint, backup 
 A read failure retains its existing I/O/corruption identity. A probe mutation is API misuse and
 throws resource-backed `NotSupportedException`, without a new Database diagnostic.
 
-The header and both valid checkpoint chains are read first. The existing journal analysis verifies
-frames and classifies commits. Analysis counts applicable records per page. Prefix sums allocate one exact flat long[] grouped
+The header and both valid checkpoint chains are read first. The same verification
+pass produces the transaction summary and page plan. The probe allocates no writable
+redo buffers. Analysis counts applicable records per page. Prefix sums allocate one exact flat long[] grouped
 by page, and a streaming pass fills it with locations selected by ShouldApply: a 48-bit offset in
 the low bits and a 16-bit frame length in the high bits. Frames exceeding 65,535 bytes or offsets
 exceeding 48 bits are refused as CK06003. Every range must fill exactly its planned count; overflow
@@ -2275,8 +2305,7 @@ record index charges exactly 8R bytes for packed frame locations, 28 bytes per d
 conservative object/array headers. With the pre-sized dictionary's capacity slack this is at most
 `8 * R + 56 * D + 256` bytes (`RetainedIndexBytes`, an allocation-free getter). Existing
 allocator/owner and analysis identity state is unchanged from physical recovery: file-page and
-transaction identities, distinct journal page identities, and pending transaction/page pairs, with no
-page payloads. Scan workspace is a returned 256 KiB journal chunk (or one larger frame), one page-header buffer and an optional 8 KiB page
+transaction identities and distinct journal page identities, with no retained payloads. Scan workspace is a returned 256 KiB journal chunk (or one larger frame), one page-header buffer and an optional 8 KiB page
 for existing owner-scan checksum verification. Model-decoded catalog
 metadata follows the gate-read pages. No journal-size cap refuses an otherwise openable database;
 there is no temporary file and no dependence on query spill. In-memory preflights borrow closed
@@ -2320,7 +2349,8 @@ and stolen uncommitted physical brackets in every engine and both SQL/KeyValuePa
 compare every file through engine disposal; current-format cases tear journal-covered root stamps
 and data pages and assert exact committed bytes after recovery and a second reopen. Storage tests
 compare every probe page with real recovery over mixed histories and protected anchors; the
-existing 1,000-history oracle still checks physical writes in order. The unread-journal and many-small-record
+1,000-history oracle checks intermediate writes in ordered replay and full-file byte parity
+for grouped writes. The unread-journal and many-small-record
 tests assert retained-byte ceilings, per-page replay byte and call ceilings for contiguous and round-robin layouts, and the pre-scan frame ceiling; durations never decide outcomes.
 A missing image is checked before the physical redo cache can evict and write another page.
 
@@ -2890,24 +2920,32 @@ that thread throws `InvalidOperationException`. Completion, early disposal, canc
 exceptions return the pooled buffer, restore the stream position and release the lock. Both
 paths drain before reading; offline readers see only the medium. The borrowed-reader allocation
 test measures the minimum of three warmed rounds across 20,000 frames and permits no per-frame
-allocation. Transaction recovery consumes owned public records across the assembly boundary.
+allocation.
 
-Initialization verifies each frame's CRC-32C and classifies commits and pages. Recovery consumes
-and releases that cached analysis, then uses a single-use token to reuse its verified prefix
-only for the immediately following redo enumeration on the same journal instance. An intervening
-read or append invalidates the token; every other public or borrowed read and every later
-analysis verifies CRCs afresh. Truncation clears both analysis and prefix before issuing
-`SetLength`, so a failed truncation cannot retain either. Replay order and transaction
-classification are unchanged.
-Restoring CRC verification on later reads adds measurable transaction-classification cost;
-recovery measurements must include it and account for tiered-JIT warm-up variation.
-Five warmed physical-file rounds still do not establish the required 5× improvement for
-50 MB recovery. This remains an independent acceptance criterion; #1511 does not replace it,
-and the owner decides closure.
+**Transaction summary.** `StorageJournal.GetRecoverySummary` supplies an immutable
+`StorageJournalSummary` from the same verified prefix, including empty journals and
+journals with no applicable pages. It records all commit sequences and the union of
+positive non-checkpoint header sequences and positive complete little-endian words
+from every checkpoint list. Its maximum covers that union. The physical sequence
+floor still uses every header, including a checkpoint's header, and ignores list
+entries. The header anchor remains separate. Storage has no dependency on Transactions.
+Only Transactions combines these facts with the anchor and decides which writers to scrub.
 
-Replay retains transaction/page identities plus a bounded page cache, with temporary identities
-per unproven transaction/page during initialization, without retaining journal payloads. This
-permits Blob journals larger than available memory to reopen.
+A read-only recovered open and a writable open with a deferred checkpoint each keep
+their own snapshot through format checks and classification. An append, an ordinary
+read or a truncation invalidates it. Truncation clears the snapshot, plan and replay
+permission before issuing `SetLength`, including on failure. A subsequent live request
+scans borrowed records under the reader's normal drain and offline rules. This covers
+the replacement checkpoint after an automatic checkpoint and later scrub appends.
+Neither path copies page payloads for classification.
+
+**Verified extent.** A torn frame contributes nothing, including its header. Replay is
+bounded by the end of the last verified frame. Only the immediate recovery enumeration
+on the same instance can reuse verification, through a single-use token. Every unrelated
+public or borrowed scan verifies frames afresh. A header fallback checks coverage against
+the first verified frame during initialization. The first later append still cuts off
+any torn tail. Memory scales with identities and the bounded page cache so recovery can
+stream journals larger than available memory.
 
 ## #1157: the access violation under concurrent ALTER TABLE
 
@@ -3269,6 +3307,63 @@ dictionary insertions after 1,000 warm-up entries in a separate transaction.
 Measuring each growth separately isolated the retained arrays from the total
 allocation in “The memory bound of pre-images”. The charge rose from zero to
 9,386,272 bytes with the same 18,111,120 bytes allocated.
+
+## Measurements (#1669)
+
+A physical-file probe measured Release on .NET 11 with four shared cores and a warm
+file cache. Each version had five warm-ups and 13 measured opens per workload.
+Each open started from the same crash bytes restored outside the timer. Timing
+started before opening the handles and ended after
+`TransactionRecovery.Analyze(journal, storage.CheckpointActiveTransactions, cancellationToken)`.
+The writable open deferred its checkpoint. The timer includes the durable data flush
+and excludes model preflight, scrub, checkpoint and disposal.
+
+Both workloads used 7,000-byte records and 100 updates per bracket. For images,
+each bracket changed one byte on 100 distinct pages sampled from 8,000 with seed
+1669. The journal reached 50,143,085 bytes after 161 brackets. For deltas, each
+bracket changed 64 bytes on each of the same 100 pages. The 4,296 brackets produced
+429,600 updates and a 50,010,534-byte journal.
+
+Times are milliseconds. Each column gives independent phase medians and the total
+median with its full range. The phases need not sum to the total.
+
+| Phase | Images before | Images after | Deltas before | Deltas after |
+|---|---:|---:|---:|---:|
+| Initialization, CRC and page planning | 15.961 | 17.726 | 33.078 | 22.530 |
+| Select applicable pages | 0.467 | 0.607 | 0.035 | 0.033 |
+| Remaining redo, checksum stamping and writes | 156.287 | 34.993 | 32.409 | 0.305 |
+| Durable data flush | 26.460 | 22.307 | 0.699 | 0.478 |
+| Page header scan | 6.759 | 6.349 | 0.113 | 0.110 |
+| Transaction classification | 22.177 | 0.033 | 27.120 | 0.236 |
+| Other open work | 0.601 | 0.567 | 0.234 | 0.259 |
+| **Total** | **230.076** (200.234–270.511) | **84.343** (80.079–90.608) | **93.757** (92.679–109.246) | **24.315** (21.047–26.144) |
+
+Verification and page planning already shared a scan before this change. The same
+phase now includes building candidate pages and the transaction summary. Images
+span two ranges, so the remaining redo includes replay of the second range. Writes
+and durable flush dominate there. All hot pages fit in one range, so verification,
+planning and applying the deltas dominate that workload.
+
+The original base was unavailable. The yardstick assumes the starting tree was
+already 2.1× faster for images and 1.6× for deltas, so a 5× goal requires about
+2.4× and 3.1× more respectively. The **measured** median speedups over the starting
+tree were **2.73×** and **3.86×**. Multiplying by the assumed factors gives
+**5.73×** and **6.17×** against the base.
+
+A separate check reversed the order of the two versions between two comparisons.
+Each process again warmed up five times and measured seven opens per workload,
+giving 14 measured opens per version. The same files and binaries gave these totals.
+
+| Workload | Before, ms | After, ms | Measured speedup | Estimated vs base |
+|---|---:|---:|---:|---:|
+| Images | 196.685 (170.643–251.021) | 106.074 (96.482–118.009) | 1.85× | 3.89× |
+| Deltas | 91.228 (89.222–97.289) | 24.583 (23.352–26.940) | 3.71× | 5.94× |
+
+The image workload did not consistently reach 5× on the shared machine. The largest
+variation came from redo and writes. Their median changed from 156.287 to 114.644 ms
+on the starting tree and from 34.993 to 48.681 ms with grouped writes. The latter
+still required a further 25.273 ms median for the durable flush. The delta workload
+cleared the yardstick in both comparisons.
 
 ## Diagnostics
 

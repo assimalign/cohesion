@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading;
 
@@ -19,17 +18,21 @@ using Assimalign.Cohesion.Database.Storage;
 public static class TransactionRecovery
 {
     /// <summary>
-    /// Reads the journal and classifies every transaction sequence it mentions.
+    /// Uses the verified journal summary to classify every transaction sequence it mentions.
     /// </summary>
     /// <param name="journal">The storage journal to analyze.</param>
-    /// <param name="cancellationToken">Observed between journal records.</param>
+    /// <param name="cancellationToken">Observed between journal identities.</param>
     /// <returns>The committed and aborted sequences, and the highest sequence observed.</returns>
+    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+    /// <exception cref="ObjectDisposedException">The journal was disposed.</exception>
+    /// <exception cref="StorageOfflineException">Draining buffered appends failed.</exception>
+    /// <exception cref="StorageFormatException">A verified frame has an unsupported version.</exception>
     /// <exception cref="OperationCanceledException">Classification was canceled; the journal was not changed.</exception>
     public static TransactionRecoveryPlan Analyze(StorageJournal journal, CancellationToken cancellationToken = default)
         => Analyze(journal, [], cancellationToken);
 
     /// <summary>
-    /// Reads the journal and classifies every transaction sequence it mentions, and every
+    /// Uses the verified journal summary to classify every transaction sequence it mentions, and every
     /// writer the storage's checkpoint anchor recorded as in flight.
     /// </summary>
     /// <param name="journal">The storage journal to analyze.</param>
@@ -51,7 +54,11 @@ public static class TransactionRecovery
     /// floor for new sequences; the storage's persisted sequence floor
     /// (<see cref="Storage.ReserveTransactionSequence"/> resumes above it) is.
     /// </remarks>
-    /// <param name="cancellationToken">Observed between anchor entries and journal records.</param>
+    /// <param name="cancellationToken">Observed between anchor entries and journal identities.</param>
+    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+    /// <exception cref="ObjectDisposedException">The journal was disposed.</exception>
+    /// <exception cref="StorageOfflineException">Draining buffered appends failed.</exception>
+    /// <exception cref="StorageFormatException">A verified frame has an unsupported version.</exception>
     /// <exception cref="OperationCanceledException">Classification was canceled; the journal was not changed.</exception>
     public static TransactionRecoveryPlan Analyze(StorageJournal journal, IEnumerable<long> checkpointActiveTransactions,
         CancellationToken cancellationToken = default)
@@ -61,7 +68,7 @@ public static class TransactionRecovery
         cancellationToken.ThrowIfCancellationRequested();
 
         var committed = new HashSet<TransactionSequence>();
-        var seen = new HashSet<TransactionSequence>();
+        var aborted = new HashSet<TransactionSequence>();
         ulong maxSequence = 0;
 
         foreach (long anchored in checkpointActiveTransactions)
@@ -73,7 +80,7 @@ public static class TransactionRecovery
             }
 
             var anchoredSequence = new TransactionSequence((ulong)anchored);
-            seen.Add(anchoredSequence);
+            aborted.Add(anchoredSequence);
 
             if (anchoredSequence.Value > maxSequence)
             {
@@ -81,61 +88,27 @@ public static class TransactionRecovery
             }
         }
 
-        foreach (var record in journal.ReadSequential())
+        var summary = journal.GetRecoverySummary(cancellationToken);
+        foreach (long sequence in summary.CommittedSequences)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // A checkpoint record's payload lists the writers that were still in
-            // flight when the journal was truncated — their begin records were
-            // dropped by the truncation, so the checkpoint is their classification
-            // anchor: a listed sequence with no later commit record is aborted,
-            // exactly as if its begin record survived.
-            if (record.Type == JournalRecordType.Checkpoint)
+            if (sequence > 0)
             {
-                var payload = record.Payload.Span;
-
-                for (int offset = 0; offset + sizeof(long) <= payload.Length; offset += sizeof(long))
-                {
-                    long active = BinaryPrimitives.ReadInt64LittleEndian(payload.Slice(offset, sizeof(long)));
-
-                    if (active <= 0)
-                    {
-                        continue;
-                    }
-
-                    var activeSequence = new TransactionSequence((ulong)active);
-                    seen.Add(activeSequence);
-
-                    if (activeSequence.Value > maxSequence)
-                    {
-                        maxSequence = activeSequence.Value;
-                    }
-                }
-
-                continue;
+                var writer = new TransactionSequence((ulong)sequence);
+                committed.Add(writer);
+                aborted.Remove(writer);
             }
-
-            if (record.TransactionSequence <= 0)
+        }
+        foreach (long sequence in summary.Sequences)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!summary.CommittedSequences.Contains(sequence))
             {
-                continue;
-            }
-
-            var sequence = new TransactionSequence((ulong)record.TransactionSequence);
-            seen.Add(sequence);
-
-            if (sequence.Value > maxSequence)
-            {
-                maxSequence = sequence.Value;
-            }
-
-            if (record.Type == JournalRecordType.CommitTransaction)
-            {
-                committed.Add(sequence);
+                aborted.Add(new TransactionSequence((ulong)sequence));
             }
         }
 
-        var aborted = new HashSet<TransactionSequence>(seen);
-        aborted.ExceptWith(committed);
-
+        maxSequence = Math.Max(maxSequence, (ulong)summary.MaxSequence);
         return new TransactionRecoveryPlan(committed, aborted, new TransactionSequence(maxSequence));
     }
 }

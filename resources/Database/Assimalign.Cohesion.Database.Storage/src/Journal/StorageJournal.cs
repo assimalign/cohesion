@@ -200,6 +200,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     private long _scannedLength;
     private StorageRecoveryAnalysis? _recoveryAnalysis;
     private object? _recoveryReplayToken;
+    private StorageJournalSummary? _recoverySummary;
 
     // The size trigger: when an append takes the journal to _checkpointThreshold bytes or
     // more, _checkpointNeeded is invoked once (outside the lock), and again only after the
@@ -678,8 +679,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
             lock (_syncRoot)
             {
                 ThrowIfDisposed();
-                _recoveryAnalysis = null;
-                _recoveryReplayToken = null;
+                InvalidateRecovery();
                 copied = CopyBufferedFrameLocked(location, bytes);
             }
 
@@ -690,8 +690,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                     lock (_syncRoot)
                     {
                         ThrowIfDisposed();
-                        _recoveryAnalysis = null;
-                        _recoveryReplayToken = null;
+                        InvalidateRecovery();
                         copied = CopyBufferedFrameLocked(location, bytes);
                     }
 
@@ -1018,8 +1017,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                 PauseAppends(allowOffline: true);
                 try
                 {
-                    _recoveryAnalysis = null;
-                    _recoveryReplayToken = null;
+                    InvalidateRecovery();
                     DrainForReadMedium();
                     return ReadAllCore();
                 }
@@ -1106,6 +1104,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                 try
                 {
                     bool reuseVerifiedPrefix = replayToken is not null && ReferenceEquals(replayToken, _recoveryReplayToken);
+                    if (!reuseVerifiedPrefix) { _recoverySummary = null; }
                     _recoveryReplayToken = null;
                     _recoveryAnalysis = null;
                     DrainForReadMedium();
@@ -1182,8 +1181,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                         _inFlight = [];
                         _buffered = 0;
                         _inFlightLength = 0;
-                        _recoveryAnalysis = null;
-                        _recoveryReplayToken = null;
+                        InvalidateRecovery();
                     }
                     DisposeCore();
                 }
@@ -1475,8 +1473,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         _inFlightLength = frameLength;
         _inFlightLsn = lsn;
         Volatile.Write(ref _lastLsn, lsn);
-        _recoveryAnalysis = null;
-        _recoveryReplayToken = null;
+        InvalidateRecovery();
         Volatile.Write(ref _length, _length + frameLength);
         if (_length > _peakLength) { Volatile.Write(ref _peakLength, _length); }
         return lsn;
@@ -1511,8 +1508,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         EncodeFrame(_buffer.AsSpan(_buffered, frameLength), lsn, transactionSequence, type, pageId, payload, words);
         _buffered += frameLength;
         Volatile.Write(ref _lastLsn, lsn);
-        _recoveryAnalysis = null;
-        _recoveryReplayToken = null;
+        InvalidateRecovery();
         Volatile.Write(ref _length, _length + frameLength);
         if (_length > _peakLength) { Volatile.Write(ref _peakLength, _length); }
         return lsn;
@@ -1561,11 +1557,11 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         return records;
     }
 
-    private IEnumerable<JournalRecord> ReadRecordsCore(bool reuseVerifiedPrefix = false)
+    private IEnumerable<JournalRecord> ReadRecordsCore()
     {
         long frameNumber = 0;
         long verifiedLength = 0;
-        foreach (var frame in ReadFrames(reuseVerifiedPrefix))
+        foreach (var frame in ReadFrames(reuseVerifiedPrefix: false))
         {
             var record = DecodeRecord(frame, ++frameNumber);
             verifiedLength += framePrefixSize + frame.Length + sizeof(uint);
@@ -1589,7 +1585,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         return StorageRecoveryJournal.DecodeRecord(frame);
     }
 
-    internal void EnsureInitialized(CancellationToken cancellationToken = default)
+    internal void EnsureInitialized(CancellationToken cancellationToken = default,
+        Action<JournalRecord>? firstRecord = null, StorageRecoveryBuffer? staged = null)
     {
         if (_initialized)
         {
@@ -1607,7 +1604,8 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
 
             // Marked only once the scan completes: a scan refused for its format leaves the
             // journal uninitialized, so every later access refuses it the same way.
-            var analysis = ScanRecoveryAnalysis(cancellationToken);
+            var analysis = ScanRecoveryAnalysis(cancellationToken, firstRecord, staged is null ? null : staged.Stage);
+            if (staged is not null) { staged.Analysis = analysis; }
             Volatile.Write(ref _lastLsn, analysis.LastLsn);
             Volatile.Write(ref _writtenLsn, analysis.LastLsn);
             Volatile.Write(ref _length, _scannedLength);
@@ -1618,6 +1616,51 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
             // a reopened memory store or live OS cache may contain the same bytes.
             // Only a completed explicit durable flush advances DurableLsn.
         }
+    }
+
+    private void InvalidateRecovery()
+    {
+        _recoveryAnalysis = null;
+        _recoveryReplayToken = null;
+        _recoverySummary = null;
+    }
+
+    /// <summary>
+    /// Gets the transaction identities in the journal up to the first torn or corrupt frame.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels a scan between records and checkpoint entries.</param>
+    /// <returns>An immutable snapshot of the verified journal, independent of the file header.</returns>
+    /// <remarks>
+    /// An unchanged recovered journal supplies its open-time snapshot. After an append, truncation
+    /// or unrelated read, this method drains buffered writes and verifies the medium again without
+    /// copying page payloads. An offline journal contributes only records present on the medium.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">The journal was disposed.</exception>
+    /// <exception cref="StorageOfflineException">Draining buffered appends failed.</exception>
+    /// <exception cref="StorageFormatException">A verified frame has an unsupported version.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    public StorageJournalSummary GetRecoverySummary(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialized(cancellationToken);
+        lock (_mediumLock)
+        lock (_syncRoot)
+        {
+            ThrowIfDisposed();
+            cancellationToken.ThrowIfCancellationRequested();
+            _recoveryReplayToken = null;
+            if (_recoverySummary is { } summary) { return summary; }
+        }
+
+        // A live journal may no longer describe the open. Use the ordinary reader's drain,
+        // locking and offline rules, retaining only identities from its borrowed frames.
+        var sequences = new StorageRecoverySequences();
+        foreach (var record in ReadSequentialBorrowed())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            sequences.Observe(record, cancellationToken);
+        }
+        return new StorageJournalSummary(sequences.Seen, sequences.Committed, sequences.Maximum);
     }
 
     // Initialization classifies commits and plans pages while it verifies frames. Recovery consumes
@@ -1637,7 +1680,11 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
                     var analysis = _recoveryAnalysis;
                     _recoveryAnalysis = null;
                     _recoveryReplayToken = null;
-                    analysis ??= ScanRecoveryAnalysis(cancellationToken);
+                    if (analysis is null)
+                    {
+                        _recoverySummary = null;
+                        analysis = ScanRecoveryAnalysis(cancellationToken);
+                    }
                     // Only the immediately following recovery replay may reuse this scan's CRCs.
                     // The token retains no planning state and is consumed before enumeration.
                     _recoveryReplayToken = replayToken = new object();
@@ -1658,8 +1705,23 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     // Startup may scan millions of frames but invoke this method only once: enter optimized
     // code immediately instead of waiting for the tiered JIT invocation threshold.
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private StorageRecoveryAnalysis ScanRecoveryAnalysis(CancellationToken cancellationToken)
-        => StorageRecoveryJournal.Analyze(() => ReadRecordsCore(), cancellationToken);
+    private StorageRecoveryAnalysis ScanRecoveryAnalysis(CancellationToken cancellationToken,
+        Action<JournalRecord>? firstRecord = null, StagePage? stage = null)
+    {
+        long originalPosition = _stream.Position;
+        try
+        {
+            using var reader = new FrameReader(_handle);
+            var analysis = StorageRecoveryJournal.Analyze(reader, cancellationToken, firstRecord: firstRecord, stage: stage)
+                ?? throw StorageFormatException.ForJournalFrame(reader.FrameNumber, reader.Version, currentVersion);
+            _appendOffset = _scannedLength = reader.Position;
+            _tailUnchecked = true;
+            var sequences = analysis.Sequences;
+            _recoverySummary = new StorageJournalSummary(sequences.Seen, sequences.Committed, sequences.Maximum);
+            return analysis;
+        }
+        finally { _stream.Seek(originalPosition, SeekOrigin.Begin); }
+    }
 
     private void ThrowIfDisposed()
     {
@@ -1749,7 +1811,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
         long position = 0;
         try
         {
-            foreach (var frame in StorageRecoveryJournal.ReadFrames(_handle, reuseVerifiedPrefix ? _scannedLength : 0))
+            foreach (var frame in StorageRecoveryJournal.ReadFrames(_handle, reuseVerifiedPrefix ? _scannedLength : null))
             {
                 position += framePrefixSize + frame.Length + sizeof(uint);
                 yield return frame;
@@ -1792,8 +1854,7 @@ public sealed class StorageJournal : IAsyncDisposable, IDisposable
     {
         if (_readOnly) { throw new NotSupportedException(ErrorMessages.RecoveryProbeReadOnly); }
         _scannedLength = 0;
-        _recoveryAnalysis = null;
-        _recoveryReplayToken = null;
+        InvalidateRecovery();
         try
         {
             _stream.SetLength(0);
