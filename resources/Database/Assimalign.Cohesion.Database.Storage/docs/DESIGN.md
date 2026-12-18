@@ -1490,6 +1490,22 @@ one run; RavenDB's Voron diffs in the same 32-byte blocks (`DiffPages.ComputeDif
   not zero costs bytes here, never correctness. A slotted page holding 3,000 bytes of records
   encodes in under 3,300 (`PageImageCodecTests`), a freshly initialized page as its few header
   fields, and the #1236 benchmark's B-tree leaves, 76% full, average 6,131 bytes of 8,192.
+- **Keep the slotted-page residue (#1282).** On 16 pages with 32 records of 240 bytes
+  each, deleting eight slots and inserting 512 bytes triggered 16 compactions. Each left
+  1,920 bytes of old data before the insert reused 512. Clearing that range at compaction
+  saved 1,408 bytes per image after the next checkpoint. With the last eight slots deleted,
+  the compaction bracket alone grew 242% and the entire workload saved just one byte.
+  That cost rules out clearing even though scattered deletes saved 4.8% overall.
+
+  The table counts framed journal bytes per record operation across the whole workload,
+  per insert in the compaction bracket, and payload bytes per `FullPageImage` on the
+  first update after the checkpoint. Each pair shows the existing gap and a cleared gap.
+
+  | Deleted slots | Journal B/op | Compaction B/insert | Image B/page | Total journal B |
+  |---|---:|---:|---:|---:|
+  | Every fourth starting at slot 1 | 525.86 → 500.38 | 6,220.75 → 6,507.69 | 7,865 → 6,456.94 | 370,206 → 352,268 |
+  | Slots 24–31 | 395.82 → 395.81 | 582.75 → 1,990.75 | 7,865 → 6,456.94 | 278,654 → 278,653 |
+
 - **No compression (decision).** PostgreSQL's `wal_compression` compresses full-page images only,
   with pglz, LZ4 or zstd, and defaults to `off` (`doc/src/sgml/config.sgml:3668-3699`). The BCL
   offers only Deflate and Brotli. Measured on the #1236 leaves after hole elision (Release, 549
@@ -1515,10 +1531,10 @@ Two measures bound it now:
 
 - **Compact pre-images.** A pre-image is kept as its full image encoding, the page's non-zero
   byte runs. An allocation's pre-image contains just its id and reclaimed type, and
-  a page with a large free gap costs only its used bytes. An index build — almost every page it
-  touches is one it allocated — therefore holds a few dozen bytes per page with the bookkeeping
-  (`StoragePreImageTests`: a bracket allocating ten times a 128-page pool and filling each page
-  half-way peaks well under 2% of the 10 MiB of full copies, and spills nothing). A SQL
+  a page with a large zeroed gap costs only its used bytes. Almost every page an index
+  build touches is one it allocated. In `StoragePreImageTests` a bracket that allocates
+  ten times a 128-page pool and fills each page halfway peaks below 2% of the 10 MiB of
+  full copies, including the table, and spills nothing. A SQL
   `CREATE INDEX` building 3,508 pages over a 1 MiB pool raised the managed heap by 4.4–5.1 MiB
   at its peak, against 31.8–33.4 MiB in format 2 ("Measurements (#1253)"). The Sql suite guards
   it (`SqlCreateIndexMemoryTests`, #1253 review): a file-backed `CREATE INDEX` builds 1,446
@@ -1527,11 +1543,10 @@ Two measures bound it now:
   fixed page bytes with no spills and release after commit. The former whole-process live-heap
   quarter bound also included runtime/worker state and varied across platforms; it did not
   isolate pre-images. Pool capacity plus compact pre-images account for at most 12% here.
-- **The spill past a budget.** Each bracket may keep `PreImageBudget` bytes of pre-images, half
-  the buffer pool's capacity and at least 16 MiB (16 MiB for the default 32 MiB pool and for the
-  1 MiB minimum, about 2,700 pre-images of three-quarters-full pages). The floor is generous on
-  purpose: a spilled page costs its full image in the journal, so a budget that a common bracket
-  outgrows turns warm deltas back into images. The #1236 benchmark's 1,000-insert brackets keep up
+- **The spill past a budget.** Each bracket admits pre-images against `PreImageBudget`,
+  half the buffer pool's capacity and at least 16 MiB (16 MiB for the default 32 MiB pool
+  and for the 1 MiB minimum). A spill costs a full image in the journal. A generous
+  floor lets common brackets keep journaling warm deltas. The #1236 benchmark's 1,000-insert brackets keep up
   to 455 leaf pre-images, about 2.7 MB, and a quarter of a 1 MiB pool (the first budget tried) made
   them journal an image per leaf. Past the budget, a first touch journals the page's full image
   even when rule F does not ask for one,
@@ -1545,17 +1560,30 @@ Two measures bound it now:
   rewriting ten times a 128-page pool of 7 KB records never holds more than the budget, and
   commits or rolls back correctly, also after a crash).
 
-So a bracket's pre-image memory is at most its budget plus the bookkeeping of each spilled page:
-its entry in the bracket's pre-image dictionary, a page id, the frame's location and base LSN,
-about 60 bytes, and up to twice that while the dictionary grows. The bookkeeping is not counted
-against the budget (#1253 review: a 75×-pool `UPDATE` spilled 5,456 pre-images and held its
-counted pre-images at exactly the 16 MiB budget), so a bracket touching a million pages beyond
-the budget holds about 60–120 MB of it; the pages themselves are in the journal. A cap
-(refusing brackets past a size) was rejected: it would fail exactly the large DDL and
-`INSERT ... SELECT` statements that need one bracket. Voron bounds its equivalent, the scratch
-pages of a write transaction, with scratch files (`MaxScratchBufferSize`, 256 MiB,
-`src/Voron/StorageEnvironmentOptions.cs:272`), because its transactions are no-steal; a steal
-pool with a journal of images makes the journal the natural spill target.
+**Count spilled locations (#1282).** A probe of 100,000 calls to `RecordSpilledPreImage`
+allocated 18,111,120 bytes including table growth, or 181.11 B/entry. The last two arrays
+held 156,437 slots in 9,386,272 bytes, or 93.86 B/entry at that occupancy. The previous
+charge was zero. On 64-bit .NET each capacity slot costs 60 bytes (56 for the entry,
+four for its bucket), plus 52 bytes per table for headers and alignment. Charging capacity
+covers the empty slots too. The transaction and storage totals now include those 9,386,272
+bytes. Replaced arrays cease to count when the table grows.
+
+The bracket reserves an eighth of the budget for the table. Without a reserve,
+charging the table as it grew took the 1,280-page test above to 1,150,760 bytes
+on a 1 MiB budget. An eighth leaves room for its 115,912-byte table even if
+encoded runs fill their share. The bracket allows for table growth, then keeps the
+runs only if their array (24-byte header, rounded up to eight bytes with its payload)
+fits alongside the larger of the table and its reserve. A 16 MiB budget thus admits at
+most 14 MiB of runs. The table can still grow past the reserve or even the budget. A
+million entries need at least 60 MB. A location cannot itself spill, so the bracket
+charges the excess and spills every further image once the budget is exhausted.
+This keeps large DDL and `INSERT ... SELECT` brackets possible. `StoragePreImageTests`
+crosses a 768-byte budget with locations alone, then allocates another page and verifies
+that both commit and rollback release the full charge.
+
+Voron bounds the scratch pages of a write transaction with scratch files
+(`MaxScratchBufferSize`, 256 MiB, `src/Voron/StorageEnvironmentOptions.cs:272`) because its
+transactions are no-steal. A steal pool can use its journal of images for spill.
 
 ### No reader sees a rollback's restore half done (#1371)
 
@@ -1741,8 +1769,8 @@ shadow with the pooled page, outside the LSN and checksum fields:
   touched and left unchanged; a commit's shadows take effect only with its commit record, as
   recovery's do;
 - after every rollback, each page it restored;
-- at every first touch that journals no image: the pre-image a delta will be computed against
-  must be exactly what recovery rebuilds at the page's LSN;
+- at every first touch above the redo point, before even a spill can replace the base
+  image. The pre-image must equal what recovery rebuilds at the page's LSN.
 - at every checkpoint, every shadowed page, before the truncation discards the records.
 
 Those compares cover the pages with a record since the redo point. **The audit of rule 8** covers
@@ -1768,26 +1796,42 @@ never enters the pool. What remains unchecked is a change never marked dirty to 
 neither touched nor written back again: readers see it until the page leaves the pool, and
 neither the data file nor the journal ever held it.
 
-A page above the redo point whose image this process did not journal (an open that recovered it
-and deferred its checkpoint) gets its shadow by replaying its records from the journal itself,
-which also checks invariant P: such a page must have an image there. The check is off unless the
-`COHESION_STORAGE_CONSISTENCY_CHECKS` environment variable is `1` or `true` (every storage of the
-process) or a test calls `EnableConsistencyChecks`; it costs a page copy per page imaged since the
-checkpoint, a compare per record, and a read of the data file's copy per imaging touch.
+The check is off unless `COHESION_STORAGE_CONSISTENCY_CHECKS` is `1` or `true` or a
+test calls `EnableConsistencyChecks`. Only an enabled check creates a shadow cache or
+tracks journal frames for comparison. A touch at or below the redo point still checks
+the data file's copy unless exempt.
 
-With the variable set, the Debug suites of the Database area (Storage, Transactions, Indexing,
-the Sql, Graph, Documents, Blob and KeyValuePair engines with their Storage, Catalog and Client
-projects, Hosting, Embedded and the area root, 2,993 tests after the #1253 review) pass except
-for two test cases, each failing for a known reason. The two Blob tests that stream 128 or
-256 MiB under a 64 MiB GC heap cap (`BlobProcessTests`, which also turns checkpoints off to keep
-a journal larger than the blob, and Blob.Client's wire-streaming test) run out of memory: the
-check keeps a shadow of every page imaged since the last checkpoint, and of every page a bracket
-changes until its commit record, so its memory is bounded by the checkpoint and the largest
-bracket, never by a heap cap. Before the review the two `FileSystemDurabilityTests` cases of
-#1018 failed too: they rolled back a bracket whose commit record the journal already held, which
-a commit now never leaves behind (below). The audit of pages at or below the redo point added by
-the review reports nothing in those suites. The seeded crash fuzz ran 60 seeds, 11,415 crash
-points, with it on.
+**Shadow bound (#1282).** Each check uses at most 128 materialized shadows (1 MiB
+of page bytes), including the comparison in progress. Committed shadows leave in
+least recently used order. A commit checks each change in the reproducible base's
+buffer before stamping the page. Only the commit record makes the result visible.
+Up to 127 pending results across all brackets stay pinned outside the eviction list.
+The remaining slot lets any bracket check another record. When all pins are taken,
+the check reuses this scratch buffer and retains just the pending frame location.
+Pending locations stay private until commit and are dropped on rollback. A failed
+commit therefore leaves the previous committed chain available for the rollback
+compare. No other shadow needs a pin.
+
+The check remembers each tracked page id until `Forget` or checkpoint, including
+evicted pages. It can replay up to eight frame locations per page directly from
+the journal's buffers or file, checking the frames and each base LSN. This avoids a
+full scan per streamed page. Longer chains and pages recovered before the check
+started use the journal scan to find commits and replay the page. After a failed
+drain the medium can lack committed records that a rollback still needs to compare.
+Only the live check continues the scan through the frozen detached and append
+buffers. It skips LSNs already read from the medium in case a partial write included
+complete frames. A missing image violates invariant P and fails the comparison.
+
+A checkpoint checks every tracked id before truncation. Only the page buffers
+have a fixed bound. The page index and write-back exemptions grow with pages,
+pending locations with changes awaiting commit, and the general scan temporarily
+collects committed transaction ids.
+
+The #1253 review's two memory failures reproduced under a 64 MiB GC heap cap.
+With the bound, both `BlobProcessTests` streaming 128 MiB with automatic checkpoints
+disabled and Blob.Client streaming 256 MiB over the wire pass with the check enabled.
+The earlier audit of pages at or below the redo point reported no differences in
+the #1253 review. The seeded crash fuzz ran 60 seeds and 11,415 crash points with it on.
 
 A rollback of a bracket whose commit record is in the journal is refused in every mode since the
 #1253 review, not only by the check: recovery would redo what the rollback undid in memory, and
@@ -3194,6 +3238,37 @@ exactly wherever the workloads were the same (50,201 → 662 bytes per SQL state
   the open's page scan reads one more header field per page (and the whole page only for a page
   above the redo point that recovery did not rebuild), and the consistency check's new audits run
   only when it is on.
+
+## Measurements (#1282)
+
+Release, .NET 11, 64-bit Linux, four shared cores, one test project at a time.
+One full Storage run per build with the check enabled took 40 s for 844 passes
+before the change and 39 s for 857 passes after it. Both excluded three Windows-only
+tests. With checks off the same 857 passed in 39 s. Times exclude builds.
+The small-cache test journaled 48 pages in four brackets without a checkpoint.
+It peaked at one and three shadows for those respective limits, then compared
+all 48 pages at the checkpoint in both cases.
+
+With checks enabled and a 64 MiB heap cap, each Blob case ran once on the
+original code and once on the final code for this comparison. The 128 MiB
+local round trip ran out of memory in 1.77 s before the change and passed in
+4.79 s after it. The 256 MiB wire round trip ran out of memory in 1.93 s and
+then passed in 7.33 s. Times include test host startup.
+
+The byte probes used three runs per configuration with identical results. The
+slotted-page probe used `TornStorage` and seeded random bytes (1282). Each of 16
+owners had one page. Separate brackets filled the pages, deleted a quarter of the
+records, inserted one record per page and updated slot zero twice in place. A
+checkpoint and one further update per page brought the total to 704 operations.
+The probe measured the journal length on each side of truncation, including the
+checkpoint frame. It cleared the vacated range through `RecordPageCompacted`
+before the insert for the comparison in “Page records”.
+
+The spill probe used `GC.GetAllocatedBytesForCurrentThread` around 100,000
+dictionary insertions after 1,000 warm-up entries in a separate transaction.
+Measuring each growth separately isolated the retained arrays from the total
+allocation in “The memory bound of pre-images”. The charge rose from zero to
+9,386,272 bytes with the same 18,111,120 bytes allocated.
 
 ## Diagnostics
 

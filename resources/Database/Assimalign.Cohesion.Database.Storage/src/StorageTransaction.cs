@@ -56,18 +56,12 @@ using Assimalign.Cohesion.Database.Storage.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Storage.StorageTransaction.DebugView))]
 public sealed class StorageTransaction : IDisposable
 {
-    /// <summary>
-    /// The bytes a kept pre-image costs beyond its runs: the array header, the dictionary entry
-    /// and the entry's value. An estimate for the budget, not a measurement.
-    /// </summary>
-    internal const int PreImageOverhead = 64;
-
     private readonly Storage _owner;
     private readonly Dictionary<long, StoragePreImage> _preImages = new();
     private List<StoragePageLatch>? _latches;
     private HashSet<long>? _latchedPages;
     private Dictionary<long, ulong>? _pendingFrees;
-    private long _preImageBytes;
+    private long _runBytes;
     private int _spilledPreImages;
     private bool _active = true;
 
@@ -99,10 +93,10 @@ public sealed class StorageTransaction : IDisposable
     internal IReadOnlyDictionary<long, StoragePreImage> PreImages => _preImages;
 
     /// <summary>
-    /// Gets the bytes the pre-images this transaction keeps in memory cost
-    /// (<see cref="PreImageOverhead"/> each, plus their runs).
+    /// Gets the estimated bytes of the retained runs and the entire pre-image table,
+    /// including spilled locations and spare slots.
     /// </summary>
-    internal long PreImageBytes => _preImageBytes;
+    internal long PreImageBytes => _runBytes + TableBytes;
 
     /// <summary>
     /// Gets the number of pre-images this transaction spilled to the journal.
@@ -119,26 +113,40 @@ public sealed class StorageTransaction : IDisposable
     /// </summary>
     internal bool HasTouched(long pageId) => _preImages.ContainsKey(pageId);
 
-    /// <summary>
-    /// Records the pre-image of a page on first touch, kept in memory as its encoded runs.
-    /// </summary>
-    /// <param name="pageId">The page.</param>
-    /// <param name="runs">The page's full image encoding (<see cref="PageImageCodec.EncodeImage"/>).</param>
-    /// <param name="baseLsn">The LSN of the page's last record once touched (<see cref="StoragePreImage.BaseLsn"/>).</param>
-    /// <param name="allocationOwnerId">The owner for a new allocation, including zero, or null for an existing page.</param>
-    /// <returns>The bytes the pre-image costs.</returns>
-    internal long RecordPreImage(long pageId, byte[] runs, long baseLsn, ulong? allocationOwnerId = null)
+    // Measured on 64-bit .NET (#1282). Each slot holds a dictionary entry
+    // (56 bytes) and its bucket (4). Two array headers and alignment cost 52
+    // bytes for the odd capacities here. Count growth once, including spare slots.
+    private long TableBytes
     {
-        _preImages.Add(pageId, new StoragePreImage(runs, baseLsn, allocationOwnerId));
-        long cost = runs.Length + PreImageOverhead;
-        _preImageBytes += cost;
-        return cost;
+        get
+        {
+            int capacity = _preImages.EnsureCapacity(0);
+            return capacity == 0 ? 0 : 52L + 60L * capacity;
+        }
     }
 
-    /// <summary>
-    /// Records that a page's pre-image was spilled: journaled as a full page image whose frame
-    /// lies at <paramref name="location"/>, which is also the page's base LSN.
-    /// </summary>
+    private static long RunBytes(int length) => (24L + length + 7) & ~7L;
+
+    internal bool ShouldSpill(int length, long budget)
+    {
+        // Reserve an eighth for the table so a bracket can keep spilling after
+        // the runs fill their share. Once the table itself outgrows the budget,
+        // keep only locations. Spilling a location would still need a location.
+        if (_preImages.Count == _preImages.EnsureCapacity(0))
+        {
+            // Grow geometrically as Add would, before deciding if the runs fit.
+            _preImages.EnsureCapacity(Math.Max(1, _preImages.Count * 2));
+        }
+
+        return _runBytes + RunBytes(length) > budget - Math.Max(TableBytes, budget / 8);
+    }
+
+    internal void RecordPreImage(long pageId, byte[] runs, long baseLsn, ulong? allocationOwnerId = null)
+    {
+        _preImages.Add(pageId, new StoragePreImage(runs, baseLsn, allocationOwnerId));
+        _runBytes += RunBytes(runs.Length);
+    }
+
     internal void RecordSpilledPreImage(long pageId, StorageJournalLocation location, ulong? allocationOwnerId)
     {
         _preImages.Add(pageId, new StoragePreImage(location, allocationOwnerId));

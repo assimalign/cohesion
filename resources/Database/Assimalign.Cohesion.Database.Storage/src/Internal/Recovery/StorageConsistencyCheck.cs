@@ -1,10 +1,12 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Storage.Internal;
 
 using Assimalign.Cohesion.Database.Storage.Units;
+using PageRecord = (JournalRecordType Type, StorageJournalLocation Location);
 
 /// <summary>
 /// The storage's debug consistency check (#1253), PostgreSQL's <c>wal_consistency_checking</c>
@@ -12,8 +14,8 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// shadow copy of the page, exactly as recovery would, and compares the shadow with the page in
 /// the buffer pool wherever the two must agree. Off unless the
 /// <c>COHESION_STORAGE_CONSISTENCY_CHECKS</c> environment variable is <c>1</c> or <c>true</c>, or a
-/// test turns it on; it costs a page copy per page imaged since the checkpoint, a compare per page
-/// record, and a read of the data file's copy per imaging touch.
+/// test turns it on. The check keeps a bounded cache of shadows and replays evicted pages
+/// from the journal. A checkpoint still checks every tracked page.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -74,9 +76,21 @@ internal sealed class StorageConsistencyCheck
     /// </summary>
     internal const string EnvironmentVariable = "COHESION_STORAGE_CONSISTENCY_CHECKS";
 
+    // Only committed shadows enter the LRU. Pending results pin at most limit - 1
+    // buffers so even a single large commit can always check its next record.
     private readonly object _sync = new();
-    private readonly Dictionary<long, byte[]> _shadows = new();
-    private readonly Dictionary<long, Dictionary<long, byte[]>> _pending = new();
+    private readonly Dictionary<long, LinkedListNode<(long PageId, byte[] Shadow)>> _shadows = new();
+    private readonly LinkedList<(long PageId, byte[] Shadow)> _lru = new();
+    private readonly Dictionary<long, List<(long PageId, PageRecord Record, byte[]? Shadow)>> _pending = new();
+    private int _pinned;
+    private byte[]? _scratch;
+    private int _shadowLimit = 128;
+
+    // Keys are the checkpoint's comparison set. Index short chains so streaming a
+    // file does not scan the entire journal once per page. A null value requires
+    // the general replay, including when the image predates this check.
+    private const int maximumIndexedRecords = 8;
+    private readonly Dictionary<long, List<PageRecord>?> _records = new();
 
     // The pages written outside the journal on purpose since every page was last written back
     // (see Forget): exempt from the audits of pages at or below the redo point.
@@ -119,21 +133,47 @@ internal sealed class StorageConsistencyCheck
         {
             lock (_sync)
             {
-                return _shadows.Count;
+                return _shadows.Count + _pinned;
             }
         }
     }
 
-    /// <summary>
-    /// Replays a journaled full page image onto the page's shadow: the shadow becomes the image.
-    /// </summary>
-    internal void ImageJournaled(long pageId, long lsn, ReadOnlySpan<byte> runs)
+    // Tests set the limit before the first touch.
+    internal int ShadowLimit
     {
-        var shadow = new byte[Page.Size];
-        Apply(pageId, lsn, JournalRecordType.FullPageImage, runs, shadow);
+        get => _shadowLimit;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, 1);
+            _shadowLimit = value;
+        }
+    }
+
+    // Tests measure the peak including the comparison in progress, and can
+    // inject a change after encoding a delta or restoring a pre-image.
+    internal int PeakShadowCount { get; private set; }
+    internal long Rebuilds { get; private set; }
+    internal Action<long>? Rebuilding { get; set; }
+
+    internal bool IsCached(long pageId)
+    {
         lock (_sync)
         {
-            _shadows[pageId] = shadow;
+            return _shadows.ContainsKey(pageId);
+        }
+    }
+
+    /// <summary>
+    /// Replays a full page image. Even a spill or a reallocation starts a new chain.
+    /// </summary>
+    internal void ImageJournaled(long pageId, in StorageJournalLocation location, ReadOnlySpan<byte> runs)
+    {
+        lock (_sync)
+        {
+            byte[] shadow = Remove(pageId) ?? TakeBuffer();
+            Apply(pageId, location.Lsn, JournalRecordType.FullPageImage, runs, shadow);
+            _records[pageId] = new List<PageRecord>(3) { (JournalRecordType.FullPageImage, location) };
+            Cache(pageId, shadow);
         }
     }
 
@@ -145,8 +185,7 @@ internal sealed class StorageConsistencyCheck
     /// <param name="page">The page as the transaction found it.</param>
     internal void CheckUnimagedTouch(long pageId, ReadOnlySpan<byte> page)
     {
-        var shadow = GetOrRebuild(pageId, BinaryPrimitives.ReadInt64LittleEndian(page[Page.LsnFieldOffset..]));
-        Compare(pageId, shadow, page, compareLsn: true, "was changed outside a storage transaction since its last journal record");
+        CompareShadow(pageId, page, compareLsn: true, ErrorMessages.ConsistencyTouchDifference);
     }
 
     /// <summary>
@@ -224,68 +263,79 @@ internal sealed class StorageConsistencyCheck
     }
 
     /// <summary>
-    /// Replays a commit's page record (a delta or a committed image) onto a copy of the page's
-    /// shadow and compares the result with the page. The copy replaces the shadow only once the
-    /// transaction's commit record is appended (<see cref="CommitRecordAppended"/>): recovery
-    /// applies the record only then.
+    /// Checks the proposed change before the page is stamped. The committed base
+    /// is reproducible, so its buffer can serve as the comparison scratch. Only the
+    /// commit record can publish the result. Rollback can still rebuild the base.
     /// </summary>
-    /// <param name="sequence">The committing transaction.</param>
-    /// <param name="pageId">The page.</param>
-    /// <param name="type">The record type.</param>
-    /// <param name="lsn">The record's LSN.</param>
-    /// <param name="payload">The record's payload.</param>
-    /// <param name="page">The page as the transaction leaves it, before its LSN is stamped.</param>
-    internal void CommitRecordJournaled(long sequence, long pageId, JournalRecordType type, long lsn, ReadOnlySpan<byte> payload, ReadOnlySpan<byte> page)
+    internal void CommitRecordJournaled(
+        long sequence,
+        long pageId,
+        JournalRecordType type,
+        in StorageJournalLocation location,
+        ReadOnlySpan<byte> payload,
+        ReadOnlySpan<byte> page)
     {
-        var shadow = (byte[])GetOrRebuild(pageId, BinaryPrimitives.ReadInt64LittleEndian(page[Page.LsnFieldOffset..])).Clone();
-        long baseLsn = BinaryPrimitives.ReadInt64LittleEndian(payload);
-        long shadowLsn = BinaryPrimitives.ReadInt64LittleEndian(shadow.AsSpan(Page.LsnFieldOffset));
-        if (baseLsn != shadowLsn)
-        {
-            throw Inconsistent(pageId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CheckCommitRecordJournaledFailure, type, lsn, baseLsn, shadowLsn));
-        }
-
-        Apply(pageId, lsn, type, payload[PageImageCodec.BaseLsnSize..], shadow);
-        Compare(pageId, shadow, page, compareLsn: false, $"differs from what recovery rebuilds from its {type} at LSN {lsn}");
         lock (_sync)
         {
-            if (!_pending.TryGetValue(sequence, out var pages))
+            byte[] shadow = GetOrRebuild(pageId, page);
+            Remove(pageId);
+            long lsn = location.Lsn;
+            long baseLsn = BinaryPrimitives.ReadInt64LittleEndian(payload);
+            long shadowLsn = BinaryPrimitives.ReadInt64LittleEndian(shadow.AsSpan(Page.LsnFieldOffset));
+            if (baseLsn != shadowLsn)
             {
-                pages = new Dictionary<long, byte[]>();
-                _pending[sequence] = pages;
+                throw Inconsistent(pageId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CheckCommitRecordJournaledFailure, type, lsn, baseLsn, shadowLsn));
             }
 
-            pages[pageId] = shadow;
+            Apply(pageId, lsn, type, payload[PageImageCodec.BaseLsnSize..], shadow);
+            Compare(pageId, shadow, page, compareLsn: false, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConsistencyCommitDifference, type, lsn));
+
+            if (!_pending.TryGetValue(sequence, out var pages))
+            {
+                pages = new();
+                _pending.Add(sequence, pages);
+            }
+
+            // The frame location is sufficient to publish even if every available
+            // pin is taken. Never evict a pinned result to admit another one.
+            bool pin = _pinned < _shadowLimit - 1;
+            pages.Add((pageId, (type, location), pin ? shadow : null));
+            if (pin) { _pinned++; }
+            else { _scratch = shadow; }
         }
     }
 
-    /// <summary>
-    /// The transaction's commit record is in the journal: the shadows its page records produced
-    /// become the pages' shadows.
-    /// </summary>
     internal void CommitRecordAppended(long sequence)
     {
         lock (_sync)
         {
-            if (_pending.Remove(sequence, out var pages))
+            if (!_pending.Remove(sequence, out var pages)) { return; }
+            foreach (var (pageId, record, shadow) in pages)
             {
-                foreach (var (pageId, shadow) in pages)
+                if (_records[pageId] is { } chain)
                 {
-                    _shadows[pageId] = shadow;
+                    if (chain.Count == maximumIndexedRecords) { _records[pageId] = null; }
+                    else { chain.Add(record); }
+                }
+
+                if (shadow is not null)
+                {
+                    _pinned--;
+                    Cache(pageId, shadow);
                 }
             }
         }
     }
 
-    /// <summary>
-    /// The transaction ends without a commit record (a rollback, or a commit that failed before
-    /// its record): recovery applies none of its page records, so its shadows are dropped.
-    /// </summary>
     internal void Abandon(long sequence)
     {
         lock (_sync)
         {
-            _pending.Remove(sequence);
+            if (!_pending.Remove(sequence, out var pages)) { return; }
+            foreach (var change in pages)
+            {
+                if (change.Shadow is not null) { _pinned--; }
+            }
         }
     }
 
@@ -295,8 +345,7 @@ internal sealed class StorageConsistencyCheck
     /// </summary>
     internal void CommittedUnchanged(long pageId, ReadOnlySpan<byte> page)
     {
-        var shadow = GetOrRebuild(pageId, BinaryPrimitives.ReadInt64LittleEndian(page[Page.LsnFieldOffset..]));
-        Compare(pageId, shadow, page, compareLsn: false, "was left unchanged by its committed transaction, yet differs from what recovery rebuilds");
+        CompareShadow(pageId, page, compareLsn: false, ErrorMessages.ConsistencyUnchangedDifference);
     }
 
     /// <summary>
@@ -305,8 +354,7 @@ internal sealed class StorageConsistencyCheck
     /// </summary>
     internal void RolledBack(long pageId, ReadOnlySpan<byte> page)
     {
-        var shadow = GetOrRebuild(pageId, BinaryPrimitives.ReadInt64LittleEndian(page[Page.LsnFieldOffset..]));
-        Compare(pageId, shadow, page, compareLsn: true, "differs after its rollback from what recovery rebuilds");
+        CompareShadow(pageId, page, compareLsn: true, ErrorMessages.ConsistencyRollbackDifference);
     }
 
     /// <summary>
@@ -320,7 +368,8 @@ internal sealed class StorageConsistencyCheck
     {
         lock (_sync)
         {
-            _shadows.Remove(pageId);
+            Remove(pageId);
+            _records.Remove(pageId);
             _unjournaled.Add(pageId);
         }
     }
@@ -334,49 +383,127 @@ internal sealed class StorageConsistencyCheck
     /// <param name="readPage">Reads a page as the storage holds it now: from the buffer pool, or the data file.</param>
     internal void Checkpointing(Action<long, byte[]> readPage)
     {
-        KeyValuePair<long, byte[]>[] shadows;
+        // The storage excludes brackets through truncation. Read from the pool
+        // without holding the check's lock, just as on an imaging touch.
+        long[] pages;
         lock (_sync)
         {
-            shadows = [.. _shadows];
-            _shadows.Clear();
-            _unjournaled.Clear();
+            pages = [.. _records.Keys];
         }
 
-        var page = new byte[Page.Size];
-        foreach (var (pageId, shadow) in shadows)
+        try
         {
-            readPage(pageId, page);
-            Compare(pageId, shadow, page, compareLsn: false, "differs at the checkpoint from what recovery rebuilds");
+            var page = new byte[Page.Size];
+            foreach (long pageId in pages)
+            {
+                readPage(pageId, page);
+                CompareShadow(pageId, page, compareLsn: false, ErrorMessages.ConsistencyCheckpointDifference);
+            }
+        }
+        finally
+        {
+            lock (_sync)
+            {
+                _records.Clear();
+                _shadows.Clear();
+                _lru.Clear();
+                _scratch = null;
+                _unjournaled.Clear();
+            }
         }
     }
 
-    private byte[] GetOrRebuild(long pageId, long pageLsn)
+    private void CompareShadow(long pageId, ReadOnlySpan<byte> page, bool compareLsn, string what)
     {
         lock (_sync)
         {
-            if (_shadows.TryGetValue(pageId, out var shadow))
+            Compare(pageId, GetOrRebuild(pageId, page), page, compareLsn, what);
+        }
+    }
+
+    // All uses of a cache buffer, including the comparison, hold _sync.
+    private byte[] GetOrRebuild(long pageId, ReadOnlySpan<byte> page)
+    {
+        if (_shadows.TryGetValue(pageId, out var node))
+        {
+            _lru.Remove(node);
+            _lru.AddLast(node);
+            return node.Value.Shadow;
+        }
+
+        Rebuilding?.Invoke(pageId);
+        byte[] shadow = TakeBuffer();
+        if (_records.TryGetValue(pageId, out var chain) && chain is not null)
+        {
+            try
             {
-                return shadow;
+                ReplayIndexed(pageId, chain, shadow);
+            }
+            catch (StorageCorruptionException error)
+            {
+                throw Inconsistent(pageId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConsistencyReplayUnavailable, error.Message), error);
             }
         }
-
-        var rebuilt = Rebuild(pageId, pageLsn);
-        lock (_sync)
+        else
         {
-            _shadows[pageId] = rebuilt;
+            Rebuild(pageId, BinaryPrimitives.ReadInt64LittleEndian(page[Page.LsnFieldOffset..]), shadow);
+            _records.TryAdd(pageId, null);
         }
 
-        return rebuilt;
+        Rebuilds++;
+        Cache(pageId, shadow);
+        return shadow;
+    }
+
+    private void Cache(long pageId, byte[] shadow)
+        => _shadows.Add(pageId, _lru.AddLast((pageId, shadow)));
+
+    private byte[]? Remove(long pageId)
+    {
+        if (!_shadows.Remove(pageId, out var node)) { return null; }
+        _lru.Remove(node);
+        return node.Value.Shadow;
+    }
+
+    private byte[] TakeBuffer()
+    {
+        if (_shadows.Count + _pinned >= _shadowLimit)
+        {
+            return Remove(_lru.First!.Value.PageId)!;
+        }
+
+        PeakShadowCount = Math.Max(PeakShadowCount, _shadows.Count + _pinned + 1);
+        if (_scratch is null) { return new byte[Page.Size]; }
+        byte[] buffer = _scratch;
+        _scratch = null;
+        return buffer;
+    }
+
+    private void ReplayIndexed(long pageId, List<PageRecord> chain, byte[] shadow)
+    {
+        byte[] payload = ArrayPool<byte>.Shared.Rent(PageImageCodec.MaximumPayloadLength);
+        try
+        {
+            foreach (var (type, location) in chain)
+            {
+                int length = _journal.ReadPageRecord(location, payload);
+                Replay(pageId, type, location.Lsn, payload.AsSpan(0, length), shadow);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(payload);
+        }
     }
 
     /// <summary>
     /// Replays the page's records from the journal, as recovery does: its images, and the deltas
     /// and committed images of committed transactions, each on its base LSN.
     /// </summary>
-    private byte[] Rebuild(long pageId, long pageLsn)
+    private void Rebuild(long pageId, long pageLsn, byte[] shadow)
     {
         var committed = new HashSet<long>();
-        foreach (var record in _journal.ReadSequentialBorrowed())
+        foreach (var record in _journal.ReadConsistencyRecords())
         {
             if (record.Type == JournalRecordType.CommitTransaction)
             {
@@ -384,40 +511,44 @@ internal sealed class StorageConsistencyCheck
             }
         }
 
-        byte[]? shadow = null;
-        foreach (var record in _journal.ReadSequentialBorrowed())
+        bool imaged = false;
+        foreach (var record in _journal.ReadConsistencyRecords())
         {
-            if ((long)record.PageId != pageId || !StorageRecovery.IsPageRecord(record.Type))
+            if ((long)record.PageId != pageId || !StorageRecovery.IsPageRecord(record.Type)
+                || !StorageRecovery.ShouldApply(record, committed))
             {
                 continue;
             }
 
-            if (record.Type == JournalRecordType.FullPageImage)
+            if (!imaged && record.Type != JournalRecordType.FullPageImage)
             {
-                shadow ??= new byte[Page.Size];
-                Apply(pageId, record.Lsn, record.Type, record.Payload.Span, shadow);
+                throw Inconsistent(pageId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageConsistencyCheckRebuildFailure, record.Type, record.Lsn));
             }
-            else if (committed.Contains(record.TransactionSequence))
-            {
-                if (shadow is null)
-                {
-                    throw Inconsistent(pageId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageConsistencyCheckRebuildFailure, record.Type, record.Lsn));
-                }
 
-                long baseLsn = BinaryPrimitives.ReadInt64LittleEndian(record.Payload.Span);
-                long shadowLsn = BinaryPrimitives.ReadInt64LittleEndian(shadow.AsSpan(Page.LsnFieldOffset));
-                if (baseLsn != shadowLsn)
-                {
-                    throw Inconsistent(pageId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageConsistencyCheckRebuildFailure2, record.Type, record.Lsn, baseLsn, shadowLsn));
-                }
-
-                Apply(pageId, record.Lsn, record.Type, record.Payload.Span[PageImageCodec.BaseLsnSize..], shadow);
-            }
+            Replay(pageId, record.Type, record.Lsn, record.Payload.Span, shadow);
+            imaged = true;
         }
 
-        return shadow ?? throw Inconsistent(
-            pageId,
-            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageConsistencyCheckRebuildFailure3, pageLsn));
+        if (!imaged)
+        {
+            throw Inconsistent(pageId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageConsistencyCheckRebuildFailure3, pageLsn));
+        }
+    }
+
+    private static void Replay(long pageId, JournalRecordType type, long lsn, ReadOnlySpan<byte> payload, byte[] shadow)
+    {
+        if (type != JournalRecordType.FullPageImage)
+        {
+            long baseLsn = BinaryPrimitives.ReadInt64LittleEndian(payload);
+            long shadowLsn = BinaryPrimitives.ReadInt64LittleEndian(shadow.AsSpan(Page.LsnFieldOffset));
+            if (baseLsn != shadowLsn)
+            {
+                throw Inconsistent(pageId, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageConsistencyCheckRebuildFailure2, type, lsn, baseLsn, shadowLsn));
+            }
+
+            payload = payload[PageImageCodec.BaseLsnSize..];
+        }
+        Apply(pageId, lsn, type, payload, shadow);
     }
 
     private static void Apply(long pageId, long lsn, JournalRecordType type, ReadOnlySpan<byte> runs, Span<byte> shadow)
@@ -460,8 +591,8 @@ internal sealed class StorageConsistencyCheck
         }
     }
 
-    private static InvalidOperationException Inconsistent(long pageId, string detail)
-        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConsistencyCheckInconsistentFailure, pageId, detail));
+    private static InvalidOperationException Inconsistent(long pageId, string detail, Exception? inner = null)
+        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ConsistencyCheckInconsistentFailure, pageId, detail), inner);
 
     private sealed class DebugView
     {

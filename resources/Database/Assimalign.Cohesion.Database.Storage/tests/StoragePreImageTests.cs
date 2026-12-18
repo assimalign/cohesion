@@ -6,6 +6,7 @@ using System.Linq;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Units;
 
@@ -155,6 +156,96 @@ public sealed class StoragePreImageTests
         storage.Update(next, pageId, slot, "again!");
         next.Commit();
         storage.Read(pageId, slot).ShouldBe("again!");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Pre-images: spilled locations charge the retained dictionary arrays")]
+    public void RecordSpilledPreImage_GrowingTable_ShouldCountRetainedCapacity()
+    {
+        // Arrange an isolated table so the measurement excludes journal and pool allocations.
+        using var storage = TornStorage.Create();
+        var transaction = new StorageTransaction(storage, sequence: 1);
+        const int count = 100_000;
+        long largestGrowth = 0;
+
+        // Act
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < count; i++)
+        {
+            var location = new StorageJournalLocation(i + 1, i * (long)Page.Size, Page.Size);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            transaction.RecordSpilledPreImage(i, location, allocationOwnerId: null);
+            largestGrowth = Math.Max(largestGrowth, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        // Assert the last growth allocated the arrays still held by the table.
+        transaction.SpilledPreImages.ShouldBe(count);
+        transaction.PreImageBytes.ShouldBeGreaterThanOrEqualTo(largestGrowth);
+        transaction.PreImageBytes.ShouldBeLessThan(allocated);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Pre-images: retrying a refused spill charges the retained table once")]
+    public void RegisterTouch_RefusedSpillThenRetry_ShouldChargeTableOnce()
+    {
+        // Arrange a journal reader on the writer's thread so the first append fails.
+        using var storage = TornStorage.Create();
+        var (page, slot) = storage.Insert("before");
+        storage.PreImageBudget = 1;
+        using var transaction = storage.BeginTransaction();
+        transaction.PreImageBytes.ShouldBe(0L);
+
+        // Act
+        using (var records = storage.Log.ReadSequential().GetEnumerator())
+        {
+            records.MoveNext().ShouldBeTrue();
+            Should.Throw<InvalidOperationException>(() => storage.Update(transaction, page, slot, "after!"));
+        }
+        long reserved = storage.PreImageBytes;
+        storage.Update(transaction, page, slot, "after!");
+        long charged = storage.PreImageBytes;
+        transaction.Rollback();
+
+        // Assert
+        reserved.ShouldBeGreaterThan(0L);
+        charged.ShouldBe(reserved);
+        charged.ShouldBe(transaction.PreImageBytes);
+        transaction.SpilledPreImages.ShouldBe(1);
+        storage.PreImageBytes.ShouldBe(0L);
+        storage.Read(page, slot).ShouldBe("before");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Pre-images: bookkeeping beyond the budget keeps spilling and releases all charges")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Bracket_SpillTableExceedsBudget_ShouldFinishAndReleaseCharges(bool commit)
+    {
+        // Arrange a budget that could keep a new allocation's runs on their own.
+        using var storage = TornStorage.Create();
+        long[] pages = storage.FillPages(8);
+        storage.PreImageBudget = 768;
+        using var transaction = storage.BeginTransaction();
+
+        // Act
+        foreach (long page in pages)
+        {
+            storage.Update(transaction, (PageId)page, 0, "changed");
+        }
+        long table = transaction.PreImageBytes;
+        using (var allocated = storage.AllocatePageForWrite(transaction, PageType.Index))
+        {
+            allocated.MarkDirty();
+        }
+        long charged = storage.PreImageBytes;
+        if (commit) { transaction.Commit(); }
+        else { transaction.Rollback(); }
+
+        // Assert
+        table.ShouldBeGreaterThan(storage.PreImageBudget);
+        charged.ShouldBe(transaction.PreImageBytes);
+        charged.ShouldBeGreaterThanOrEqualTo(table);
+        transaction.SpilledPreImages.ShouldBe(pages.Length + 1);
+        storage.PreImageBytes.ShouldBe(0L);
+        storage.ReadBytes((PageId)pages[0], 0).Length.ShouldBe(commit ? 7 : 7000);
     }
 
     private static byte[] Record(int row, int version)
