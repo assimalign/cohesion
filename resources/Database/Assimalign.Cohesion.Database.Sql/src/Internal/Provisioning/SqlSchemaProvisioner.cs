@@ -124,12 +124,12 @@ internal sealed partial class SqlSchemaProvisioner
         {
             throw new DatabaseObjectLockedException(schema.Name, schema.Name, "APPLY SCHEMA");
         }
-        BeginTrace(schema, "Apply");
         IDisposable? ddl = null;
         bool transferred = false;
         bool planning = true;
         try
         {
+            BeginTrace(schema, "Apply");
             ddl = _database.DdlInterlock.EnterApply(schema.Name);
             TraceStage("Validate", SqlProvisioningCodes.PolicyRefused);
             ValidateSupportedSchema(schema);
@@ -236,6 +236,10 @@ internal sealed partial class SqlSchemaProvisioner
                     if (failure is OperationCanceledException or OutOfMemoryException) { throw; }
                     throw JointFailure(failure, schema, script.Steps);
                 }
+                // Inline execution must admit DDL before it wakes the table waiters.
+                // The provisioner still owns the semaphore through trace cleanup.
+                joint.InlineDdl = ddl;
+                ddl = null;
                 await joint.RunInlineAsync(preparation.Stop.Token).ConfigureAwait(false);
                 TraceOutcome("Applied");
                 return new SqlSchemaApplyResult(new(plan.SourceHash, schema.Hash, plan.Operations.Count, WasAlreadyApplied: false));
@@ -259,23 +263,24 @@ internal sealed partial class SqlSchemaProvisioner
         }
         finally
         {
-            if (planning && _database.HeldProvisioning is { } held) { _database.ReportProvisioning(held); }
-            ddl?.Dispose();
-            EndTrace();
-            if (transferred && Deferred is { } pending)
+            var pending = transferred ? Deferred : null;
+            try
             {
-                try { _database.Engine.ScheduleProvisioning(pending); }
-                catch
-                {
-                    // A rejected enqueue still owns the reservation and apply gate.
-                    // Run its cancelled cleanup before propagating the producer failure.
-                    await pending.StopAsync().ConfigureAwait(false);
-                    throw;
-                }
+                ddl?.Dispose();
+                if (planning && _database.HeldProvisioning is { } held) { _database.ReportProvisioning(held); }
+                EndTrace();
+                if (pending is not null) { _database.Engine.ScheduleProvisioning(pending); }
             }
-            else if (!transferred)
+            catch when (pending is not null)
             {
-                _applyGate.Release();
+                // A failed producer still owns the reservation and apply gate.
+                // Run its cancelled cleanup before propagating the failure.
+                await pending.StopAsync().ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                if (!transferred) { _applyGate.Release(); }
             }
         }
     }

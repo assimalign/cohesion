@@ -5809,19 +5809,28 @@ those identifier forms. The mapper uses the same retained names, so its quoted
 DML binds the objects deployed by this renderer without another naming convention.
 
 Each DDL request remains self-committing under the catalog's established rule.
-Apply and Verify first attempt the provisioner's semaphore with a zero timeout. Contention throws
-the existing `DatabaseObjectLockedException`, with the database/schema name and `APPLY SCHEMA`
-or `VERIFY SCHEMA` operation, before any catalog work or wait. The same reservation covers a
-deferred migration: Build transfers it to the worker, which releases it only after lock cleanup.
-Even an equal-schema imperative apply is refused while another apply or its worker is active.
-The internal deferred-open path may return the already scheduled target without waiting.
+Apply and Verify attempt the database's provisioner semaphore with a zero timeout. Apply
+also takes the `SqlDdlInterlock` apply lease, which excludes session DDL during planning.
+Contention at either gate throws `DatabaseObjectLockedException` immediately. Even an
+equal-schema imperative apply is refused while another apply or its worker owns admission.
+A caller may own a transaction the migration needs, so it must never queue at either gate.
 
-Every apply holds the database's DDL admission interlock from its initial catalog check
-through publication/discard and lock cleanup. Session DDL naming a touched table first waits
-on the joint reservation, then binds and runs against the published schema. Unrelated session
-DDL is refused with `DatabaseObjectLockedException` while apply admission is held. An apply
-likewise refuses if ordinary DDL already owns admission. This fail-fast admission excludes
-unrelated definition DDL to protect names without identities and keep planning stable.
+The gates have different release points. Public `ApplySchemaAsync` always runs inline.
+
+| Path | DDL apply lease | Provisioner semaphore |
+|---|---|---|
+| Already applied or held by policy | Released in `ApplyAsync` before return | Released after trace cleanup, before return |
+| Inline execution | Released with the metadata lease after publication or discard, before rollback wakes table waiters | Released after reservation, preparation and trace cleanup, before the caller observes completion |
+| Refusal, failure or cancellation | Released at inline cleanup if execution started, otherwise in `ApplyAsync` before the exception escapes | Released before the exception escapes, including after cleanup of a rejected enqueue |
+| Deferred Build | Released by the producer before enqueue | Transferred to the worker, which releases it after lock and metadata cleanup, possibly after Build returns |
+
+Early validation and admission failures release only what that attempt acquired. The
+internal deferred-open path can return an already scheduled target without taking either gate.
+For a deferred job the worker retains a separate metadata lease that excludes definition DDL.
+Unrelated table DDL remains available. Session DDL naming a touched table waits in the lock
+manager before binding. An inline apply must release DDL admission before waking that waiter
+because it can reach `EnterStatement` while the apply is still finishing. Once the caller
+observes inline completion, its next DDL and the next apply can both enter.
 
 A read-only coordinator context reserves owned sequences and every touched table X, in ascending
 identity order, before intent publication. Both plain readers and writers naming these tables
@@ -5879,8 +5888,8 @@ Every synchronization wait reached by these paths has the following owner and te
 
 | Wait or retry | Apply and worker rule |
 |---|---|
-| Provisioner semaphore | Apply and Verify use `WaitAsync(0, token)` and refuse contention. The worker inherits ownership and never reacquires it. Publication/discard stays inside its owner's reservation. |
-| DDL admission monitor | Its critical section only checks/updates the schema name and statement count. Ownership contention throws immediately. Apply keeps admission through publication/discard and cleanup; metadata admission transfers with the worker reservation. Definition DDL never waits for transaction locks while holding that lease. |
+| Provisioner semaphore | Apply and Verify use `Wait(0, token)` and refuse contention. A checkpoint pause temporarily returns the permit with `_migrationWaiting` set, preserving exclusive admission until the owner reacquires it. |
+| DDL admission monitor | Apply and statement admission check the schema name and statement count under the monitor and refuse contention immediately. Inline execution releases the apply lease before table unlock. Deferred execution inherits the metadata lease. Definition DDL never waits for transaction locks while holding that lease. |
 | Table, referenced-parent, row and index-key locks | Real waits use `LockManager.AcquireAsync` with a live transaction sequence, so the wait-for graph and cycle detector see them. Apply keeps one read-only reservation owner through the joint job; configured LockTimeout bounds reservation acquisition. Handoff reserves pending tables and FK parents in object-id order before publication; the worker reuses that owner. Caller/worker cancellation and database-offline abandonment also end waits. |
 | Coordinator statement gate | Acquired after transaction-lock pre-acquisition, with cancellation. Its holder performs one physical bracket; the lock manager rejects a request that would wait while that gate is held. Worker index population releases it after each batch of at most 64 versions. Table reclamation takes the same gate for batches of at most 32 retired pages, then releases it before awaiting commit durability. RunMigrationsInline and imperative copy work can scale with table size; the gate is not a wall-clock deadline. |
 | Catalog, index and storage metadata/page monitors; journal durability | Internal critical sections perform finite local work and do not await SQL transaction locks. Physical page ownership conflicts fail immediately. Group commit waits at most its configured batching window before flushing itself; journal durability failures take the database offline. Synchronous filesystem I/O has no hard completion deadline, so cancellation does not promise an OS-I/O timeout. |
@@ -11977,8 +11986,8 @@ the existing conservative worker classification even when their missing-value ch
 uses Joint/Schema in the existing kind-9 envelope and one progress position; no format changes.
 An empty reservation set uses object-lock resource zero (never a catalog identity) as the
 new-name admission rendezvous. It precedes positive sequence/table locks. Inline execution
-retains apply admission through preparation and trace cleanup; only an accepted worker handoff
-transfers its release. All paths retain the existing lock/latch order documented at reservation.
+retains the provisioner semaphore through preparation and trace cleanup. Only an accepted worker
+handoff transfers its release. All paths retain the lock order documented at reservation.
 
 A keep promises that while writers can run, every old constraint or every new constraint is
 enforced. Plan targets hold X from reservation through validation and publication. A writer
