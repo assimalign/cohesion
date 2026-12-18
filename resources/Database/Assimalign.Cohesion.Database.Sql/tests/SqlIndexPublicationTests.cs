@@ -138,8 +138,7 @@ public sealed class SqlIndexPublicationTests
         ulong generation = database.Catalog.DdlGeneration;
 
         // Act
-        database.Coordinator.Checkpoint();
-        database.CatalogStorage.Checkpoint();
+        CheckpointAfterIndexDrop(database, timeout.Token);
         var crash = storage.CaptureDurableImages();
 
         // Assert
@@ -241,8 +240,7 @@ public sealed class SqlIndexPublicationTests
         // An unrelated publication may still carry the stale root in its snapshot.
         // It must retain W's current registration, not replace it by snapshot order.
         await database.Catalog.PublishTableAsync(table, [], stale, replaceExisting: true, timeout.Token);
-        database.Coordinator.Checkpoint();
-        database.CatalogStorage.Checkpoint();
+        CheckpointAfterIndexDrop(database, timeout.Token);
         var crash = storage.CaptureDurableImages();
 
         // Assert: recovery must seek and enforce the replacement's key, never the old key.
@@ -256,6 +254,15 @@ public sealed class SqlIndexPublicationTests
         recovered.Catalog.GetIndexRegistrations().ShouldBe(current);
         await SqlConstraintAssertions.ThrowAsync(async () =>
             await writer.ExecuteAsync("INSERT INTO a VALUES (30, 20)", cancellationToken: timeout.Token));
+    }
+
+    private static void CheckpointAfterIndexDrop(SqlDatabase database, CancellationToken cancellationToken)
+    {
+        // Finish reclaiming the one-page tree so removing its catalog intent cannot race the raw checkpoint.
+        database.TableReclamation.RunBatch(cancellationToken);
+        database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
+        database.Coordinator.Checkpoint();
+        database.CatalogStorage.Checkpoint();
     }
 
     private static async Task VerifyRegistrationCrashPointsAsync(string operation, int expectedCount)
