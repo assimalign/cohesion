@@ -44,10 +44,22 @@ internal static class DocumentsCatalogReader
             string name = Text(row, "COLLECTION_NAME");
             return new DocumentCollectionMetadata(name, Text(row, "COLLECTION_CATALOG"), Text(row, "OWNER"),
                 row.GetProperty("OWNING_SCHEMA").GetString(), row.GetProperty("INDEX_COUNT").GetInt32(),
-                [.. byCollection[name].Select(index => new DocumentIndexMetadata(Text(index, "INDEX_NAME"),
-                    string.Join(", ", index.GetProperty("PATHS").EnumerateArray().Select(path => path.GetString())),
-                    index.GetProperty("IS_UNIQUE").GetBoolean(), index.GetProperty("INCLUDE_MISSING").GetBoolean()))]);
+                [.. byCollection[name].Select(ReadIndex)]);
         })]);
+    }
+
+    private static DocumentIndexMetadata ReadIndex(JsonElement index) => new(
+        Text(index, "INDEX_NAME"), Text(index, "INDEX_KIND"),
+        string.Join(", ", index.GetProperty("PATHS").EnumerateArray().Select(path => path.GetString())),
+        index.GetProperty("IS_UNIQUE").GetBoolean(), index.GetProperty("INCLUDE_MISSING").GetBoolean(),
+        Optional(index, "ANALYZER")?.GetString(), Optional(index, "DIMENSION")?.GetInt32(),
+        Optional(index, "SIMILARITY")?.GetString(), Optional(index, "MIN")?.GetDouble(),
+        Optional(index, "MAX")?.GetDouble(), Optional(index, "BITS")?.GetInt32());
+
+    private static JsonElement? Optional(JsonElement row, string property)
+    {
+        var value = row.GetProperty(property);
+        return value.ValueKind == JsonValueKind.Null ? null : value;
     }
 
     internal static async ValueTask<DocumentFieldSample> ReadFieldsAsync(DocumentConnection connection, string collection,

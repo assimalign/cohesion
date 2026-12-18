@@ -32,10 +32,7 @@ internal sealed partial class DatabaseWorkspace
             CatalogFolder(labels, "Labels", "labels", [.. graph.Labels.Select(label => GraphDefinitionNode(labels, label, false))]),
             CatalogFolder(relationships, "Relationship types", "relationships",
                 [.. graph.RelationshipTypes.Select(relationship => GraphDefinitionNode(relationships, relationship, true))]),
-            CatalogFolder(indexes, "Indexes", "indexes", [.. graph.Indexes.Select(index =>
-                new ToolNode($"{indexes}/{Uri.EscapeDataString(index.Name)}", index.Name, "index", false, "index", [],
-                    $"{index.Label} ({index.Property})", Properties(("Database name", index.Database), ("Label ID", index.LabelId.ToString()),
-                        ("Label name", index.Label), ("Index name", index.Name), ("Property key", index.Property), ("Unique", YesNo(index.Unique)))))]),
+            CatalogFolder(indexes, "Indexes", "indexes", [.. graph.Indexes.Select(index => GraphIndexNode(indexes, index))]),
             CatalogFolder(constraints, "Constraints", "constraints", [.. graph.Constraints.Select(constraint =>
                 new ToolNode($"{constraints}/{Uri.EscapeDataString(constraint.Name)}", constraint.Name, "constraint", false, "constraint", [],
                     $"{constraint.DefinitionName} ({constraint.Property})", Properties(("Database name", constraint.Database),
@@ -44,6 +41,22 @@ internal sealed partial class DatabaseWorkspace
                         ("Data type", constraint.DataType ?? "Untyped"), ("Required", YesNo(constraint.Required)))))]),
         ]);
         return children;
+    }
+
+    private static ToolNode GraphIndexNode(ToolNodeId folder, GraphIndexMetadata index)
+    {
+        string kind = DisplayIndexKind(index.Kind);
+        string owners = string.Join(", ", index.Owners.Select(owner => owner.Name));
+        string keys = string.Join(", ", index.PropertyKeys);
+        string summary = $"{owners} ({keys})" + (index.Kind == "EXACT" ? "" : $", {kind}");
+        return new ToolNode($"{folder}/{Uri.EscapeDataString(index.Name)}", index.Name, "index", false, "index", [], summary,
+            Properties(("Database name", index.Database), ("Index name", index.Name), ("Kind", kind),
+                ("Element", index.ElementKind.ToLowerInvariant()),
+                (index.ElementKind == "RELATIONSHIP" ? "Relationship types" : "Labels", owners),
+                ("Owner IDs", string.Join(", ", index.Owners.Select(owner => owner.Id))),
+                ("Property keys", keys), ("Unique", YesNo(index.Unique)),
+                ("Analyzer", index.Kind is "FULLTEXT" or "TEXT" ? index.Analyzer : null),
+                ("Dimension", Number(index.Dimension)), ("Similarity", index.Similarity)));
     }
 
     private IReadOnlyList<ToolNode> GetGraphSystemChildren(ToolNodeId folder)

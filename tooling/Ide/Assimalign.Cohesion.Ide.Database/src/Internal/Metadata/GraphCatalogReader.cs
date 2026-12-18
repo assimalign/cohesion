@@ -26,8 +26,7 @@ internal static class GraphCatalogReader
         return new GraphCatalog(
             [.. labels.Select(row => ReadDefinition(row, "LABEL", "LABEL_ID", "LABEL_NAME"))],
             [.. relationships.Select(row => ReadDefinition(row, "RELATIONSHIP TYPE", "RELATIONSHIP_TYPE_ID", "RELATIONSHIP_TYPE_NAME"))],
-            [.. indexes.Select(row => new GraphIndexMetadata(Text(row, "DATABASE_NAME"), (Guid)row["LABEL_ID"]!,
-                Text(row, "LABEL_NAME"), Text(row, "INDEX_NAME"), Text(row, "PROPERTY_KEY"), (bool)row["IS_UNIQUE"]!))],
+            [.. indexes.GroupBy(row => Text(row, "INDEX_NAME"), StringComparer.Ordinal).Select(ReadIndex)],
             [.. constraints.Select(row => new GraphConstraintMetadata(Text(row, "DATABASE_NAME"), Text(row, "DEFINITION_TYPE"),
                 (Guid)row["DEFINITION_ID"]!, Text(row, "DEFINITION_NAME"), Text(row, "CONSTRAINT_NAME"), Text(row, "PROPERTY_KEY"),
                 row["DATA_TYPE"] as string, (bool)row["IS_REQUIRED"]!))], type);
@@ -38,6 +37,18 @@ internal static class GraphCatalogReader
             return new GraphDefinitionMetadata(Text(row, "DATABASE_NAME"), id, Text(row, nameColumn),
                 [.. propertiesByDefinition[(kind, id)]]);
         }
+    }
+
+    private static GraphIndexMetadata ReadIndex(IGrouping<string, GraphRow> rows)
+    {
+        // SHOW INDEXES repeats the database-wide name for every owner and property pair.
+        // LABEL_ID and LABEL_NAME also identify relationship types.
+        var first = rows.First();
+        return new GraphIndexMetadata(Text(first, "DATABASE_NAME"), rows.Key, Text(first, "INDEX_KIND"), Text(first, "ELEMENT_KIND"),
+            [.. rows.DistinctBy(row => Text(row, "LABEL_NAME"), StringComparer.Ordinal)
+                .Select(row => ((Guid)row["LABEL_ID"]!, Text(row, "LABEL_NAME")))],
+            [.. rows.Select(row => Text(row, "PROPERTY_KEY")).Distinct(StringComparer.Ordinal)],
+            (bool)first["IS_UNIQUE"]!, first["ANALYZER"] as string, (int?)first["DIMENSION"], first["SIMILARITY"] as string);
     }
 
     private static string Text(GraphRow row, string column) => (string)row[column]!;
