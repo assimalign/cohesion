@@ -476,32 +476,9 @@ internal static class DocumentIndexKeys
     // GetString's refusal even when a length bound or ValueEquals skips decoding.
     private static void ValidateString(ReadOnlySpan<byte> raw)
     {
-        var text = raw[1..^1];
-        while (!text.IsEmpty)
+        if (!DocumentUnicode.IsValid(raw))
         {
-            int escape = text.IndexOf((byte)'\\');
-            var segment = escape < 0 ? text : text[..escape];
-            if (!System.Text.Unicode.Utf8.IsValid(segment))
-            { throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteJsonInvalid, "Stored")); }
-            if (escape < 0) { return; }
-            text = text[escape..];
-            if (text[1] != 'u') { text = text[2..]; continue; }
-            int code = CodeUnit(text[2..6]);
-            text = text[6..];
-            if (code is >= 0xDC00 and <= 0xDFFF)
-            { throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteJsonInvalid, "Stored")); }
-            if (code is < 0xD800 or > 0xDBFF) { continue; }
-            if (text.Length < 6 || text[0] != '\\' || text[1] != 'u' || CodeUnit(text[2..6]) is < 0xDC00 or > 0xDFFF)
-            { throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteJsonInvalid, "Stored")); }
-            text = text[6..];
-        }
-
-        static int CodeUnit(ReadOnlySpan<byte> hex)
-        {
-            int result = 0;
-            foreach (byte digit in hex)
-            { result = (result << 4) + (digit <= '9' ? digit - '0' : (digit | 0x20) - 'a' + 10); }
-            return result;
+            throw new InvalidOperationException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.WriteJsonInvalid, "Stored"));
         }
     }
 

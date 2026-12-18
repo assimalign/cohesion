@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -145,7 +146,8 @@ internal sealed partial class DocumentExpressionEvaluator
             case OqlComprehensionExpression or OqlQuantifiedExpression or OqlInExpression or OqlBetweenExpression or OqlLikeExpression or OqlCaseExpression:
                 foreach (var child in DocumentPlanner.PredicateChildren(expression)) { ValidateInputs(child); }
                 break;
-            case OqlLiteralExpression { Value: JsonElement } literal:
+            case OqlLiteralExpression { Value: JsonElement json } literal:
+                ValidateInputUnicode(json, literal);
                 _ = Evaluate(literal, default);
                 break;
             case OqlParameterExpression parameter:
@@ -153,7 +155,11 @@ internal sealed partial class DocumentExpressionEvaluator
                 {
                     throw new DocumentPlanningException("CD01005", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EvaluatorValidateInputsFailure, parameter.Name), parameter.Location);
                 }
-                if (value is JsonElement) { _ = Evaluate(parameter, default); }
+                if (value is JsonElement input)
+                {
+                    ValidateInputUnicode(input, parameter);
+                    _ = Evaluate(parameter, default);
+                }
                 break;
             case OqlDeleteExpression delete:
                 ValidateInputs(delete.Predicate);
@@ -442,6 +448,17 @@ internal sealed partial class DocumentExpressionEvaluator
         bool or string => value,
         _ => throw new DocumentPlanningException("CD02008", ErrorMessages.EvaluatorNormalizeCoreFailure),
     };
+
+    // Parameters, literals and function results can reach GetString or WriteTo before
+    // the final document exists. Stored values bypass this input walk.
+    internal static void ValidateInputUnicode(JsonElement json, OqlExpression? expression = null)
+    {
+        if (json.ValueKind is (JsonValueKind.String or JsonValueKind.Array or JsonValueKind.Object) &&
+            !DocumentUnicode.IsValid(JsonMarshal.GetRawUtf8Value(json)))
+        {
+            throw new DocumentPlanningException("CD02008", ErrorMessages.DocumentUnicodeInvalid, expression?.Location);
+        }
+    }
 
     private static object? NormalizeJson(JsonElement json)
     {
