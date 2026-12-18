@@ -1118,7 +1118,8 @@ repeatedly. Expansion checks cancellation and transaction activity for every row
 and structural-equality loops also observe cancellation. The expansion method is internal for
 the owning test assembly to cancel from borrowed JSON reads and verify per-element checks.
 No reflection or runtime code generation is involved. No catalog, storage or wire layout
-changes, format bump or upgrade path are needed for these expressions; the current index record format is v7 (v3 introduced array descriptors in #1530).
+changes, format bump or upgrade path are needed for these expressions. Index records use v8
+(v3 introduced array descriptors in #1530).
 
 #### ARRAY and FIRST comprehensions (#1728)
 
@@ -1650,7 +1651,7 @@ an absent value has `IsMissing(ordinal) == true`, `IsNull(ordinal) == false`, an
 `GetValue(ordinal) == null`. Explicit NULL has the reverse predicates. SELECT * keeps the
 whole source value. SQL, Graph and KeyValuePair leaves keep the default unsupported capability.
 The evaluator's sentinel remains internal to Documents; no catalog value or public sentinel
-type is introduced. Index definitions and physical registrations use v7; collections,
+type is introduced. Index definitions and physical registrations use v8. Collections,
 documents and content retain their current versions. Leading MISSING omits a sparse index entry; the typed catalog IncludeMissing mode retains it;
 trailing MISSING and NULL have distinct component tags. See the catalog's key-layout contract.
 Unary NULL/MISSING/VALUED tests never select an index seek.
@@ -1983,10 +1984,12 @@ exclude both spatial methods. See the [OQL contract](../../Assimalign.Cohesion.D
 
 Catalog navigates the path and calls the engine for a set of keys. The engine
 borrows the JSON element's original UTF-8 span, then calls
-`DatabaseGeography.FromGeoJson` and `SphericalGeography.IsValid`. Invalid,
-missing, NULL and empty inputs contribute no posting. Each remaining value
-contributes its packed catalog reference under every distinct unsigned
-big-endian cell ID returned by `Cover(shape)`.
+`DatabaseGeography.FromGeoJson` and `SphericalGeography.IsValid`. Each valid
+nonempty value contributes its packed catalog reference under every distinct
+unsigned big-endian cell ID returned by `Cover(shape)`. A missing path gets
+one `0xC0` posting. Explicit NULL, wrong kinds, malformed or invalid GeoJSON
+(including out-of-range coordinates) and empty geometries get one `0xC1`
+posting.
 
 The immutable geography grid uses SRID 4326 and `SphericalGeography.MongoDbRadius`
 (6,378,100 metres). Documents pins `DocumentSpatialIndexOptions.GeoCoveringLimit`
@@ -2003,6 +2006,34 @@ Maintenance reserves both sets and undo receipts, tombstones every old
 posting and inserts the new version even for retained cells. Per-posting
 undo, snapshot visibility, crash cleanup, DROP and generation retirement
 therefore follow the same rules as the other B-trees.
+
+#### GEO and PLANAR postings without a cell
+
+Catalog index records **v8** replace GEO's absent postings and PLANAR's shared
+zero key with two disjoint prefixes in the same tree. The high three bits of a
+big-endian cell ID encode a cube face from 0 through 5 (only 0 for PLANAR).
+Even the largest descendant range ends below `0xC0`. The MISSING range
+`[0xC0, 0xC1)` and the other NULL-distance range `[0xC1, 0xC2)` therefore
+follow every cell. All six spatial predicates and the expanding nearest
+search use only the inclusive cell ranges. A direct catalog search with
+no upper bound stops before `0xC0` on either spatial index.
+
+`DocumentIndexKeys` uses the same path navigation for a build and for both
+versions of a write. If there is no cell, `DocumentSpatialKeys` appends the
+document ID in big-endian UTF-16 code units to the prefix. Unsigned byte order
+then agrees with ordinal string order, including shorter IDs and surrogate
+pairs. The B-tree limits a key to 1,024 bytes. For longer keys the reader
+finishes the group sharing the truncated suffix at the page boundary and
+ranks it by the full IDs in the visible catalog records. This requires no
+document content to break ties.
+
+The build and ordinary INSERT, UPDATE, UPSERT, put and DELETE paths use these
+keys with the same version stamps and undo records as cells. Replacing a
+document tombstones the old postings and writes the new ones, including
+moves between cells, MISSING and NULL. Rollback and crash recovery restore the
+whole change. DROP retires the single tree after older snapshots release it.
+The pre-recovery format check refuses v7 and earlier index records with
+`CD06105` because those trees cannot supply both prefixes.
 
 #### Covering limit measurements
 
@@ -2045,7 +2076,8 @@ only the document ID.
 
 Each cell gives **candidate document reads / rows returned / index entries
 read**, summed over 24 queries per predicate or eight per nearest ordering.
-All limits returned the same ordered IDs for each query.
+All limits returned the same ordered IDs for each query. The nearest columns
+below record the original covering comparison with v7 postings.
 
 | Limit | GEO_WITHIN | GEO_INTERSECTS | GEO_WITHIN_DISTANCE | Nearest | Nearest NULLS LAST |
 |---:|---:|---:|---:|---:|---:|
@@ -2057,9 +2089,9 @@ All limits returned the same ordered IDs for each query.
 
 Range scans count document reads after deduplication. Nearest counts repeated
 candidate reads but excludes the final reread of each winner for projection
-(80 reads per column). Default NULL placement checks the entire collection
-for unindexed values here, adding 8 × 2,048 reads. With NULLS LAST the
-indexed candidates fill every page without that extra pass.
+(80 reads per column). In that comparison the default placement added
+8 × 2,048 reads to find NULL distances. With NULLS LAST the indexed
+candidates filled every page.
 
 Six cells minimized postings, index entries read and nearest candidate reads
 on this workload. Compared with 16, six reduced postings from 28,880 to
@@ -2069,7 +2101,36 @@ limit from six to eight saved only 13 of those reads and added 4,123 postings.
 Build and maintenance reserve 8,192 bytes plus 256 per possible cell for
 key extraction (9,728 bytes at six cells). Maintenance also reserves 2,048
 bytes per possible cell for both key sets and undo, or 12,288 bytes per
-GEO definition at six cells.
+GEO definition at six cells. A key without a cell also reserves space for
+the encoded ID and its undo copy.
+
+#### Nearest candidate document reads
+
+`DocumentSpatialNearestTests` measures eight ID-only queries at the centers
+above with LIMIT 10. Each count excludes 80 winner reads for projection.
+`SpatialNearestWorkload` reconstructs the distribution above with the same
+seed and eight classes of 256 shapes. It generates a fresh sample because
+the repository contains only the original measurements. PLANAR indexes the
+same centers as points on [−181, 181) to include longitude 180. The final
+two rows use 2,048 alternating explicit NULL and missing paths, inserted
+in descending ID order.
+
+| Input | Placement | v7 reads | v8 reads | v8 index entries |
+|---|---|---:|---:|---:|
+| GEO shapes | Default | 18,201 | 1,817 | 2,087 |
+| GEO shapes | NULLS LAST | 1,817 | 1,817 | 2,087 |
+| PLANAR points | Default | 600 | 600 | 600 |
+| PLANAR points | NULLS LAST | 600 | 600 | 600 |
+| GEO without cells | Default | 80 | 0 | 88 |
+| PLANAR without cells | Default | 16,384 | 0 | 88 |
+
+On the original six-cell figures, removing the same 16,384 reads gives
+18,167 − 16,384 = 1,783. The reconstructed sample measures the same saving.
+PLANAR already skipped the empty zero list on valid points. For the
+all-NULL-distance inputs, GEO v7 built the full catalog directory and then
+read ten documents per query to classify them. PLANAR v7 read every zero
+posting to determine the ID order. The v8 readers need one entry of
+lookahead per query on these inputs and no content for classification.
 
 #### Exact queries and memory
 
@@ -2095,15 +2156,16 @@ cell covering its closest point would still lie outside the visited rings,
 whose lower bound already exceeds the cutoff. The callback checks the full
 predicate and uses exact shape distance. A bounded set keeps a multi-cell
 winner out of the OQL queue on subsequent encounters. An evicted identity
-cannot beat the improving cutoff. For NULLS FIRST, an underfilled NULLS LAST
-page or result inference, inspect visible catalog entries at the same snapshot
-to find rows without postings. This can read the whole collection. A filled
-NULLS LAST page with fixed types needs no such pass. `ExactGeo` reports the
-reason for exact evaluation, including non-point or empty query shapes.
+cannot beat the improving cutoff. The nearest operator reads the two
+non-cell ranges at the statement snapshot for NULLS FIRST, an underfilled
+NULLS LAST page or result inference. It resolves only references from the
+index. A filled NULLS LAST page with fixed types skips both cursors.
+`ExactGeo` reports the reason for exact evaluation, including non-point
+or empty query shapes.
 
 The statement grant admits JSON construction, the parsed tree and topology
-scratch before parsing, plus the covering, cursor buffers, deduplication set,
-ranking queues, NULL scan directory and retained results. Build and maintenance
+scratch before parsing, plus the covering, cell and prefix cursor buffers,
+deduplication set, ranking queues and retained results. Build and maintenance
 lease content, JSON metadata and extraction scratch per version and account
 for the retained postings separately. Exhaustion raises CD05018. A malformed
 query raises CD02034. Traversal and spatial operations poll cancellation.
@@ -2126,10 +2188,10 @@ Two finite JSON numbers define a point. Both axes must be in [min, max).
 After checking that constraint, use the same endpoints for the closed
 `SpatialCellIndex.CreatePlanar` grid (SRID zero, key format 1, default cover
 budget of 16). The level is the requested bits per axis. Store the unsigned
-Hilbert cell ID in eight big-endian bytes. All cell IDs are positive, so
-key zero isolates a companion posting list for missing, NULL and malformed
-values. Cell scans never reach it. The index and companion share one root,
-generation, undo binding and reclamation horizon.
+Hilbert cell ID in eight big-endian bytes. As in GEO, a missing path gets
+prefix `0xC0` and explicit NULL, wrong kinds and malformed pairs get
+`0xC1`, each followed by the ordinal ID. Both lie above the last cell
+range and share the root, generation, undo binding and reclamation horizon.
 
 CREATE checks all visible points at its snapshot before creating pages.
 The bounded B-tree build then extracts one key per version and applies chunks
@@ -2137,9 +2199,9 @@ of at most 64 entries using the original version stamps. It charges the
 identity list, extraction buffers, JSON metadata, path, grid arithmetic and
 retained chunk before use. Maintenance reserves both versions' key sets and
 undo records from the remaining statement grant and leases content and DOM
-scratch for one version at a time. Exhaustion raises CD05018. An out-of-range
-pair raises CD02032 before posting application. Missing and malformed values
-can move into and out of the zero list on updates.
+scratch for one version at a time. Exhaustion raises CD05018. A well-formed
+pair outside the index extent raises CD02032 before posting application.
+The exact distance function has no index extent.
 
 The ordinary writer tombstones the previous reference and inserts the new one
 even for a move inside a cell. Each posting records its undo in the writing
@@ -2168,7 +2230,17 @@ point can improve the window. Its stopping distance includes a guard for
 the OQL decimal conversion so even decimal ties near zero are visited.
 A second bounded queue ranks visited entries by the actual OQL decimal and
 ordinal document ID, since physical references have a different tie order.
-The zero list fills the leading NULL tie by default or the tail for NULLS LAST.
+
+For both PLANAR and GEO, the exact distance of a missing path is NULL.
+OQL orders the result of the distance call, so missing paths and explicit
+NULLs tie by ascending ordinal ID even for DESC. DESC continues to use
+exact evaluation. Nearest merges the two prefix cursors by ID before
+ranking cells for default ASC or NULLS FIRST, or after ranking for NULLS
+LAST. It stops once LIMIT plus OFFSET matching
+rows are retained, subject to the long-ID tie and type inference rules.
+The posting supplies the NULL distance. Only a residual predicate or
+data-dependent projection needs the content during this scan.
+
 The executor reloads only the winners for ordinary projection, ordering and
 paging. For data-dependent projection types, the nearest traversal visits
 every qualifying row and keeps a bounded set of observed types per column.
@@ -2351,9 +2423,9 @@ count positions and compare scores within absolute error `0.000002`.
 
 ### Scalar and array indexes
 
-Index definition and physical registration records use catalog v7; other record kinds
+Index definition and physical registration records use catalog v8. Other record kinds
 retain their current versions. Startup validates metadata and tree formats before the recovery
-scrub. V1 through v6 index catalogs are refused with a recreate remedy; no legacy reader or upgrade exists.
+scrub. V1 through v7 index catalogs are refused with a recreate remedy. There is no legacy reader or upgrade.
 The engine-level preflight refusal names the database before constructing its coordinator and leaves
 clean or crashed file sets byte-identical, for both older definition and registration records.
 
@@ -3519,16 +3591,17 @@ The fields below appear consecutively beginning at offset 18. No trailing fields
 
 | Kind | Owner pages | Payload fields, in order |
 | --- | --- | --- |
-| 1 collection | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
-| 2 document | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 IEEE CRC-32 |
-| 4 index definition (v7) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS, 16 for a vector followed by UInt16 dimension and byte similarity, 32 for a planar path followed by binary64 minimum, binary64 maximum and byte bits, 64 for GEO with no option bytes), UInt64 physical generation identity |
-| 5 physical registration (v7) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index, 3 HNSW) |
+| 1 collection (v2) | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
+| 2 document (v2) | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 CRC-32C |
+| 4 index definition (v8) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS, 16 for a vector followed by UInt16 dimension and byte similarity, 32 for a planar path followed by binary64 minimum, binary64 maximum and byte bits, 64 for GEO with no option bytes), UInt64 physical generation identity |
+| 5 physical registration (v8) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index, 3 HNSW) |
 
-Kinds 1 and 2 remain v1. Every index uses v7, including scalar-only definitions and physical
-registrations. V1 through v6 index records are refused at the pre-recovery fence with CD06105,
-found/supported versions and a recreate remedy. There is no upgrade path or legacy reader.
-Earlier readers refuse v7 at their fences. The shared storage and B-tree page formats
-are unchanged. Engines predating the fence must never open these files.
+Collections and documents use v2. Every index uses v8, including scalar-only definitions
+and physical registrations. Before recovery writes, `DocumentCatalog.EnsureIndexFormat`
+checks each header through `DocumentCatalogCodec.EnsureVersion`. The engine refuses unsupported
+versions, v1 through v7 for index records, with `CD06105`, reports the found and supported
+versions and advises recreation. There is no upgrade path or legacy reader. The shared storage
+and B-tree page formats are unchanged.
 
 FTS uses only scalar path descriptors. Its flag fixes analyzer version 1 with accent folding disabled.
 The posting registration names the shared posting root. Flag 16 requires a single scalar
@@ -3537,7 +3610,7 @@ path and a dimension from 1 through 2,000. Similarity tags are 1 COSINE, 2 DOT, 
 finite increasing bounds and 1 through 30 bits. Flag 64 requires one scalar path and
 adds no field before the generation identity. Both spatial methods use a single kind 0
 registration. Other flag combinations and unknown bits are corruption (CD06105).
-A v7 reader predating GEO therefore refuses a definition with flag 64.
+The version also fixes the spatial posting layout, including the two non-cell prefixes.
 
 Each key descriptor is a byte kind (0 scalar path, 1 DISTINCT array), then a string path.
 For an array key the path is element-relative (empty means the element itself), followed by
@@ -3585,7 +3658,7 @@ Each index has 1..32 ordered keys and immutable UNIQUE and IncludeMissing flags.
 matches PostgreSQL `src/include/pg_config_manual.h:79` (INDEX_MAX_KEYS). Paths retain the
 lossless dotted/bracket-string encoding: `customer.address.zip`, `items[0].price`, and
 `['root.name']`. Wildcards and sort directions remain unsupported. The typed catalog API additionally admits one DISTINCT array key (#1530).
-The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v7.
+The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v8.
 
 A scalar-only document index emits one entry when the leading path is not MISSING, or when IncludeMissing is true. Absent members, incompatible
 shapes, navigation through NULL and out-of-range subscripts yield MISSING; reading a NULL
@@ -3748,9 +3821,9 @@ creation; those snapshots use scans.
 
 #### Catalog: Retired trees and bounded builds (#1808)
 
-Index definitions and registrations now use version 7. Earlier versions are refused by the
-recovered read-only fence before any write. The layout adds signed-root semantics: a positive
-root attaches a tree; a negative root is a committed retirement receipt and is never opened.
+Index definitions and registrations use version 8. Earlier versions are refused by the
+recovered read-only fence before any write. The layout retains signed-root semantics. A
+positive root attaches a tree. A negative root is a committed retirement receipt and is never opened.
 A receipt with a recovered live definition, including an abandoned DROP deleter, is damage
 (CD06105). The gate checks this liveness using read-only lifecycle analysis, then attachment
 checks it again after logical scrub. A physical generation is its own page owner, disjoint
@@ -3924,7 +3997,7 @@ and allocation are specified by Database.Storage. The writer/deleter prefix foll
 | 0 | 8 | Logical writer sequence, UInt64 |
 | 8 | 8 | Logical deleter sequence, UInt64; zero means not tombstoned |
 | 16 | 1 | Record kind: 1 collection, 2 document metadata, 3 content chunk, 4 index definition, 5 physical tree registration |
-| 17 | 1 | Record-format version, currently 1 |
+| 17 | 1 | Record-format version by kind, 2 for collections and documents, 1 for chunks, 7 for index definitions and registrations |
 
 Collection, document, and index-definition metadata use owner-zero pages and the formats in
 [Documents.Catalog](DESIGN.md#catalog-component).
@@ -3960,16 +4033,21 @@ writer and deleter stamps, and every chunk bracket runs under the coordinator's 
 holds chunks of many transactions, so it returns to the free-space map only when the last of them
 is undone or purged. A full 8,064-byte chunk still takes a page alone, and the partly filled page it
 passes over is not revisited until the kernel tracks partial free space (Database.Storage
-DESIGN.md, "Per-owner record chains"). A file written with per-writer owners needs no migration:
-owner tags only group pages, so its chunks stay readable and its pages simply take no new chunks.
+DESIGN.md, "Per-owner record chains").
 
-The catalog stores the first location, total byte length, and IEEE CRC-32 over all content bytes.
-CRC-32 uses polynomial `0xedb88320`, initial state `0xffffffff`, and final bitwise complement.
+The catalog stores the first location, total byte length, and CRC-32C of the complete original
+UTF-8 content. Both streams use the shared `Crc32C` implementation (Castagnoli, reflected
+polynomial `0x82F63B78`, initial value `0xFFFFFFFF` and final XOR `0xFFFFFFFF`).
+Index builds and field sampling verify the same checksum through the content reference.
 Every chunk payload must fit the advertised remaining length. Only the chunk exhausting that
 length may have a zero next pointer; a truncated chain, unexpected continuation, or checksum
 disagreement is corruption. A valid JSON document is nonempty, so its reference always has a
 nonzero head and positive length, at most `Int32.MaxValue`. Streaming primitives can represent an
 empty byte chain, but catalog publication rejects it as a document.
+
+On x64 Linux with SSE4.2, inserting and reading 20,000 2 KiB JSON documents in memory took
+1,128.20 ms with IEEE CRC-32 and 925.73 ms with CRC-32C (process CPU 1,143.48 and 934.59 ms
+respectively, medians of 15 [Release measurements](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#content-checksum-measurements)).
 
 A write buffers one chunk, inserts it in a shared physical statement bracket, and links the
 previous tail in that same bracket. All chunks and the later metadata version carry the same

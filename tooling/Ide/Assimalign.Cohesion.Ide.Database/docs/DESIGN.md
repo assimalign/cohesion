@@ -58,38 +58,38 @@ and closes the local workspaces. Construction, configuration and change subscrip
 start no scans. **Refresh** (`database.local.refresh`) scans immediately and returns
 `local` in `changedNodes`.
 
-Each [Local Database program](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file)
-publishes a [version 1 connection file](../../../../assets/schemas/cohesion.run.json)
-in `~/.cohesion/run/`. The tool links Hosting's internal
-[RunFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/shared/RunFiles)
-to share the format and process checks without loading the hosting assembly.
-The snapshot lists databases open when the program started.
+Each [Local Database program](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#development-files)
+publishes a [manifest](../../../../assets/schemas/development.manifest.schema.json) and
+[database.json](../../../../assets/schemas/development.database.schema.json) in its own
+folder under `~/.cohesion/run/`. The tool links Hosting's
+[DevelopmentFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/shared/DevelopmentFiles)
+and Database.Hosting's [DatabaseDevelopmentFiles module](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/shared/DatabaseDevelopmentFiles)
+to share the reader and process checks without loading either hosting assembly.
 
-Each scan reads `*.json` files up to 1 MiB. It skips symbolic links and, on Unix,
-files writable by the group or others. All resource kinds count toward the limit of 64.
-The tool selects only `database` resources. It skips `web` and unknown kinds, even
-in a mixed file, and ignores unknown properties. Each `database` resource
-can have up to 16 endpoints and 256 databases. Strings are limited to 512 characters.
-Application, engine and database names must contain a non-whitespace character.
-Malformed files and other schema versions stay on disk.
-Only a parsed file whose process is gone or whose UTC start time differs by more than
-two seconds is deleted, on a best-effort basis. If access to the start time is denied,
-the program counts as live. A missing directory yields an empty list.
+A scan reads each manifest (up to 64 KiB), checks the PID and UTC start time with a
+two-second tolerance and reads `database.json` (up to 1 MiB) only if listed and live.
+An inaccessible start time counts as live. The reader skips links and files writable by
+the group or others on Unix. Stale, malformed, missing or unsupported files yield no
+nodes. The publisher owns cleanup. Unknown properties and formatting changes do not
+trigger a redraw. A snapshot contains up to 64 engines with at most 16 endpoints
+and 256 databases each. Strings are limited to 512 characters. Application, engine
+and database names must contain a non-whitespace character.
 
-Only files with at least one `database` resource appear in the tree. Each program appears
+Only snapshots with at least one engine appear in the tree. Each program appears
 by application name with its PID. Expand it to see engines by name
 and model, then their open databases. The first usable `cohesion-db://` endpoint must have
 an IP literal or `localhost` and an explicit port. An engine without one is skipped.
 Local sessions use the `anonymous` principal. The tool maps `Document` to `Documents`
-and `KeyValueStore` to `KeyValue`. `Sql`, `Graph` and `Blob` keep their names.
+and `KeyValuePair` to `KeyValue`. `Sql`, `Graph` and `Blob` keep their names.
 New models can appear in version 1 files. The tool keeps each nonempty model name and
 shows unsupported engines as **Custom engine (not supported)** or, for example,
 **TimeSeries engine (not supported)**. An engine with an empty database list shows
 **No open databases**.
 
-The program id is `local:<URI-escaped file stem>:<UTC start ticks>`. The stem omits
-the final `.json` and keeps any sequence suffix, so two applications sharing a process
-have distinct ids. The engine and database each append a colon and a URI-escaped name.
+The program id is `local:<URI-escaped stem>:<UTC start ticks>`. The stem is the folder
+name without the `.database` host marker. It retains the PID, sanitized application name
+and any sequence suffix, so two applications sharing a process have distinct ids.
+The engine and database each append a colon and a URI-escaped name.
 Manual ids start with `connection:`, even if a connection
 is named after a local node. A rescan preserves a running database's id and reuses its
 workspace while the model and endpoint match. Restarting the program changes its id,
@@ -181,7 +181,13 @@ relationship type can preview its first 100 matches. SQL and GQL previews double
 quotes in each server-provided identifier, and their node ids escape each segment. An
 incoming node id selects a registered preview.
 A failed catalog read produces **Catalog unavailable** under the requested node.
-Its description includes the client's error message.
+
+The tree, panels, commands, uploads and query status lines use `WireSession.Describe`
+for client errors. It shows `CODE: message` for the first diagnostic with a nonempty
+code, using the exception message if the diagnostic has no text. With multiple
+diagnostics, `(+N more)` counts all other entries. Without a coded diagnostic, the
+summary shows the protocol code and exception message. SQL and Key-Value include
+the client error kind as `Kind/Code` when it differs from the protocol code.
 
 ### System catalog
 
@@ -253,7 +259,7 @@ bytes, binary size and latest modification time in ISO 8601 UTC. Empty container
 zero counts and a blank timestamp. The full count in `TableView.TotalRowCount` lets the host
 report truncation.
 
-The panel reports listing and statistics failures with the client's error message.
+The panel uses `WireSession.Describe` for listing and statistics failures.
 If an `ExecutionFailure` closes the connection during a statistics read, the
 container may have been deleted since the listing. The workspace reconnects and
 checks a fresh listing. It skips the row and continues with the original names
@@ -343,11 +349,12 @@ The parsed expression also determines which exchange to send.
   The tool renders labels, properties and relationship direction. Other statements use
   `QueryAsync` for scalar rows and mutation counts.
 
-Each executed statement yields a timed status and any diagnostics. By default, the first failure
-marks later statements skipped. `continueOnError` permits further exchanges. Cancellation
-propagates to the host. Catalog failures produce a descriptive tree item, while query and browser
-failures produce messages. A missing database can surface as `DatabaseNotFound` or a transport
-closure during the handshake. The tool preserves the diagnostic the client actually supplied.
+Each executed statement yields a timed status followed by its individual diagnostics.
+By default, the first failure marks later statements skipped. `continueOnError` permits
+further exchanges. Cancellation propagates to the host. Catalog failures produce a
+descriptive tree item, while query and browser failures produce messages. A missing
+database can surface as `DatabaseNotFound` or a transport closure during the handshake.
+The tool preserves the diagnostic the client actually supplied.
 
 Display conversion stops allocating rows at 10,000 per table. Materialized query results and
 key scans may already occupy more memory in their clients. Paths and blob lists are drained for
@@ -390,6 +397,9 @@ iteration variables and graph bindings before classifying their uses, including
 uses that precede a declaration. The classifier recognizes function calls even
 where a name doubles as a keyword. GQL catalog words become keywords after a
 statement-leading `SHOW`. Elsewhere, `labels(n)` keeps its function kind.
+GQL data patterns can start with `MATCH`, `INSERT` or `MERGE`. A parenthesis directly
+after `CREATE` introduces no variable binding, label completion or hover. `CREATE`
+remains a keyword for schema statements and `MERGE ... ON CREATE SET`.
 Cancellation is checked throughout the scan. Grammar tests compare all three VS Code
 keyword and function patterns to the base vocabulary.
 

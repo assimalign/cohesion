@@ -154,12 +154,14 @@ Configuration callbacks see the hosting defaults and application feature count. 
 its own hooks and capacity afterward. Clearing
 that list removes HTTP policy defaults but cannot remove the engine's required features.
 
-## Local run file
+## Development files
 
-A Web program built with `WebApplication.CreateBuilder(args)` in the `Local` environment
-publishes a [version 1 run file](../../../../assets/schemas/cohesion.run.json) under
-`~/.cohesion/run/`. Build reads `Cohesion:ConnectionFile` once. Only Boolean false opts out.
-With the default configuration sources set `COHESION_CONFIG__Cohesion__ConnectionFile=false`.
+A Web program built with `WebApplication.CreateBuilder(args)` in `Local` publishes
+[web.json](../../../../assets/schemas/development.web.schema.json) and a
+[manifest](../../../../assets/schemas/development.manifest.schema.json) in its own folder
+under `~/.cohesion/run/` in any build configuration. Build reads `Cohesion:DevelopmentFiles`
+once. Only Boolean false opts out. With the default configuration sources set
+`COHESION_CONFIG__Cohesion__DevelopmentFiles=false`.
 The parameterless and options overloads leave publication to the enclosing program. This
 keeps internal HTTP hosts such as Database's admin server out of the directory. Each entry
 point still publishes independently when several programs run in one process.
@@ -167,7 +169,7 @@ point still publishes independently when several programs run in one process.
 The default server builds the middleware pipeline and `UseRouting` closes the route table
 before binding. Application services start too early to see assigned ports. Instead,
 `OnStartedAsync` takes one snapshot after all servers start. `OnStoppingAsync` removes
-the file before any server drains, including when disposal initiates shutdown.
+the manifest, Web file and folder before any server drains, including when disposal initiates shutdown.
 
 When publication is enabled, `WebApplicationServerBuilder` records the listeners created by
 Web.Hosting's TCP, TLS and QUIC factories, including those for configured and default endpoints.
@@ -184,25 +186,23 @@ sequenceDiagram
     participant App as Web program
     participant Router as Router
     participant Servers as Web servers
-    participant Run as Run directory
+    participant Run as Web host folder
     App->>Router: Build pipeline and route table
     App->>Servers: Start all servers
     Servers-->>App: Listeners bound
     App->>Router: Read routes and document markers
-    App->>Run: Atomically publish snapshot
-    App->>Run: Remove file on stop or disposal
+    App->>Run: Publish web.json then manifest.json
+    App->>Run: Remove manifest, Web file and folder on stop
     App->>Servers: Drain
 ```
 
-The first Web publisher reserves `<pid>-<application>.web.json`. Later ones use
-`<pid>-<application>.web.<n>.json`, starting at 1. The entry assembly name defaults to
-`web`. For the filename the writer keeps the first 64 characters and replaces characters
-outside `[A-Za-z0-9._-]` with underscores. The `.web` suffix keeps these names distinct
-from [Database files](../../../Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file)
-even when both assemblies start their own sequences at zero.
-
-The file identifies the process, UTC start time, application, environment and hosting version.
-It carries one `web` resource with these fields.
+The first Web publisher reserves `<pid>-<application>.web/`. Later ones use
+`<pid>-<application>.web.<n>/`, starting at 1. The entry assembly name defaults to
+`web`. [Database hosts](../../../Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#development-files)
+have their own folders and sequence. The manifest identifies the process, UTC start time,
+application, host, environment and hosting version. Web.Hosting and
+[Ide.Web](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Web/docs/DESIGN.md) share the
+[WebDevelopmentFiles module](../shared/WebDevelopmentFiles) for the schema 1 Web fields.
 
 | Field | Startup snapshot |
 | --- | --- |
@@ -216,23 +216,23 @@ other routes excluded from a description without loading Web.OpenApi or generati
 The snapshot omits credentials, certificates, request data and other endpoint metadata.
 With no user profile or no recorded IP endpoint there is no file.
 
-Hosting's [RunFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/docs/DESIGN.md#local-run-files)
-enforces the 1 MiB file limit, refuses a symbolic link at the run directory, sweeps stale
-files and replaces the final file atomically. Unix directory and file modes are `0700` and
-`0600`. Publication and cleanup are best effort. A failure leaves the Web program running.
+Hosting's [DevelopmentFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/docs/DESIGN.md#development-files)
+enforces the 1 MiB data limit, refuses linked folders, sweeps stale folders and writes
+the manifest last. Unix directory and file modes are `0700` and `0600`. Publication
+and cleanup are best effort. A failure leaves the Web program running.
 
 ## Diagnostics
 
-The `Assimalign.Cohesion.Web.Hosting` EventSource reports Local run-file operations.
+The `Assimalign.Cohesion.Web.Hosting` EventSource reports Local development file operations.
 It has no counters. The default entry-point forwarder already includes the
-`Assimalign.Cohesion.Web.` prefix. File events carry only the filename. Failure messages
+`Assimalign.Cohesion.Web.` prefix. The folder name omits the profile path. Failure messages
 strip directory paths and omit stack traces.
 
 | ID | Event | Level | Payload |
 | --- | --- | --- | --- |
-| 1 | `ConnectionFilePublished` | Informational | `fileName`, `resourceCount` |
-| 2 | `ConnectionFileRemoved` | Informational | `fileName` |
-| 3 | `ConnectionFileFailed` | Warning | `operation` (`publish`, `sweep` or `remove`), `exceptionType`, `exceptionMessage` |
+| 1 | `DevelopmentFilesPublished` | Informational | `folderName`, `fileCount` |
+| 2 | `DevelopmentFilesRemoved` | Informational | `folderName` |
+| 3 | `DevelopmentFilesFailed` | Warning | `operation` (`publish`, `sweep` or `remove`), `exceptionType`, `exceptionMessage` |
 
 Web.Server owns the server events, spans and request metrics. Http.Connections reports
 the bound listener addresses and Web.Routing reports mapped routes. The entry-point
@@ -240,8 +240,8 @@ forwarder covers these event sources too.
 
 ## AOT posture
 
-Composition uses typed delegates and static calls. The run file uses explicit UTF-8 JSON
-reads and writes and reads the assembly informational version for the snapshot. The Web
+Composition uses typed delegates and static calls. The publisher uses explicit UTF-8 JSON
+reads and writes and reads the assembly informational version for the manifest. The Web
 NativeAOT guard in `samples/Assimalign.Cohesion.Web.AotGuard` validates the integrated application,
 including the separately owned server diagnostics, with a native publish and `--smoke` run.
 
@@ -848,7 +848,7 @@ validation callback. The minimum request-body and response data rates are bound
 ### Published schema
 
 `assets/schemas/appconfig.web.schema.json` describes every key this binder reads, so an editor can
-validate and complete the `Http` section and `Cohesion:ConnectionFile` in `appconfig*.json`.
+validate and complete the `Http` section and `Cohesion:DevelopmentFiles` in `appconfig*.json`.
 `.github/workflows/schemas.yml`
 publishes it at `https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json`
 (see `assets/schemas/README.md`). The feature packages take their options in code, through their
@@ -866,7 +866,7 @@ feature").
 - No other file in `src/` reads configuration, so the binder is the only place a key can be added.
 
 The schema allows application keys at the root and other keys inside `Cohesion`. It describes
-`ConnectionFile` as a Boolean. The host leaves publication enabled for unrecognized values.
+`DevelopmentFiles` as a Boolean. The host leaves publication enabled for unrecognized values.
 
 ### Entry-point defaults (#1047)
 

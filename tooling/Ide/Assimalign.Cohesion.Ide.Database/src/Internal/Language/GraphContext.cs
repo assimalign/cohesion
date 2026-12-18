@@ -1,10 +1,19 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+
+using Assimalign.Cohesion.Database.Language;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
 internal static class GraphContext
 {
+    // A colon can identify a pattern even after a path assignment or a schema's FOR.
+    // Exclude only a parenthesis directly after CREATE.
+    internal static bool OpensPattern(TokenType opener, string? precedingKeyword)
+        => opener == TokenType.LeftBracket || opener == TokenType.LeftParen
+            && !string.Equals(precedingKeyword, "CREATE", StringComparison.OrdinalIgnoreCase);
+
     // A property map also uses a colon. Only a pattern opener, optionally followed
     // by a variable, introduces a label or relationship type.
     internal static string Pattern(StatementTokens words, int index)
@@ -18,7 +27,7 @@ internal static class GraphContext
         {
             start--;
         }
-        return words[start].Symbol;
+        return OpensPattern(words[start].Type, words[start - 1].Text) ? words[start].Symbol : "";
     }
 
     internal static IEnumerable<GraphDefinitionMetadata> Definitions(GraphCatalog graph, string pattern) => pattern switch

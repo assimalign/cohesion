@@ -13,6 +13,7 @@ using Xunit;
 using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.Ide.Web.Internal;
 using Assimalign.Cohesion.Ide.Web.Tests.TestObjects;
+using Assimalign.Cohesion.Web.Hosting.Internal;
 
 namespace Assimalign.Cohesion.Ide.Web.Tests;
 
@@ -25,15 +26,17 @@ public sealed class WebToolTests
     public void AssignIds_DuplicateApplications_ShouldOrderByStartTimeThenPidWithinEachSequence()
     {
         // Arrange
-        var first = new ConnectionFile(80, DateTime.UnixEpoch, "Demo/Orders", [new WebResource([], [], [])]);
+        var first = new DevelopmentManifest(80, DateTime.UnixEpoch, "Demo/Orders", "web", [WebDevelopmentFile.FileName]);
         var later = first with { ProcessId = 10, ProcessStartTime = first.ProcessStartTime.AddSeconds(1) };
         var tied = later with { ProcessId = 20 };
         var numbered = first with { Application = "Demo/Orders.2" };
-        string sequence = ConnectionFile.GetFileName(first.ProcessId, first.Application, 2, web: true);
+        static (string, DevelopmentManifest, WebDevelopmentFile) Entry(DevelopmentManifest manifest, long sequence = 0)
+            => (DevelopmentDirectory.GetFolderName(manifest.ProcessId, manifest.Application, "web", sequence),
+                manifest, new WebDevelopmentFile([], [], []));
 
         // Act
-        var ids = LocalWebTree.AssignIds([(tied.FileName, tied), (later.FileName, later), (sequence, first),
-            (numbered.FileName, numbered), (first.FileName, first)]).ToDictionary(pair => pair.Id, pair => pair.File);
+        var ids = LocalWebTree.AssignIds([Entry(tied), Entry(later), Entry(first, 2), Entry(numbered), Entry(first)])
+            .ToDictionary(pair => pair.Id, pair => pair.Manifest);
 
         // Assert
         ids.Count.ShouldBe(5);
@@ -145,7 +148,7 @@ public sealed class WebToolTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Web] - Expand: Multiple documents should load independently")]
-    public async Task GetChildrenAsync_MultipleDocuments_ShouldKeepBothCatalogsAsync()
+    public async Task GetBranchAsync_MultipleDocuments_ShouldKeepBothCatalogsAsync()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -157,15 +160,17 @@ public sealed class WebToolTests
 
         // Act
         var documents = await tool.GetChildrenAsync(app.Id, token);
-        var first = await tool.GetChildrenAsync(documents[0].Id, token);
-        var second = await tool.GetChildrenAsync(documents[1].Id, token);
+        var first = await tool.GetBranchAsync(documents[0].Id, token);
+        var second = await tool.GetBranchAsync(documents[1].Id, token);
 
         // Assert
         documents.Select(node => node.Label).ShouldBe(["/openapi/v1.json", "/docs/orders.yml"]);
-        first.Select(node => node.Label).ShouldBe(["default", "Orders"]);
-        second.Select(node => node.Label).ShouldBe(["default", "Orders"]);
-        (await tool.GetChildrenAsync(first[1].Id, token)).Count.ShouldBe(2);
-        (await tool.GetChildrenAsync(second[1].Id, token)).Count.ShouldBe(2);
+        first.Parent.ShouldBeNull();
+        second.Parent.ShouldBeNull();
+        first.Children.Select(node => node.Label).ShouldBe(["default", "Orders"]);
+        second.Children.Select(node => node.Label).ShouldBe(["default", "Orders"]);
+        (await tool.GetChildrenAsync(first.Children[1].Id, token)).Count.ShouldBe(2);
+        (await tool.GetChildrenAsync(second.Children[1].Id, token)).Count.ShouldBe(2);
     }
 
     [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Web] - Expand: A malformed document should leave the file routes usable")]
@@ -176,13 +181,13 @@ public sealed class WebToolTests
         var token = timeout.Token;
         await using var fixture = new WebFixture();
         await fixture.StartAsync(false, cancellationToken: token);
-        string path = Directory.GetFiles(fixture.RunDirectory, "*.json").Single();
-        ConnectionFile.TryRead(path, out var file, requirePrivateWrite: true, resourceKind: "web").ShouldBeTrue();
-        var web = file!.Resources.Single().ShouldBeOfType<WebResource>();
+        string folder = DevelopmentDirectory.EnumerateFolders(fixture.RunDirectory).Single();
+        DevelopmentDirectory.TryReadFile(folder, WebDevelopmentFile.FileName, out _, out var content).ShouldBeTrue();
+        WebDevelopmentFile.TryParse(content, out var web).ShouldBeTrue();
 
         // Act
         // The orders endpoint serves an array, which cannot be an OpenAPI document.
-        var catalog = await ApiCatalog.LoadAsync("app", web, new("/orders", "json"), token);
+        var catalog = await ApiCatalog.LoadAsync("app", web.ShouldNotBeNull(), new("/orders", "json"), token);
         var children = catalog.Children("app")!;
 
         // Assert
@@ -259,34 +264,77 @@ public sealed class WebToolTests
         if (!expired) { message.Text.ShouldContain("certificate"); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Web] - Poll: Should discover, update and retire a run file")]
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Web] - Scan: Ignore stale folders and keep the program when decoded fields match")]
+    public async Task Scan_UnchangedWebFile_ShouldReuseLiveProgramAsync()
+    {
+        // Arrange
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var process = Process.GetCurrentProcess();
+            var manifest = new DevelopmentManifest(process.Id, process.StartTime.ToUniversalTime(), "Shop", "web", ["web.json"]);
+            var file = new WebDevelopmentFile(["http://127.0.0.1:8080"], [], []);
+            string Publish(int processId, DevelopmentManifest entry)
+            {
+                string folder = directory.CreateSubdirectory(DevelopmentDirectory.GetFolderName(processId, "Shop", "web", 0)).FullName;
+                File.WriteAllBytes(Path.Combine(folder, WebDevelopmentFile.FileName), file.Serialize());
+                File.WriteAllBytes(Path.Combine(folder, DevelopmentManifest.FileName), entry.Serialize());
+                return folder;
+            }
+
+            string live = Publish(process.Id, manifest);
+            Publish(int.MaxValue, manifest with { ProcessId = int.MaxValue });
+            Publish(int.MaxValue - 1, manifest);
+            await using var tree = new LocalWebTree(directory.FullName, TimeSpan.FromMinutes(1));
+            var id = tree.Expand().ShouldHaveSingleItem().Id;
+            var program = tree.Find(id).ShouldNotBeNull();
+
+            // Act
+            File.WriteAllText(Path.Combine(live, WebDevelopmentFile.FileName), """
+                { "unknown": true, "routes": [], "endpoints": ["http://127.0.0.1:8080"], "schema": 1 }
+                """);
+            tree.Scan(notify: true);
+
+            // Assert
+            tree.Find(id).ShouldBeSameAs(program);
+            directory.GetDirectories().Length.ShouldBe(3);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Web] - Poll: Should discover, update and retire a Web program")]
     public async Task WatchChangesAsync_UpdatedFile_ShouldNotifyAndRejectReusedPidAsync()
     {
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = timeout.Token;
         using var process = Process.GetCurrentProcess();
-        var file = new ConnectionFile(process.Id, process.StartTime.ToUniversalTime(), "Test",
-            [new WebResource(["http://127.0.0.1:8080"], [new(["GET"], "/old")], [])]);
+        var manifest = new DevelopmentManifest(process.Id, process.StartTime.ToUniversalTime(), "Test", "web", [WebDevelopmentFile.FileName]);
+        var file = new WebDevelopmentFile(["http://127.0.0.1:8080"], [new(["GET"], "/old")], []);
         var directory = Directory.CreateTempSubdirectory();
         try
         {
             await using var tool = new WebTool(directory.FullName, TimeSpan.FromMilliseconds(40));
             await using var changes = tool.WatchChangesAsync(token).GetAsyncEnumerator();
             (await tool.GetChildrenAsync("local", token)).ShouldBeEmpty();
-            string path = Path.Combine(directory.FullName, file.FileName);
-            void Publish(ConnectionFile current)
+            string folder = directory.CreateSubdirectory(DevelopmentDirectory.GetFolderName(process.Id, "Test", "web", 0)).FullName;
+            string path = Path.Combine(folder, DevelopmentManifest.FileName);
+            string webPath = Path.Combine(folder, WebDevelopmentFile.FileName);
+            static void Publish(string path, byte[] bytes)
             {
-                File.WriteAllBytes(path + ".tmp", current.Serialize());
+                File.WriteAllBytes(path + ".tmp", bytes);
                 File.Move(path + ".tmp", path, overwrite: true);
             }
 
             // Act
-            Publish(file);
+            Publish(webPath, file.Serialize());
+            Publish(path, (manifest with { Files = ["other.json"] }).Serialize());
+            (await tool.GetChildrenAsync("local", token)).ShouldBeEmpty();
+            Publish(path, manifest.Serialize());
             (await changes.MoveNextAsync()).ShouldBeTrue();
             var app = (await tool.GetChildrenAsync("local", token)).Single();
             (await tool.GetChildrenAsync(app.Id, token)).Single().Label.ShouldBe("old");
-            Publish(file with { Resources = [new WebResource(["http://127.0.0.1:8081"], [new(["GET"], "/new")], [])] });
+            Publish(webPath, new WebDevelopmentFile(["http://127.0.0.1:8081"], [new(["GET"], "/new")], []).Serialize());
 
             // Assert
             (await changes.MoveNextAsync()).ShouldBeTrue();
@@ -297,12 +345,12 @@ public sealed class WebToolTests
             var paths = await tool.CompleteAsync(new("http", "GET ", app.Id), 4, token);
             paths.Items.Single().Label.ShouldBe("/new");
             (await tool.GetChildrenAsync(app.Id, token)).Single().Label.ShouldBe("new");
-            Publish(file with { Application = "Renamed" });
+            Publish(path, (manifest with { Application = "Renamed" }).Serialize());
             (await changes.MoveNextAsync()).ShouldBeTrue();
             (await tool.GetChildrenAsync("local", token)).Single().Label.ShouldBe("Renamed");
-            Publish(file with { ProcessStartTime = file.ProcessStartTime.AddMinutes(-1) });
+            Publish(path, (manifest with { ProcessStartTime = manifest.ProcessStartTime.AddMinutes(-1) }).Serialize());
             (await changes.MoveNextAsync()).ShouldBeTrue();
-            File.Exists(path).ShouldBeFalse();
+            File.Exists(path).ShouldBeTrue();
             (await tool.GetChildrenAsync("local", token)).ShouldBeEmpty();
             (await Should.ThrowAsync<ToolException>(() => tool.ExecuteAsync(new("http", "/", app.Id), token).AsTask()))
                 .Code.ShouldBe(ToolErrorCode.UnknownNode);

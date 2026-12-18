@@ -28,23 +28,34 @@ public sealed class DocumentGeoRecoveryTests
 
     // Inspect the actual visible keys, including orphaned postings an exact
     // residual or failed catalog lookup would otherwise hide.
-    private static async Task<(string Id, ulong Cell)[]> PostingsAsync(DocumentDatabase database, TransactionSnapshot snapshot)
+    private static async Task<(string Id, ulong Cell)[]> PostingsAsync(DocumentDatabase database, TransactionSnapshot snapshot,
+        params (string Id, byte Prefix)[] expectedWithoutCells)
     {
         var collection = database.Catalog.FindCollection("items", snapshot)!.Value;
         var index = database.Catalog.GetIndexes(collection.Id, snapshot).Single();
         index.IsGeo.ShouldBeTrue();
         var keys = new List<(string Id, ulong Cell)>();
+        var withoutCells = new List<(string Id, byte Prefix)>();
         await using var cursor = database.Catalog.ResolveIndex(index).OpenCursor(snapshot, IndexKeyRange.All);
         while (await cursor.MoveNextAsync(CancellationToken.None))
         {
             var entry = database.Catalog.PostingDocument(collection.Id, cursor.CurrentEntryReference, snapshot);
-            cursor.CurrentKey.Encoded.Length.ShouldBe(8);
-            keys.Add((entry.ShouldNotBeNull().Id, BinaryPrimitives.ReadUInt64BigEndian(cursor.CurrentKey.Encoded.Span)));
+            string id = entry.ShouldNotBeNull().Id;
+            var bytes = cursor.CurrentKey.Encoded;
+            if (bytes.Span[0] >= 0xC0)
+            {
+                withoutCells.Add((id, bytes.Span[0]));
+                bytes[1..].ToArray().ShouldBe(Encoding.BigEndianUnicode.GetBytes(id));
+                continue;
+            }
+            bytes.Length.ShouldBe(8);
+            keys.Add((id, BinaryPrimitives.ReadUInt64BigEndian(bytes.Span)));
         }
+        withoutCells.ShouldBe(expectedWithoutCells);
         return keys.OrderBy(key => key.Id, StringComparer.Ordinal).ThenBy(key => key.Cell).ToArray();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - V7 GEO pins the stored cell IDs independently of the covering implementation")]
+    [Fact(DisplayName = "Cohesion Test [Documents] - V8 GEO pins the stored cell IDs independently of the covering implementation")]
     public async Task Create_FixedGeographies_ShouldStoreGoldenCells()
     {
         await using var engine = DocumentDatabaseEngine.Create("keys", new());
@@ -62,7 +73,8 @@ public sealed class DocumentGeoRecoveryTests
 
         await session.ExecuteAsync(Create);
         await using var pin = await session.BeginTransactionAsync(IsolationLevel.Snapshot);
-        var keys = await PostingsAsync(database, pin.Context.Snapshot);
+        var keys = await PostingsAsync(database, pin.Context.Snapshot,
+            ("missing", 0xC0), ("empty", 0xC1), ("invalid", 0xC1), ("null", 0xC1));
 
         keys.Length.ShouldBe(17);
         ulong[] Cells(string id) => keys.Where(k => k.Id == id).Select(k => k.Cell).ToArray();

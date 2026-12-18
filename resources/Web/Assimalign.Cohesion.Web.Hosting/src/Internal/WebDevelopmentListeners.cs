@@ -11,17 +11,17 @@ namespace Assimalign.Cohesion.Web.Hosting.Internal;
 
 // Only the hosting factories see both their options and the listener they create.
 // Borrow those listeners during server construction and read their ports after binding.
-[DebuggerDisplay("RunFileListeners")]
+[DebuggerDisplay("WebDevelopmentListeners")]
 [DebuggerTypeProxy(typeof(DebugView))]
-internal sealed class RunFileListeners
+internal sealed class WebDevelopmentListeners
 {
-    private static readonly ConditionalWeakTable<HttpConnectionListenerOptions, RunFileListeners> _pending = new();
+    private static readonly ConditionalWeakTable<HttpConnectionListenerOptions, WebDevelopmentListeners> _pending = new();
     private readonly List<(IDuplexConnectionListener Listener, string Scheme)> _streams = [];
     private readonly List<IMultiplexedConnectionListener> _http3 = [];
 
-    internal static RunFileListeners Begin(HttpConnectionListenerOptions options)
+    internal static WebDevelopmentListeners Begin(HttpConnectionListenerOptions options)
     {
-        var listeners = new RunFileListeners();
+        var listeners = new WebDevelopmentListeners();
         _pending.Add(options, listeners);
         return listeners;
     }
@@ -53,20 +53,20 @@ internal sealed class RunFileListeners
         {
             if (listener.EndPoint is IPEndPoint ip)
             {
-                endpoints.Add(ConnectionFile.FormatEndpoint(scheme, ip));
+                endpoints.Add(DevelopmentFileFormat.FormatEndpoint(scheme, ip));
             }
         }
         foreach (var listener in _http3)
         {
             if (listener.EndPoint is IPEndPoint ip)
             {
-                endpoints.Add(ConnectionFile.FormatEndpoint("https", ip));
+                endpoints.Add(DevelopmentFileFormat.FormatEndpoint("https", ip));
             }
         }
     }
 
     private sealed class DebugView
     {
-        public DebugView(RunFileListeners value) { _ = value; }
+        public DebugView(WebDevelopmentListeners value) { _ = value; }
     }
 }

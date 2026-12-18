@@ -18,7 +18,7 @@ using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
 namespace Assimalign.Cohesion.Web.Hosting.Tests;
 
 /// <summary>
-/// Verifies the Web host's run-file diagnostics and default forwarding.
+/// Verifies the Web host's development file diagnostics and default forwarding.
 /// </summary>
 [Collection(nameof(TelemetryCollection))]
 public sealed class WebHostingEventSourceTests
@@ -54,7 +54,7 @@ public sealed class WebHostingEventSourceTests
     /// Publish and removal each reach the listener and the configured sink once.
     /// </summary>
     /// <returns>The lifecycle event check.</returns>
-    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - EventSource: publish and removal report just the file name once")]
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - EventSource: publish and removal report the folder name once")]
     public async Task StartAsync_LocalLifecycle_ShouldForwardEachEventOnceAsync()
     {
         // Arrange
@@ -67,24 +67,24 @@ public sealed class WebHostingEventSourceTests
 
         // Act
         await app.StartAsync(CancellationToken.None);
-        string name = Path.GetFileName(Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem());
+        string name = Path.GetFileName(Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem());
         await app.StopAsync(CancellationToken.None);
         await app.StopAsync(CancellationToken.None);
 
         // Assert
         recorder.Events.Select(entry => entry.EventId).ShouldBe([1, 2]);
         var published = recorder.Events.First();
-        published.EventName.ShouldBe("ConnectionFilePublished");
+        published.EventName.ShouldBe("DevelopmentFilesPublished");
         published.Level.ShouldBe(EventLevel.Informational);
-        published.PayloadNames.ShouldBe(["fileName", "resourceCount"]);
+        published.PayloadNames.ShouldBe(["folderName", "fileCount"]);
         published.Payload.ShouldBe([name, 1]);
         var removed = recorder.Events.Last();
-        removed.EventName.ShouldBe("ConnectionFileRemoved");
+        removed.EventName.ShouldBe("DevelopmentFilesRemoved");
         removed.Level.ShouldBe(EventLevel.Informational);
-        removed.PayloadNames.ShouldBe(["fileName"]);
+        removed.PayloadNames.ShouldBe(["folderName"]);
         removed.Payload.ShouldBe([name]);
         provider.Entries.Where(entry => entry.Category == source).Select(entry => entry.Attributes["EventName"])
-            .ShouldBe(["ConnectionFilePublished", "ConnectionFileRemoved"]);
+            .ShouldBe(["DevelopmentFilesPublished", "DevelopmentFilesRemoved"]);
     }
 
     /// <summary>
@@ -108,7 +108,7 @@ public sealed class WebHostingEventSourceTests
         File.ReadAllText(program.RunDirectory).ShouldBe("existing");
         var failed = recorder.Events.ShouldHaveSingleItem();
         failed.EventId.ShouldBe(3);
-        failed.EventName.ShouldBe("ConnectionFileFailed");
+        failed.EventName.ShouldBe("DevelopmentFilesFailed");
         failed.Level.ShouldBe(EventLevel.Warning);
         failed.PayloadNames.ShouldBe(["operation", "exceptionType", "exceptionMessage"]);
         failed.Payload![0].ShouldBe("publish");
@@ -130,7 +130,7 @@ public sealed class WebHostingEventSourceTests
         using var recorder = new EventSourceRecorder(WebHostingEventSource.Log, EventLevel.Informational);
         await using IHost app = program.CreateBuilder().Build();
         await app.StartAsync(CancellationToken.None);
-        string file = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
+        string file = Path.Combine(Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem(), WebDevelopmentFile.FileName);
         File.Delete(file);
         Directory.CreateDirectory(file);
 
@@ -168,7 +168,7 @@ public sealed class WebHostingEventSourceTests
         await app.StartAsync(CancellationToken.None);
 
         // Assert
-        Directory.GetFiles(target).ShouldBeEmpty();
+        Directory.GetFileSystemEntries(target).ShouldBeEmpty();
         recorder.Events.ShouldHaveSingleItem().EventId.ShouldBe(3);
     }
 }

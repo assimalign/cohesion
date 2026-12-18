@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 using Shouldly;
 using Xunit;
@@ -162,6 +163,104 @@ public sealed class DocumentContentTests
         await coordinator.CommitAsync(reader);
         coordinator.RunVersionPurgePass(default).ShouldBe(1);
         Count(storage).ShouldBe(0);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - The stored checksum matches the CRC-32C check value")]
+    public async Task ContentChecksum_AsciiDigits_ShouldMatchCrc32CVector()
+    {
+        using var storage = Create();
+        await using var coordinator = Coordinate(storage);
+
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        var reference = await storage.WriteContentAsync(coordinator, writer, "123456789"u8.ToArray());
+        await coordinator.CommitAsync(writer);
+
+        reference.Checksum.ShouldBe(0xE3069283U);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Documents] - Stream splits preserve the complete content CRC-32C")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(15)]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(DocumentChunkCodec.PayloadSize - 1)]
+    [InlineData(DocumentChunkCodec.PayloadSize)]
+    [InlineData(DocumentChunkCodec.PayloadSize + 1)]
+    [InlineData(2 * 1024 * 1024 + 17)]
+    public async Task ContentChecksum_SplitWrites_ShouldMatchWholeContentAndVerify(int length)
+    {
+        var random = new Random(42);
+        var bytes = new byte[length];
+        random.NextBytes(bytes);
+        uint expected = Crc32C.Compute(bytes);
+        var actual = new byte[length];
+
+        // Exercise single-byte writes and one whole write before 200 seeded partitions.
+        for (int pattern = 0; pattern < 202; pattern++)
+        {
+            using var storage = Create();
+            await using var coordinator = Coordinate(storage);
+            var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+            DocumentContentReference reference = default;
+            await using (var upload = storage.OpenWrite(coordinator, writer, value =>
+            {
+                reference = value;
+                return coordinator.CommitAsync(writer);
+            }, () => coordinator.RollbackAsync(writer)))
+            {
+                int offset = 0;
+                do
+                {
+                    int count = pattern switch
+                    {
+                        0 => 1,
+                        1 => length,
+                        _ => random.Next(1, Math.Min(length, 2 * DocumentChunkCodec.PayloadSize) + 1)
+                    };
+                    count = Math.Min(count, length - offset);
+                    if (pattern % 2 == 0) { upload.Write(bytes.AsSpan(offset, count)); }
+                    else { await upload.WriteAsync(bytes.AsMemory(offset, count), CancellationToken.None); }
+                    offset += count;
+                } while (offset < length);
+            }
+
+            writer.State.ShouldBe(TransactionState.Committed);
+            reference.Length.ShouldBe(length);
+            reference.Checksum.ShouldBe(expected);
+            using var read = storage.OpenRead(reference);
+            read.ReadExactly(actual);
+            read.ReadByte().ShouldBe(-1);
+            actual.AsSpan().SequenceEqual(bytes).ShouldBeTrue();
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - A changed payload bit on a valid page fails content verification")]
+    public async Task Read_ChangedChunkPayload_ShouldReportChecksumCorruption()
+    {
+        using var storage = Create();
+        await using var coordinator = Coordinate(storage);
+        var writer = await coordinator.BeginAsync(IsolationLevel.Snapshot);
+        byte[] bytes = Encoding.UTF8.GetBytes("\"" + new string('x', 2 * DocumentChunkCodec.PayloadSize) + "\"");
+        var reference = await storage.WriteContentAsync(coordinator, writer, bytes);
+        await coordinator.CommitAsync(writer);
+
+        // Write through storage so the page checksum covers the changed payload.
+        var (page, slot) = DocumentStorage.UnpackLocation(reference.Head);
+        byte[] chunk = storage.ReadEntry(page, slot).ToArray();
+        chunk[^1] ^= 1;
+        using (var transaction = storage.BeginTransaction())
+        {
+            storage.UpdateEntry(transaction, page, slot, chunk);
+            transaction.Commit();
+        }
+
+        var failure = Should.Throw<StorageCorruptionException>(() => storage.ReadContent(reference));
+        failure.Code.ShouldBe("CK06003");
+        failure.Message.ShouldContain("content checksum", Case.Sensitive);
     }
 
     [Fact]

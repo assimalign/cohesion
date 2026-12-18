@@ -51,7 +51,8 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Web.OpenApi" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="$(CohesionRepositoryDirectory)assets\schemas\cohesion.run.json" Link="cohesion.run.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CohesionRepositoryDirectory)assets\schemas\development.manifest.schema.json" Link="development.manifest.schema.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(CohesionRepositoryDirectory)assets\schemas\development.web.schema.json" Link="development.web.schema.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <!-- The builder.Services.Add<Feature> verbs are component integrations this generator projects (#1380). -->

@@ -104,13 +104,13 @@ public sealed class WebApplicationServerBuilder
                 serverOptions.TelemetryQueryValues.UnionWith(_telemetryQueryValues);
             }
 
-            if (_builder.RunFilePublisher is not { } publisher)
+            if (_builder.DevelopmentFilePublisher is not { } publisher)
             {
                 return new WebApplicationServer(serverOptions);
             }
 
             // The server constructor materializes the transport factories synchronously.
-            var listeners = RunFileListeners.Begin(options);
+            var listeners = WebDevelopmentListeners.Begin(options);
             try
             {
                 var server = new WebApplicationServer(serverOptions);
@@ -119,7 +119,7 @@ public sealed class WebApplicationServerBuilder
             }
             finally
             {
-                RunFileListeners.End(options);
+                WebDevelopmentListeners.End(options);
             }
         });
     }

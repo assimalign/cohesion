@@ -6,7 +6,8 @@ to work with a running program. The tool supplies tree nodes, forms, result pane
 instructions. An IDE shell renders them and owns any saved settings.
 
 Expand **Running locally** to find a Database program running in `Local` on your machine.
-The IDE checks for running programs every two seconds. **Refresh** checks immediately.
+The IDE checks each host's [manifest and database.json](DESIGN.md#running-locally)
+every two seconds. **Refresh** checks immediately.
 Choose an engine and one of its databases. The list of databases is what the program had
 open when it started, so a database created later shows after a restart.
 

@@ -39,6 +39,7 @@ internal static class QueryClassifier
     private readonly record struct Part(TokenType Type, int Start, int Length, string? Name)
     {
         internal bool FromComma { get; init; }
+        internal string? Keyword => Type == TokenType.Keyword ? Name : null;
         internal bool StartsSource => FromComma || Is("FROM") || Is("JOIN") || Is("NEST") || Is("UPDATE") || Is("INTO");
         internal bool IsName => Type is TokenType.Identifier or TokenType.QuotedIdentifier or TokenType.Function;
         internal bool Is(string word) => Type != TokenType.QuotedIdentifier
@@ -157,12 +158,9 @@ internal static class QueryClassifier
             || member && Neighbor(parts, index, -3).StartsSource;
         if (language == "gql" && previous.Type == TokenType.Colon)
         {
-            var opener = Neighbor(parts, index, -2);
-            if (opener.IsName)
-            {
-                opener = Neighbor(parts, index, -3);
-            }
-            source = opener.Type is TokenType.LeftParen or TokenType.LeftBracket;
+            int openerOffset = Neighbor(parts, index, -2).IsName ? -3 : -2;
+            source = GraphContext.OpensPattern(Neighbor(parts, index, openerOffset).Type,
+                Neighbor(parts, index, openerOffset - 1).Keyword);
         }
         if (source && (names?.Types.Contains(name) == true
             || language == "oql" && word.Type == TokenType.QuotedIdentifier && names?.IsQualifiedSystemType(name) == true))
@@ -214,9 +212,9 @@ internal static class QueryClassifier
         var before = Neighbor(parts, index, -2);
         if (language == "gql")
         {
-            return previous.Type is TokenType.LeftParen or TokenType.LeftBracket
+            return GraphContext.OpensPattern(previous.Type, before.Keyword)
                     && (next.Type == TokenType.Colon || next.Type is TokenType.RightParen or TokenType.RightBracket or TokenType.LeftBrace
-                        && (before.Is("MATCH") || before.Is("INSERT") || before.Is("CREATE") || before.Is("MERGE")
+                        && (before.Is("MATCH") || before.Is("INSERT") || before.Is("MERGE")
                             || before.Type is TokenType.Minus or TokenType.LeftArrow or TokenType.RightArrow))
                 || next.Type == TokenType.Equals && previous.Is("MATCH");
         }

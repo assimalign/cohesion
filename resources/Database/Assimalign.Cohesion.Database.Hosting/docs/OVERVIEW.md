@@ -3,9 +3,9 @@
 `DatabaseApplication.CreateBuilder(args)` composes a complete Database host through dependency-free model intent, one-shot Build, then ordinary engine access or the Hosting Run extensions. Engines are operational at Build; optional nested servers begin listening at Start.
 
 In `Local`, a program with an IP listener appears in the IDE under **Running locally**.
-Hosting writes a [connection file](DESIGN.md#local-connection-file) in `~/.cohesion/run/`
-after the servers bind and removes it on stop. To opt out, set `Cohesion:ConnectionFile`
-to `false` or use `COHESION_CONFIG__Cohesion__ConnectionFile=false` with the default sources.
+Hosting writes [database.json](DESIGN.md#development-files) and `manifest.json` in a folder
+under `~/.cohesion/run/` after the servers bind and removes the folder on stop. To opt out, set `Cohesion:DevelopmentFiles`
+to `false` or use `COHESION_CONFIG__Cohesion__DevelopmentFiles=false` with the default sources.
 
 ```csharp
 using Assimalign.Cohesion.Database;                      // GetEngine<TEngine>

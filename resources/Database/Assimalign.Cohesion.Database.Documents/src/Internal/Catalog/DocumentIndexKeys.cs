@@ -25,13 +25,13 @@ internal static class DocumentIndexKeys
     internal static HashSet<IndexKey> Read(ReadOnlyMemory<byte> content, DocumentIndexMetadata metadata,
         out bool distinct, System.Threading.CancellationToken cancellationToken = default, Action<long>? reserve = null,
         Action<object>? parsed = null, Func<DocumentPlanarOptions, DatabaseCoordinate, ulong>? cellAt = null,
-        Func<JsonElement, Action<long>, System.Threading.CancellationToken, HashSet<IndexKey>>? geoKeys = null)
+        Func<JsonElement, Action<long>, System.Threading.CancellationToken, HashSet<IndexKey>>? geoKeys = null, string? documentId = null)
         => reserve is null ? ReadStored(content, metadata, out distinct, cancellationToken, parsed: parsed)
-            : ReadBuild(content, metadata, out distinct, cancellationToken, reserve, parsed, cellAt, geoKeys);
+            : ReadBuild(content, metadata, out distinct, cancellationToken, reserve, parsed, cellAt, geoKeys, documentId);
     private static HashSet<IndexKey> ReadBuild(ReadOnlyMemory<byte> content, DocumentIndexMetadata metadata,
         out bool distinct, System.Threading.CancellationToken cancellationToken, Action<long> reserve,
         Action<object>? parsed, Func<DocumentPlanarOptions, DatabaseCoordinate, ulong>? cellAt,
-        Func<JsonElement, Action<long>, System.Threading.CancellationToken, HashSet<IndexKey>>? geoKeys)
+        Func<JsonElement, Action<long>, System.Threading.CancellationToken, HashSet<IndexKey>>? geoKeys, string? documentId)
     {
         cancellationToken.ThrowIfCancellationRequested();
         long pathCharacters = 0;
@@ -40,20 +40,29 @@ internal static class DocumentIndexKeys
         ReserveDom(content, pathCharacters, cancellationToken, reserve);
         using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
         parsed?.Invoke(document);
-        if (metadata.IsGeo)
+        if (metadata.Spatial is not null)
         {
             distinct = false;
-            if (geoKeys is null) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid); }
-            return geoKeys(NavigateStored(document.RootElement, ParsePath(metadata.Path)), reserve, cancellationToken);
-        }
-        if (metadata.Planar is { } planar)
-        {
-            // Two exact dyadic divisions, cell key and one posting set.
-            reserve(8192);
-            distinct = false;
-            var point = NavigateStored(document.RootElement, ParsePath(metadata.Path));
-            return [planar.Key(point, metadata.Name,
-                cellAt ?? throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid))];
+            var value = NavigateStored(document.RootElement, ParsePath(metadata.Path));
+            HashSet<IndexKey> keys;
+            if (metadata.Planar is { } planar)
+            {
+                // Two exact dyadic divisions, cell key and one posting set.
+                reserve(8192);
+                if (cellAt is null) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid); }
+                keys = planar.CellKey(value, metadata.Name, cellAt) is { } cell ? [cell] : [];
+            }
+            else
+            {
+                if (geoKeys is null) { throw new DocumentCatalogException("CD06105", ErrorMessages.IndexDescriptorInvalid); }
+                keys = geoKeys(value, reserve, cancellationToken);
+            }
+            if (keys.Count == 0)
+            {
+                ArgumentNullException.ThrowIfNull(documentId);
+                keys.Add(DocumentSpatialKeys.WithoutCell(value, documentId, reserve));
+            }
+            return keys;
         }
         var result = new HashSet<IndexKey>();
         var paths = new Dictionary<string, List<object>>(StringComparer.Ordinal);

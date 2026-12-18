@@ -13,6 +13,9 @@ service contracts, execution base classes, and the complete run.
 - No dependency-injection, configuration, logging, or HTTP dependency.
 - NativeAOT-compatible and reflection-free.
 
+Web and Database link the internal [development files module](DESIGN.md#development-files)
+to publish Local startup information for IDE tools. A plain host writes no development files.
+
 ## Primary responsibilities
 
 - `Host<TContext>` starts, stops, and tracks hosted services.

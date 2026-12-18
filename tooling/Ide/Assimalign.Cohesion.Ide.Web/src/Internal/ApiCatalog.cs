@@ -6,8 +6,8 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.OpenApi;
+using Assimalign.Cohesion.Web.Hosting.Internal;
 
 namespace Assimalign.Cohesion.Ide.Web.Internal;
 
@@ -50,11 +50,11 @@ internal sealed class ApiCatalog
         }
         if (truncated)
         {
-            groups.Add(new($"{parent}/limit", $"The route list stops at {ConnectionFile.MaxRoutes} routes.", "info", false, "info", []));
+            groups.Add(new($"{parent}/limit", $"The route list stops at {WebDevelopmentFile.MaxRoutes} routes.", "info", false, "info", []));
         }
     }
 
-    internal static ApiCatalog Routes(string parent, WebResource resource, string? error = null, bool certificateWarning = false)
+    internal static ApiCatalog Routes(string parent, WebDevelopmentFile resource, string? error = null, bool certificateWarning = false)
         => new(parent, resource.Routes.Select(Describe), resource.RoutesTruncated, error, certificateWarning);
 
     private static ApiOperation Describe(WebRoute route)
@@ -69,7 +69,7 @@ internal sealed class ApiCatalog
             new(route.Methods.FirstOrDefault() ?? "GET", route.Pattern));
     }
 
-    internal static async Task<ApiCatalog> LoadAsync(string parent, WebResource resource, OpenApiRoute document,
+    internal static async Task<ApiCatalog> LoadAsync(string parent, WebDevelopmentFile resource, OpenApiRoute document,
         CancellationToken cancellationToken = default)
     {
         using var http = LocalHttp.Create(resource.Endpoints, document.Document);

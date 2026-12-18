@@ -55,7 +55,9 @@ method. Settings and command arguments remain tool-owned JSON objects. This keep
 the contract independent of each tool's configuration schema.
 
 The first request negotiates the integer contract version independently of product
-versions. An illustrative request body for a client with no saved settings follows.
+versions. The wire contract remains at version 1 because requiring
+`ITool.GetBranchAsync` and `ILanguageTool.ClassifyAsync` leaves the request and
+response formats unchanged. A client with no saved settings can send this request.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"cohesion/initialize","params":{"contractVersion":1,"clientName":"editor","clientVersion":"1.0"}}
@@ -63,10 +65,10 @@ versions. An illustrative request body for a client with no saved settings follo
 
 The host passes each tool its entry from `settings`, or an undefined element when
 absent. Its response advertises the contract, host version and descriptors, including
-each query tool's language list. The optional trailing `InitializeResult.LanguageServer`
-member is a local endpoint path. Only hosts with an `ILanguageTool` advertise it.
-The host omits the path from JSON when it has no language tool. The endpoint
-and the document binding notifications are optional in version 1.
+each query tool's language list. A host with an `ILanguageTool` can advertise a
+local endpoint path in `InitializeResult.LanguageServer`. The host omits the path
+from JSON when no endpoint is available. The endpoint and the document binding
+notifications are optional in version 1.
 
 | Method | Parameters | Success |
 | --- | --- | --- |
@@ -93,23 +95,31 @@ its original JSON type. A shell can display the short `text` beside a bar showin
 completed amount with an indeterminate indicator. The host sends at most one update
 per 100 ms per request and delivers the last distinct update before the response.
 
+## Tree expansion
+
+Every `ITool` implements both tree requests. `GetChildrenAsync` returns the immediate
+children in display order. `GetBranchAsync` returns a `TreeBranch` with those children
+and any updated descriptor for the expanded node. A tool that has no parent update
+returns `new TreeBranch(children)`. Both methods list the roots for a null parent.
+
 ## Query editor support
 
-An `ILanguageTool` extends `IQueryTool`. Its `AnalyzeAsync`, `CompleteAsync` and
-`HoverAsync` receive a `LanguageDocument` with the language id, complete text and
-optional bound node. The host translates editor positions into zero-based UTF-16
-offsets. A `TextRange` has an exclusive end. Tools return diagnostics, a completion
-list that can indicate missing items, or a Markdown description and its range.
-A null hover means there is no description. LSP types stay inside the host.
+An `ILanguageTool` extends `IQueryTool`. Each language tool implements `AnalyzeAsync`,
+`CompleteAsync`, `HoverAsync` and `ClassifyAsync`. All four methods receive a
+`LanguageDocument` with the language id, complete text and optional bound node.
+The host translates editor positions into zero-based UTF-16 offsets. A `TextRange`
+has an exclusive end. Analysis returns syntax diagnostics. Completion can flag
+an incomplete list. Hover returns a Markdown description and its range, or null
+when there is no description. LSP types stay inside the host.
 
 Both shells send the primary selection offsets on every Run. A caret has
 `selectionStart == selectionEnd`. Database executes the complete script at a caret.
 Web APIs runs the HTTP request at the caret, or each request touched by a nonempty
 selection in document order. Clients without a position may omit both offsets.
 
-The optional `ILanguageTool.ClassifyAsync` accepts the same snapshot and defaults to
-an empty list. Each `LanguageToken` has a zero-based UTF-16 start and a positive
-UTF-16 length. Spans are ordered, non-overlapping and may cross lines. Leave gaps
+`ClassifyAsync` returns a list of `LanguageToken` spans. The list is empty when
+the snapshot has no tokens to color. Each span has a zero-based UTF-16 start and
+a positive UTF-16 length. Spans are ordered, non-overlapping and may cross lines. Leave gaps
 for unknown identifiers and punctuation. The ten `LanguageTokenKind` values serialize
 as `keyword`, `function`, `type`, `property`, `parameter`, `variable`, `string`, `number`,
 `comment` and `operator`. Shells choose colors. A tool can use cached names from
@@ -126,8 +136,7 @@ restart starts an empty map. Execution still supplies its own explicit target.
 The optional `ToolPanel.ModelIcon` carries a model icon id for the panel heading
 and tab. A table or row page can include `nullCells` to identify actual database
 nulls among the display strings. Each zero-based index is the row within that page
-times the column count plus the column index. Omit both fields when absent. These
-additions and the classification request keep the contract at version 1.
+times the column count plus the column index. Omit both fields when absent.
 
 `ToolView` declares the `kind` discriminator. The concrete node and open-document
 contracts register their own discriminator too, since they also travel in typed
@@ -142,9 +151,7 @@ Reusing an id replaces that panel's contents.
   also supplies the short text beside the tree label. Omit null descriptions and
   properties from JSON. An item with `reloadOnExpand` uses `cohesion/tree/branch`
   on each expansion. A matching parent in that response can update its description
-  and properties. The optional flag and branch method use contract version 1.
-  Use `isDefault`
-  for the default action. An action with
+  and properties. Use `isDefault` for the default action. An action with
   `invokesCommand` calls the command method with an arguments object, empty when
   appropriate. Other actions request a panel. When an action advertises
   `acceptsFiles`, a shell with file drop support invokes it with `paths` containing
@@ -210,7 +217,7 @@ Observe the supplied cancellation tokens and dispose session resources in
 describes request ordering and shutdown.
 
 The Database tool uses the same contract for **Running locally** and manual **Connections**.
-Changes to [local connection files](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+Changes to [local development files](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
 refresh the `local` node. The Visual Studio shell reads tool settings at initialization.
 Interactive connections last until shutdown. Credential storage remains outside this contract.
 Additional wire listing verbs remain deferred.

@@ -62,16 +62,22 @@ public sealed class BlobClientTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var harness = await BlobClientTestHarness.StartAsync(timeout.Token);
         await using var connection = await harness.Client.ConnectAsync(timeout.Token);
-        foreach (string name in new[] { "images/z", "elsewhere", "images/a" })
+        foreach (string name in new[] { "images/z", "images/a" })
         {
             using var empty = new MemoryStream();
             (await connection.UploadAsync("files", name, empty, cancellationToken: timeout.Token)).ShouldBe(0);
         }
 
+        using var content = new MemoryStream("123456789"u8.ToArray());
+        await connection.UploadAsync("files", "elsewhere", content, cancellationToken: timeout.Token);
+        var stored = (await connection.GetPropertiesAsync("files", "elsewhere", timeout.Token)).ShouldNotBeNull();
+        stored.Checksum.ShouldBe(0xE3069283U);
+
         var names = new List<string>();
         await foreach (var properties in connection.GetBlobsAsync("files", "images/", timeout.Token))
         {
             properties.Length.ShouldBe(0);
+            properties.Checksum.ShouldBe(0U);
             names.Add(properties.Name);
         }
         names.ShouldBe(new[] { "images/a", "images/z" });

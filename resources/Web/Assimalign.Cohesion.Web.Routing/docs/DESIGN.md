@@ -396,7 +396,7 @@ needs to exist. The named-route carrier `RouteNameMetadata` (#787) follows the s
 These immutable markers expose `Format` as `json` or `yaml`. A reader uses
 `route.Metadata.GetMetadata<OpenApiDocumentMetadata>()` to identify the document route.
 The last marker wins. Excluding a route from a description alone says nothing about whether
-it serves a document. Keeping the marker in Routing lets [Web.Hosting](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file)
+it serves a document. Keeping the marker in Routing lets [Web.Hosting](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#development-files)
 recognize these routes without referencing Web.OpenApi.
 
 ### Metadata lives on the route

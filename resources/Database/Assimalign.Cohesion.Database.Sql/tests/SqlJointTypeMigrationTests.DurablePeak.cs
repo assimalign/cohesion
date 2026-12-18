@@ -53,6 +53,8 @@ public sealed partial class SqlJointTypeMigrationTests
         DateTime peakTime = default;
         long peak = 0, largest = 0, bracketStart = 0;
         bool copyingBracket = false, peakDuringBracket = false;
+        Exception? deferredFailure = null;
+        db.SchemaProvisioner.DeferredFailed = error => deferredFailure = error;
         int forced = 0, observed = 0, busy = 0;
         storage.DurableStorageChanged = catalog =>
         {
@@ -114,6 +116,7 @@ public sealed partial class SqlJointTypeMigrationTests
             // Assert: both bounds include durable crossing brackets through CatalogPublished.
             _output.WriteLine($"wide keyed seed=177804 rows={rows} T={SqlSchemaProvisioner.JointCopyCheckpointBytes} beforePeak={beforePeak} publicationLength={publicationLength} afterPeak={afterPeak} largest={largest} height={height} bound={SqlSchemaProvisioner.JointCopyCheckpointBytes + largest} J={reserve} completed={completed} forced={forced} observed={observed} busy={busy} published={published} failure={db.Provisioning?.FailureCode}");
             _output.WriteLine($"overall peak={peak}; peakStage={peakStage}; publicationCommitted={peakPublished}; peakDuringBracket={peakDuringBracket}; reclaimedAtPeak={reclaimedAtPeak}; reclamationsAtPeak={string.Join(',', reclamations.Events.Where(e => e.TimeStamp.ToUniversalTime() <= peakTime && e.EventName!.StartsWith("TableReclamation", StringComparison.Ordinal)).Select(e => e.EventName))}");
+            deferredFailure.ShouldBeNull();
             publicationCommitted.ShouldBeTrue();
             db.Provisioning.ShouldBeNull(); published.ShouldBe(rows); busy.ShouldBe(0);
             beforePeak.ShouldBeGreaterThan(SqlSchemaProvisioner.JointCopyCheckpointBytes);
@@ -129,6 +132,7 @@ public sealed partial class SqlJointTypeMigrationTests
             storage.DurableStorageChanged = null;
             SqlPlanExecutor.RewriteStage = null;
             db.SchemaProvisioner.JointStage = null;
+            db.SchemaProvisioner.DeferredFailed = null;
         }
     }
 }

@@ -30,7 +30,8 @@ flowchart LR
 ```
 
 The host composes Database and Web APIs in picker order. Both tools link the shared
-Hosting run-file reader. The integration tests start database engines and a Web fixture
+Hosting manifest reader and their respective host file formats. The integration tests
+start database engines and a Web fixture
 on loopback. The [IDE workflow](../.github/workflows/tooling-ide.yml) builds and tests
 all four projects together. They have no NuGet or framework release entries.
 

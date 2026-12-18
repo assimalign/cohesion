@@ -67,10 +67,10 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
     /// </summary>
     internal IPEndPoint DevelopmentEndPoint { get; set; } = HttpServerConfiguration.DevelopmentEndPoint;
 
-    // Tests isolate publication and the stale-file sweep from the user's run directory.
-    internal string? ConnectionFileDirectory { get; set; }
+    // Tests isolate publication and the stale folder sweep from the user's run directory.
+    internal string? DevelopmentFilesDirectory { get; set; }
 
-    internal ConnectionFilePublisher? RunFilePublisher { get; private set; }
+    internal WebDevelopmentFilePublisher? DevelopmentFilePublisher { get; private set; }
 
     public WebApplicationBuilder(WebApplicationOptions options)
         : this(options, args: null)
@@ -238,11 +238,11 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
             ShutdownTimeout = _options.ShutdownTimeout,
             StartupTimeout = _options.StartupTimeout,
         };
-        RunFilePublisher = _isEntryPoint && Environment.IsLocal()
-            && HttpServerConfiguration.IsConnectionFileEnabled(Configuration)
-            && (ConnectionFileDirectory ?? ConnectionFile.DefaultDirectory) is { } directory
-            ? new ConnectionFilePublisher(directory) : null;
-        WebApplication app = new WebApplication(_context, applicationOptions, RunFilePublisher);
+        DevelopmentFilePublisher = _isEntryPoint && Environment.IsLocal()
+            && HttpServerConfiguration.IsDevelopmentFilesEnabled(Configuration)
+            && (DevelopmentFilesDirectory ?? DevelopmentDirectory.DefaultRoot) is { } directory
+            ? new WebDevelopmentFilePublisher(directory) : null;
+        WebApplication app = new WebApplication(_context, applicationOptions, DevelopmentFilePublisher);
 
         Services.AddSingleton<IHostEnvironment>(Environment);
         Services.AddSingleton<IConfiguration>(Configuration);

@@ -19,7 +19,7 @@ public sealed class WebTool : ILanguageTool
     /// <summary>
     /// Creates a tool that scans the current user's run directory when Running locally is expanded.
     /// </summary>
-    public WebTool() : this(ConnectionFile.DefaultDirectory, TimeSpan.FromSeconds(2))
+    public WebTool() : this(DevelopmentDirectory.DefaultRoot, TimeSpan.FromSeconds(2))
     {
     }
 
@@ -45,6 +45,11 @@ public sealed class WebTool : ILanguageTool
         if (parent == LocalWebTree.Root.Id) { return ValueTask.FromResult(_local.Expand(cancellationToken)); }
         return Find(parent.Value).ChildrenAsync(parent.Value, cancellationToken);
     }
+
+    /// <inheritdoc />
+    /// <exception cref="ObjectDisposedException">The local application list was requested after disposal.</exception>
+    public async ValueTask<TreeBranch> GetBranchAsync(ToolNodeId? parent, CancellationToken cancellationToken = default)
+        => new(await GetChildrenAsync(parent, cancellationToken).ConfigureAwait(false));
 
     /// <inheritdoc />
     public ValueTask<ToolPanel> OpenPanelAsync(ToolNodeId node, ToolActionId action, CancellationToken cancellationToken = default)
@@ -93,7 +98,7 @@ public sealed class WebTool : ILanguageTool
         {
             throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.RequestInvalid);
         }
-        return RequestRunner.RunAsync(request, program.Resource.Endpoints, cancellationToken);
+        return RequestRunner.RunAsync(request, program.File.Endpoints, cancellationToken);
     }
 
     /// <inheritdoc />

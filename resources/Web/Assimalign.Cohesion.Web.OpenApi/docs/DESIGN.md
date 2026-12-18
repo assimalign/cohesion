@@ -295,7 +295,7 @@ Web.Api's raw `Map` and returns its `IRouterRouteBuilder`, so the document route
 
 Each mapping also attaches Routing's [OpenApiDocumentMetadata](../../Assimalign.Cohesion.Web.Routing/docs/DESIGN.md#openapi-document-routes).
 The same case-insensitive suffix check chooses the marker and the serializer. Web.Hosting
-can list the pattern and format of every document in the [Local run file](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file)
+can list the pattern and format of every document in [web.json](../../Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#development-files)
 without a reference to Web.OpenApi or an early document build.
 
 - **Format.** A pattern ending in `.yaml` or `.yml` serves YAML as `application/yaml` (RFC 9512), any

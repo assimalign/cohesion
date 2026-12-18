@@ -12,7 +12,8 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 
 internal static class DocumentCatalogCodec
 {
-    internal const byte IndexRecordVersion = 7;
+    private const byte MetadataRecordVersion = 2;
+    internal const byte IndexRecordVersion = 8;
     private static readonly UTF8Encoding _utf8 = new(false, true);
 
     internal static byte[] Encode(CatalogRecord record, TransactionSequence writer)
@@ -22,7 +23,7 @@ internal static class DocumentCatalogCodec
         binary.Write(writer.Value);
         binary.Write(0UL);
         binary.Write((byte)(record.Collection is not null ? 1 : record.Document is not null ? 2 : 4));
-        binary.Write(record.Index is not null ? IndexRecordVersion : (byte)1);
+        binary.Write(record.Index is not null ? IndexRecordVersion : MetadataRecordVersion);
         if (record.Collection is { } collection)
         {
             binary.Write(collection.Id.ToByteArray());
@@ -217,7 +218,7 @@ internal static class DocumentCatalogCodec
 
     internal static void EnsureVersion(byte kind, byte version)
     {
-        byte supported = kind is 4 or 5 ? IndexRecordVersion : (byte)1;
+        byte supported = kind is 4 or 5 ? IndexRecordVersion : MetadataRecordVersion;
         if (version != supported)
         {
             throw new DocumentCatalogException("CD06105", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogFormatMismatch, kind, version, supported))

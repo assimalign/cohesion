@@ -2,19 +2,21 @@
 
 The host owns one `WebTool` per IDE window. Both shells receive the same tree,
 editable request text and response views. The Web application already describes its
-listeners and routes in a [run file](../../../../assets/schemas/cohesion.run.json).
+listeners and routes in [web.json](../../../../assets/schemas/development.web.schema.json).
 This lets a program with no API description offer a useful first request.
 
 The sequence shows how the tool chooses a catalog and sends it to the shell.
 
 ```mermaid
 sequenceDiagram
-    participant File as Web run file
+    participant File as Web host folder
     participant Tool as WebTool
-    participant App as Loopback application
+    participant App as Local Web app
     participant Shell as IDE shell
     Shell->>Tool: Expand Running locally
-    File-->>Tool: Process, listeners, routes and document locations
+    File-->>Tool: Process and file list from manifest.json
+    Tool->>Tool: Check process and file list
+    File-->>Tool: web.json with endpoints and routes
     Tool-->>Shell: Application nodes
     Shell->>Tool: Expand application or document
     alt OpenAPI advertised
@@ -40,7 +42,8 @@ sequenceDiagram
 | --- | --- |
 | `Assimalign.Cohesion.Ide.Host` | Registers the tool after Database and routes the `http` language. |
 | `Assimalign.Cohesion.Ide` | Defines the tree, command, query, language and view contracts. |
-| `Assimalign.Cohesion.Hosting` shared `RunFiles` | Reads the versioned file and checks PID and UTC process start time. |
+| `Assimalign.Cohesion.Hosting` shared `DevelopmentFiles` | Reads manifests, checks PID and UTC start time and bounds file reads. |
+| `Assimalign.Cohesion.Web.Hosting` shared `WebDevelopmentFiles` | Decodes and compares Web snapshots. |
 | `Assimalign.Cohesion.OpenApi.Serialization` | Parses JSON and YAML documents into the same model. |
 | `Assimalign.Cohesion.Ide.Web` | Builds the catalog, prepares requests and presents HTTP results. |
 
@@ -49,34 +52,41 @@ the Web runtime. The host can publish with NativeAOT because registration is exp
 the IDE contract generates its JSON metadata and examples use the OpenAPI node
 types and `Utf8JsonWriter`.
 
-Expanding **Running locally** scans `~/.cohesion/run/*.json` and starts a two-second
-timer. **Refresh** scans immediately. The contract has no collapse event. Polling
-continues until the host disposes the tool, as it does for Database. A scan skips
-linked directories, uses `ConnectionFile.TryRead` with private writes required and
-the `web` filter, and removes stale files on a best-effort basis. Unreadable files
-can be retried at the next tick. Membership or content changes notify the `local`
-parent. Unchanged files retain their loaded catalogs.
+Expanding **Running locally** scans host folders under `~/.cohesion/run/` and starts a
+two-second timer. **Refresh** scans immediately. The contract has no collapse event.
+Polling continues until the host disposes the tool. A scan reads the
+[manifest](../../../../assets/schemas/development.manifest.schema.json) and opens `web.json`
+only if listed and the PID and UTC start time still identify a live process. The shared
+[reader](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/docs/DESIGN.md#development-files)
+rejects links and, on Unix, files writable by the group or others. The tool skips stale
+or incomplete folders and retries on later scans. Only publishers sweep stale folders.
+Changes in membership or decoded content notify the `local` parent. Formatting, unknown
+properties and unrelated files leave loaded catalogs intact.
+
+`WebTool.GetBranchAsync` calls `GetChildrenAsync` with the same parent and
+cancellation token. Expanding a Web node changes only its children, so the tool
+returns `new TreeBranch(children)` and leaves the parent descriptor unchanged.
 
 ## Application identity across restarts
 
 Database binds to a specific process because switching database instances can
 change the data a query operates on. Web developers routinely restart the same
 program after an edit, often through `dotnet watch`. A request document therefore
-binds to the Web application name and run-file sequence. The PID and process
+binds to the Web application name and host sequence. The PID and process
 start time still establish liveness.
 
-The base id is `web:<escaped application>`, using the full name in the file.
-A file ending in `.web.<n>.json` adds `:<n>`. The colon separates the sequence
+The base id is `web:<escaped application>`, using the full name in the manifest.
+A folder ending in `.web.<n>` adds `:<n>`. The colon separates the sequence
 from names containing dots. For example, sequence 2 of `Orders` has id
 `web:Orders:2`, while an application named `Orders.2` has id `web:Orders.2`.
 Within each base id, the earliest live process keeps that id. Other instances
 add `:instance:2`, `:instance:3` and so on in ascending UTC start time, with
-ties broken by numeric PID and then ordinal file path. Each scan ranks the live
+ties broken by numeric PID and then ordinal folder path. Each scan ranks the live
 instances again. If the oldest exits, the next oldest takes the base id.
 
 Run and path completion rescan before resolving the bound id, so both see a new
 listener even before the next poll. A change of PID, start time, endpoint, route
-or other run-file content replaces the program, drops its loaded catalogs and
+or other recognized manifest or Web field replaces the program, drops its loaded catalogs and
 notifies `local`. Group and leaf ids still derive from the application id. During
 the gap between processes, Run reports an unknown node and completion offers
 no paths. Once the application returns, relative requests use its current port.

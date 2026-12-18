@@ -693,6 +693,15 @@ ordinary storage transaction contention is retried as busy.
   lane remain owed and wake the pump promptly after collection. Collected WAL flushes recheck
   later registrations in that pass, including provisional file sets, before the group window.
   Disposal waits for active and parked runners before storage close.
+- **Storage errors and memory exhaustion on worker threads.** A page write that throws
+  leaves its page dirty. The write-back lane returns the exception to the pump, which
+  reports it against that database and applies the failure window. The worker keeps
+  serving its other databases. A storage safety failure such as a failed durable flush
+  still takes the affected storage offline immediately.
+  An `OutOfMemoryException` that reaches the pump or a dedicated maintenance lane
+  deliberately escapes the thread and terminates the process. The runtime
+  may be unable to allocate even the failure record or queue the offline transition,
+  and memory exhaustion cannot safely be attributed to one database's device.
 - **Lane-worker pass observations (#1284, #1279).**
   The opt-in internal record describes visits, after lane cleanup and before the root's
   `SettlePass` failure settlement. `PassThrew` means non-cancellation pass work threw; a database
@@ -1501,6 +1510,11 @@ its allocated model diagnostic remains available through Diagnostics.
 The root test project owns the stateless ModelArchitecture helper, linked into the five implemented model test assemblies by the Database-scoped ModelArchitecture.targets. Cache has no component source and no architecture test until implementation. Each model build exports actual compiler inputs, including generated sources, references and conditional symbols; the test reconstructs a complete Roslyn compilation and rejects Storage-to-Catalog/engine and Catalog-to-engine symbol references by source folder. Manifest copying asks the referenced model project for its evaluated IntermediateOutputPath. The query removes the test executable's RuntimeIdentifier, matching SDK library references, while preserving the model's own RID and custom intermediate paths (#1809).
 
 The guard checks owner.ContainingAssembly against per-layer external allowlists seeded with git show from the retired satellite csprojs at a64426436. Storage permits Database.Storage, Transactions and Indexing; Catalog also permits the Database root and Types. The BCL allowance is the exact assembly-name set in the compiler's Microsoft.NETCore.App reference-pack inputs, never a System.* wildcard. Graph Storage additionally permits Types for index-key encoding, already in its old Indexing reference closure. Protocol assemblies remain disallowed in both constrained layers; the current Protocol imports in Documents Catalog resolve no used types. Current model symbol checks validate these limits; engine code is unrestricted. The seed Storage projects referenced shared Storage (all five), Transactions (Blob/Documents/Graph) and Indexing (Graph); Catalog referenced the root and model/shared Storage, plus Transactions (Blob/Documents/Graph), Types (Sql/KeyValuePair/Documents/Graph) and Indexing (Sql/KeyValuePair/Documents). The layer-wide sets preserve this kernel vocabulary without admitting the root's other transitive dependencies.
+
+The guard checks the linked `Database.Storage/shared/JournalFormat/Crc32C.cs` file as
+Storage, including its own dependencies. Journal recovery code in the same module uses
+FileSystem and stays in the engine layer. A negative probe verifies that a call from the
+checksum file into journal recovery fails the check.
 
 Engine-owned strategies and catalog-aware persistence composition live under Internal/Engine/Storage. Every TransactionRecordSpace implementation and physical location-packing helper belongs to Storage, including nested adapters; the test enforces adapter and strategy placement. Resource accessors and assembly metadata are common infrastructure. Negative probes cover aliases, generic arguments, inheritance, member calls, a disallowed external assembly with a System namespace in both constrained layers, unrestricted engine usage, and misplaced adapters/strategies. This is test-only support and adds no model dependency to the shipped root assembly.
 
