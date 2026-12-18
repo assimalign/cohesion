@@ -47,6 +47,11 @@ public sealed class WebTool : ILanguageTool
     }
 
     /// <inheritdoc />
+    /// <exception cref="ObjectDisposedException">The local application list was requested after disposal.</exception>
+    public async ValueTask<TreeBranch> GetBranchAsync(ToolNodeId? parent, CancellationToken cancellationToken = default)
+        => new(await GetChildrenAsync(parent, cancellationToken).ConfigureAwait(false));
+
+    /// <inheritdoc />
     public ValueTask<ToolPanel> OpenPanelAsync(ToolNodeId node, ToolActionId action, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

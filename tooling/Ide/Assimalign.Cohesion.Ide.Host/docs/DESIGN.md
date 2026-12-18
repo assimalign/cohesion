@@ -59,6 +59,12 @@ reply with the host version and tool descriptors, each tool gets one subscriptio
 `WatchChangesAsync` produces parents to refresh. A null entry sends an explicit JSON
 null for `nodeId` to refresh the whole tree. The host ignores uninitialized node ids.
 
+The registry dispatches the two version 1 tree requests to separate methods that
+every `ITool` implements. `cohesion/tree/children` calls `GetChildrenAsync` and
+returns an array. `cohesion/tree/branch` calls `GetBranchAsync` and returns an
+object with a `children` array. The host omits `parent` when the tool supplies
+no updated descriptor.
+
 Requests run independently. The input loop registers a cancellation source for each
 outstanding id before dispatch so that even a tool doing synchronous work cannot block
 reading `$/cancelRequest`. Numeric and string ids are distinct. Cancellation stops the
@@ -126,7 +132,8 @@ replying and exit ends only this client connection. A malformed length also clos
 only this stream, leaving a fresh client free to reconnect.
 
 Both `textDocument/semanticTokens/full` and `textDocument/semanticTokens/range`
-use the same snapshot, binding and cancellation path as hover. The legend lists
+call the language tool's required `ClassifyAsync` method using the same snapshot,
+binding and cancellation path as hover. The legend lists
 the standard token names in `LanguageTokenKind` order with no modifiers.
 `DocumentLines.Encode` clips to a requested range, splits multiline tokens at CR,
 LF or CRLF and skips empty pieces. Each five-integer record holds the line delta,
@@ -135,8 +142,9 @@ legend index and zero modifier bits. The first delta starts at the document orig
 
 The stdio request `cohesion/language/classify` calls the same `ClassifyAsync` by
 language id. The caller supplies the text and optional target node directly and
-receives absolute spans. This lets a Visual Studio tagger classify a specific
-editor snapshot independently of the LSP connection.
+receives absolute spans, or an empty array when the tool returns no tokens.
+This lets a Visual Studio tagger classify a specific editor snapshot independently
+of the LSP connection.
 
 ## Transport and results
 

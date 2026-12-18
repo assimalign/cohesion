@@ -38,6 +38,8 @@ the new port automatically. Update any absolute URLs that use the old port.
 
 The tool uses the [IDE contract](../../Assimalign.Cohesion.Ide/docs/OVERVIEW.md),
 the shared manifest and Web file readers, OpenAPI serialization and the BCL HTTP client.
+It implements both tree requests. When a shell reloads a branch, it receives the
+current children and keeps the parent details already on display.
 See [Design](DESIGN.md) for the request grammar, limits and certificate policy.
 
 Run the tests from the repository root. They build and start the fixture automatically.

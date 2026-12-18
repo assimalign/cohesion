@@ -11,10 +11,16 @@ The shell writes UTF-8 JSON-RPC 2.0 requests on stdin and reads responses, tree 
 and progress notifications on stdout. Each message uses the LSP base protocol's
 byte-counted framing. During a batch upload the host forwards byte progress and returns
 the tool's final message and any refreshed panel, including after cancellation.
+
+Both tools handle `cohesion/tree/children` and `cohesion/tree/branch`. The shells
+request a branch for nodes that reload on expansion so they can refresh the
+parent's details along with its children.
+
 A separate local stream in the same process serves LSP
 clients using the window's existing tools and live connections. It serves full and
 range semantic tokens for SQL, OQL, GQL and HTTP. The Visual Studio tagger requests
-the same classifications over stdin with `cohesion/language/classify`.
+classifications over stdin with `cohesion/language/classify`. Both paths call
+`ClassifyAsync` on the language tool that handles the document.
 Start with `cohesion/initialize` using contract version 1. To close an orderly session,
 request `cohesion/shutdown`, wait for the reply and send `cohesion/exit`.
 
