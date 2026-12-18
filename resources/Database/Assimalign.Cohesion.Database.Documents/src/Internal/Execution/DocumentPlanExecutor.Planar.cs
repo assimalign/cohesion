@@ -156,26 +156,44 @@ internal static partial class DocumentPlanExecutor
 
         async ValueTask ReadNullsAsync()
         {
-            if (geo is not null)
+            // Both exact distance functions map a missing operand to NULL.
+            // Merge the two input kinds by ordinal ID to preserve that single
+            // tie, including a page boundary in the middle of either list.
+            await using var missing = tree.OpenCursor(snapshot, DocumentSpatialKeys.MissingRange, cancellationToken: token);
+            await using var other = tree.OpenCursor(snapshot, DocumentSpatialKeys.NullRange, cancellationToken: token);
+            bool hasMissing = await AdvanceAsync(missing).ConfigureAwait(false);
+            bool hasOther = await AdvanceAsync(other).ConfigureAwait(false);
+            // The 96 KiB search workspace is idle during this merge and
+            // covers both initial probes and one full cursor. Only two
+            // nonempty ranges can retain a second set of 64 owned keys.
+            using var buffers = evaluator.Memory.Reserve();
+            if (hasMissing && hasOther) { buffers.Charge(64L * (32 + BTreeIndex.MaxKeyLength)); }
+            ReadOnlyMemory<byte> boundary = default;
+            while (hasMissing || hasOther)
             {
-                // GEO has no posting for an invalid or empty geometry. Only
-                // visit this partition when null placement or inference needs it.
-                using var directory = evaluator.Memory.Reserve();
-                var entries = database.Catalog.GetDocumentSample(path.Index.CollectionId, snapshot,
-                    int.MaxValue, directory.Charge, token).Entries;
-                foreach (var entry in entries)
+                bool takeMissing = !hasOther || hasMissing &&
+                    missing.CurrentKey.Encoded.Span[1..].SequenceCompareTo(other.CurrentKey.Encoded.Span[1..]) < 0;
+                var cursor = takeMissing ? missing : other;
+                var suffix = cursor.CurrentKey.Encoded[1..];
+                if (!boundary.IsEmpty && !suffix.Span.SequenceEqual(boundary.Span)) { break; }
+                Consider(cursor.CurrentEntryReference, true);
+                if (!path.InferTypes && winners.Count == path.Count)
                 {
-                    token.ThrowIfCancellationRequested();
-                    operation.EnsureActive();
-                    ConsiderEntry(entry, true);
-                    // Catalog order is already the tie breaker for NULLs.
-                    if (!path.InferTypes && winners.Count == path.Count) { break; }
+                    // Only a truncated ID can tie another visible posting.
+                    // Finish just that group using the full catalog IDs.
+                    if (cursor.CurrentKey.Length < BTreeIndex.MaxKeyLength) { break; }
+                    boundary = suffix;
                 }
-                return;
+                if (takeMissing) { hasMissing = await AdvanceAsync(missing).ConfigureAwait(false); }
+                else { hasOther = await AdvanceAsync(other).ConfigureAwait(false); }
             }
-            var key = DocumentPlanarOptions.NullKey;
-            await using var cursor = tree.OpenCursor(snapshot, new IndexKeyRange(key, key, true, true), cancellationToken: token);
-            while (await cursor.MoveNextAsync(token).ConfigureAwait(false)) { Consider(cursor.CurrentEntryReference, true); }
+
+            async ValueTask<bool> AdvanceAsync(BTreeCursor cursor)
+            {
+                if (!await cursor.MoveNextAsync(token).ConfigureAwait(false)) { return false; }
+                operation.Session.LastQueryIndexEntriesRead++;
+                return true;
+            }
         }
 
         async IAsyncEnumerable<ulong> ScanAsync(SpatialKeyRange range, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -183,6 +201,7 @@ internal static partial class DocumentPlanExecutor
             await using var cursor = tree.OpenCursor(snapshot, CellRange(range), cancellationToken: cancellationToken);
             while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
             {
+                operation.Session.LastQueryIndexEntriesRead++;
                 ulong reference = cursor.CurrentEntryReference;
                 // With data-dependent projections no distance can certify
                 // the header. Drain the rings without offering a cutoff.
@@ -197,18 +216,16 @@ internal static partial class DocumentPlanExecutor
         ValueTask<double> ScoreAsync(ulong reference, CancellationToken cancellationToken) =>
             ValueTask.FromResult(Math.BitIncrement(distance + 1e-28));
 
-        bool Consider(ulong reference, bool missing)
+        bool Consider(ulong reference, bool withoutCell)
         {
             token.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            operation.Session.LastQueryIndexEntriesRead++;
-            return database.Catalog.PostingDocument(path.Index.CollectionId, reference, snapshot) is { } entry &&
-                ConsiderEntry(entry, missing);
-        }
-
-        bool ConsiderEntry(DocumentCatalogEntry entry, bool missing)
-        {
-            if (retained?.Contains(entry.Id) == true) { return false; }
+            if (database.Catalog.PostingDocument(path.Index.CollectionId, reference, snapshot) is not { } entry ||
+                retained?.Contains(entry.Id) == true) { return false; }
+            if (withoutCell && query.Predicate is null && observed is null)
+            {
+                return Rank(entry, true, 0);
+            }
             using var scratch = evaluator.Memory.Reserve();
             scratch.Charge(128L + entry.Length);
             var document = database.ReadDocument(entry);
@@ -217,10 +234,10 @@ internal static partial class DocumentPlanExecutor
             using var json = JsonDocument.Parse(document.Content, new JsonDocumentOptions { MaxDepth = 128 });
             var row = new DocumentEvaluationContext(json.RootElement, entry.Id, entry.Version);
             DatabaseGeography? stored = null;
-            if (geo is not null)
+            if (!withoutCell && geo is not null)
             {
                 stored = DocumentGeoShape.Read(evaluator.Evaluate(path.Distance.Arguments[0], row), scratch.Charge, token);
-                if (missing != (stored is null || stored.Geometry.IsEmpty)) { return false; }
+                if (stored is null || stored.Geometry.IsEmpty) { return false; }
             }
             if (!evaluator.Matches(query.Predicate, row)) { return false; }
             if (observed is not null)
@@ -240,11 +257,16 @@ internal static partial class DocumentPlanExecutor
                 }
             }
 
-            distance = missing ? 0 : geo is not null ? geo.Measure(stored!, token)!.Value
+            distance = withoutCell ? 0 : geo is not null ? geo.Measure(stored!, token)!.Value
                 : shape.Measure(DocumentPlanarOptions.Point(evaluator.Evaluate(path.Distance.Arguments[0], row))!.Value, token);
+            return Rank(entry, withoutCell, distance);
+        }
+
+        bool Rank(DocumentCatalogEntry entry, bool withoutCell, double score)
+        {
             // The shared search breaks ties by physical reference. Keep the
             // same bounded window by OQL distance and ordinal document ID.
-            var rank = new SpatialRank(missing ? last ? 1 : -1 : 0, DocumentPlanarShape.DecimalDistance(distance), entry.Id);
+            var rank = new SpatialRank(withoutCell ? last ? 1 : -1 : 0, DocumentPlanarShape.DecimalDistance(score), entry.Id);
             if (winners.Count == path.Count)
             {
                 winners.TryPeek(out _, out var worst);

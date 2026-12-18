@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.Documents.Internal;
 internal static class DocumentCatalogCodec
 {
     private const byte MetadataRecordVersion = 2;
-    internal const byte IndexRecordVersion = 7;
+    internal const byte IndexRecordVersion = 8;
     private static readonly UTF8Encoding _utf8 = new(false, true);
 
     internal static byte[] Encode(CatalogRecord record, TransactionSequence writer)
