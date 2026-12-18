@@ -340,8 +340,9 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
 ## Recovery cancellation (49a)
 
 `TransactionRecovery.Analyze`, `TransactionCoordinator.AnalyzeAndScrub` and `CompleteRecovery`
-accept cancellation. Journal classification and the batched record scrub observe it between
-records; checkpoint entry observes it before its atomic checkpoint. Scrub commits may precede
+accept cancellation. Verification observes it between frames and checkpoint entries.
+Classification checks each summary and anchor identity. Scrub checks between records and
+checkpoint entry checks before the atomic checkpoint. Scrub commits may precede
 cancellation. A caller must preserve the classification journal until all recovery stages
 complete: SQL marks an interrupted open `RecoveryInterrupted` before closing the unpublished
 storage, preventing its normal shutdown checkpoint. The next open reclassifies and finishes
@@ -516,7 +517,7 @@ rollback, and it throws nothing:
 **The abort record is advisory.** Recovery classifies by commit records alone:
 `TransactionRecovery.Analyze` puts every sequence it meets (in a begin, page image or
 rollback record, or in a checkpoint's active list) into `Aborted` unless the journal
-holds its commit record (`TransactionRecovery.cs:87-88`). A writer whose abort record
+holds its commit record. A writer whose abort record
 was lost therefore reads as aborted after a crash, exactly like one whose record was
 written, and the open-time scrub of an already-undone writer changes nothing because
 it is stamp-checked. PostgreSQL relies on the same presumption: `RecordTransactionAbort`
@@ -1148,9 +1149,8 @@ work items under #862). The integration kept this package exactly as shaped:
   `Database.Indexing`, a delegate since #1258) is the pairing seam the engine adapts from the shared coordinator —
   resolving a context's current statement bracket. Recovery drives the
   version store's aborted-writer purge from `TransactionRecovery.Analyze` at
-  every database open — and `Analyze` reads the active-sequence list out of
-  checkpoint records, so classification survives journal truncation beneath
-  in-flight transactions.
+  every database open. The journal summary includes checkpoint-listed writers, so
+  classification survives journal truncation beneath in-flight transactions.
 - The shared `RecordSpaceVersionStore` derives from `VersionStore` over the engine's
   record access adapter (the in-memory store remains for tests and
   embedded working state): row versions live in data pages as stamped records,
@@ -1484,7 +1484,7 @@ The ordering is deliberately the same as in both original engines:
 1. Open storage with its automatic open-time checkpoint deferred, allowing
    physical WAL recovery without discarding logical transaction classification.
 2. Attach the engine's persisted indexes.
-3. `AnalyzeAndScrub` analyzes the recovered journal once, together with the storage's
+3. `AnalyzeAndScrub` classifies the verified journal summary together with the storage's
    checkpoint anchor (`Storage.CheckpointActiveTransactions`, the writer list the last
    checkpoint wrote into the file header before it truncated the journal), removes
    records created by unproven writers, clears their tombstones, and seeds surviving
@@ -1495,7 +1495,26 @@ The ordering is deliberately the same as in both original engines:
 5. `CompleteRecovery` checkpoints last, before sessions can begin. Truncating
    earlier would erase the lifecycle records needed to classify index entries.
 
-**The scrub writes on top of redo-only physical recovery (storage format 3, #1253).** Step 1's
+**Classification from the verification pass (#1669).** `TransactionRecovery.Analyze`
+asks the journal for its immutable `StorageJournalSummary`. Storage records the
+positive sequences from non-checkpoint headers and every checkpoint's active list,
+their maximum and the commit record identities during frame verification. The first
+torn frame ends this evidence. Transactions includes positive header-anchor entries,
+raises the maximum for them, and subtracts positive commits from all writers seen.
+A commit therefore proves an anchored writer too. An empty or lost journal still leaves
+the anchor authoritative. Storage owns framing, checksum validation and physical replay.
+The dependency still runs from Transactions to Storage, and the scrub policy stays here.
+
+SQL and KeyValuePair pass their deferred data journals after index attachment. Blob,
+Documents and Graph use their deferred store journals. Documents and Graph also call
+`Analyze` for retirement checks before scrub, either on a read-only recovered probe or
+on the writable instance. Each open supplies its own verified extent. The format check
+and coordinator can share the same snapshot until a write intervenes. No page payload
+crosses the assembly boundary for classification. After an append, checkpoint or
+unrelated read, Storage scans the current journal with its borrowed reader, including
+buffered appends after draining and only the surviving medium if offline.
+
+**The scrub writes on top of redo-only physical recovery (storage format 5).** Step 1's
 physical recovery replays each page from its full page image and the committed deltas after it,
 overwriting every stolen write of a bracket that never committed, and writes each rebuilt page
 with the LSN of the last record it applied (`Database.Storage` DESIGN.md, "Recovery replay
@@ -1643,11 +1662,6 @@ make retries idempotent even when earlier batches committed before a later batch
 failed: the full ledger is requeued, already-undone versions are skipped, and the
 remaining work completes. Recovery scrub keeps at most 64 replacement payloads in
 memory. The ledger and prune candidates still scale with record count.
-
-Transaction recovery consumes `StorageJournal.ReadSequential`. Since #1257 every
-journal it reads is a `StorageJournal` (the `IStorageJournal` interface, and with it the
-`ReadAll` fallback for custom journals, is gone). Only sequence classification survives
-iteration; physical page-image payloads are not retained.
 
 The safe prune bound starts at `max(manager.PruneBound, recoveredSequenceFloor)`
 and is reduced to every open context's `Snapshot.Minimum`. A snapshot captured
@@ -2013,6 +2027,63 @@ wave11-1420-delete-before-v2/after.csv, wave11-1420-delete-final-hashes.json and
 Wave11CascadeProbe/Wave11DeleteProbe. The initial delete baseline without the final payload
 verification is retained separately; the figures above use the final matching harness on both
 versions. The local Windows results do not replace official quiet-host profiling.
+
+## Measurements (#1669)
+
+A physical-file probe measured Release on .NET 11 with four shared cores and a warm
+file cache. Each version had five warm-ups and 13 measured opens per workload.
+Each open started from the same crash bytes restored outside the timer. Timing
+started before opening the handles and ended after
+`TransactionRecovery.Analyze(journal, storage.CheckpointActiveTransactions, cancellationToken)`.
+The writable open deferred its checkpoint. The timer includes the durable data flush
+and excludes model preflight, scrub, checkpoint and disposal.
+
+Both workloads used 7,000-byte records and 100 updates per bracket. For images,
+each bracket changed one byte on 100 distinct pages sampled from 8,000 with seed
+1669. The journal reached 50,143,085 bytes after 161 brackets. For deltas, each
+bracket changed 64 bytes on each of the same 100 pages. The 4,296 brackets produced
+429,600 updates and a 50,010,534-byte journal.
+
+Times are milliseconds. Each column gives independent phase medians and the total
+median with its full range. The phases need not sum to the total.
+
+| Phase | Images before | Images after | Deltas before | Deltas after |
+|---|---:|---:|---:|---:|
+| Initialization, CRC and page planning | 15.961 | 17.726 | 33.078 | 22.530 |
+| Select applicable pages | 0.467 | 0.607 | 0.035 | 0.033 |
+| Remaining redo, checksum stamping and writes | 156.287 | 34.993 | 32.409 | 0.305 |
+| Durable data flush | 26.460 | 22.307 | 0.699 | 0.478 |
+| Page header scan | 6.759 | 6.349 | 0.113 | 0.110 |
+| Transaction classification | 22.177 | 0.033 | 27.120 | 0.236 |
+| Other open work | 0.601 | 0.567 | 0.234 | 0.259 |
+| **Total** | **230.076** (200.234–270.511) | **84.343** (80.079–90.608) | **93.757** (92.679–109.246) | **24.315** (21.047–26.144) |
+
+Verification and page planning already shared a scan before this change. The same
+phase now includes building candidate pages and the transaction summary. Images
+span two ranges, so the remaining redo includes replay of the second range. Writes
+and durable flush dominate there. All hot pages fit in one range, so verification,
+planning and applying the deltas dominate that workload.
+
+The original base was unavailable. The yardstick assumes the starting tree was
+already 2.1× faster for images and 1.6× for deltas, so a 5× goal requires about
+2.4× and 3.1× more respectively. The **measured** median speedups over the starting
+tree were **2.73×** and **3.86×**. Multiplying by the assumed factors gives
+**5.73×** and **6.17×** against the base.
+
+A separate check reversed the order of the two versions between two comparisons.
+Each process again warmed up five times and measured seven opens per workload,
+giving 14 measured opens per version. The same files and binaries gave these totals.
+
+| Workload | Before, ms | After, ms | Measured speedup | Estimated vs base |
+|---|---:|---:|---:|---:|
+| Images | 196.685 (170.643–251.021) | 106.074 (96.482–118.009) | 1.85× | 3.89× |
+| Deltas | 91.228 (89.222–97.289) | 24.583 (23.352–26.940) | 3.71× | 5.94× |
+
+The image workload did not consistently reach 5× on the shared machine. The largest
+variation came from redo and writes. Their median changed from 156.287 to 114.644 ms
+on the starting tree and from 34.993 to 48.681 ms with grouped writes. The latter
+still required a further 25.273 ms median for the durable flush. The delta workload
+cleared the yardstick in both comparisons.
 
 ## Error and construction conventions (#1470)
 

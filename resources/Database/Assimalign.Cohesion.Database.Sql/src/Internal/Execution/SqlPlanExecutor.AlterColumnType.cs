@@ -46,6 +46,10 @@ internal sealed partial class SqlPlanExecutor
                 { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns); }
                 continue;
             }
+            if (index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                SqlSpatial.RequireComparable(column.Type.Type);
+            }
             if (index.PredicateColumns.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
             { throw new SqlPlanningException("CS03083", string.Format(CultureInfo.CurrentCulture, ErrorMessages.PartialPredicateTypeChange, column.Name, index.Name)); }
         }
@@ -82,7 +86,7 @@ internal sealed partial class SqlPlanExecutor
         {
             var value = i == ordinal ? column : columns[i];
             columns[i] = new SqlCatalogColumn(value.Name, value.Type, value.IsNullable, value.DefaultLiteral,
-                value.Collation, value.DomainName, value.DefaultFunctionCalls, value.Identity) { RecastDefault = value.RecastDefault, Generation = value.Generation, Enum = value.Enum };
+                value.Collation, value.DomainName, value.DefaultFunctionCalls, value.Identity) { RecastDefault = value.RecastDefault, Generation = value.Generation, Enum = value.Enum, Spatial = value.Spatial };
         }
         var definition = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema, plan.Table.Name, columns,
             plan.Table.PrimaryKeyColumns, plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints);

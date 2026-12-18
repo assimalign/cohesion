@@ -209,6 +209,13 @@ internal sealed partial class DocumentExpressionEvaluator
                 ValidateInputs(binary.Right);
                 break;
             case OqlCallExpression call:
+                if (DocumentGeoShape.IsFunction(call.Name) && OqlFunctions.Find(call.Name)!.AcceptsArity(call.Arguments.Count) &&
+                    DocumentGeoShape.FixedArguments(call))
+                {
+                    ValidateInputs(call.Arguments[0]);
+                    _ = GeoShape(call);
+                    break;
+                }
                 if (DocumentPlanarShape.IsFunction(call.Name) && OqlFunctions.Find(call.Name)!.AcceptsArity(call.Arguments.Count) &&
                     DocumentPlanarShape.FixedArguments(call))
                 {

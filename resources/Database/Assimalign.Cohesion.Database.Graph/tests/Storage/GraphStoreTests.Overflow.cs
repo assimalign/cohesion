@@ -212,8 +212,8 @@ public sealed partial class GraphStoreTests
             => (DatabaseVector)fixture.Store.FindNode(node.Id, context.Snapshot)!.Value.Properties["v"]!;
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Failed overflow update preserves the exception, version and ledger and reuses pages on retry")]
-    public async Task Update_OverflowStatementFailure_ShouldPreserveFailureAndVersionAndReusePagesOnRetry()
+    [Fact(DisplayName = "Cohesion Test [Graph.Storage] - Failed overflow update preserves the exception, version and ledger and returns its pages")]
+    public async Task Update_OverflowStatementFailure_ShouldPreserveFailureAndVersionAndReturnPages()
     {
         await using var fixture = new Fixture();
         var initial = Embedding(16_000, 100);
@@ -225,6 +225,7 @@ public sealed partial class GraphStoreTests
         var replacement = Embedding(16_000, 1);
         var properties = Properties("v", replacement);
         int tracked = fixture.Coordinator.VersionStore.TrackedVersionCount;
+        int pagesBefore = fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).Count;
         var injected = new InvalidOperationException();
         fixture.Store.OnLabelIndexChanged = () => throw injected;
         var failure = await Should.ThrowAsync<InvalidOperationException>(UpdateAsync);
@@ -233,11 +234,12 @@ public sealed partial class GraphStoreTests
         failure.ShouldBeSameAs(injected);
         fixture.Store.FindNode(node.Id, writer.Snapshot)!.Value.Properties["v"].ShouldBe(initial);
         fixture.Coordinator.VersionStore.TrackedVersionCount.ShouldBe(tracked);
-        int pagesAfterFailure = fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).Count;
+        // The failed statement's bracket rolled back, so the pages it allocated are free again.
+        fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).Count.ShouldBe(pagesBefore);
 
         await UpdateAsync();
         fixture.Store.FindNode(node.Id, writer.Snapshot)!.Value.Properties["v"].ShouldBe(replacement);
-        fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).Count.ShouldBeLessThanOrEqualTo(pagesAfterFailure);
+        fixture.Storage.GetOwnerPages(GraphStore.OverflowOwner).Count.ShouldBeGreaterThan(pagesBefore);
         await fixture.Coordinator.CommitAsync(writer);
 
         async Task UpdateAsync()

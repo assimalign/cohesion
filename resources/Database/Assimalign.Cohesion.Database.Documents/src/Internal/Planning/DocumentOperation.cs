@@ -47,6 +47,8 @@ internal sealed class DocumentOperation
 
     internal DocumentDatabaseSession Session => _session;
 
+    internal bool HasSpatialShapes => _statementMemory?.SpatialShapes is not null;
+
     // Forward the unused statement grant to index maintenance without
     // allocating an evaluator or exposing engine types to the catalog.
     internal long RemainingStatementMemory => _statementMemory?.Remaining ?? _database.Engine.EngineOptions.StatementMemoryBudget;

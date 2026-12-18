@@ -24,7 +24,7 @@ internal static partial class DocumentPlanExecutor
         cancellationToken.ThrowIfCancellationRequested();
         var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         if (error is not null) { throw new DatabaseParseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.QueryRequestFromOqlDatabaseParse, error.Code, error.Message), statement.Diagnostics); }
-        var plan = new DocumentPlanner(database.Catalog, operation.Context.Snapshot, parameters, cancellationToken, functions: database.Engine.Functions).Plan(statement.OqlExpression);
+        var plan = new DocumentPlanner(database.Catalog, operation.Context.Snapshot, parameters, cancellationToken, functions: database.Engine.Functions).Plan(statement.OqlExpression, operation: operation);
         return plan switch
         {
             DocumentSetOperationPlan compound => await ExecuteSetOperationAsync(database, operation, compound, parameters, cancellationToken).ConfigureAwait(false),
@@ -55,9 +55,9 @@ internal static partial class DocumentPlanExecutor
         var query = plan.Logical.Query;
         var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(query), parameters, cancellationToken, writeVerb, operation.TransactionStart,
             query.Unnest.Count > 0 ? DocumentSourceName.Of(query) : null, database.Engine.Functions, database.Name, operation: operation);
-        if (plan.Access is DocumentPlanarNearestPath nearest)
+        if (plan.Access is DocumentSpatialNearestPath nearest)
         {
-            var page = await TryPlanarPageAsync(database, operation, plan, nearest, evaluator, cancellationToken).ConfigureAwait(false);
+            var page = await TrySpatialPageAsync(database, operation, plan, nearest, evaluator, cancellationToken).ConfigureAwait(false);
             if (page is not null) { return page; }
         }
         if (plan.Access is DocumentVectorPath vector)
@@ -119,7 +119,7 @@ internal static partial class DocumentPlanExecutor
         DocumentNestedExecutionContext? nested = null, DocumentExpressionEvaluator? evaluator = null)
         => access switch
         {
-            DocumentPlanarRangePath planar => PlanarCandidatesAsync(database, operation, planar, evaluator!, cancellationToken),
+            DocumentSpatialRangePath spatial => SpatialCandidatesAsync(database, operation, spatial, evaluator!, cancellationToken),
             DocumentSearchPath search => nested!.SearchAsync(search, collection.Id, cancellationToken),
             DocumentIndexPath seek => database.Catalog.SearchIndexAsync(collection.Id, seek.Index.Name, seek.EqualityPrefix ?? [],
                 seek.Lower?.Value, seek.Lower?.Inclusive ?? false, seek.Upper?.Value, seek.Upper?.Inclusive ?? false,
@@ -477,7 +477,7 @@ internal static partial class DocumentPlanExecutor
         if (plan.IfNotExists && database.Catalog.GetIndexes(plan.Collection.Id, operation.Context.Snapshot).Any(index => index.Name == plan.IndexName))
         { return DocumentCommandResult.Success; }
         await database.Catalog.CreateIndexAsync(plan.Collection.Id, plan.IndexName, plan.Keys, plan.IsUnique,
-            plan.IncludeMissing, plan.AnalyzerId, operation.Context, cancellationToken, plan.Dimension, plan.Similarity, plan.Planar).ConfigureAwait(false);
+            plan.IncludeMissing, plan.AnalyzerId, operation.Context, cancellationToken, plan.Dimension, plan.Similarity, plan.Spatial).ConfigureAwait(false);
         return DocumentCommandResult.Success;
     }
 

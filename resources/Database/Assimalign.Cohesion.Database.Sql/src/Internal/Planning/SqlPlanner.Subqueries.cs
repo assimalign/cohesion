@@ -181,7 +181,7 @@ internal sealed partial class SqlPlanner
         {
             if (searchValue != SqlSearchValue.None)
             { throw new SqlPlanningException("CS05100", ErrorMessages.TextExpressionOnly, source.Location); }
-            if (type == DatabaseType.Array || domainName is not null) { throw SqlArray.Invalid(); }
+            if (type == DatabaseType.Array || SqlSpatialModifier.IsSpatial(type) || domainName is not null) { throw SqlArray.Invalid(); }
             var element = type == DatabaseType.Null ? SqlArrayFunction.TextElement : typeInfo!;
             typeInfo = new DatabaseTypeInfo(DatabaseType.Array, elementType: element);
             type = DatabaseType.Array;

@@ -278,6 +278,10 @@ internal static class SqlFunctionResolver
     /// <exception cref="DatabaseException">The value's type does not convert to the parameter's.</exception>
     internal static SqlValue Coerce(in SqlValue value, DatabaseType target, SqlFunction function, int index)
     {
+        if (SqlSpatialModifier.IsSpatial(target) && value.Type == DatabaseType.String)
+        {
+            return SqlValue.FromObject(SqlSpatial.Input(value.AsString(), target));
+        }
         if (target == DatabaseType.Array && !value.IsNull)
         {
             var type = function.ParameterAt(index).Storage;
@@ -446,6 +450,8 @@ internal static class SqlFunctionResolver
             }
             if (argument == DatabaseType.Null)
             {
+                // Both spatial overloads return NULL for all-NULL inputs.
+                if (overload is SqlBuiltinScalarFunction && parameter == SqlType.Geography) { cost++; }
                 // DOUBLE is the preferred numeric input for an untyped built-in argument.
                 if (overload is SqlBuiltinScalarFunction && IsNumeric(parameter.Storage.Type) && parameter != SqlType.Double) { cost++; }
                 continue;
@@ -455,6 +461,11 @@ internal static class SqlFunctionResolver
             if (overload is SqlRegexpFunction or SqlBuiltinScalarFunction && argument == DatabaseType.Int64 &&
                 SqlExpressionEvaluator.TrySignedIntegerLiteral(arguments[index], out _)) { argument = DatabaseType.Int32; }
 
+            if (SqlSpatialModifier.IsSpatial(parameter.Storage.Type) && arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String })
+            {
+                cost += parameter == SqlType.Geometry ? 1 : 2;
+                continue;
+            }
             if (parameter == SqlType.RankWeights && arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String }) { continue; }
             if (parameter.Storage.ElementType is { } target)
             {

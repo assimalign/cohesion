@@ -6,9 +6,9 @@ using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
-internal sealed record DocumentPlanarRangePath(DocumentIndexMetadata Index, OqlCallExpression Predicate) : DocumentAccessPath;
+internal sealed record DocumentSpatialRangePath(DocumentIndexMetadata Index, OqlCallExpression Predicate) : DocumentAccessPath;
 
-internal sealed record DocumentPlanarNearestPath(DocumentIndexMetadata Index, OqlCallExpression Distance, int Count,
+internal sealed record DocumentSpatialNearestPath(DocumentIndexMetadata Index, OqlCallExpression Distance, int Count,
     bool InferTypes) : DocumentAccessPath
 {
     internal const int MaxCount = 4096;
@@ -20,4 +20,8 @@ internal sealed record DocumentPlanarNearestPath(DocumentIndexMetadata Index, Oq
 }
 
 // Only descriptions need to keep an exact evaluation reason.
-internal sealed record DocumentExactPlanarPath(DocumentAccessPath Input, string Reason) : DocumentAccessPath;
+internal sealed record DocumentExactSpatialPath(DocumentAccessPath Input, string Reason) : DocumentAccessPath
+{
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
+    internal bool Geo { get; init; }
+}

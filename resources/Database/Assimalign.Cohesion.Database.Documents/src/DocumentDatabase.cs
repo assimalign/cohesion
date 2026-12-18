@@ -118,6 +118,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         }
         else { Catalog = DocumentCatalog.Open(storage, Coordinator); }
         Catalog.AnalyzeText = DocumentTextAnalysis.Read;
+        Catalog.GeoKeys = DocumentGeoShape.Keys;
         Catalog.PlanarCellAt = static (options, point) => DocumentPlanarShape.Grid(options).CellAt(point, options.Bits).Id;
         Catalog.IndexBuildStarted = owner => DocumentDatabaseEventSource.Log.IndexBuildBegan(storage, owner);
         Catalog.IndexBuildStopped = (owner, succeeded) => DocumentDatabaseEventSource.Log.IndexBuildEnded(storage, owner, succeeded);

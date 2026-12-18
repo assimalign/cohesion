@@ -11,7 +11,8 @@ internal sealed class DocumentBuiltinScalarFunction : DocumentScalarFunction
 {
     internal DocumentBuiltinScalarFunction(OqlFunction definition)
         : base(definition.Name, definition.MinimumArguments, definition.MaximumArguments, definition.ResultType,
-            definition.Name == "TYPE" || DocumentVectors.IsDistance(definition.Name) || DocumentPlanarShape.IsFunction(definition.Name)
+            definition.Name == "TYPE" || DocumentVectors.IsDistance(definition.Name) ||
+                DocumentPlanarShape.IsFunction(definition.Name) || DocumentGeoShape.IsFunction(definition.Name)
                 ? DocumentNullBehavior.CalledOnNullOrMissingInput : DocumentNullBehavior.PropagateMissingOrNull,
             ArgumentKindsFor(definition)) { }
 

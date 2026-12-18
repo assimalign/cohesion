@@ -202,7 +202,7 @@ public sealed class GraphClientWireTests
         (await connection.QueryAsync("SHOW PROPERTY KEYS", cancellationToken: harness.Token))
             .ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { "graph", "LABEL", labelId, "Person", "name", "String", true });
         (await connection.QueryAsync("SHOW INDEXES", cancellationToken: harness.Token))
-            .ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { "graph", labelId, "Person", "by_name", "name", false });
+            .ShouldHaveSingleItem().ToArray().ShouldBe(new object?[] { "graph", labelId, "Person", "by_name", "name", false, "EXACT", "NODE", null, null, null });
         (await connection.QueryAsync("SHOW OBJECT OWNERSHIP", cancellationToken: harness.Token)).Count.ShouldBe(4);
         var error = await Should.ThrowAsync<GraphClientException>(async () =>
             await connection.QueryAsync("SHOW LABELS FROM other", cancellationToken: harness.Token));

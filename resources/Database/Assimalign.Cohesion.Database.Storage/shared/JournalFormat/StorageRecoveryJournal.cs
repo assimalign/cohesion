@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 using Assimalign.Cohesion.FileSystem;
@@ -23,37 +24,21 @@ internal static class StorageRecoveryJournal
     internal static bool RequiresRecovery(StorageStream journal, long dataLength, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        // A full image of an existing page must be restored regardless of commit. The first
-        // such image is enough to require a probe; only the no-image path needs planning.
-        foreach (var frame in ReadFrames(journal, readAhead: false))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (frame.Span[0] != currentVersion) { return true; }
-            var record = DecodeRecord(frame);
-            long pageId = (long)record.PageId;
-            if (record.Type == JournalRecordType.FullPageImage && pageId > 0
-                && pageId < dataLength / Units.Page.Size) { return true; }
-        }
-        bool unsupported = false;
-        IEnumerable<JournalRecord> Records()
-        {
-            foreach (var frame in ReadFrames(journal))
-            {
-                var body = frame.Span;
-                if (body[0] != currentVersion) { unsupported = true; yield break; }
-                yield return DecodeRecord(frame);
-            }
-        }
-        var analysis = Analyze(Records, cancellationToken);
-        if (unsupported) { return true; }
+        // Stop before reading past the first conclusive image. Without one, the same scan
+        // completes the plan, including committed extensions beyond the original file.
+        using var reader = new FrameReader(journal, readAhead: false);
+        var analysis = Analyze(reader, cancellationToken, probeLength: dataLength);
+        if (analysis is null) { return true; }
         foreach (var (pageId, plan) in analysis.Pages)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (plan.Committed || (pageId + 1) * Units.Page.Size <= dataLength) { return true; }
         }
         return false;
     }
 
     // The caller checks the verified frame version before decoding the fixed header.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static JournalRecord DecodeRecord(ReadOnlyMemory<byte> frame)
     {
         var body = frame.Span;
@@ -62,163 +47,167 @@ internal static class StorageRecoveryJournal
             (PageId)BinaryPrimitives.ReadInt64LittleEndian(body[18..]), frame[bodyHeaderSize..]);
     }
 
+    internal delegate void StagePage(in JournalRecord record);
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    internal static StorageRecoveryAnalysis Analyze(Func<IEnumerable<JournalRecord>> readRecords, CancellationToken cancellationToken)
+    internal static StorageRecoveryAnalysis? Analyze(FrameReader reader, CancellationToken cancellationToken,
+        long? probeLength = null, Action<JournalRecord>? firstRecord = null, StagePage? stage = null)
     {
         long lastLsn = 0;
         long maxSequence = 0;
         long checkpointLsn = 0;
-        long ordinal = 0;
-        var committed = new HashSet<long>();
+        var sequences = new StorageRecoverySequences();
+        var committed = sequences.Committed;
         var pages = new Dictionary<long, StorageRecoveryPagePlan>();
-        var pending = new Dictionary<long, Dictionary<long, StorageRecoveryPagePlan>>();
-        var freePending = new Stack<Dictionary<long, StorageRecoveryPagePlan>>();
-        var rolledBack = new HashSet<long>();
-        bool replan = false;
+        // Retain one outstanding writer per imaged page. On a writer change, resolve
+        // the previous changes against commits seen so far. A later commit of a writer
+        // we discarded requires a replan (adopted sequences can be reused).
+        var discarded = new HashSet<long>();
 
-        void Merge(long pageId, StorageRecoveryPagePlan next)
-        {
-            pages.TryGetValue(pageId, out var previous);
-            pages[pageId] = next.Ordinal >= previous.Ordinal
-                ? next with { Committed = previous.Committed || next.Committed, RecordCount = checked(previous.RecordCount + next.RecordCount) }
-                : previous with { Committed = previous.Committed || next.Committed, RecordCount = checked(previous.RecordCount + next.RecordCount) };
-        }
-
-        foreach (var record in readRecords())
+        while (reader.TryRead(out var frame))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ordinal++;
+            if (reader.Version != currentVersion) { return null; }
+            var record = DecodeRecord(frame);
+            if (reader.FrameNumber == 1) { firstRecord?.Invoke(record); }
+            sequences.Observe(record, cancellationToken);
             lastLsn = record.Lsn;
             maxSequence = Math.Max(maxSequence, record.TransactionSequence);
-            if (record.Type == JournalRecordType.CommitTransaction)
-            {
-                replan |= rolledBack.Contains(record.TransactionSequence);
-                committed.Add(record.TransactionSequence);
-                if (pending.Remove(record.TransactionSequence, out var changes))
-                {
-                    foreach (var (pageId, plan) in changes)
-                    {
-                        Merge(pageId, plan with { Committed = true });
-                    }
-                    changes.Clear();
-                    freePending.Push(changes);
-                }
-            }
-            else if (record.Type == JournalRecordType.RollbackTransaction)
-            {
-                if (pending.Remove(record.TransactionSequence, out var changes))
-                {
-                    rolledBack.Add(record.TransactionSequence);
-                    changes.Clear();
-                    freePending.Push(changes);
-                }
-            }
-            else if (record.Type == JournalRecordType.Checkpoint)
+            if (record.Type == JournalRecordType.Checkpoint)
             {
                 checkpointLsn = Math.Max(checkpointLsn, record.Lsn);
             }
             else if (IsPageRecord(record.Type) && (long)record.PageId > 0)
             {
                 long pageId = (long)record.PageId;
-                bool committedRecord = committed.Contains(record.TransactionSequence);
-                var plan = new StorageRecoveryPagePlan(ordinal, record.Lsn, committedRecord);
-                if (record.Type == JournalRecordType.FullPageImage || committedRecord)
+                if (probeLength is long length && record.Type == JournalRecordType.FullPageImage
+                    && pageId < length / Units.Page.Size) { return null; }
+
+                stage?.Invoke(record);
+                bool image = record.Type == JournalRecordType.FullPageImage;
+                ref var plan = ref image
+                    ? ref CollectionsMarshal.GetValueRefOrAddDefault(pages, pageId, out _)
+                    : ref CollectionsMarshal.GetValueRefOrNullRef(pages, pageId);
+                if (Unsafe.IsNullRef(ref plan))
                 {
-                    Merge(pageId, plan);
+                    // Don't retain page identities for changes without an image. If
+                    // committed they must reach replay so it can report the missing base.
+                    discarded.Add(record.TransactionSequence);
+                    continue;
                 }
-                if (!committedRecord)
-                {
-                    // Retain the last identity and change count per page of an unproven bracket.
-                    // A later commit promotes it; missing commits discard it after the scan.
-                    if (!pending.TryGetValue(record.TransactionSequence, out var changes))
-                    {
-                        changes = freePending.TryPop(out var reusable) ? reusable : new Dictionary<long, StorageRecoveryPagePlan>();
-                        pending.Add(record.TransactionSequence, changes);
-                    }
-                    changes.TryGetValue(pageId, out var previous);
-                    changes[pageId] = plan with { RecordCount = checked(previous.RecordCount + (record.Type == JournalRecordType.FullPageImage ? 0 : 1)) };
-                }
+                plan.Observe(record, committed, discarded);
             }
         }
-        if (replan)
+        foreach (long pageId in pages.Keys)
         {
-            // Fresh allocation resumes above MaxSequence, but BeginTransaction(long) and the
-            // journal append API permit reusing an adopted sequence after rollback. Base gates
-            // every change of that sequence on any commit, even one after the rollback. Rebuild
-            // identities on this rare path rather than retaining all rolled-back page entries.
+            cancellationToken.ThrowIfCancellationRequested();
+            ref var plan = ref CollectionsMarshal.GetValueRefOrNullRef(pages, pageId);
+            plan.Resolve(committed);
+        }
+        foreach (long sequence in discarded)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!committed.Contains(sequence)) { continue; }
+            // The final commit set decides *all* changes of a sequence, even when a
+            // later commit reused it after rollback. Replan only the verified prefix.
+            // Include committed changes without images so replay can diagnose gaps.
             pages.Clear();
-            ordinal = 0;
-            foreach (var record in readRecords())
+            reader.RewindVerified();
+            while (reader.TryRead(out var frame))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                ordinal++;
+                if (reader.Version != currentVersion) { return null; }
+                var record = DecodeRecord(frame);
                 bool committedRecord = committed.Contains(record.TransactionSequence);
                 if (IsPageRecord(record.Type) && (long)record.PageId > 0
                     && (record.Type == JournalRecordType.FullPageImage || committedRecord))
                 {
-                    Merge((long)record.PageId, new StorageRecoveryPagePlan(ordinal, record.Lsn, committedRecord));
+                    ref var plan = ref CollectionsMarshal.GetValueRefOrAddDefault(pages, (long)record.PageId, out _);
+                    plan.Include(record.Lsn, committedRecord);
                 }
             }
+            break;
         }
-        return new StorageRecoveryAnalysis(lastLsn, maxSequence, checkpointLsn, committed, pages);
+        return new StorageRecoveryAnalysis(lastLsn, maxSequence, checkpointLsn, sequences, pages);
     }
 
-    internal static IEnumerable<ReadOnlyMemory<byte>> ReadFrames(IFileSystemFileHandle handle, long verifiedPrefix = 0, bool readAhead = true)
+    internal static IEnumerable<ReadOnlyMemory<byte>> ReadFrames(IFileSystemFileHandle handle, long? verifiedLength = null)
     {
-        byte[] chunk = [];
+        using var reader = new FrameReader(handle, verifiedLength);
+        while (reader.TryRead(out var frame)) { yield return frame; }
+    }
 
-        try
+    // The synchronous planner reads directly, without crossing several iterator boundaries
+    // per short delta. All readers borrow from the same framing and checksum implementation.
+    internal sealed class FrameReader : IDisposable
+    {
+        private readonly IFileSystemFileHandle _handle;
+        private readonly bool _readAhead;
+        private byte[] _chunk;
+        private long _chunkOffset;
+        private int _chunkCount;
+        private long _length;
+        private bool _verified;
+
+        internal FrameReader(IFileSystemFileHandle handle, long? verifiedLength = null, bool readAhead = true)
         {
-            long length = handle.Length;
-            // Trust is single-use and confined to recovery immediately after its analysis on
-            // this instance. Public readers and every later borrowed scan verify every CRC.
-            chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(readChunkSize, Math.Max(length, framePrefixSize)));
-            long chunkOffset = 0;
-            int chunkCount = 0;
-            long position = 0;
+            _handle = handle;
+            _readAhead = readAhead;
+            _length = verifiedLength is long prefix ? Math.Min(prefix, handle.Length) : handle.Length;
+            _verified = verifiedLength.HasValue;
+            _chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(readChunkSize, Math.Max(_length, framePrefixSize)));
+        }
 
-            while (position + framePrefixSize <= length)
+        internal long Position { get; private set; }
+        internal long FrameNumber { get; private set; }
+        internal byte Version { get; private set; }
+
+        internal void RewindVerified()
+        {
+            // The replan is part of this same scan. Never walk through its torn tail.
+            _length = Position;
+            _verified = true;
+            Position = FrameNumber = 0;
+            _chunkOffset = 0;
+            _chunkCount = 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryRead(out ReadOnlyMemory<byte> frame)
+        {
+            frame = default;
+            long position = Position;
+            if (_length - position < framePrefixSize || !EnsureAvailable(position, framePrefixSize)) { return false; }
+            var prefix = _chunk.AsSpan((int)(position - _chunkOffset));
+            int bodyLength = BinaryPrimitives.ReadInt32LittleEndian(prefix);
+            if (BinaryPrimitives.ReadInt32LittleEndian(prefix[sizeof(int)..]) != magicValue
+                || bodyLength < bodyHeaderSize || bodyLength > int.MaxValue - framePrefixSize - sizeof(uint))
             {
-                if (!Fill(handle, ref chunk, ref chunkOffset, ref chunkCount, position, framePrefixSize, length, readAhead))
-                {
-                    break;
-                }
-
-                int start = (int)(position - chunkOffset);
-                int bodyLength = BinaryPrimitives.ReadInt32LittleEndian(chunk.AsSpan(start));
-                int magic = BinaryPrimitives.ReadInt32LittleEndian(chunk.AsSpan(start + sizeof(int)));
-                if (magic != magicValue || bodyLength < bodyHeaderSize || bodyLength > int.MaxValue - framePrefixSize - sizeof(uint)
-                    || (long)framePrefixSize + bodyLength + sizeof(uint) > length - position)
-                {
-                    break;
-                }
-
-                int frameLength = framePrefixSize + bodyLength + sizeof(uint);
-                if (!Fill(handle, ref chunk, ref chunkOffset, ref chunkCount, position, frameLength, length, readAhead))
-                {
-                    break;
-                }
-
-                start = (int)(position - chunkOffset);
-                var body = chunk.AsMemory(start + framePrefixSize, bodyLength);
-                uint expected = BinaryPrimitives.ReadUInt32LittleEndian(chunk.AsSpan(start + framePrefixSize + bodyLength));
-                if (position + frameLength > verifiedPrefix && Crc32C.Compute(body.Span) != expected)
-                {
-                    break;
-                }
-
-                position += frameLength;
-                yield return body;
+                return false;
             }
 
-        }
-        finally
-        {
-            if (chunk.Length > 0)
+            int frameLength = framePrefixSize + bodyLength + sizeof(uint);
+            if (frameLength > _length - position || !EnsureAvailable(position, frameLength)) { return false; }
+            int start = (int)(position - _chunkOffset) + framePrefixSize;
+            var body = _chunk.AsSpan(start, bodyLength);
+            if (!_verified && Crc32C.Compute(body) != BinaryPrimitives.ReadUInt32LittleEndian(_chunk.AsSpan(start + bodyLength)))
             {
-                ArrayPool<byte>.Shared.Return(chunk);
+                return false;
             }
+
+            Position = position + frameLength;
+            FrameNumber++;
+            Version = body[0];
+            frame = _chunk.AsMemory(start, bodyLength);
+            return true;
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private bool EnsureAvailable(long position, int count)
+            => position + count <= _chunkOffset + _chunkCount
+                || Fill(_handle, ref _chunk, ref _chunkOffset, ref _chunkCount, position, count, _length, _readAhead);
+
+        public void Dispose() => ArrayPool<byte>.Shared.Return(_chunk);
     }
 
     internal const int readChunkSize = 256 * 1024;

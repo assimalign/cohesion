@@ -179,7 +179,7 @@ public sealed partial class SqlCatalog
                 var columns = own && rewrittenColumns is not null ? rewrittenColumns :
                     own && columnName is not null ? table.Columns.Select(column => new SqlCatalogColumn(
                     RenameColumn(column.Name), column.Type, column.IsNullable, column.DefaultLiteral, column.Collation,
-                    column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault }).ToArray() : table.Columns;
+                    column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral) { RecastDefault = column.RecastDefault, Spatial = column.Spatial }).ToArray() : table.Columns;
                 var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, own && columnName is null ? newName : table.Name,
                     columns, own ? table.PrimaryKeyColumns.Select(RenameColumn).ToArray() : table.PrimaryKeyColumns,
                     table.Owner, table.OwningSchema, constraints, table.DroppedColumnOrdinals);

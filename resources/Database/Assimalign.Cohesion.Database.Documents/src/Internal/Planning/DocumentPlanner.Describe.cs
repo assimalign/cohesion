@@ -200,8 +200,8 @@ internal sealed partial class DocumentPlanner
             Add(returning.Query.IsValue ? "ReturningValue" : "Returning", 0,
                 detail: $"columns={returning.Projections.Count}");
         }
-        if (plan is DocumentDeletePlan deletion) { AddAccess(deletion.Access, 0); }
-        if (plan is DocumentUpdatePlan mutation) { AddAccess(mutation.Access, 0); }
+        if (plan is DocumentDeletePlan deletion) { AddQueryAccess(deletion.Access, deletion.Statement, 0); }
+        if (plan is DocumentUpdatePlan mutation) { AddQueryAccess(mutation.Access, mutation.Statement, 0); }
         var select = plan as DocumentPlan;
         var systemSelect = plan as DocumentSystemCollectionPlan;
         int sourceParent = 0;
@@ -238,7 +238,7 @@ internal sealed partial class DocumentPlanner
             int projectionId = nodes.Count;
             projectionId = AddLogical(select.Logical, sourceParent);
             projectionId = AddBindings(select.Logical, projectionId);
-            AddAccess(select.Access, projectionId);
+            AddQueryAccess(select.Access, select.Logical.Query, projectionId);
         }
         if (systemSelect is not null && systemSelect.Logical.Query.Unnest.Count > 0)
         {
@@ -289,6 +289,27 @@ internal sealed partial class DocumentPlanner
             return parent;
         }
 
+        // A different mandatory access path can replace spatial access after
+        // predicate planning, for example when binding a full-text search.
+        void AddQueryAccess(DocumentAccessPath access, OqlExpression statement, int parent)
+        {
+            if (GeoReason(access) is string reason && ContainsSpatial(statement, true))
+            { Add("ExactGeo", parent, detail: "reason=" + reason); }
+            AddAccess(access, parent);
+
+            static string? GeoReason(DocumentAccessPath path) => path switch
+            {
+                DocumentSpatialRangePath { Index.IsGeo: true } or DocumentSpatialNearestPath { Index.IsGeo: true }
+                    or DocumentExactSpatialPath { Geo: true } => null,
+                DocumentExactSpatialPath exact => GeoReason(exact.Input),
+                DocumentExactDistancePath exact => GeoReason(exact.Input),
+                DocumentSearchPath => "full_text_access",
+                DocumentSpatialRangePath or DocumentSpatialNearestPath => "planar_access",
+                DocumentVectorPath => "vector_access",
+                _ => "mandatory_conjunct_or_distance_order_required"
+            };
+        }
+
         void AddAccess(DocumentAccessPath access, int parent, DocumentOrderingPath? analysis = null)
         {
             switch (access)
@@ -305,17 +326,21 @@ internal sealed partial class DocumentPlanner
                                     ? "intersection_erases_order" : "not_selected") : "")));
                     }
                     break;
-                case DocumentPlanarRangePath planar:
+                case DocumentSpatialRangePath geo when geo.Index.IsGeo:
+                    Add("GeoRangeScan", parent, geo.Index.Name,
+                        $"predicate={geo.Predicate.Name}; deduplicate=True; recheck=exact");
+                    break;
+                case DocumentSpatialRangePath planar:
                     Add("PlanarRangeScan", parent, planar.Index.Name,
                         $"predicate={planar.Predicate.Name}; bits={planar.Index.Planar!.Value.Bits}; recheck=exact");
                     break;
-                case DocumentPlanarNearestPath nearest:
-                    Add("PlanarNearest", parent, nearest.Index.Name,
+                case DocumentSpatialNearestPath nearest:
+                    Add(nearest.Index.IsGeo ? "GeoNearest" : "PlanarNearest", parent, nearest.Index.Name,
                         $"top_k={nearest.Count}; filter=inside_scan; ties=ordinal_id; candidate_limit=exact_fallback" +
                         (nearest.InferTypes ? "; paging_reason=result_type_inference" : ""));
                     break;
-                case DocumentExactPlanarPath fallback:
-                    Add("ExactPlanar", parent, detail: "reason=" + fallback.Reason);
+                case DocumentExactSpatialPath fallback:
+                    Add(fallback.Geo ? "ExactGeo" : "ExactPlanar", parent, detail: "reason=" + fallback.Reason);
                     AddAccess(fallback.Input, parent);
                     break;
                 case DocumentVectorPath vector:
@@ -424,7 +449,7 @@ internal sealed partial class DocumentPlanner
 
     private static string AccessName(DocumentAccessPath access) => access switch
     {
-        DocumentPlanarRangePath => "PlanarRangeScan",
+        DocumentSpatialRangePath range => range.Index.IsGeo ? "GeoRangeScan" : "PlanarRangeScan",
         DocumentSearchPath => "FullTextSearch",
         DocumentIndexPath => "IndexSeek",
         DocumentIntersectionPath => "IndexIntersection",
@@ -439,7 +464,8 @@ internal sealed partial class DocumentPlanner
                 (access is DocumentOrderingPath { Consumed: not null }
                     ? "; consumed=True; sort=elided; early_paging=" + logical.CanStopEarly +
                         (logical.CanStopEarly ? "" : "; paging_reason=result_type_inference")
-                    : access is DocumentPlanarNearestPath ? "; sort=retained; order_reason=planar_candidates"
+                    : access is DocumentSpatialNearestPath { Index.IsGeo: true } ? "; sort=retained; order_reason=geo_candidates"
+                    : access is DocumentSpatialNearestPath ? "; sort=retained; order_reason=planar_candidates"
                     : access is DocumentVectorPath ? "; sort=retained; order_reason=vector_candidates"
                     : "; sort=retained; order_reason=" + (access is DocumentOrderingPath analysis
                         ? analysis.Input is DocumentIntersectionPath ? "intersection_erases_order" :

@@ -303,6 +303,10 @@ public sealed partial class OqlQueryParser
 
             return new OqlParameterExpression(start.Text[1..], Span(start, start));
         }
+        if (_geoObject && Current.Type == TokenType.QuotedIdentifier)
+        {
+            return new OqlLiteralExpression(OptionString(), Span(start, start));
+        }
         if (Take(TokenType.String))
         {
             return new OqlLiteralExpression(Unquote(start.Text), Span(start, start));
@@ -346,6 +350,16 @@ public sealed partial class OqlQueryParser
                         if (arguments.Count == 2 && function is ("VECTOR_DISTANCE" or "KNN_DISTANCE" or "APPROX_VECTOR_DISTANCE" or "ANN_DISTANCE")
                             && OptionString() is string metric)
                         { arguments.Add(new OqlLiteralExpression(metric, Span(argument, argument))); }
+                        else if (arguments.Count == 1 && Current.Type == TokenType.LeftBrace &&
+                            function is "GEO_DISTANCE" or "GEO_WITHIN" or "GEO_INTERSECTS" or "GEO_WITHIN_DISTANCE")
+                        {
+                            // The normal OQL object constructor also accepts double-quoted
+                            // string values here. Types owns all GeoJSON interpretation.
+                            bool previous = _geoObject;
+                            _geoObject = true;
+                            try { arguments.Add(ParseExpression()); }
+                            finally { _geoObject = previous; }
+                        }
                         else { arguments.Add(function == "SEARCH" && arguments.Count == 2 ? SearchOption("index") : ParseExpression()); }
                         if (!Failed && function == "SEARCH" && arguments.Count == 2 &&
                             arguments[1] is not (OqlLiteralExpression { Value: string } or OqlParameterExpression))

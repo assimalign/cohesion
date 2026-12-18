@@ -134,6 +134,7 @@ internal sealed partial class SqlPlanner
         for (int i = 0; i < keys.Length; i++)
         {
             var value = sourceScope.Bind(select.GroupBy[i], out SqlBoundCollation collation);
+            sourceScope.RequireComparable(select.GroupBy[i], value);
             keys[i] = new SqlBoundKey(value, collation);
         }
         sourceScope.RememberSearchKeys(keys);
@@ -599,6 +600,7 @@ internal sealed partial class SqlPlanner
     /// <summary>Preserves parameter type metadata without reflection.</summary>
     internal static DatabaseType GroupValueType(object? value) => value switch
     {
+        DatabaseGeometry => DatabaseType.Geometry, DatabaseGeography => DatabaseType.Geography,
         SqlArray => DatabaseType.Array,
         sbyte => DatabaseType.Int8, short => DatabaseType.Int16, int => DatabaseType.Int32, long => DatabaseType.Int64,
         float => DatabaseType.Float32, double => DatabaseType.Float64, decimal => DatabaseType.Decimal,

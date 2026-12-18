@@ -363,11 +363,12 @@ internal sealed partial class SqlExpressionEvaluator
                     DatabaseType.Float32 => DatabaseType.Float64,
                     var type => type,
                 };
-            case SqlBinaryExpression { Operator: SqlBinaryOperator.QueryPhrase }:
-                return DatabaseType.String;
+            case SqlBinaryExpression { Operator: SqlBinaryOperator.QueryPhrase } distance:
+                return SqlSpatialModifier.IsSpatial(StaticTypeOf(distance.Left)) || SqlSpatialModifier.IsSpatial(StaticTypeOf(distance.Right))
+                    ? DatabaseType.Float64 : DatabaseType.String;
             case SqlBinaryExpression { Operator: SqlBinaryOperator.DoubleAmpersand } doubleAmpersand:
-                return StaticTypeOf(doubleAmpersand.Left) == DatabaseType.Array ||
-                    StaticTypeOf(doubleAmpersand.Right) == DatabaseType.Array
+                return StaticTypeOf(doubleAmpersand.Left) is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography ||
+                    StaticTypeOf(doubleAmpersand.Right) is DatabaseType.Array or DatabaseType.Geometry or DatabaseType.Geography
                     ? DatabaseType.Boolean : DatabaseType.String;
             case SqlBinaryExpression { Operator: SqlBinaryOperator.DoublePipe } doublePipe:
                 return StaticTypeOf(doublePipe.Left) == DatabaseType.Array || StaticTypeOf(doublePipe.Right) == DatabaseType.Array

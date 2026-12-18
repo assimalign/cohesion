@@ -36,7 +36,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
         {
             _defaultBody = new SqlBindingEntry<SqlBoundExpression>(token => bindBody!(bodyCollation!, token));
         }
-        _result = new SqlCatalogColumn(name, returnType.Storage) { Enum = returnType.Enum };
+        _result = new SqlCatalogColumn(name, returnType.Storage) { Enum = returnType.Enum, Spatial = returnType.Spatial };
         _resultCheckTarget = returnType.Check is { } check && SqlFunctionResolver.CoercionTargets(check, 1) is { } targets
             ? targets[0] : DatabaseType.Null;
         _notNullCheck = notNullCheck;
@@ -47,6 +47,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
     internal SqlFunctionNesting Nesting { get; init; }
     internal SqlFunctionQuery? Query { get; init; }
     internal SqlFunctionResultSet? ResultSet { get; init; }
+    internal bool ChecksParentDomain { get; init; }
     internal bool ReadsRelation { get; init; }
     internal bool MayUseArrayOrJsonbOperators { get; init; }
 
@@ -80,6 +81,13 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
     {
         RuntimeHelpers.EnsureSufficientExecutionStack();
         arguments.Context.CancellationToken.ThrowIfCancellationRequested();
+        // A SQL domain check is called directly on the converted value. Run the
+        // inherited check first, including on NULL. SQL CHECK accepts UNKNOWN.
+        if (ChecksParentDomain && ParameterAt(0).Check!.InvokeResolved(arguments[0].ToObject(), DatabaseType.Null,
+            arguments.Context.Database, arguments.Context.Collation, arguments.Context.CancellationToken) is false)
+        {
+            return SqlValue.FromObject(false);
+        }
         if (_notNullCheck && arguments.IsNull(0))
         {
             return SqlValue.FromObject(false);

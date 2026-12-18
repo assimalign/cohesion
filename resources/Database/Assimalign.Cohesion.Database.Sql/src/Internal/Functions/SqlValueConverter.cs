@@ -30,13 +30,13 @@ internal static class SqlValueConverter<T>
 
     /// <summary>Gets the SQL type of <typeparamref name="T"/>.</summary>
     /// <exception cref="NotSupportedException"><typeparamref name="T"/> has no SQL type.</exception>
-    /// <exception cref="DatabaseException"><typeparamref name="T"/> is a dense vector or a spatial type (CS05057).</exception>
+    /// <exception cref="DatabaseException"><typeparamref name="T"/> is a dense vector (CS05057).</exception>
     internal static SqlType Type => _type ?? throw UnsupportedType();
 
     private static Exception UnsupportedType()
     {
         string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlValueConverterNotSupported, typeof(T).Name);
-        return typeof(T) == typeof(Types.DatabaseVector) || typeof(T) == typeof(Types.DatabaseGeometry) || typeof(T) == typeof(Types.DatabaseGeography)
+        return typeof(T) == typeof(Types.DatabaseVector)
             ? new SqlExecutionException(SqlExecutionException.UnsupportedCode, message)
             : new NotSupportedException(message);
     }
@@ -64,6 +64,10 @@ internal static class SqlValueConverter<T>
     /// <exception cref="InvalidCastException">The value is NULL and <typeparamref name="T"/> is a non-nullable value type, or the value is of another type.</exception>
     internal static T FromValue(in SqlValue value)
     {
+        if (typeof(T) == typeof(Types.DatabaseGeometry) || typeof(T) == typeof(Types.DatabaseGeography))
+        {
+            return (T)value.ToObject()!;
+        }
         if (typeof(T) == typeof(string))
         {
             string? text = value.IsNull ? null : value.AsString();
@@ -114,6 +118,10 @@ internal static class SqlValueConverter<T>
     /// <returns>The SQL value; NULL for a <see langword="null"/> result.</returns>
     internal static SqlValue ToValue(T value)
     {
+        if (typeof(T) == typeof(Types.DatabaseGeometry) || typeof(T) == typeof(Types.DatabaseGeography))
+        {
+            return SqlValue.FromObject(value);
+        }
         if (typeof(T) == typeof(string)) { return SqlValue.FromString(Unsafe.As<T, string?>(ref value)); }
         if (typeof(T) == typeof(byte[])) { return SqlValue.FromBinary(Unsafe.As<T, byte[]?>(ref value)); }
         if (typeof(T) == typeof(bool)) { return SqlValue.FromBoolean(Unsafe.As<T, bool>(ref value)); }
@@ -151,6 +159,8 @@ internal static class SqlValueConverter<T>
 
     private static SqlType? Resolve()
     {
+        if (typeof(T) == typeof(Types.DatabaseGeometry)) { return SqlType.Geometry; }
+        if (typeof(T) == typeof(Types.DatabaseGeography)) { return SqlType.Geography; }
         if (typeof(T) == typeof(string)) { return SqlType.Text; }
         if (typeof(T) == typeof(byte[])) { return SqlType.Binary; }
         if (typeof(T) == typeof(bool) || typeof(T) == typeof(bool?)) { return SqlType.Boolean; }

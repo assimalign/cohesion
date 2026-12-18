@@ -85,6 +85,7 @@ internal sealed partial class SqlPlanExecutor
             column.IsNullable, column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity, column.MissingValueLiteral)
         {
             RecastDefault = column.RecastDefault,
+            Spatial = column.Spatial,
             Generation = column.Generation is { } generated
                 ? generated with { Text = RewriteRenameExpression(plan, generated.Text, column.Name) } : null,
         }).ToArray();

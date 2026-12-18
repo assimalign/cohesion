@@ -14,6 +14,7 @@ namespace Assimalign.Cohesion.Database.Documents.Language;
 public sealed partial class OqlQueryParser : QueryParser
 {
     private readonly bool _allowUnregisteredFunctions;
+    private bool _geoObject;
     private string _source = string.Empty;
     private readonly List<Lexeme> _tokens = [];
     private readonly List<Diagnostic> _diagnostics = [];

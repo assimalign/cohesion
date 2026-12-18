@@ -63,6 +63,31 @@ public sealed partial class DocumentCatalogTests
         failure.IsFormatRefusal.ShouldBeFalse();
     }
 
+    [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Unknown index bits and conflicting GEO flags are corruption")]
+    [InlineData(128, 1)]
+    [InlineData(65, 1)]
+    [InlineData(66, 1)]
+    [InlineData(96, 1)]
+    [InlineData(64, 2)]
+    public void Decode_InvalidIndexFlags_ShouldFailClosed(int flags, int paths)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, new UTF8Encoding(false, true), leaveOpen: true);
+        writer.Write(1UL); writer.Write(0UL); writer.Write((byte)4); writer.Write((byte)7);
+        writer.Write(Guid.NewGuid().ToByteArray());
+        writer.Write(2); writer.Write("ix"u8);
+        writer.Write(paths);
+        writer.Write((byte)0); writer.Write(1); writer.Write("p"u8);
+        if (paths == 2) { writer.Write((byte)0); writer.Write(1); writer.Write("q"u8); }
+        writer.Write((byte)flags);
+        writer.Write(10UL);
+
+        var failure = Should.Throw<DocumentCatalogException>(() => DocumentCatalogCodec.Decode(stream.ToArray()));
+
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
+        failure.IsFormatRefusal.ShouldBeFalse();
+    }
+
     [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Planar bounds and levels are checked during decode")]
     [InlineData(-180, 180, 0)]
     [InlineData(-180, 180, 31)]

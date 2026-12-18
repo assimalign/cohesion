@@ -317,6 +317,41 @@ internal sealed partial class GraphPlanner
                 token.ThrowIfCancellationRequested();
                 if (clause?.Paths is null || clause.Paths.Count == 0)
                 { throw new GraphPlanningException("CG05001", ErrorMessages.MatchClausePathsRequired, query.Location); }
+                if (clause.Search is { } search)
+                {
+                    if (stage is not GqlMatchStage match || variables.ContainsKey(search.Variable) ||
+                        stages.Take(stageIndex).Any(prior => prior.ContainsWrites()))
+                    { throw new GraphPlanningException("CK00001", ErrorMessages.SearchPattern, stage.Location); }
+                    var index = SearchIndex(search, clause);
+                    // Resolve FOR against the incoming row before introducing any pattern variables.
+                    ValidateExpression(search.Query);
+                    long? count = PageValue(search.Limit);
+                    if (search.Kind == GqlSearchIndexKind.Vector)
+                    {
+                        ValidateVectorLiteral(search.Query, index);
+                        if (count > 4096) { throw new GraphPlanningException("CG02013", ErrorMessages.VectorLimit, search.Limit!.Location); }
+                    }
+                    if (count > int.MaxValue) { throw new GraphPlanningException("CG02013", ErrorMessages.SearchType, search.Limit!.Location); }
+                    int start = declarations.Count;
+                    var pattern = clause.Paths[0];
+                    Declare(pattern, creating: false);
+                    bool empty = !Validate(pattern, creating: false, declared: true);
+                    foreach (var binding in pathShapes[pattern].Bindings()) { boundVariables.Add(binding.Name); }
+                    if (search.Predicate is not null)
+                    {
+                        var allowed = new HashSet<string>(StringComparer.Ordinal) { search.Variable };
+                        ValidateExpression(search.Predicate, variableScope: new FilterScope(allowed, ErrorMessages.VectorFilterBinding));
+                    }
+                    if (search.Score is { } score)
+                    {
+                        AddValue(score, new GqlLiteralExpression(0d, stage.Location));
+                        shapes[score] = shapes[score] with { Type = DatabaseType.Float64, ResultNullable = false };
+                    }
+                    ValidateExpression(clause.Predicate);
+                    clauses.Add(new GraphSearchPlan(search, index, (int?)count, match, declarations.Skip(start).ToArray(), empty));
+                    matchesNothing |= empty;
+                    continue;
+                }
                 optional = clause.Optional;
                 int firstDeclaration = declarations.Count;
                 bool clauseMatchesNothing = false;
@@ -349,6 +384,8 @@ internal sealed partial class GraphPlanner
                 // an index anchor or a catalog-based matches-nothing shortcut.
                 if (!selective) { clauseMatchesNothing |= RequiresUnknownName(clause.Predicate); }
                 var anchors = new AnchorSources(_database, _snapshot, selective ? null : clause.Predicate, _parameters);
+                var pointInputs = !selective && clause.Predicate is not null && _database.Store.HasPointIndexes
+                    ? new HashSet<string>(declarations.Take(firstDeclaration), StringComparer.Ordinal) : null;
                 var paths = new List<GraphPathPlan>();
                 foreach (var path in clause.Paths)
                 {
@@ -361,9 +398,12 @@ internal sealed partial class GraphPlanner
                         selection = new GraphPathSelectionPlan(selector, shape, path.Mode ?? GqlPathMode.Trail, startVariables, endVariables,
                             startVariables.Concat(endVariables).Where(boundVariables.Contains).Distinct(StringComparer.Ordinal).ToArray());
                     }
-                    paths.Add(new GraphPathPlan(path, ChooseAnchor(shape, anchors, boundVariables, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage)) { Shape = shape, Selection = selection });
+                    var anchor = ChooseAnchor(shape, anchors, boundVariables, token, sourceOnly: selection is not null, merging: stage is GqlMergeStage);
+                    if (pointInputs is not null && anchor.Property is null && anchor.UnionLabels is null)
+                    { anchor = PointAnchor(anchor, shape, clause.Predicate!, pointInputs, boundVariables, token); }
+                    paths.Add(new GraphPathPlan(path, anchor) { Shape = shape, Selection = selection });
                     foreach (var binding in shape.Bindings())
-                    { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); } }
+                    { if (!groupVariables.Contains(binding.Name)) { boundVariables.Add(binding.Name); pointInputs?.Add(binding.Name); } }
                 }
                 clauses.Add(new GraphMatchClausePlan(paths, stage, optional,
                     declarations.Skip(firstDeclaration).ToArray(), stage is GqlMergeStage ? false : clauseMatchesNothing));
@@ -853,14 +893,14 @@ internal sealed partial class GraphPlanner
         {
             if (!declared) { Declare(path, creating); }
             bool satisfiable = true;
-            HashSet<string>? prefilterScope = null;
+            HashSet<string>? prefilterVariables = null;
             if (path.Selector is not null || pathShapes[path].HasPrefilters)
             {
                 // Neo4j Clause.scala:1053-1098: selective dependencies belong to this
                 // pattern (including quantified singletons) or the scope entering MATCH.
-                prefilterScope = new HashSet<string>(incomingPrefilterScope!, StringComparer.Ordinal);
-                foreach (var binding in pathShapes[path].Bindings()) { prefilterScope.Add(binding.Name); }
-                if (path.Variable is { } variable) { prefilterScope.Add(variable); }
+                prefilterVariables = new HashSet<string>(incomingPrefilterScope!, StringComparer.Ordinal);
+                foreach (var binding in pathShapes[path].Bindings()) { prefilterVariables.Add(binding.Name); }
+                if (path.Variable is { } variable) { prefilterVariables.Add(variable); }
             }
             HashSet<string>? propertyGroups = null;
             var pending = new Stack<(GraphPathShape Shape, bool Required, bool Group, IReadOnlyList<(string Name, bool Node)> Locals)>();
@@ -893,6 +933,10 @@ internal sealed partial class GraphPlanner
             }
             return satisfiable;
 
+            // Keep only the variable set in the closure shared by ordinary paths.
+            FilterScope? PrefilterScope() => prefilterVariables is null ? null
+                : new FilterScope(prefilterVariables, ErrorMessages.SelectivePrefilterPeerBinding);
+
             void ValidatePatternProperties(IReadOnlyDictionary<string, GqlExpression> properties, bool group)
             {
                 if (group && properties is { Count: > 0 } && properties.Values.Any(expression => expression is not null && GraphValueExpressions.ReferencesAny(expression,
@@ -907,13 +951,13 @@ internal sealed partial class GraphPlanner
                         { GraphPlanExecutor.ValidateMergeProperty(GraphExpressionEvaluator.Parameter(parameter, _parameters), expression.Location); }
                     }
                 }
-                ValidateStageProperties(properties!, creating, propertyScope, prefilterScope, merging);
+                ValidateStageProperties(properties!, creating, propertyScope, PrefilterScope(), merging);
             }
 
             void ValidatePrefilter(GqlExpression? predicate, IReadOnlyList<(string Name, bool Node)> locals)
             {
                 if (predicate is null) { return; }
-                if (locals.Count == 0) { ValidateExpression(predicate, variableScope: prefilterScope); return; }
+                if (locals.Count == 0) { ValidateExpression(predicate, variableScope: PrefilterScope()); return; }
                 // Inside a repeated body its variables denote the current occurrence's
                 // singletons. Outside that body they retain their group-list types.
                 var saved = locals.Select(local => (local.Name, Kind: variables[local.Name],
@@ -922,7 +966,7 @@ internal sealed partial class GraphPlanner
                 {
                     foreach (var local in locals)
                     { variables[local.Name] = local.Node ? BindingKind.Node : BindingKind.Relationship; shapes.Remove(local.Name); }
-                    ValidateExpression(predicate, variableScope: prefilterScope);
+                    ValidateExpression(predicate, variableScope: PrefilterScope());
                 }
                 finally
                 {
@@ -932,7 +976,7 @@ internal sealed partial class GraphPlanner
             }
         }
         void ValidateStageProperties(IReadOnlyDictionary<string, GqlExpression> properties, bool creating, IReadOnlySet<string>? propertyScope,
-            IReadOnlySet<string>? variableScope = null, bool merging = false)
+            FilterScope? variableScope = null, bool merging = false)
         {
             if (properties is null) { throw new GraphPlanningException("CG05001", ErrorMessages.PropertyScalarRequired, query.Location); }
             var introduced = creating ? new HashSet<string>(variables.Keys.Where(name => !propertyScope!.Contains(name)), StringComparer.Ordinal) : null;
@@ -987,7 +1031,7 @@ internal sealed partial class GraphPlanner
         // and parentheses of any depth validate without recursion, as Neo4j's n-ary Ands carry
         // any number of predicates. Entering a lexical comprehension scope checks the stack.
         void ValidateExpression(GqlExpression? root, bool allowAggregates = false, bool ordering = false,
-            IReadOnlySet<string>? variableScope = null, IReadOnlySet<string>? iterators = null,
+            FilterScope? variableScope = null, IReadOnlySet<string>? iterators = null,
             (Dictionary<string, BindingKind> Variables, Dictionary<string, GraphBindingShape> Shapes)? orderInput = null)
         {
             System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -1050,9 +1094,8 @@ internal sealed partial class GraphPlanner
                     GqlLabeledPredicate labeled => labeled.Variable,
                     _ => null,
                 };
-                if (reference is not null && iterators?.Contains(reference) != true && variableScope is not null && !variableScope.Contains(reference) && variables.ContainsKey(reference))
-                { throw new GraphPlanningException("CG01016", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    ErrorMessages.SelectivePrefilterPeerBinding, reference), expression!.Location); }
+                if (reference is not null && iterators?.Contains(reference) != true && variableScope is { } restriction && !restriction.Variables.Contains(reference) && variables.ContainsKey(reference))
+                { throw new GraphPlanningException("CG01016", restriction.Message(reference), expression!.Location); }
                 if (function is not null && reference is not null && !variables.ContainsKey(reference))
                 {
                     string name = function is GqlFunctionCallExpression enclosing ? GraphScalarFunctions.Name(enclosing.Function) : function is GqlNamedFunctionCallExpression named ? named.Name.ToString() : "CAST";
@@ -1069,7 +1112,9 @@ internal sealed partial class GraphPlanner
                             registered is GraphScalarFunction && call.Distinct ||
                             registered is GraphNativeAggregateFunction && call.Arguments.Count == 0 && call.Distinct)
                         { throw new GraphPlanningException("CG05001", ErrorMessages.AggregatePlacement, call.Location); }
-                        if (!(registered.NullBehavior == GraphNullBehavior.ReturnsNullOnNullInput && call.Arguments.Any(argument => argument is GqlLiteralExpression { Value: null })))
+                        if (registered is GraphNativeScalarFunction { Identity: GqlScalarFunction.PointDistance or GqlScalarFunction.PointWithinBBox })
+                        { ValidateFunction((GqlFunctionCallExpression)NativeExpression(call)!, ordering, iterators); }
+                        else if (!(registered.NullBehavior == GraphNullBehavior.ReturnsNullOnNullInput && call.Arguments.Any(argument => argument is GqlLiteralExpression { Value: null })))
                         {
                             for (int i = 0; i < call.Arguments.Count; i++)
                             {
@@ -1203,7 +1248,7 @@ internal sealed partial class GraphPlanner
             }
         }
         void ValidatePatternComprehension(GqlPatternComprehensionExpression expression, bool ordering,
-            IReadOnlySet<string>? variableScope, IReadOnlySet<string>? iterators,
+            FilterScope? variableScope, IReadOnlySet<string>? iterators,
             (Dictionary<string, BindingKind> Variables, Dictionary<string, GraphBindingShape> Shapes)? orderInput)
         {
             if (expression.Pattern is null || expression.Projection is null || expression.Pattern.Selector is not null || expression.Pattern.Mode is not null ||
@@ -1219,7 +1264,7 @@ internal sealed partial class GraphPlanner
                     [new GqlProjection(expression.Projection)], expression.Location), ordering, variableScope, iterators, orderInput));
         }
 
-        void ValidateExists(GqlExistsExpression exists, bool ordering, IReadOnlySet<string>? variableScope,
+        void ValidateExists(GqlExistsExpression exists, bool ordering, FilterScope? variableScope,
             IReadOnlySet<string>? iterators, (Dictionary<string, BindingKind> Variables, Dictionary<string, GraphBindingShape> Shapes)? orderInput)
         {
             if (exists.MatchClauses is null || exists.MatchClauses.Count == 0 ||
@@ -1234,7 +1279,7 @@ internal sealed partial class GraphPlanner
         // A consumer supplies the inner query and owner expression; correlation, scope checking
         // and ordinary pattern planning live here once for EXISTS and future collection forms.
         GraphCorrelatedSubplan PlanCorrelated(GqlExpression owner, GqlQueryExpression innerQuery, bool ordering,
-            IReadOnlySet<string>? variableScope, IReadOnlySet<string>? iterators,
+            FilterScope? variableScope, IReadOnlySet<string>? iterators,
             (Dictionary<string, BindingKind> Variables, Dictionary<string, GraphBindingShape> Shapes)? orderInput)
         {
             var state = CorrelatedState;
@@ -1281,9 +1326,8 @@ internal sealed partial class GraphPlanner
             finally { state.Correlation = previous; }
             foreach (var name in scope.Used)
             {
-                if (variableScope is not null && !variableScope.Contains(name) && iterators?.Contains(name) != true)
-                { throw new GraphPlanningException("CG01016", string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                    ErrorMessages.SelectivePrefilterPeerBinding, name), owner.Location); }
+                if (variableScope is { } restriction && !restriction.Variables.Contains(name) && iterators?.Contains(name) != true)
+                { throw new GraphPlanningException("CG01016", restriction.Message(name), owner.Location); }
                 if (previous?.Variables.ContainsKey(name) == true && !previous.Shadowed.Contains(name)) { previous.Used.Add(name); }
             }
             return new GraphCorrelatedSubplan(inner, scope.Used.Order(StringComparer.Ordinal).ToArray(), scope.PatternArguments, previous?.Owner);
@@ -1346,7 +1390,7 @@ internal sealed partial class GraphPlanner
             finally { variables = currentVariables; shapes = currentShapes; }
         }
         void ValidateReduction(GqlReduceExpression expression, bool allowAggregates, bool ordering,
-            IReadOnlySet<string>? variableScope, IReadOnlySet<string>? iterators,
+            FilterScope? variableScope, IReadOnlySet<string>? iterators,
             (Dictionary<string, BindingKind> Variables, Dictionary<string, GraphBindingShape> Shapes)? orderInput)
         {
             ReductionState.Work ??= ReductionState.SharedWork ?? new(token);
@@ -1360,7 +1404,7 @@ internal sealed partial class GraphPlanner
                 ordering, variableScope, iterators, orderInput);
         }
         void ValidateListPredicate(GqlListPredicateExpression expression, bool allowAggregates, bool ordering,
-            IReadOnlySet<string>? variableScope, IReadOnlySet<string>? iterators,
+            FilterScope? variableScope, IReadOnlySet<string>? iterators,
             (Dictionary<string, BindingKind> Variables, Dictionary<string, GraphBindingShape> Shapes)? orderInput)
         {
             _ = GraphValueExpressions.Children(expression).ToArray();
@@ -1376,7 +1420,7 @@ internal sealed partial class GraphPlanner
             { throw new GraphPlanningException("CG02015", ErrorMessages.ReductionListRequired, expression.Location); }
         }
         void ValidateCollectionBody(string variable, GraphBindingShape element, GqlExpression body, GqlExpression? predicate,
-            string? accumulator, GraphBindingShape? accumulatorShape, bool ordering, IReadOnlySet<string>? variableScope, IReadOnlySet<string>? iterators,
+            string? accumulator, GraphBindingShape? accumulatorShape, bool ordering, FilterScope? variableScope, IReadOnlySet<string>? iterators,
             (Dictionary<string, BindingKind> Variables, Dictionary<string, GraphBindingShape> Shapes)? orderInput)
         {
             var pending = new Stack<GqlExpression>();
@@ -1423,7 +1467,7 @@ internal sealed partial class GraphPlanner
             }
         }
         void ValidateComprehension(GqlListComprehensionExpression expression, bool allowAggregates, bool ordering,
-            IReadOnlySet<string>? variableScope, IReadOnlySet<string>? iterators,
+            FilterScope? variableScope, IReadOnlySet<string>? iterators,
             (Dictionary<string, BindingKind> Variables, Dictionary<string, GraphBindingShape> Shapes)? orderInput)
         {
             if (string.IsNullOrEmpty(expression.Variable))
@@ -1492,9 +1536,16 @@ internal sealed partial class GraphPlanner
             if (call.Arguments.Any(argument => argument is GqlLiteralExpression { Value: null } || argument is GqlParameterExpression p && GraphExpressionEvaluator.Parameter(p, _parameters) is null)) { return; }
             for (int i = 0; i < call.Arguments.Count; i++)
             {
-                var kind = KnownFunctionKind(call.Arguments[i], ordering, iterators);
-                if (kind != GraphFunctionKind.Unknown && (kind & GraphScalarFunctions.Argument(call.Function, i)) == 0)
-                { throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, GraphScalarFunctions.Name(call.Function), i + 1), call.Arguments[i].Location); }
+                if (call.Function is GqlScalarFunction.PointDistance or GqlScalarFunction.PointWithinBBox)
+                {
+                    if (AcceptsPointArgument(call.Arguments[i])) { continue; }
+                }
+                else
+                {
+                    var kind = KnownFunctionKind(call.Arguments[i], ordering, iterators);
+                    if (kind == GraphFunctionKind.Unknown || (kind & GraphScalarFunctions.Argument(call.Function, i)) != 0) { continue; }
+                }
+                throw new GraphPlanningException("CG03003", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionKind, GraphScalarFunctions.Name(call.Function), i + 1), call.Arguments[i].Location);
             }
         }
         GraphFunctionKind KnownFunctionKind(GqlExpression expression, bool ordering, IReadOnlySet<string>? iterators = null)

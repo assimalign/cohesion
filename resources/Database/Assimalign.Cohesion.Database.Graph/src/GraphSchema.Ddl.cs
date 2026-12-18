@@ -111,25 +111,15 @@ public sealed partial class GraphSchema
                 {
                     if (!exists) { if (command.IfExists) { return; } throw DatabaseException.CreateGraphFailure("CG01002", string.Format(CultureInfo.CurrentCulture,
                         relationship ? ErrorMessages.RelationshipTypeUnknown : ErrorMessages.GraphSchemaLabelDatabase, name)); }
-                    var latest = _database.LatestSnapshot(op.Context);
-                    using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
                     if (relationship)
                     {
                         EnsureMutable(name, type!.Value.Owner, type.Value.OwningSchema, "DROP RELATIONSHIP TYPE");
-                        RefuseGraphTypeUse(op, name, true, memory);
-                        if (_database.Store.StreamRelationshipTypes([name], latest, token, op.QueryBudget.Consume, memory.Add).Any())
-                        { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.DropRelationshipTypeAsyncDatabase); }
-                        await _database.Catalog.DeleteRelationshipTypeAsync(type.Value.Id, op.Context, token).ConfigureAwait(false);
+                        await DropDefinitionCoreAsync(op, name, type.Value.Id, true, token).ConfigureAwait(false);
                     }
                     else
                     {
                         EnsureMutable(name, label!.Value.Owner, label.Value.OwningSchema, "DROP LABEL");
-                        RefuseGraphTypeUse(op, name, false, memory);
-                        if (_database.Store.StreamLabels([name], latest, token, op.QueryBudget.Consume, memory.Add).Any())
-                        { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.GraphSchemaDropLabelAsyncDatabase); }
-                        foreach (var index in _database.Catalog.GetIndexes(label.Value.Id, op.Context.Snapshot))
-                        { await _database.Store.DropIndexAsync(name, index.PropertyKey, op.Context, token, index.IsText).ConfigureAwait(false); }
-                        await _database.Catalog.DeleteLabelAsync(label.Value.Id, op.Context, token).ConfigureAwait(false);
+                        await DropDefinitionCoreAsync(op, name, label.Value.Id, false, token).ConfigureAwait(false);
                     }
                 }
                 else
@@ -160,11 +150,23 @@ public sealed partial class GraphSchema
                 if (command.IfExists && (indexCommand ? index is not null : constraint is not null)) { return; }
                 if (index is not null || constraint is not null)
                 { throw DatabaseException.CreateGraphFailure("CG03008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.SchemaNameDuplicate, name)); }
+                if (command.IsPoint || command.Dimension.HasValue)
+                {
+                    await CreateSinglePropertyIndexAsync(op, name, command, token).ConfigureAwait(false);
+                    affected = 1;
+                    return;
+                }
+                if (command.FullText is { } fullText)
+                {
+                    await CreateFullTextAsync(op, name, fullText, command.Relationship, token).ConfigureAwait(false);
+                    affected = 1;
+                    return;
+                }
                 Guid? owner = command.Relationship ? _database.Catalog.FindRelationshipType(command.Definition!, snapshot)?.Id
                     : _database.Catalog.FindLabel(command.Definition!, snapshot)?.Id;
                 DatabaseType? scalar = command.Type is { } target ? StorageType(target) : null;
                 if (command.IfExists && owner is { } id && (indexCommand
-                    ? _database.Catalog.GetIndexes(id, snapshot).Any(item => item.PropertyKey == command.Property && item.IsText == command.IsText)
+                    ? _database.Catalog.GetIndexes(id, snapshot).Any(item => item.Properties[0] == command.Property && item.Kind == (command.IsText ? GraphIndexKind.Text : GraphIndexKind.Exact))
                     : _database.Catalog.GetConstraints(id, snapshot).Any(item => item.PropertyKey == command.Property && item.Type == scalar))) { return; }
                 if (indexCommand)
                 { await CreateIndexCoreAsync(op, command.Definition!, name, command.Property!, token, command.IsText).ConfigureAwait(false); }
@@ -177,6 +179,29 @@ public sealed partial class GraphSchema
             affected = 1;
         }, token, limits, location).ConfigureAwait(false);
         return new GraphMutationResult(affected, []);
+    }
+
+    private async ValueTask DropDefinitionCoreAsync(GraphOperation op, string name, Guid id, bool relationship, CancellationToken token)
+    {
+        // Check every visible index before retiring any of its physical storage.
+        var indexes = _database.Catalog.GetIndexesForDrop(id, op.Context.Snapshot);
+        var latest = _database.LatestSnapshot(op.Context);
+        using var memory = new GraphMemoryOwner(op.QueryBudget!.Memory);
+        RefuseGraphTypeUse(op, name, relationship, memory);
+        bool inUse = relationship
+            ? _database.Store.StreamRelationshipTypes([name], latest, token, op.QueryBudget.Consume, memory.Add).Any()
+            : _database.Store.StreamLabels([name], latest, token, op.QueryBudget.Consume, memory.Add).Any();
+        if (inUse)
+        {
+            throw DatabaseException.CreateGraphFailure("CG03003", relationship
+                ? ErrorMessages.DropRelationshipTypeAsyncDatabase : ErrorMessages.GraphSchemaDropLabelAsyncDatabase);
+        }
+        foreach (var index in indexes)
+        {
+            await DropPhysicalIndexAsync(op, index, token).ConfigureAwait(false);
+        }
+        if (relationship) { await _database.Catalog.DeleteRelationshipTypeAsync(id, op.Context, token).ConfigureAwait(false); }
+        else { await _database.Catalog.DeleteLabelAsync(id, op.Context, token).ConfigureAwait(false); }
     }
 
     private async ValueTask<Guid> EnsureDefinitionAsync(GraphOperation op, string name, bool relationship, CancellationToken token)
@@ -221,9 +246,99 @@ public sealed partial class GraphSchema
     {
         // Length-prefixed UTF-8 fields avoid delimiter ambiguities; aliases and variables do not affect identity.
         string Field(string value) => Encoding.UTF8.GetByteCount(value).ToString(CultureInfo.InvariantCulture) + ":" + value;
+        if (command.IsPoint)
+        {
+            var extent = GraphPointExtent.From(command.CartesianMin, command.CartesianMax);
+            string Coordinate(double value) => Field(value == 0 ? "0" : value.ToString("R", CultureInfo.InvariantCulture));
+            string fields = Field("Point") + Field(command.Relationship ? "relationship" : "node") +
+                Field(command.Definition!) + Field(command.Property!) +
+                Coordinate(extent.MinX) + Coordinate(extent.MinY) + Coordinate(extent.MaxX) + Coordinate(extent.MaxY);
+            return "index_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fields)));
+        }
+        if (command.Dimension is { } dimension)
+        {
+            string fields = Field("Vector") + Field(command.Relationship ? "relationship" : "node") +
+                Field(command.Definition!) + Field(command.Property!) +
+                Field(dimension.ToString(CultureInfo.InvariantCulture)) + Field(command.Similarity ?? "cosine");
+            return "index_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fields)));
+        }
+        if (command.FullText is { } index)
+        {
+            string fields = Field("FullText") + Field(command.Relationship ? "relationship" : "node") +
+                Field(index.Analyzer ?? "simple") + Field(index.LabelsOrTypes.Count.ToString(CultureInfo.InvariantCulture)) +
+                string.Concat(index.LabelsOrTypes.Select(Field)) + string.Concat(index.Properties.Select(Field));
+            return "index_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fields)));
+        }
         string identity = Field(command.Kind.ToString()) + Field(command.Relationship ? "relationship" : "node") +
             Field(command.Definition ?? "") + Field(command.Property ?? "") + Field(command.IsText ? "text" : command.Type?.ToString() ?? "exists");
         return command.Kind.ToString().ToLowerInvariant() + "_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+    }
+
+    private async ValueTask CreateSinglePropertyIndexAsync(GraphOperation op, string name, GqlSchemaCommand command,
+        CancellationToken token)
+    {
+        var budget = op.QueryBudget!;
+        using var memory = new GraphMemoryOwner(budget.Memory);
+        memory.Add(768);
+        budget.Consume();
+        var id = await EnsureDefinitionAsync(op, command.Definition!, command.Relationship, token).ConfigureAwait(false);
+        _database.Store.AfterTextIndexMutation?.Invoke("owner");
+        var element = command.Relationship ? GraphIndexElementKind.Relationship : GraphIndexElementKind.Node;
+        var metadata = command.IsPoint
+            ? new GraphIndexMetadata(name, GraphIndexKind.Point, element, [id], [command.Property!], null,
+                extent: GraphPointExtent.From(command.CartesianMin, command.CartesianMax))
+            : new GraphIndexMetadata(name, GraphIndexKind.Vector, element, [id], [command.Property!], null,
+                command.Dimension, command.Similarity == "euclidean" ? GraphVectorSimilarity.Euclidean : GraphVectorSimilarity.Cosine);
+        await _database.Catalog.SaveIndexCoreAsync(metadata, op.Context, token).ConfigureAwait(false);
+        _database.Store.AfterTextIndexMutation?.Invoke("catalog");
+        budget.Consume();
+        if (!_database.Catalog.GetDeclaredPropertyKeys(id, op.Context.Snapshot).Any(key => key.Name == command.Property))
+        { await _database.Catalog.SavePropertyKeyAsync(new(id, command.Property!), op.Context, token).ConfigureAwait(false); }
+        _database.Store.AfterTextIndexMutation?.Invoke("property");
+        if (command.IsPoint)
+        {
+            await _database.Store.CreatePointIndexAsync(name, command.Definition!, command.Relationship,
+                op.Context, budget.Consume, memory.Add, token).ConfigureAwait(false);
+            return;
+        }
+        await _database.Store.CreateVectorAsync(name, command.Definition!, command.Relationship, command.Dimension!.Value,
+            GraphVectors.Metric(metadata), op.Context, budget.Consume, memory.Add, token).ConfigureAwait(false);
+    }
+
+    private async ValueTask CreateFullTextAsync(GraphOperation op, string name, GqlFullTextIndex target,
+        bool relationship, CancellationToken token)
+    {
+        var analyzer = GraphDatabase.Analyzer(target.Analyzer);
+        if (target.Properties.Count > GraphCatalogCodec.MaxFullTextProperties)
+        { throw DatabaseException.CreateGraphFailure("CG02009", ErrorMessages.FullTextFields); }
+        var budget = op.QueryBudget!;
+        using var memory = new GraphMemoryOwner(budget.Memory);
+        memory.Add(512L + 128L * (target.LabelsOrTypes.Count + target.Properties.Count));
+        var ids = new Guid[target.LabelsOrTypes.Count];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            budget.Consume();
+            ids[i] = await EnsureDefinitionAsync(op, target.LabelsOrTypes[i], relationship, token).ConfigureAwait(false);
+            _database.Store.AfterTextIndexMutation?.Invoke("owner");
+        }
+        var metadata = new GraphIndexMetadata(name, GraphIndexKind.FullText,
+            relationship ? GraphIndexElementKind.Relationship : GraphIndexElementKind.Node, ids, target.Properties.ToArray(), analyzer.Descriptor.Name);
+        await _database.Catalog.SaveIndexCoreAsync(metadata, op.Context, token).ConfigureAwait(false);
+        _database.Store.AfterTextIndexMutation?.Invoke("catalog");
+        foreach (var id in ids)
+        {
+            var keys = _database.Catalog.GetDeclaredPropertyKeys(id, op.Context.Snapshot);
+            foreach (var key in metadata.Properties)
+            {
+                budget.Consume();
+                if (!keys.Any(item => item.Name == key))
+                { await _database.Catalog.SavePropertyKeyAsync(new(id, key), op.Context, token).ConfigureAwait(false); }
+                _database.Store.AfterTextIndexMutation?.Invoke("property");
+            }
+        }
+        await _database.Store.CreateFullTextAsync(name, target.LabelsOrTypes, relationship, op.Context,
+            budget.Consume, memory.Add, token).ConfigureAwait(false);
     }
 
     private async ValueTask CreateIndexCoreAsync(GraphOperation op, string label, string name, string propertyKey, CancellationToken cancellationToken, bool text = false)
@@ -237,7 +352,7 @@ public sealed partial class GraphSchema
             throw new DatabaseException(message, [new Types.Diagnostic
             { Code = "CG03008", Message = message, Severity = Types.DiagnosticSeverity.Error }]);
         }
-        await _database.Catalog.SaveIndexAsync(new GraphIndexMetadata(metadata, name, propertyKey, text), op.Context, cancellationToken).ConfigureAwait(false);
+        await _database.Catalog.SaveIndexAsync(new GraphIndexMetadata(metadata, name, propertyKey, text ? GraphIndexKind.Text : GraphIndexKind.Exact), op.Context, cancellationToken).ConfigureAwait(false);
         if (text) { _database.Store.AfterTextIndexMutation?.Invoke("catalog"); }
         if (!_database.Catalog.GetDeclaredPropertyKeys(metadata, op.Context.Snapshot).Any(key => key.Name == propertyKey))
         { await _database.Catalog.SavePropertyKeyAsync(new(metadata, propertyKey), op.Context, cancellationToken).ConfigureAwait(false); }
@@ -291,11 +406,28 @@ public sealed partial class GraphSchema
     {
         var index = _database.Catalog.FindIndex(name, op.Context.Snapshot) ?? throw Missing("Index", name);
         // Catalog performs ownership and stale-snapshot checks before the physical drop.
-        await _database.Catalog.DeleteIndexAsync(index.LabelId, name, op.Context, cancellationToken).ConfigureAwait(false);
-        if (index.IsText) { _database.Store.AfterTextIndexMutation?.Invoke("drop-catalog"); }
-        var label = _database.Catalog.FindLabel(index.LabelId, op.Context.Snapshot)!.Value;
-        await _database.Store.DropIndexAsync(label.Name, index.PropertyKey, op.Context, cancellationToken, index.IsText).ConfigureAwait(false);
-        if (index.IsText) { _database.Store.AfterTextIndexMutation?.Invoke("drop-tree"); }
+        await _database.Catalog.DeleteIndexAsync(index.DefinitionIds[0], name, op.Context, cancellationToken).ConfigureAwait(false);
+        if (index.Kind != GraphIndexKind.Exact) { _database.Store.AfterTextIndexMutation?.Invoke("drop-catalog"); }
+        await DropPhysicalIndexAsync(op, index, cancellationToken).ConfigureAwait(false);
+        if (index.Kind != GraphIndexKind.Exact) { _database.Store.AfterTextIndexMutation?.Invoke("drop-tree"); }
+    }
+
+    private async ValueTask DropPhysicalIndexAsync(GraphOperation op, GraphIndexMetadata index, CancellationToken token)
+    {
+        if (index.Kind is not (GraphIndexKind.Exact or GraphIndexKind.Text))
+        {
+            ulong revision = index.Kind switch
+            {
+                GraphIndexKind.FullText => 2,
+                GraphIndexKind.Vector => 3,
+                GraphIndexKind.Point => 4,
+                _ => throw DatabaseException.CreateGraphFailure("CG06006", ErrorMessages.TextIndexKindInvalid),
+            };
+            await _database.Store.DropSearchIndexAsync(index.Name, revision, op.Context, token).ConfigureAwait(false);
+            return;
+        }
+        var label = _database.Catalog.FindLabel(index.DefinitionIds[0], op.Context.Snapshot)!.Value;
+        await _database.Store.DropIndexAsync(label.Name, index.Properties[0], op.Context, token, index.Kind == GraphIndexKind.Text).ConfigureAwait(false);
     }
 
 }

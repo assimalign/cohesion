@@ -27,6 +27,14 @@ internal sealed partial class DocumentExpressionEvaluator
         {
             return Aggregate(call, aggregate, group ?? throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing));
         }
+        if (DocumentGeoShape.IsFunction(call.Name))
+        {
+            var stored = Evaluate(call.Arguments[0], document, group);
+            if (TryFixedGeoShape(call, out var geo))
+            { return geo.Evaluate(call.Name, stored, _cancellationToken, Memory); }
+            return DynamicGeo(call, stored, Evaluate(call.Arguments[1], document, group),
+                call.Arguments.Count == 3 ? Evaluate(call.Arguments[2], document, group) : null);
+        }
         if (TryFixedPlanarShape(call, out var shape))
         { return shape.Evaluate(Evaluate(call.Arguments[0], document, group), _cancellationToken, Memory); }
         if (DocumentVectors.IsDistance(call.Name))
@@ -44,7 +52,7 @@ internal sealed partial class DocumentExpressionEvaluator
     {
         shape = default;
         if (!DocumentPlanarShape.IsFunction(call.Name)) { return false; }
-        if (Memory.PlanarShapes?.TryGetValue(call, out shape) == true) { return true; }
+        if (Memory.SpatialShapes?.TryGetValue(call, out var cached) == true) { shape = (DocumentPlanarShape)cached; return true; }
         if (!DocumentPlanarShape.FixedArguments(call)) { return false; }
         shape = PlanarShape(call);
         return true;
@@ -62,7 +70,8 @@ internal sealed partial class DocumentExpressionEvaluator
     internal DocumentPlanarShape PlanarShape(OqlCallExpression call)
     {
         var memory = Memory;
-        if (memory.PlanarShapes?.TryGetValue(call, out var shape) == true) { return shape; }
+        if (memory.SpatialShapes?.TryGetValue(call, out var cached) == true) { return (DocumentPlanarShape)cached; }
+        DocumentPlanarShape shape;
         using var retained = memory.Reserve();
         using var scratch = memory.Reserve();
         // Admit construction, the ring and exact arithmetic workspace before
@@ -89,7 +98,7 @@ internal sealed partial class DocumentExpressionEvaluator
         }
         catch (DocumentPlanningException error) when (error.Diagnostics[0].Code is "CD02007" or "CD02008" or "CD02033")
         { throw DocumentPlanarShape.Invalid().At(call.Location); }
-        (memory.PlanarShapes ??= new(ReferenceEqualityComparer.Instance)).Add(call, shape);
+        (memory.SpatialShapes ??= new(ReferenceEqualityComparer.Instance)).Add(call, shape);
         retained.Detach();
         return shape;
 

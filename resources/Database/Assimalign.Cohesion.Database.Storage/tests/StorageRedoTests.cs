@@ -78,20 +78,20 @@ public sealed class StorageRedoTests
     // ---------------------------------------------------------------- invariant A
 
     /// <summary>
-    /// Invariant A: allocation zeroes the page LSN, so a page freed and reallocated within one
-    /// checkpoint interval is imaged again, initialization included. Had the LSN of its free
-    /// survived, the reallocating transaction's delta would chain onto the freed page and the
-    /// allocation's initialization (type, owner tag, slotted header) would be in no record.
+    /// Allocation starts a fresh chain at a reclaimed image, even within the same
+    /// checkpoint interval. Both commit encodings must carry the new owner's header.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Storage] - Redo: a page freed and reallocated within one checkpoint interval is imaged again and recovers")]
-    public void Recovery_PageFreedAndReallocatedInOneWindow_ShouldRecoverTheNewOwnersRecord()
+    [Theory(DisplayName = "Cohesion Test [Storage] - Redo: a page freed and reallocated within one checkpoint interval is imaged again and recovers")]
+    [InlineData(200, JournalRecordType.PageDelta)]
+    [InlineData(5000, JournalRecordType.CommittedPageImage)]
+    public void Recovery_PageFreedAndReallocatedInOneWindow_ShouldRecoverTheNewOwnersRecord(int size, JournalRecordType encoding)
     {
         // Arrange: owner 7 fills a page, releases it, and owner 9 takes the page in the same
         // checkpoint interval; then a crash before any page reaches the data file.
         var storage = TornStorage.Create(); // abandoned: a crash
         storage.Checkpoint();
         var first = Bytes(6000, seed: 1);
-        var second = Bytes(5000, seed: 2);
+        var second = Bytes(size, seed: 2);
         PageId pageId;
         int slot;
         using (var transaction = storage.BeginTransaction())
@@ -114,13 +114,33 @@ public sealed class StorageRedoTests
         }
 
         var images = storage.CaptureDurable();
+        var expected = storage.PageBytes(reused);
+        PageChecksum.Stamp(expected);
+        var commit = JournalImage.Frames(images.Journal).Last();
+        commit.Type.ShouldBe(JournalRecordType.CommitTransaction);
 
         // Act
+        using var incomplete = TornStorage.Open((images.Data, images.Journal[..commit.Offset]));
         using var recovered = TornStorage.Open(images);
 
-        // Assert: the page was imaged at each allocation, and recovers as owner 9's.
+        // Assert the fresh base, the commit gate and every byte of the recovered page.
         reused.ShouldBe(pageId);
-        JournalImage.PageRecords(images.Journal, (long)pageId).Count(record => record.Type == JournalRecordType.FullPageImage).ShouldBe(2);
+        var records = JournalImage.PageRecords(images.Journal, (long)pageId);
+        records.Count(record => record.Type == JournalRecordType.FullPageImage).ShouldBe(2);
+        records[^2].Type.ShouldBe(JournalRecordType.FullPageImage);
+        var image = new byte[Page.Size];
+        PageImageCodec.TryApplyImage(records[^2].Payload.Span, image).ShouldBeNull();
+        var reclaimed = new byte[Page.Size];
+        BinaryPrimitives.WriteInt64LittleEndian(reclaimed, (long)pageId);
+        reclaimed[Page.TypeFieldOffset] = (byte)PageType.Reclaimed;
+        image[Page.TypeFieldOffset].ShouldBe((byte)PageType.Reclaimed);
+        image.AsSpan().SequenceEqual(reclaimed).ShouldBeTrue();
+        records[^1].Type.ShouldBe(encoding);
+        BaseLsn(records[^1]).ShouldBe(records[^2].Lsn);
+        incomplete.FreeSpaceMap.IsAllocated(pageId).ShouldBeFalse();
+        incomplete.GetOwnerPages(7).ShouldBeEmpty();
+        incomplete.GetOwnerPages(9).ShouldBeEmpty();
+        recovered.PageBytes(pageId).AsSpan().SequenceEqual(expected).ShouldBeTrue();
         recovered.ScanOwner(9).Single().ShouldBe(second);
         recovered.ScanOwner(7).ShouldBeEmpty();
     }
@@ -551,6 +571,7 @@ public sealed class StorageRedoTests
         long deltaBase;
         using (var recovered = TornStorage.Open(images))
         {
+            recovered.GetOwnerPages(7).ShouldBeEmpty();
             var recoveredData = recovered.CaptureDurable().Data;
             stamped = BinaryPrimitives.ReadInt64LittleEndian(recoveredData.AsSpan((int)((long)pageId * Page.Size) + Page.LsnFieldOffset));
             using (var transaction = recovered.BeginTransaction())
@@ -565,11 +586,12 @@ public sealed class StorageRedoTests
 
         using var again = TornStorage.Open(second);
 
-        // Assert: the uncommitted bracket's page is its image, an empty page of owner 7.
+        // The other bracket never committed, so its page has no owner on either reopen.
         stamped.ShouldBe(lastRecord);
         deltaBase.ShouldBe(stamped);
         again.Read(pageId, slot).ShouldBe("v2");
         again.ScanOwner(7).ShouldBeEmpty();
+        again.GetOwnerPages(7).ShouldBeEmpty();
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - Redo: a recovery that holds one page at a time writes pages early and reads them back")]

@@ -40,6 +40,11 @@ public sealed partial class GraphCatalog
     private readonly Dictionary<string, HashSet<(byte Kind, Guid Parent)>> _schemaNames = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Reference>> _propertyNames = new(StringComparer.Ordinal);
 
+    // Multi-owner records have a single version chain under their first owner.
+    // Secondary owners route by name and always recheck the visible generation.
+    private readonly Dictionary<Guid, Dictionary<string, int>> _secondaryIndexes = new();
+    private readonly Dictionary<Reference, IReadOnlyList<Guid>> _multiOwnerVersions = new();
+
     // Per-instance fault/record-visit seam, reached only by this model's tests.
     internal Action? BeforeRecordRead { get; set; }
     internal Action? BeforePropertyCheck { get; set; }
@@ -183,6 +188,7 @@ public sealed partial class GraphCatalog
     /// <param name="cancellationToken">Cancels the mutation.</param>
     /// <returns>A task representing the mutation.</returns>
     /// <exception cref="DatabaseObjectLockedException">The definition is owned by a schema.</exception>
+    /// <exception cref="GraphCatalogException">A full-text index also covers another definition (CG03003).</exception>
     public ValueTask DeleteLabelAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default)
         => DeleteDefinitionAsync(1, id, context, cancellationToken);
 
@@ -192,6 +198,7 @@ public sealed partial class GraphCatalog
     /// <param name="cancellationToken">Cancels the mutation.</param>
     /// <returns>A task representing the mutation.</returns>
     /// <exception cref="DatabaseObjectLockedException">The definition is owned by a schema.</exception>
+    /// <exception cref="GraphCatalogException">A full-text index also covers another definition (CG03003).</exception>
     public ValueTask DeleteRelationshipTypeAsync(Guid id, TransactionContext context, CancellationToken cancellationToken = default)
         => DeleteDefinitionAsync(2, id, context, cancellationToken);
 
@@ -308,13 +315,49 @@ public sealed partial class GraphCatalog
         return DeleteAsync([EnsureUnchanged(3, definitionId, name, context)], context, cancellationToken);
     }
 
-    /// <summary>Lists index definitions belonging to a label in ordinal name order.</summary>
-    /// <param name="labelId">The label identity.</param>
+    /// <summary>Lists index definitions belonging to a label or relationship type in ordinal name order.</summary>
+    /// <param name="labelId">The label or type identity.</param>
     /// <param name="snapshot">The visibility snapshot.</param>
     /// <returns>The visible index definitions.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="snapshot"/> is null.</exception>
     public IReadOnlyList<GraphIndexMetadata> GetIndexes(Guid labelId, TransactionSnapshot snapshot)
-        => List(4, labelId, snapshot).Select(item => item.Record.Index!.Value).ToArray();
+        => IndexesFor(labelId, snapshot).Select(item => item.Record.Index!.Value).ToArray();
+
+    internal IReadOnlyList<GraphIndexMetadata> GetIndexesForDrop(Guid id, TransactionSnapshot snapshot)
+        => CascadeIndexes(id, snapshot).Select(item => item.Record.Index!.Value).ToArray();
+
+    private IReadOnlyList<Found> CascadeIndexes(Guid id, TransactionSnapshot snapshot)
+    {
+        var indexes = IndexesFor(id, snapshot);
+        foreach (var item in indexes)
+        {
+            var index = item.Record.Index!.Value;
+            if (index.Kind == GraphIndexKind.FullText && index.DefinitionIds.Count > 1)
+            {
+                throw new GraphCatalogException("CG03003", string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.DropSharedFullTextIndex, index.Name)) { IsCallerError = true };
+            }
+        }
+        return indexes;
+    }
+
+    private IReadOnlyList<Found> IndexesFor(Guid id, TransactionSnapshot snapshot)
+    {
+        lock (_sync)
+        {
+            var direct = List(4, id, snapshot);
+            if (!_secondaryIndexes.TryGetValue(id, out var names)) { return direct; }
+            var result = new List<Found>(direct);
+            // A stale lookup can remove its last secondary route.
+            foreach (string name in names.Keys.ToArray())
+            {
+                if (FindSchemaRule(name, snapshot) is { } found && found.Record.Index is { } index &&
+                    index.DefinitionIds[0] != id && index.DefinitionIds.Contains(id)) { result.Add(found); }
+            }
+            result.Sort(static (left, right) => string.CompareOrdinal(left.Record.Name, right.Record.Name));
+            return result;
+        }
+    }
 
     /// <summary>Finds an index by its database-wide, ordinal name.</summary>
     /// <param name="name">The schema-rule name.</param>
@@ -432,16 +475,26 @@ public sealed partial class GraphCatalog
     /// <exception cref="DatabaseObjectLockedException">The label is schema-owned.</exception>
     public ValueTask SaveIndexAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken = default)
     {
+        if (index.Kind is GraphIndexKind.FullText or GraphIndexKind.Vector or GraphIndexKind.Point) { throw new ArgumentException(ErrorMessages.TextIndexKindInvalid, nameof(index)); }
+        return SaveIndexCoreAsync(index, context, cancellationToken);
+    }
+
+    internal ValueTask SaveIndexCoreAsync(GraphIndexMetadata index, TransactionContext context, CancellationToken cancellationToken)
+    {
         EnsureActive(context);
+        ArgumentException.ThrowIfNullOrWhiteSpace(index.Name);
         var record = new CatalogRecord(index: index);
         GraphCatalogCodec.Validate(record);
-        RequireMutableDefinition(index.LabelId, context.Snapshot, "ALTER", labelOnly: true);
-        EnsureParentUnchanged(index.LabelId, context);
-        var prior = EnsureUnchanged(4, index.LabelId, index.Name, context);
-        if (prior?.Record.Index is { } previous && (previous.PropertyKey != index.PropertyKey || previous.IsText != index.IsText))
+        foreach (Guid id in index.DefinitionIds)
+        {
+            RequireMutableDefinition(id, context.Snapshot, "ALTER", labelOnly: index.ElementKind == GraphIndexElementKind.Node);
+            EnsureParentUnchanged(id, context);
+        }
+        var prior = EnsureUnchanged(4, index.DefinitionIds[0], index.Name, context);
+        if (prior?.Record.Index is { } previous && previous != index)
         {
             throw new GraphCatalogException("CG03003", string.Format(CultureInfo.CurrentCulture, ErrorMessages.CatalogIndexPropertyMismatch,
-                index.Name, previous.PropertyKey)) { IsCallerError = true };
+                index.Name, previous.Properties[0])) { IsCallerError = true };
         }
         EnsureSchemaNameAvailable(record, context, allowExisting: true);
         return SaveAsync(record, prior, context, cancellationToken);
@@ -458,9 +511,13 @@ public sealed partial class GraphCatalog
     public ValueTask DeleteIndexAsync(Guid labelId, string name, TransactionContext context, CancellationToken cancellationToken = default)
     {
         EnsureActive(context);
-        RequireMutableDefinition(labelId, context.Snapshot, "ALTER", labelOnly: true);
-        EnsureParentUnchanged(labelId, context);
-        return DeleteAsync([EnsureUnchanged(4, labelId, name, context)], context, cancellationToken);
+        var found = EnsureUnchanged(4, labelId, name, context);
+        foreach (var id in found?.Record.Index?.DefinitionIds ?? [labelId])
+        {
+            RequireMutableDefinition(id, context.Snapshot, "ALTER", labelOnly: false);
+            EnsureParentUnchanged(id, context);
+        }
+        return DeleteAsync([found], context, cancellationToken);
     }
 
     private ValueTask SaveDefinitionAsync(CatalogRecord record, TransactionContext context, CancellationToken cancellationToken)
@@ -519,8 +576,8 @@ public sealed partial class GraphCatalog
         var records = new List<Found?> { previous };
         foreach (byte childKind in new byte[] { 3, 4, 5 })
         {
-            var children = List(childKind, id, context.Snapshot);
-            var latestChildren = List(childKind, id, latestSnapshot);
+            var children = childKind == 4 ? CascadeIndexes(id, context.Snapshot) : List(childKind, id, context.Snapshot);
+            var latestChildren = childKind == 4 ? IndexesFor(id, latestSnapshot) : List(childKind, id, latestSnapshot);
             if (!children.Select(item => item.Reference).SequenceEqual(latestChildren.Select(item => item.Reference)))
             {
                 throw Conflict();
@@ -687,6 +744,16 @@ public sealed partial class GraphCatalog
         }
         else
         {
+            if (record.Index is { DefinitionIds.Count: > 1 } index)
+            {
+                _multiOwnerVersions.Add(reference, index.DefinitionIds);
+                foreach (var owner in index.DefinitionIds.Skip(1))
+                {
+                    if (!_secondaryIndexes.TryGetValue(owner, out var indexes))
+                    { _secondaryIndexes.Add(owner, indexes = new(StringComparer.Ordinal)); }
+                    indexes[index.Name] = indexes.GetValueOrDefault(index.Name) + 1;
+                }
+            }
             var parent = (record.Kind, record.Parent);
             if (!_children.TryGetValue(parent, out var names))
             {
@@ -725,6 +792,15 @@ public sealed partial class GraphCatalog
     {
         var removed = versions[index];
         versions.RemoveAt(index);
+        if (key.Kind == 4 && _multiOwnerVersions.Remove(removed, out var owners))
+        {
+            for (int i = 1; i < owners.Count; i++)
+            {
+                var names = _secondaryIndexes[owners[i]];
+                if (--names[key.Name] == 0) { names.Remove(key.Name); }
+                if (names.Count == 0) { _secondaryIndexes.Remove(owners[i]); }
+            }
+        }
         if (key.Kind == 3 && _propertyNames.TryGetValue(key.Name, out var properties))
         {
             properties.Remove(removed);

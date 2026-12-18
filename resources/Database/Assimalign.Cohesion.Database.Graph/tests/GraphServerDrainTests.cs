@@ -10,6 +10,8 @@ using Xunit;
 using Assimalign.Cohesion.Connections;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Protocol;
+using Assimalign.Cohesion.Database.Security;
+using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
 
@@ -18,6 +20,136 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 [Collection(nameof(GraphDatabaseEventSourceCollection))]
 public sealed class GraphServerDrainTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - A visible session exposes its pump completion through rollback and removal")]
+    public async Task Completion_BeforePumpStarts_ShouldWaitForTeardown()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        long current = GraphDatabaseEventSource.Log.CurrentServerSessions;
+        await using var listener = new BlockingOutputListener(int.MaxValue);
+        await using var engine = GraphDatabaseEngine.Create("session-completion", new());
+        await engine.CreateDatabaseAsync("db", token);
+        await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
+        var (entered, release) = PausePump(server);
+        await server.StartAsync(token);
+        await using var peer = await listener.Factory.ConnectAsync(listener.EndPoint, token);
+
+        // Act
+        GraphDatabaseServerSession session;
+        Task completion;
+        try
+        {
+            var paused = await entered.WaitAsync(token);
+            session = server.Sessions.ShouldHaveSingleItem().ShouldBeOfType<GraphDatabaseServerSession>();
+            session.ShouldBeSameAs(paused);
+            completion = session.Completion;
+            completion.IsCompleted.ShouldBeFalse();
+            GraphDatabaseEventSource.Log.CurrentServerSessions.ShouldBe(current + 1);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await using var channel = new ProtocolChannel(peer.AsStream(), GraphProtocol.Family, leaveOpen: true);
+        await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Startup,
+            new ProtocolStartupMessage(ProtocolVersion.Current, "db", "tester").Encode()), token);
+        (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Authenticate);
+        await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.AuthenticateResponse, ReadOnlyMemory<byte>.Empty), token);
+        (await channel.Reader.ReadFrameAsync(token)).ShouldNotBeNull().Type.ShouldBe(ProtocolMessageType.Ready);
+        var transaction = await session.DatabaseSession.ShouldNotBeNull().BeginTransactionAsync(token);
+        transaction.State.ShouldBe(TransactionState.Active);
+        session.Completion.ShouldBeSameAs(completion);
+        await channel.Writer.WriteFrameAsync(new(ProtocolMessageType.Terminate, ReadOnlyMemory<byte>.Empty), token);
+        await completion.WaitAsync(token);
+
+        // Assert
+        server.Sessions.ShouldBeEmpty();
+        transaction.State.ShouldBe(TransactionState.RolledBack);
+        GraphDatabaseEventSource.Log.CurrentServerSessions.ShouldBe(current);
+        (await listener.Accepted).Disposals.ShouldBe(1);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Disposing a newly registered session waits for pump teardown")]
+    public async Task DisposeAsync_BeforePumpStarts_ShouldWaitForTeardown()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        await using var listener = new BlockingOutputListener(int.MaxValue);
+        await using var engine = GraphDatabaseEngine.Create("session-dispose", new());
+        await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
+        var (entered, release) = PausePump(server);
+        await server.StartAsync(token);
+        await using var peer = await listener.Factory.ConnectAsync(listener.EndPoint, token);
+        var connection = await listener.Accepted.WaitAsync(token);
+
+        // Act
+        GraphDatabaseServerSession session;
+        Task first;
+        Task second;
+        try
+        {
+            var paused = await entered.WaitAsync(token);
+            session = server.Sessions.ShouldHaveSingleItem().ShouldBeOfType<GraphDatabaseServerSession>();
+            session.ShouldBeSameAs(paused);
+            first = session.DisposeAsync().AsTask();
+            second = session.DisposeAsync().AsTask();
+            first.IsCompleted.ShouldBeFalse();
+            second.IsCompleted.ShouldBeFalse();
+            connection.Disposals.ShouldBe(0);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        // Assert
+        await first.WaitAsync(token);
+        session.Completion.IsCompletedSuccessfully.ShouldBeTrue();
+        server.Sessions.ShouldBeEmpty();
+        await second.WaitAsync(token);
+        connection.Aborts.ShouldBe(1);
+        connection.Disposals.ShouldBe(1);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Disposal releases a session that never started")]
+    public async Task DisposeAsync_NeverStarted_ShouldReleaseConnectionOnce()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = timeout.Token;
+        await using var listener = new BlockingOutputListener(int.MaxValue);
+        await using var engine = GraphDatabaseEngine.Create("unstarted-session", new());
+        await using var server = GraphDatabaseServer.Create(engine, new() { Listener = listener });
+        await listener.BindAsync(token);
+        await using var peer = await listener.Factory.ConnectAsync(listener.EndPoint, token);
+        var connection = (BlockingOutputListener.BlockingConnection)await listener.AcceptAsync(token);
+        var session = new GraphDatabaseServerSession(server, connection, server.ServerOptions, engine, DatabaseAuthenticator.AllowAll);
+
+        // Act
+        await session.DisposeAsync().AsTask().WaitAsync(token);
+        await session.DisposeAsync().AsTask().WaitAsync(token);
+
+        // Assert
+        session.Completion.IsCompletedSuccessfully.ShouldBeTrue();
+        connection.Disposals.ShouldBe(1);
+        server.Sessions.ShouldBeEmpty();
+    }
+
+    private static (Task<GraphDatabaseServerSession> Entered, TaskCompletionSource Release) PausePump(GraphDatabaseServer server)
+    {
+        var entered = new TaskCompletionSource<GraphDatabaseServerSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.BeforeSessionPump = session =>
+        {
+            entered.SetResult(session);
+            return release.Task;
+        };
+        return (entered.Task, release);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - Soft stop during the final Ready flush still sends its terminal notice")]
     public async Task RunAsync_SoftStopDuringReadyFlush_ShouldDeliverUnavailable()
     {

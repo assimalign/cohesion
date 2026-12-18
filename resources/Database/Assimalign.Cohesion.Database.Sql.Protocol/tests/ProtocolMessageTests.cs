@@ -8,15 +8,14 @@ namespace Assimalign.Cohesion.Database.Sql.Protocol.Tests;
 
 public class ProtocolMessageTests
 {
-    [Theory(DisplayName = "Cohesion Test [Sql.Protocol] - Spatial columns cannot appear on SQL result headers")]
+    [Theory(DisplayName = "Cohesion Test [Sql.Protocol] - Spatial column tags round-trip in SQL result headers")]
     [InlineData(22)]
     [InlineData(23)]
-    public void ResultHeader_SpatialColumn_ShouldRefuseBothDirections(byte tag)
+    public void ResultHeader_SpatialColumn_ShouldRoundTripBothDirections(byte tag)
     {
-        Should.Throw<ProtocolException>(() => new ProtocolResultHeaderMessage([("v", tag, null, null)]).Encode());
-        var bytes = new ProtocolResultHeaderMessage([("v", 4, null, null)]).Encode();
-        bytes[^5] = tag;
-        Should.Throw<ProtocolException>(() => ProtocolResultHeaderMessage.Decode(bytes));
+        var bytes = new ProtocolResultHeaderMessage([("v", tag, null, null)]).Encode();
+        bytes[^5].ShouldBe(tag);
+        ProtocolResultHeaderMessage.Decode(bytes).Columns[0].Type.ShouldBe(tag);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql.Protocol] - Only an array column has the required extra element byte")]

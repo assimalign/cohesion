@@ -93,20 +93,13 @@ public sealed class StoragePageManager
 
             // Initialize the fresh page (local copy shares the same pointer). The clear spans
             // the pool buffer's fixed size, never a length read from the page's own header.
-            //
-            // Invariant A (#1253): allocation zeroes the page LSN, with every other byte. Zero is at
-            // or below the redo point, so the allocating transaction's first touch journals the page's
-            // full image, initialization included. A page freed and reallocated within one checkpoint
-            // interval otherwise kept the LSN of its free, its next delta chained onto the freed page,
-            // and the initialization done before the touch (type, owner tag, slotted header) was in
-            // no record: recovery would rebuild the free page plus the delta, a page that never existed.
+            // Invariant A. Even reuse within a checkpoint interval starts at LSN zero.
+            // A bracket reserves a Reclaimed page and images it before initialization.
+            // Raw callers (bootstrap and checkpoint anchors) supply their own type.
             var page = handle.Page;
             new Span<byte>(page.Pointer, Page.Size).Clear();
             page.Id = (long)pageId;
             page.Type = type;
-            // The clear is outside the journal: an allocating storage transaction images the page at
-            // its touch, initialization included (invariant A), and anything else allocating is the
-            // storage itself (its first page, an anchor page) or a test through the internal API.
             handle.MarkDirty();
             if (publish) { _freeSpaceMap.Publish(pageId); }
             return handle;

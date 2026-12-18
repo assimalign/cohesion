@@ -12,6 +12,27 @@ namespace Assimalign.Cohesion.Database.Graph.Client.Tests;
 
 public sealed class GraphTypedWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph.Client] - Point seeks accept parameters and return Float64 distances")]
+    [InlineData(false)] [InlineData(true)]
+    public async Task QueryAsync_PointIndex_ShouldReadDistance(bool tcp)
+    {
+        await using var harness = await GraphClientTestHarness.StartAsync(tcp);
+        await using var connection = await harness.Client.ConnectAsync(harness.Token);
+        var token = harness.Token;
+        await connection.ExecuteAsync("INSERT (:N {p:point({x:3,y:4})})-[:R {p:point({x:3,y:4})}]->(:B)", cancellationToken: token);
+        var parameters = new Dictionary<string, object?> { ["q"] = GraphPoint.Create(7203, 0, 0) };
+        foreach (var pattern in new[] { "(n:N)", "()-[n:R]->()" })
+        {
+            await connection.ExecuteAsync($"CREATE POINT INDEX ix FOR {pattern} ON (n.p)", cancellationToken: token);
+            var rows = await connection.QueryAsync($"MATCH {pattern} WHERE point.distance(n.p,$q)<=5 RETURN point.distance($q,n.p),point.withinBBox(n.p,$q,n.p)", parameters, token);
+            rows.Columns.Select(column => column.Type).ShouldBe([DatabaseType.Float64, DatabaseType.Boolean]);
+            var row = rows.ShouldHaveSingleItem();
+            row[0].ShouldBe(5d);
+            row[1].ShouldBe(true);
+            await connection.ExecuteAsync("DROP INDEX ix", cancellationToken: token);
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Client] - Every point reference and vector dimension crosses parameters, rows, maps and paths")]
     [InlineData(false)]
     [InlineData(true)]

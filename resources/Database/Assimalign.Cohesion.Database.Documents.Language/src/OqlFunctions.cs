@@ -11,6 +11,10 @@ public static class OqlFunctions
 {
     private static readonly OqlFunction[] _functions =
     [
+        new("GEO_DISTANCE", 2, 2, DatabaseType.Decimal),
+        new("GEO_WITHIN", 2, 2, DatabaseType.Boolean),
+        new("GEO_INTERSECTS", 2, 2, DatabaseType.Boolean),
+        new("GEO_WITHIN_DISTANCE", 3, 3, DatabaseType.Boolean),
         new("PLANAR_WITHIN_BOX", 3, 3, DatabaseType.Boolean),
         new("PLANAR_WITHIN_CIRCLE", 3, 3, DatabaseType.Boolean),
         new("PLANAR_WITHIN_POLYGON", 2, 2, DatabaseType.Boolean),

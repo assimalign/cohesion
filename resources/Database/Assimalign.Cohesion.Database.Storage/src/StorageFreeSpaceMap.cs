@@ -10,13 +10,12 @@ namespace Assimalign.Cohesion.Database.Storage;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The map is rebuilt when a storage file is opened by scanning page headers: pages
-/// stamped <see cref="PageType.Reclaimed"/> return to the free list. A page freed but not
-/// yet flushed when the process stops therefore reappears as allocated after reopen —
-/// a safe leak (the page is unreachable but never handed out twice), never corruption.
+/// Open rebuilds the map from page headers after journal replay. Both a committed
+/// release and an allocation without a commit recover as <see cref="PageType.Reclaimed"/>
+/// and return to the free list.
 /// </para>
 /// <para>
-/// Every member is serialized by one lock. Allocation, commit-time frees and scans'
+/// Every member is serialized by one lock. Allocation, page releases and scans'
 /// allocation checks run on different threads — concurrent storage transactions, and
 /// readers beside an engine's single writer — and an unsynchronized allocator can hand
 /// the same page to two transactions.
@@ -174,7 +173,7 @@ public sealed class StorageFreeSpaceMap
 
     /// <summary>
     /// Confirms the allocation a writer observed still exists. Storage calls this under
-    /// its transaction lock, which also guards commit-time frees and write-lock grants.
+    /// its transaction lock, which also guards page releases and write-lock grants.
     /// </summary>
     internal bool IsAllocationCurrent(PageId pageId, long generation)
     {

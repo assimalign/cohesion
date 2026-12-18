@@ -193,6 +193,14 @@ internal sealed partial class DocumentExpressionEvaluator
         {
             return (await AggregateAsync(call, aggregate, group ?? throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing), nested).ConfigureAwait(false));
         }
+        if (DocumentGeoShape.IsFunction(call.Name))
+        {
+            var stored = await EvaluateAsync(call.Arguments[0], document, group, nested).ConfigureAwait(false);
+            if (TryFixedGeoShape(call, out var geo))
+            { return geo.Evaluate(call.Name, stored, _cancellationToken, Memory); }
+            return DynamicGeo(call, stored, await EvaluateAsync(call.Arguments[1], document, group, nested).ConfigureAwait(false),
+                call.Arguments.Count == 3 ? await EvaluateAsync(call.Arguments[2], document, group, nested).ConfigureAwait(false) : null);
+        }
         if (TryFixedPlanarShape(call, out var shape))
         {
             var value = await EvaluateAsync(call.Arguments[0], document, group, nested).ConfigureAwait(false);
