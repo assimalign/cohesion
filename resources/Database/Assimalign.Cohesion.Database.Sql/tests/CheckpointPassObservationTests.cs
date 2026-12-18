@@ -8,10 +8,11 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
-
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Tests;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -117,6 +118,54 @@ public sealed class CheckpointPassObservationTests
             worker.RunIteration(CancellationToken.None);
             passes[^1].Visits.Single().Reason.ShouldBe(DatabaseWorkerPass.VisitReason.BackingOff);
             passes[^1].Visits.Single().LaneWaits.ShouldBe(0);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Checkpoint observations: collecting the last due checkpoint reports its completion")]
+    public async Task RunIteration_DetachedCheckpointClearsDueWork_ShouldReportCompletionOnCollection()
+    {
+        // Arrange
+        using var release = new ManualResetEventSlim();
+        await using var engine = SqlDatabaseEngine.Create("checkpoint-collection", new SqlDatabaseEngineOptions());
+        var worker = engine.Workers.OfType<SqlCheckpointWorker>().Single();
+        await using var pump = await PausedPump.CreateAsync(worker, engine.CheckpointNeededSignal);
+        var database = await engine.CreateDatabaseAsync("target");
+        await using var session = await database.CreateSessionAsync();
+        await session.ExecuteAsync("CREATE TABLE t (id INT)");
+        database.CatalogStorage.CheckpointJournalSize = 1;
+        var passes = new List<DatabaseWorkerPass>();
+        worker.PassCompleted = passes.Add;
+        worker.BeforeCheckpoint = _ =>
+        {
+            engine.CheckpointNeededSignal.Set();
+            release.Wait();
+        };
+        try
+        {
+            // Act
+            // Keep the lane running until the first pass detaches it, then collect it exactly once.
+            worker.RunIteration(CancellationToken.None);
+            release.Set();
+            worker.WaitForCheckpoints(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+            worker.RunIteration(CancellationToken.None);
+
+            // Assert
+            passes.Count.ShouldBe(2);
+            var started = passes[0].Visits.Single();
+            started.Attempted.ShouldBeTrue();
+            started.Reason.ShouldBe(DatabaseWorkerPass.VisitReason.Running);
+            var collected = passes[1].Visits.Single();
+            collected.Collected.ShouldBeTrue();
+            collected.Attempted.ShouldBeFalse();
+            collected.Due.ShouldNotBeNull().IsDue.ShouldBeFalse();
+            database.CatalogStorage.JournalBytesSinceCheckpoint.ShouldBe(0);
+            collected.Reason.ShouldBe(DatabaseWorkerPass.VisitReason.Completed);
+        }
+        finally
+        {
+            release.Set();
+            worker.BeforeCheckpoint = null;
+            worker.PassCompleted = null;
         }
     }
 
