@@ -65,7 +65,18 @@ The concrete builder's `AddHealthEndpoint(Uri)` configures an owned HTTP health 
 last call supplies the bind address. The listener binds before model servers start and stays
 available until they drain. Each model server requires its own configured listener.
 
-The health listener serves only `/healthz`, `/readyz` and `/livez`. Other paths return 404.
+Use `/healthz` for the full report. Web.Health selects the two Ready checks for `/readyz` and the
+one Live check for `/livez`. Other paths return 404.
+
+- `database` aggregates engine and database health. `database.accepting` requires the outer host
+  to reach `Started` after every server binds. The lower of the two statuses determines readiness.
+- `database.process` reports Unhealthy only if the outer host has failed or completed disposal
+  while HTTP still answers. It stays Healthy during startup and orderly drain. Liveness does
+  not measure worker progress.
+
+Configure the orchestrator to restart on `/livez` and route traffic on `/readyz`. A restart
+discards the in-memory offline record and cannot repair a damaged file, so the next open can
+fail again. See the [HTTP health listener](DESIGN.md#http-health-listener).
 
 The model server options take `IDuplexConnectionListener`; client composition supplies an `IDuplexConnectionFactory` for the shared database pool.
 

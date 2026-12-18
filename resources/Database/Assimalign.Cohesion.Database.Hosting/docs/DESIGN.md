@@ -72,9 +72,28 @@ The Web.Hosting/Web.Health dependencies and their App.Database assemblies remain
 | --- | --- | --- |
 | CK07102 | HTTP health listener socket bind failed | DatabaseException.Diagnostics; original Web host failure and socket cause retained |
 
-The health listener serves only `/healthz`, `/readyz` and `/livez`. Other paths return 404.
-Readiness requires a started host and every model server accepting connections.
-Liveness omits the readiness gate.
+**Database components contribute to readiness only.** Restarting cannot repair a damaged or
+missing file. It discards the in-memory offline record, so the next open can fail again and
+trigger a restart loop. Configure the orchestrator to restart on `/livez` and route traffic on
+`/readyz`.
+
+| Route | Checks | Result |
+| --- | --- | --- |
+| `/healthz` | All three | The full report, including the aggregate's descriptions and data |
+| `/readyz` | `database` and `database.accepting` (Ready only) | The minimum over all engine and database contributions and the outer host's accept gate |
+| `/livez` | `database.process` (Live only) | Healthy unless the outer Database host has failed or finished disposal while the listener still answers |
+
+The accept gate is Healthy only in `HostState.Started`, after every server has confirmed
+acceptance. A host with no servers follows the same gate. During startup and orderly drain,
+liveness stays Healthy while readiness is Unhealthy. After startup, readiness can be Degraded
+while a schema is held or a provisioning job is running or has failed. An offline database or
+failed open makes readiness Unhealthy. Web.Health returns HTTP 200 for Healthy and Degraded,
+and 503 for Unhealthy. Other paths return 404.
+
+`database.process` reads only `HostState.Failed` and completion of the application's disposal
+task. It evaluates no engines and adds no component to `GetHealthAsync`. Model servers expose
+no signal that distinguishes an accept-loop fault from an orderly stop. Detecting a stalled
+worker would require a progress signal and a deadline, neither of which liveness tracks.
 
 ## Transport-neutral health observations (#1790)
 
@@ -135,11 +154,7 @@ and evaluation rather than becoming an inventory failure.
 The component path does not construct the aggregate description. Partial checks do not replace
 the aggregate transition observer's view of other engines.
 
-/readyz is the minimum over all contributions; /livez is the minimum over engine and database
-contributions. database.accepting alone is the host's accept gate, not readiness: Healthy only
-when the outer host is Started, after every server confirmed accept. A host with no servers
-still follows that host gate. Tests pin aggregate/component status parity across the condition
-matrix. The HTTP routes and their Ready/Live tags remain unchanged.
+Tests pin aggregate and component status parity across the condition matrix.
 
 The builder reserves and registers DatabaseApplicationContext and IDatabaseApplicationContext
 through the same factory returning the application's context, alongside configuration,
