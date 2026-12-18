@@ -53,7 +53,7 @@ public sealed class SqlCharacterBindingTests
         rows.ShouldBe([[characterFirst, !characterFirst, characterFirst], [false, true, characterFirst], [null, null, characterFirst]]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Domain VALUE cannot bypass the reviewer's CHAR IN constraint")]
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Domain VALUE cannot bypass the CHAR IN constraint")]
     public async Task In_DomainValue_ShouldRejectReviewWrite()
     {
         // Arrange

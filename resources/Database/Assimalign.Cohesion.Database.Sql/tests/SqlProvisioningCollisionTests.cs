@@ -50,7 +50,7 @@ public sealed class SqlProvisioningCollisionTests
         database.Catalog.SchemaState.ShouldBeNull();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Review fix: touched-table SELECT and DDL wait and bind the published schema (#1778)")]
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Schema publication: touched-table SELECT and DDL wait and bind the published schema (#1778)")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ApplySchemaAsync_ReviewTouchedStatement_ShouldWaitAndBindNewSchema(bool ddl)
