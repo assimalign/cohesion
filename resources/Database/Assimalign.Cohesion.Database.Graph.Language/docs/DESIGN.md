@@ -4,7 +4,11 @@
 
 GQL uses the shared non-virtual QueryParser.Parse template. The model supplies protected
 grammar core; the base constructs the profile lexer and runs analyzers.
-The grammar stamps the complete statement text before analyzers read it, including CALL bodies.
+The grammar sets the complete statement text once on the root and each CALL body before analysis.
+Parentheses reuse the enclosed query node. The parser assigns operand text only when a conjunction
+retains that node as a child. Grouped operands and operands inside CALL share the complete source.
+Plain operands outside CALL retain the source from their first token through their last.
+Intermediate nodes created while folding a chain of conjunctions have no text of their own.
 GQL opts into base-owned serialization through analyzer completion, preserving its existing per-instance gate.
 The [Language audit](../../Assimalign.Cohesion.Database.Language/docs/DESIGN.md#parser-and-analyzer-type-shape-audit-1264)
 records the constructor, options and analyzer decisions. Grammar, diagnostics and conformance

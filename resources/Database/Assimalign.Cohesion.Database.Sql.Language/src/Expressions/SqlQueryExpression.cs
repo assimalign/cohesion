@@ -9,25 +9,17 @@ using Assimalign.Cohesion.Database.Language;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Language.SqlQueryExpression.DebugView))]
 public class SqlQueryExpression : QueryExpression
 {
-    private string? _statementText;
-
     /// <summary>
     /// Initializes a new <see cref="SqlQueryExpression"/>.
     /// </summary>
     /// <param name="commandType">The inferred top-level command type.</param>
-    /// <param name="text">The raw statement text.</param>
-    /// <param name="location">The expression location in source text.</param>
+    /// <param name="text">The raw statement text, or null if the parser will supply it later.</param>
+    /// <param name="location">The source span, or null for an empty span at the start of line one.</param>
     public SqlQueryExpression(SqlQueryCommandType commandType, string? text, Location? location)
         : base(text, location ?? Location.Create(1, 1, 0, 0))
     {
-        _statementText = text;
         CommandType = commandType;
     }
-
-    /// <summary>
-    /// Gets the raw statement text the expression was parsed from, when available.
-    /// </summary>
-    public override string? Text => _statementText ?? base.Text;
 
     /// <summary>
     /// Gets the inferred SQL command type.
@@ -35,10 +27,9 @@ public class SqlQueryExpression : QueryExpression
     public SqlQueryCommandType CommandType { get; }
 
     /// <summary>
-    /// Stamps the raw statement text after parsing (the parser owns the source span;
-    /// expression constructors do not).
+    /// Sets the raw text on the statement root after parsing.
     /// </summary>
-    internal void SetStatementText(string text) => _statementText = text;
+    internal void SetStatementText(string text) => SetText(text);
 
     // The nesting the parser measured over the statement this node roots; 0 on any other node.
     private int _measuredNesting;

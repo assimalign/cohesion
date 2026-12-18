@@ -20,7 +20,7 @@ public sealed class DocumentWindowFreeAllocationTests
     private readonly ITestOutputHelper _output;
     public DocumentWindowFreeAllocationTests(ITestOutputHelper output) { _output = output; }
 
-    [Fact(DisplayName = "Cohesion Test [Documents] - Window-free JOIN planning keeps baseline allocation bytes (#1805)")]
+    [Fact(DisplayName = "Cohesion Test [Documents] - Window-free JOIN: Should keep exact planning allocations")]
     public async Task Plan_WindowFreeJoin_ShouldKeepExactAllocationBytesAsync()
     {
         // Arrange
@@ -46,7 +46,7 @@ public sealed class DocumentWindowFreeAllocationTests
         }, CancellationToken.None);
         // Assert
         _output.WriteLine($"JOIN bytes={bytes}; architecture={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
-        bytes.ShouldBe(11768L); // Includes one 8-byte index options reference.
+        bytes.ShouldBe(11752L); // Includes one 8-byte index options reference.
     }
     [Fact(DisplayName = "Cohesion Test [Database] - Window-free NestedChildren iterator retains base instance fields (#1805)")]
     public void Inspect_SharedIterator_ShouldKeepBaseFieldCount()
