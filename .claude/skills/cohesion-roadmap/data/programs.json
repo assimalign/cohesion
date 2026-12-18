@@ -374,7 +374,7 @@
       "wbs": "L03.02.01.46",
       "epic": 31,
       "boardStatus": "Backlog",
-      "planDoc": "docs/programs/DATABASE_PROGRAM_PLAN.md (sequencing); the step design lives in the issue bodies",
+      "planDoc": "GitHub Project #13 (Priority and Wave fields); the step design lives in the issue bodies",
       "summary": "Three ordered steps that took the random-insert benchmark from 22k to 315k-658k rows/s and cut warm journal volume per touched page from 16,460 B to 51 B.",
       "linear": true,
       "phases": [

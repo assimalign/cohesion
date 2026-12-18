@@ -87,20 +87,18 @@ contract and validates scalars while planning.
 
 ## Standard decision (#193)
 
-The owner selected **ISO/IEC 39075:2024 GQL** on **2026-09-17**, following
-`DATABASE_PROGRAM_PLAN.md`. ISO GQL provides a ratified, independently governed standard and a
-portability target for the graph engine; openCypher's vendor-centered governance was the rejected
-alternative. This records the owner decision independently of the feature list and chat transcript.
-The GitHub issue may still require an administrative close; this implementation does not post to it.
+The owner selected **ISO/IEC 39075:2024 GQL** as the graph query standard on 2026-09-17. Its
+independent governance gives the engine a stable portability target. openCypher was the rejected
+alternative because its governance centers on one vendor. The [supported-clause matrix](#supported-clause-matrix)
+defines the executable subset and identifies Cohesion extensions.
 
 [ISO's publication record](https://www.iso.org/standard/76120.html) identifies the first edition as
 published in April 2024 and describes its property-graph data structures and operations. The
 [standard editors' status page](https://www.gqlstandards.org/) records publication and the standards
-committee process. These are the standard-selection references, not a claim that this MVP implements
-every mandatory ISO feature.
+committee process.
 
-The implemented syntax is an explicitly bounded subset. **`INSERT` is the only statement for
-inserting graph patterns.** The parser builds a `GqlInsertStage` and the renderer writes `INSERT`.
+**`INSERT` is the only statement for inserting graph patterns.** The parser builds a
+`GqlInsertStage` and the renderer writes `INSERT`.
 Schema definitions and `MERGE ... ON CREATE SET` use the `CREATE` keyword.
 Database-scoped catalog `SHOW` statements are a Cohesion extension. Repeated colon labels and `!=` are accepted conveniences: `:A:B`
 builds the same tree as ISO `:A&B`. The convenience repeats plain names only, so mixing repeated
@@ -366,6 +364,7 @@ The function table advertises the aggregates and core scalar functions listed be
 | `DELETE` | Bound node/relationship variables following a match | Refuses deleting a node that still has incident relationships |
 | `DETACH DELETE` | Bound node/relationship variables following a match | Deletes incident relationships with the node in one transaction |
 | `SHOW` | `LABELS`, `RELATIONSHIP TYPES`, `PROPERTY KEYS`, `INDEXES`, `CONSTRAINTS`, `CURRENT GRAPH TYPE`, or `OBJECT OWNERSHIP`; Cohesion extension | Returns typed, read-only metadata from the session database's catalog snapshot |
+| `SAVEPOINT`, `RELEASE [SAVEPOINT]`, `ROLLBACK TO [SAVEPOINT]` | Standalone named controls, a Cohesion extension | Operate on the session's explicit transaction through [Execute](#explicit-transaction-text-1540-d5) |
 | `ALTER CURRENT GRAPH TYPE` | Mode alone or SET, ADD, ALTER or DROP with a flat type body and optional mode suffix | Validates and atomically publishes declarations and mode |
 | `CREATE/DROP INDEX` | Exact and text node indexes, full-text, vector and point indexes on nodes or relationships, optional names and conditionals | Transactional discovery and physical/catalog coordination |
 | `SEARCH` | One named element after MATCH, an index identifier, a FOR expression and optional score alias | Full-text accepts an optional limit. Vector requires a limit and allows a predicate inside the scan |
@@ -395,7 +394,10 @@ return-after-delete are not accepted.
 The executable grammar is:
 
 ```text
-statement    := (query | EXPLAIN query | catalog | schema-ddl) [';']
+statement    := (query | EXPLAIN query | catalog | schema-ddl | transaction) [';']
+transaction  := START TRANSACTION | BEGIN [TRANSACTION] | COMMIT | ROLLBACK
+              | SAVEPOINT name | RELEASE [SAVEPOINT] name
+              | ROLLBACK [WORK | TRANSACTION] TO [SAVEPOINT] name
 schema-ddl   := ALTER CURRENT GRAPH TYPE (graph-type-mode | graph-type-body [graph-type-mode])
               | standalone-schema-object
 graph-type-body := (SET | ADD | ALTER | DROP) '{' [graph-type-elements] '}'
@@ -2029,8 +2031,9 @@ CG05020/CG08021 and the preserved 64-hop path limit.
 ## Explicit transaction text (#1540, D5)
 
 START TRANSACTION, COMMIT and ROLLBACK are standalone ISO statements on Execute, using the
-existing session transaction objects. BEGIN [TRANSACTION] is a standalone alias of START TRANSACTION
-(#1725, owner decision 2026-10-25); both use Snapshot. Savepoints, transaction options,
+existing session transaction objects. BEGIN [TRANSACTION] is an alias for START TRANSACTION.
+Both start a Snapshot transaction. Execute also accepts the
+[named savepoint controls](#savepoint-grammar-and-rendering-1726-xt-4). Transaction options,
 statement composition and EXPLAIN of transaction controls remain outside this profile.
 A failed statement aborts the transaction; subsequent work is refused with CG04007 until
 ROLLBACK. Failed COMMIT rolls back and reports failure, never silently commits. Duplicate START
@@ -2043,14 +2046,15 @@ An idle open wire transaction holds the database writer lock once it has acquire
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
 short: an idle writer blocks other writers.
 
-The parser exposes GqlQueryExpression.TransactionCommand (GqlTransactionCommand None/Start/Commit/Rollback).
+The parser records the control in `GqlQueryExpression.TransactionCommand` and the
+target of a named control in `SavepointName`.
 The server owns the connection's existing transaction, following Neo4j's
 community/bolt/src/main/java/org/neo4j/bolt/protocol/common/fsm/transition/ready/CreateTransactionStateTransition.java:63-81
 (local Neo4j clone). No code is copied, and no transaction wire message is added.
 
 The optional TRANSACTION spelling follows the local PostgreSQL grammar at
 `C:/Source/repos/postgres/postgres/src/backend/parser/gram.y:11462-11469` and
-`:11483-11485`. Graph admits only the optional TRANSACTION word: WORK, TRAN, access modes,
+`:11483-11485`. After BEGIN, Graph admits only the optional TRANSACTION word. WORK, TRAN, access modes,
 isolation levels and deferrability still report CG00002 at the first trailing token.
 
 ## Graph diagnostic conventions (#1470)
