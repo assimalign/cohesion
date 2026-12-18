@@ -12,4 +12,15 @@
   <ItemGroup>
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph" />
   </ItemGroup>
+  <!-- The allocation tests request Release even in a Debug solution. Build the engine in
+       Release too, without reapplying the Debug solution mapping to its dependencies. -->
+  <Target Name="UseReleaseReferencesForGraphAllocationFixture" AfterTargets="AssignProjectConfiguration"
+          Condition="'$(BuildingSolutionFile)' == 'true' and '$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <ProjectReferenceWithConfiguration Condition="'%(ProjectReferenceWithConfiguration.Configuration)' == 'Debug'">
+        <SetConfiguration>Configuration=Release</SetConfiguration>
+        <GlobalPropertiesToRemove>%(ProjectReferenceWithConfiguration.GlobalPropertiesToRemove);CurrentSolutionConfigurationContents;BuildingSolutionFile</GlobalPropertiesToRemove>
+      </ProjectReferenceWithConfiguration>
+    </ItemGroup>
+  </Target>
 </Project>

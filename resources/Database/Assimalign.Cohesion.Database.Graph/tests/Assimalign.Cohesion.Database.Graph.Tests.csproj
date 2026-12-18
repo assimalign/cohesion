@@ -43,9 +43,15 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph.RecoveryFixture" ReferenceOutputAssembly="false" />
 	</ItemGroup>
 	<Target Name="CopyGraphRecoveryFixture" AfterTargets="Build">
+		<PropertyGroup>
+			<_GraphRecoveryFixtureName>Assimalign.Cohesion.Database.Graph.RecoveryFixture</_GraphRecoveryFixtureName>
+			<_GraphRecoveryFixtureDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..\fixtures\$(_GraphRecoveryFixtureName)\bin\$(Configuration)\$(TargetFramework)'))</_GraphRecoveryFixtureDir>
+		</PropertyGroup>
 		<ItemGroup>
-			<GraphRecoveryFixtureOutput Include="$(MSBuildThisFileDirectory)..\fixtures\Assimalign.Cohesion.Database.Graph.RecoveryFixture\bin\$(Configuration)\$(TargetFramework)\**\*" />
+			<GraphRecoveryFixtureOutput Include="$(_GraphRecoveryFixtureDir)**\*" />
 		</ItemGroup>
+		<Error Condition="'@(GraphRecoveryFixtureOutput)' == '' Or !Exists('$(_GraphRecoveryFixtureDir)$(_GraphRecoveryFixtureName).dll')"
+		       Text="Missing recovery fixture output '$(_GraphRecoveryFixtureDir)$(_GraphRecoveryFixtureName).dll'." />
 		<Copy SourceFiles="@(GraphRecoveryFixtureOutput)"
 		      DestinationFiles="@(GraphRecoveryFixtureOutput->'$(OutDir)GraphRecoveryFixture\%(RecursiveDir)%(Filename)%(Extension)')"
 		      SkipUnchangedFiles="true" />
