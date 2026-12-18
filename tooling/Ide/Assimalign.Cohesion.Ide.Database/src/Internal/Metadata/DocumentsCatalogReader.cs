@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Client;
 using Assimalign.Cohesion.Database.Language;
-using Assimalign.Cohesion.Database.Protocol;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
@@ -35,20 +34,8 @@ internal static class DocumentsCatalogReader
     internal static async ValueTask<DocumentsCatalog> ReadAsync(DocumentConnection connection,
         CancellationToken cancellationToken = default)
     {
-        DocumentResultSet rows;
-        try
-        {
-            rows = await connection.QueryAsync("SELECT * FROM COHESION_SCHEMA.COLLECTIONS", cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (DocumentClientException error) when (error.Code == ProtocolErrorCode.ExecutionFailure
-            && error.Diagnostics is [{ Code: "CD01002" }])
-        {
-            // COLLECTIONS is the statement's only source. CD01002 means the server could not resolve it.
-            var names = await connection.GetCollectionsAsync(cancellationToken).ConfigureAwait(false);
-            return new([.. names.Select(name => new DocumentCollectionMetadata(name))], HasMetadata: false);
-        }
-
+        var rows = await connection.QueryAsync("SELECT * FROM COHESION_SCHEMA.COLLECTIONS", cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
         var indexes = await connection.QueryAsync("SELECT * FROM COHESION_SCHEMA.INDEXES", cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         var byCollection = indexes.Documents.ToLookup(row => Text(row, "COLLECTION_NAME"), StringComparer.Ordinal);
@@ -60,7 +47,7 @@ internal static class DocumentsCatalogReader
                 [.. byCollection[name].Select(index => new DocumentIndexMetadata(Text(index, "INDEX_NAME"),
                     string.Join(", ", index.GetProperty("PATHS").EnumerateArray().Select(path => path.GetString())),
                     index.GetProperty("IS_UNIQUE").GetBoolean(), index.GetProperty("INCLUDE_MISSING").GetBoolean()))]);
-        })], HasMetadata: true);
+        })]);
     }
 
     internal static async ValueTask<DocumentFieldSample> ReadFieldsAsync(DocumentConnection connection, string collection,

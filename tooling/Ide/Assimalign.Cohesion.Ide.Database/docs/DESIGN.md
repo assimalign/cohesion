@@ -160,8 +160,14 @@ column views. When a constraint name identifies multiple tables in the catalog, 
 details only where those rows agree. Indexes use `COHESION_SCHEMA.INDEXES` and its key and
 included column ordinals. Column details show length for character and binary types,
 precision and scale for NUMERIC and DECIMAL, and datetime precision for time and timestamp
-types when the catalog supplies those values. Views show their definition in details and
-load their columns on expansion. The workspace maps cached records to node properties.
+types when the catalog supplies those values. The column query left joins
+`INFORMATION_SCHEMA.COLUMNS` to `INFORMATION_SCHEMA.ELEMENT_TYPES` on catalog, schema,
+relation name and `DTD_IDENTIFIER = COLLECTION_TYPE_IDENTIFIER`. One round trip supplies
+both scalar and array columns for a table or view. For `ARRAY`, the description and
+**Data type** use the element declaration followed by `[]`, including `INTEGER[]`,
+`TEXT[]` for unbounded `CHARACTER VARYING`, and modifiers such as `VARCHAR(4)[]`.
+The engine currently supports one dimension. Views show their definition in details
+and load their columns on expansion. The workspace maps cached records to node properties.
 The next fetch of a database's children clears the cache before reading again. Catalog
 reads use the same serial session gate as Run Query.
 
@@ -174,11 +180,12 @@ database has set a type. Its details show the mode and canonical definition. A l
 relationship type can preview its first 100 matches. SQL and GQL previews double embedded
 quotes in each server-provided identifier, and their node ids escape each segment. An
 incoming node id selects a registered preview.
-An unavailable catalog produces **Catalog unavailable** under the requested node.
+A failed catalog read produces **Catalog unavailable** under the requested node.
+Its description includes the client's error message.
 
 ### System catalog
 
-SQL, Documents and Graph append one **System** folder after the database's ordinary children.
+All five models append one **System** folder after the database's ordinary children.
 It starts collapsed. Opening the database performs its usual catalog queries. The System branch
 loads its own metadata on expansion and waits for a preview action to run a query for rows.
 **Running locally** uses the same workspace and folder as a saved connection.
@@ -212,13 +219,51 @@ The Graph branch lists **Labels**, **Relationship types**, **Property keys**, **
 corresponding `SHOW` statement in Details. **Run** opens a GQL document and shows the statement's
 result table. Expanding the folder uses the statement names already known to the tool.
 
-Key-Value exposes key scans and item operations. Blob exposes container listing and ownership.
-Their System folders depend on the pending engine catalog calls.
+Expanding a Key-Value database calls `KeyValueConnection.GetKeySpacesAsync`. Each key space
+appears under its primary index name, with the index kind and uniqueness beside it. Details
+include the database, key space ID and entry space format version. **Browse keys** stays on
+the database because a scan accepts key bounds or a prefix and has no key space selector.
+
+Key-Value **System** contains **Functions** followed by **Statistics**. Each database
+has one implicit key space. Expanding **System** calls `GetStatisticsAsync` once under
+the session gate. The engine reads a fixed record. **Entries** counts live entries and
+**Key and value bytes** sums the byte lengths of their keys and values before encoding.
+This excludes indexes, previous versions and file overhead. **Approximate size** displays
+the same byte count in powers of 1,024 with one decimal place. The description combines
+the entry count and size. Counts use invariant grouping.
+
+Expanding **Functions** calls
+`GetFunctionsAsync` under the same session gate as key scans. Each registered overload has
+its own leaf in server order. The signature uses the SQL function catalog's native type names.
+Details include the parameter and return types and whether the body receives null inputs.
+An empty registration list yields no children.
+
+The workspace caches successful reads until the database branch refreshes.
+If the statistics read fails, **Catalog unavailable** appears beside **Functions**.
+If the function list fails, the error appears under **Functions**. **System** remains
+available after a failed key space read.
+
+Blob **System** has one leaf, **Container statistics**. Expanding the folder does no wire
+work. **Show statistics** drains a fresh `GetContainersAsync` listing, then calls
+`GetContainerStatisticsAsync` sequentially for the first 100 names under the session gate.
+The separate action and cap bound the number of catalog walks, each of which grows with
+the container's blob count. The table follows listing order and excludes names known only
+from **Open a container by name**. Each row shows the container, blob count, exact content
+bytes, binary size and latest modification time in ISO 8601 UTC. Empty containers have two
+zero counts and a blank timestamp. The full count in `TableView.TotalRowCount` lets the host
+report truncation.
+
+The panel reports listing and statistics failures with the client's error message.
+If an `ExecutionFailure` closes the connection during a statistics read, the
+container may have been deleted since the listing. The workspace reconnects and
+checks a fresh listing. It skips the row and continues with the original names
+only if the container has disappeared.
 
 ### Documents catalog
 
 Each catalog load reads `COHESION_SCHEMA.COLLECTIONS` and `COHESION_SCHEMA.INDEXES`
-once through `DocumentConnection.QueryAsync`. A collection keeps its **Select first 100
+once through `DocumentConnection.QueryAsync`. The workspace publishes the catalog only
+after both queries succeed. A collection keeps its **Select first 100
 documents** action and displays its catalog, owner, owning schema and index count.
 It lists **Fields** first, followed by **Indexes**.
 
@@ -243,11 +288,6 @@ reports each returned kind's count.
 
 The **Indexes** folder lists the ordered key paths and shows the unique and include
 missing flags. An empty **Indexes** folder has no children.
-
-An `ExecutionFailure` with the single `CD01002` diagnostic from the `COLLECTIONS`
-query identifies an older server that cannot resolve that source. That catalog load
-uses `GetCollectionsAsync` and displays collection leaves with their preview action.
-Other wire errors follow the usual catalog failure path.
 
 The workspace shares a cached catalog and per-collection samples between the tree
 and OQL completion. Opening a database branch anew and successful collection or
@@ -275,13 +315,12 @@ as their description. If a name appears in the catalog, the listed node represen
 with the same id. Re-expansion clears the listing cache and reloads the server's
 snapshot, so a dropped container disappears unless it was also opened by name.
 
-The client reports a missing `blob.container-list` capability locally as a
-`BlobClientException` with `ExecutionFailure` and a message starting with `CB07001`.
-The workspace checks that prefix because the client exposes neither the negotiated
-capabilities nor a distinct error code. It returns the original opened-only tree,
-with the connection still available for browsing and uploads. Other wire failures
-show **Catalog unavailable** followed by the opened names. An interrupted listing
-publishes no partial results.
+If listing fails, the tree shows **Catalog unavailable**, followed by the names
+opened manually and then **System**. An interrupted listing publishes no partial results.
+A TCP close can reach the client between the workspace's connection check and
+the first enumeration step.
+The workspace treats the resulting `ObjectDisposedException` as a wire failure only
+when the Blob rental is closed.
 
 ### Query execution
 

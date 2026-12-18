@@ -22,6 +22,44 @@ namespace Assimalign.Cohesion.Ide.Database.Tests;
 public sealed class MetadataTests
 {
     /// <summary>
+    /// Array columns use their element declarations, including when a view changes their ordinals.
+    /// </summary>
+    /// <returns>The SQL table and view column checks.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Catalog: Should show SQL array element types in column descriptions and Details")]
+    public async Task GetChildren_ArrayColumns_ShouldShowElementTypesAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = SqlDatabaseEngine.CreateBuilder("ide-arrays");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Sql", await program.StartAsync(engine, token), token);
+        const string setup = """
+            CREATE TABLE samples (id INTEGER, readings INTEGER[] NOT NULL, tags TEXT[], codes VARCHAR(4)[], prices NUMERIC(8,2)[]);
+            CREATE VIEW tagged AS SELECT tags, readings FROM samples;
+            """;
+        ShouldSucceed(await ide.ExecuteAsync(new("sql", setup, database.Id), token));
+
+        // Act
+        var dbo = (await ide.ChildrenAsync(database, token))[0];
+        var folders = await ide.ChildrenAsync(dbo, token);
+        var table = (await ide.ChildrenAsync(folders[0], token)).ShouldHaveSingleItem();
+        var columns = await ide.ChildrenAsync((await ide.ChildrenAsync(table, token))[0], token);
+        var view = (await ide.ChildrenAsync(folders[1], token)).ShouldHaveSingleItem();
+        var projected = await ide.ChildrenAsync((await ide.ChildrenAsync(view, token))[0], token);
+
+        // Assert
+        columns.Select(node => node.Description).ShouldBe(
+            ["integer", "INTEGER[], not null", "TEXT[]", "VARCHAR(4)[]", "NUMERIC(8,2)[]"]);
+        columns.Select(node => Property(node, "Data type")).ShouldBe(
+            ["integer", "INTEGER[]", "TEXT[]", "VARCHAR(4)[]", "NUMERIC(8,2)[]"]);
+        projected.Select(node => node.Description).ShouldBe(["TEXT[]", "INTEGER[]"]);
+    }
+
+    /// <summary>
     /// Checks SQL metadata, object ordering, empty folders and a refresh after Run Query.
     /// </summary>
     /// <returns>The SQL tree check.</returns>

@@ -132,8 +132,12 @@ internal sealed class WireSession : IAsyncDisposable
         }
     }
 
-    public static bool IsFailure(Exception exception) => exception is SqlClientException or DocumentClientException
-        or GraphClientException or KeyValueClientException or BlobClientException or DatabaseClientException or ProtocolException;
+    // The transport can close after ConnectAsync checks IsOpen but before the Blob client
+    // starts the exchange (on the first MoveNextAsync for a listing). Its guard then throws
+    // ObjectDisposedException. Only treat that as a wire failure for a closed Blob rental.
+    public bool IsFailure(Exception exception) => exception is SqlClientException or DocumentClientException
+        or GraphClientException or KeyValueClientException or BlobClientException or DatabaseClientException or ProtocolException
+        || exception is ObjectDisposedException && _connection is BlobConnection { IsOpen: false };
 
     public static string Describe(Exception exception) => exception switch
     {
