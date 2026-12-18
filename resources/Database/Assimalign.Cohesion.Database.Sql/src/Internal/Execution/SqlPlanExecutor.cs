@@ -1280,10 +1280,10 @@ internal sealed partial class SqlPlanExecutor
 
         foreach (var metadata in metadataList)
         {
-            if (metadata.Analyzer is not null)
+            if (metadata.Posting is not null)
             {
                 if (!_indexManager.TryGetPosting(table.ObjectId, metadata.Name, out var posting))
-                { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.TextIndexUnavailable); }
+                { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.PostingIndexUnavailable); }
                 result.Add(new SqlLiveIndex(metadata, posting, _definitions.Get(table).GetKey(metadata.ColumnNames).Ordinals));
                 continue;
             }
@@ -1429,7 +1429,7 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var liveIndex in indexes)
         {
-            if (liveIndex.Metadata.Analyzer is not null) { continue; }
+            if (liveIndex.Metadata.Posting is not null) { continue; }
             if (!MatchesIndex(table, liveIndex.Metadata, values, cancellationToken: cancellationToken)) { continue; }
             if (liveIndex.Metadata.IsUnique && !PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values))
             {
@@ -1445,7 +1445,7 @@ internal sealed partial class SqlPlanExecutor
     {
         foreach (var liveIndex in indexes)
         {
-            if (liveIndex.Metadata.Analyzer is not null) { continue; }
+            if (liveIndex.Metadata.Posting is not null) { continue; }
             if (!MatchesIndex(table, liveIndex.Metadata, values, cancellationToken: cancellationToken)) { continue; }
             var key = BuildIndexKey(table, liveIndex.KeyOrdinals, values, liveIndex.Metadata.KeyOrders);
             if (liveIndex.Metadata.IsUnique && !PartialNullKey(liveIndex.Metadata, liveIndex.KeyOrdinals, values)) { hashes.Add(key.Hash()); }
@@ -1505,7 +1505,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (liveIndex.Handle is PostingIndex posting)
             {
-                await ChangePostingsAsync(statement, liveIndex, posting, values, entryReference, insert: true, cancellationToken).ConfigureAwait(false);
+                await ChangePostingsAsync(table, statement, liveIndex, posting, values, entryReference, insert: true, cancellationToken).ConfigureAwait(false);
                 continue;
             }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1561,7 +1561,7 @@ internal sealed partial class SqlPlanExecutor
         {
             if (liveIndex.Handle is PostingIndex posting)
             {
-                await ChangePostingsAsync(statement, liveIndex, posting, values, entryReference, insert: false, cancellationToken).ConfigureAwait(false);
+                await ChangePostingsAsync(table, statement, liveIndex, posting, values, entryReference, insert: false, cancellationToken).ConfigureAwait(false);
                 continue;
             }
             if (!MatchesIndex(table, liveIndex.Metadata, values, prepared: true)) { continue; }
@@ -1880,7 +1880,7 @@ internal sealed partial class SqlPlanExecutor
         {
             try
             {
-                if (index.Analyzer is not null || _indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
+                if (index.Posting is not null || _indexManager.TryGetIndex(index.TableObjectId, index.Name, out _))
                 {
                     await _indexManager.DropIndexAsync(statement.Transaction, index.TableObjectId, index.Name, cancellationToken).ConfigureAwait(false);
                 }
@@ -1968,7 +1968,7 @@ internal sealed partial class SqlPlanExecutor
             statement.ProvisioningSchema, predicate: plan.PartialIndex?.Predicate,
             predicateColumns: plan.PartialIndex?.PredicateColumns, predicateFunctionCalls: plan.PartialIndex?.PredicateFunctionCalls, keyOrders: plan.KeyOrders)
         {
-            Analyzer = plan.Analyzer,
+            Posting = plan.Posting,
             IncludedColumns = plan.IncludedColumns,
         };
         if (metadata.Predicate is not null) { _definitions.GetIndexPredicate(plan.Table, metadata, cancellationToken); }
@@ -2119,6 +2119,8 @@ internal sealed partial class SqlPlanExecutor
         SqlStatementContext statement,
         CancellationToken cancellationToken)
     {
+        if (access is SqlSpatialPath spatial)
+        { return SpatialRows(table, spatial, statement, cancellationToken); }
         if (access is SqlFullTextPath text)
         { return SearchRows(table, text, statement, cancellationToken); }
         if (access is SqlCoveredIndexPath covered)

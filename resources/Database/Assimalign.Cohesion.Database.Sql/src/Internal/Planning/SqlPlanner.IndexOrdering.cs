@@ -90,7 +90,7 @@ internal sealed partial class SqlPlanner
         out SqlIndexSeekPath? seek, out string? proof, out bool reverse)
     {
         seek = null; proof = null; reverse = false;
-        if (index.Analyzer is not null) { return false; }
+        if (index.Posting is not null) { return false; }
         if (original is SqlIndexSeekPath chosen)
         {
             if (ReferenceEquals(chosen.Index, index)) { seek = chosen; }

@@ -197,7 +197,7 @@ public sealed partial class SqlCatalog
                         index.IsUnique, index.Owner, index.OwningSchema, index.IsPrimaryKey,
                         index.Predicate is null ? null : checkExpressions[index.Name], index.PredicateColumns.Select(RenameColumn).ToArray(), index.PredicateFunctionCalls, index.KeyOrders)
                     {
-                        Analyzer = index.Analyzer,
+                        Posting = index.Posting,
                         IncludedColumns = index.IncludedColumns.Count == 0 ? [] : index.IncludedColumns.Select(RenameColumn).ToArray()
                     };
                     indexes.Add((slot, replacement, EncodeIndex(replacement)));

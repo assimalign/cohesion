@@ -421,7 +421,7 @@ internal sealed partial class SqlPlanExecutor
                 foreach (var index in roots)
                 {
                     var definition = new IndexDefinition(index.Name, index.Kind, index.IsUnique);
-                    if (index.Analyzer is not null)
+                    if (index.Posting is not null)
                     {
                         await _indexManager.CreatePostingAsync(statement.Transaction, index.TableObjectId, rootOwners[index],
                             definition, false, cancellationToken).ConfigureAwait(false);
@@ -672,7 +672,7 @@ internal sealed partial class SqlPlanExecutor
 
     private static bool SameJointIndex(SqlCatalogIndex index, SqlCatalogIndex old)
         => old.Name.Equals(index.Name, StringComparison.OrdinalIgnoreCase) && old.IsUnique == index.IsUnique &&
-            old.Analyzer == index.Analyzer && old.IsPrimaryKey == index.IsPrimaryKey && old.Predicate == index.Predicate && old.KeyOrders.SequenceEqual(index.KeyOrders) &&
+            old.Posting == index.Posting && old.IsPrimaryKey == index.IsPrimaryKey && old.Predicate == index.Predicate && old.KeyOrders.SequenceEqual(index.KeyOrders) &&
             old.ColumnNames.SequenceEqual(index.ColumnNames, StringComparer.OrdinalIgnoreCase) &&
             old.IncludedColumns.SequenceEqual(index.IncludedColumns, StringComparer.OrdinalIgnoreCase);
 }

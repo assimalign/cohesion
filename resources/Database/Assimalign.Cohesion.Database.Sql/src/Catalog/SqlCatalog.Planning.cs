@@ -45,6 +45,9 @@ public sealed partial class SqlCatalog
                     slot.Index.Kind != tree.Definition.Kind || slot.Index.IsUnique != tree.Definition.IsUnique || !roots.Add(tree.RootPageId) ||
                     !owners.Add(PhysicalIndexOwner(tree)))
                 { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
+                if (slot.Index.Spatial is { } spatial &&
+                    !spatial.Accepts(FindTableByObjectId(group.Key)?.FindColumn(slot.Index.ColumnNames[0])))
+                { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
                 indexes[position++] = slot.Index;
             }
             _tableIndexes.Add(group.Key, indexes);

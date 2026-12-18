@@ -19,16 +19,21 @@ Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1
 Typed declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. When key orders are
-omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 49 stores the ordered
+omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 50 stores the ordered
 columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
 covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
 rows fetched on IndexOnlyScan.
 
-CREATE INDEX supports USING FULLTEXT on character columns. Format 49 stores
+CREATE INDEX supports USING FULLTEXT on character columns. Format 50 stores
 posting roots and versioned analyzer descriptions. A matching to_tsvector
 expression can use the index for @@ and descending rank queries with LIMIT.
 See the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
 for configurations, operators and limits.
+
+CREATE INDEX supports USING SPATIAL on geometry with a declared SRID and
+on geography. SQL format 50 stores the method and effective planar bounds.
+See [spatial indexes](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#spatial-indexes)
+for the supported predicates and exact evaluation rules.
 
 Partial indexes use proven local predicates for seeks, ranges, subset scans, joins and joined DML.
 Conservative implication also supports ON CONFLICT target-WHERE inference; EXPLAIN reports the

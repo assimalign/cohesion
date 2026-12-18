@@ -103,14 +103,17 @@ public sealed partial class SqlQueryParser
 
         var table = ParseUnaliasedTableReference(ref lexer);
 
+        var method = SqlIndexMethod.BTree;
         string? config = null;
+        SqlSpatialExtent? extent = null;
         if (IsKeyword(ref lexer, "USING"))
         {
             Advance(ref lexer);
-            if (!IsWord(ref lexer, "FULLTEXT")) { AddExpectedDiagnostic(ref lexer, "FULLTEXT"); }
-            else { Advance(ref lexer); }
-            config = "english";
-            if (isUnique) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.FullTextIndexOptions); }
+            if (IsWord(ref lexer, "FULLTEXT")) { method = SqlIndexMethod.FullText; }
+            else if (IsWord(ref lexer, "SPATIAL")) { method = SqlIndexMethod.Spatial; }
+            else { AddExpectedDiagnostic(ref lexer, "USING FULLTEXT or USING SPATIAL"); }
+            Advance(ref lexer);
+            if (isUnique) { AddSyntaxDiagnostic(ref lexer, IndexOptionsError(method)); }
         }
 
         // Key column list: ( col [, col]* ). Every element must name a column.
@@ -130,7 +133,7 @@ public sealed partial class SqlQueryParser
                 Advance(ref lexer);
                 if (IsKeyword(ref lexer, "DESC") || IsKeyword(ref lexer, "ASC") || IsWord(ref lexer, "NULLS"))
                 {
-                    if (config is not null) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.FullTextIndexOptions); }
+                    if (method != SqlIndexMethod.BTree) { AddSyntaxDiagnostic(ref lexer, IndexOptionsError(method)); }
                     RequireSchemaClause(ref lexer, SqlClauses.IndexKeyOrder);
                 }
                 bool descending = IsKeyword(ref lexer, "DESC");
@@ -154,8 +157,14 @@ public sealed partial class SqlQueryParser
             SkipToClosingParenthesis(ref lexer);
         }
 
-        if (config is not null)
+        if (method == SqlIndexMethod.Spatial)
         {
+            if (columns.Count != 1) { AddSyntaxDiagnostic(ref lexer, ErrorMessages.SpatialIndexOptions); }
+            if (IsKeyword(ref lexer, "WITH")) { extent = ParseSpatialExtent(ref lexer); }
+        }
+        if (method == SqlIndexMethod.FullText)
+        {
+            config = "english";
             if (IsKeyword(ref lexer, "WITH"))
             {
                 Advance(ref lexer);
@@ -171,9 +180,9 @@ public sealed partial class SqlQueryParser
                 else { AddExpectedDiagnostic(ref lexer, "a configuration name in single quotes"); }
                 Expect(ref lexer, TokenType.RightParen, "')'");
             }
-            if (IsWord(ref lexer, "INCLUDE") || IsKeyword(ref lexer, "WHERE"))
-            { AddSyntaxDiagnostic(ref lexer, ErrorMessages.FullTextIndexOptions); }
         }
+        if (method != SqlIndexMethod.BTree && (IsWord(ref lexer, "INCLUDE") || IsKeyword(ref lexer, "WHERE")))
+        { AddSyntaxDiagnostic(ref lexer, IndexOptionsError(method)); }
 
         IReadOnlyList<string> includedColumns = Array.Empty<string>();
         if (IsWord(ref lexer, "INCLUDE"))
@@ -199,7 +208,51 @@ public sealed partial class SqlQueryParser
         }
 
         return new SqlCreateIndexExpression(indexName, table, columns, keyOrders, includedColumns, isUnique, ifNotExists, predicate, null,
-            Location.Create(1, 1, pos, _lastTokenEnd)) { FullTextConfig = config };
+            Location.Create(1, 1, pos, _lastTokenEnd)) { Method = method, FullTextConfig = config, SpatialExtent = extent };
+    }
+
+    private static string IndexOptionsError(SqlIndexMethod method)
+        => method == SqlIndexMethod.Spatial ? ErrorMessages.SpatialIndexOptions : ErrorMessages.FullTextIndexOptions;
+
+    private SqlSpatialExtent? ParseSpatialExtent(ref TokenLexer lexer)
+    {
+        Advance(ref lexer);
+        if (!Expect(ref lexer, TokenType.LeftParen, "'('")) { return null; }
+        Span<double> bounds = stackalloc double[4];
+        int seen = 0;
+        while (true)
+        {
+            int ordinal = IsWord(ref lexer, "XMIN") ? 0 : IsWord(ref lexer, "YMIN") ? 1 :
+                IsWord(ref lexer, "XMAX") ? 2 : IsWord(ref lexer, "YMAX") ? 3 : -1;
+            if (ordinal < 0 || (seen & (1 << ordinal)) != 0)
+            {
+                AddSyntaxDiagnostic(ref lexer, ErrorMessages.SpatialExtentOptions);
+                return null;
+            }
+            seen |= 1 << ordinal;
+            Advance(ref lexer);
+            if (!Expect(ref lexer, TokenType.Equals, "'='")) { return null; }
+            bool negative = lexer.Current.Type == TokenType.Minus;
+            if (negative || lexer.Current.Type == TokenType.Plus) { Advance(ref lexer); }
+            if (lexer.Current.Type is not (TokenType.Integer or TokenType.Float) ||
+                !double.TryParse(lexer.Current.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                !double.IsFinite(value))
+            {
+                AddSyntaxDiagnostic(ref lexer, ErrorMessages.SpatialExtentOptions);
+                return null;
+            }
+            bounds[ordinal] = negative ? -value : value;
+            Advance(ref lexer);
+            if (lexer.Current.Type != TokenType.Comma) { break; }
+            Advance(ref lexer);
+        }
+        if (seen != 15 || bounds[0] >= bounds[2] || bounds[1] >= bounds[3])
+        {
+            AddSyntaxDiagnostic(ref lexer, ErrorMessages.SpatialExtentOptions);
+            return null;
+        }
+        Expect(ref lexer, TokenType.RightParen, "')'");
+        return new SqlSpatialExtent(bounds[0], bounds[1], bounds[2], bounds[3]);
     }
 
     /// <summary>
