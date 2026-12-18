@@ -19,9 +19,9 @@ the server opens the network session.
 
 | Model | Available operations |
 | --- | --- |
-| Sql | Open a SQL document, browse tables and views by schema, or select the first 100 rows. Array columns show their element type, for example `INTEGER[]` or `TEXT[]`, in the tree and Details. The System folder groups virtual views by schema and lists built-in functions and types. |
-| Documents | Open an OQL document, browse collections with sampled fields and indexes, or select the first 100 documents. The System folder lists the four catalog collections. |
-| Graph | Open a GQL document, browse graph definitions, or inspect values and paths. The System folder runs the seven catalog `SHOW` statements. |
+| Sql | Open a SQL document, browse tables and views by schema, or select the first 100 rows. Array columns show their element type, for example `INTEGER[]` or `TEXT[]`. Table indexes show their kind and full-text analyzer when applicable. Types and domains show ownership, and enum Details list the labels in order. System groups virtual views by schema and lists built-in functions, types and type aliases. |
+| Documents | Open an OQL document, browse collections with sampled fields and indexes, or select the first 100 documents. Index Details show the kind, paths and applicable full-text, vector or planar settings. System lists the four catalog collections. |
+| Graph | Open a GQL document, browse graph definitions, or inspect values and paths. Each index appears once with its kind, labels or relationship types, property keys and applicable analyzer or vector settings. System runs the seven catalog `SHOW` statements. |
 | KeyValue | Inspect key spaces and their primary indexes. Expand **System** for registered **Functions** and database **Statistics**. **Browse keys** on the database lets you scan by prefix, inspect a full value, put or delete a key, and check ETags. |
 | Blob | Expand the database to list containers and view their ownership, or open a container by name. View **System → Container statistics**, upload several files, list blobs by prefix, and inspect, download or delete a blob. |
 

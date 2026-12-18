@@ -370,5 +370,12 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 
     private static string? Number(long? number) => number?.ToString(CultureInfo.InvariantCulture);
 
+    private static string DisplayIndexKind(string kind) => kind switch
+    {
+        "BTREE" => "b-tree",
+        "FTS" or "FULLTEXT" => "full-text",
+        _ => kind.ToLowerInvariant(),
+    };
+
     private static string YesNo(bool value) => value ? "Yes" : "No";
 }

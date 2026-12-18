@@ -50,11 +50,21 @@ internal static class SqlCatalogReader
             ORDER BY FUNCTION_NAME, PARAMETER_TYPES;
             """, cancellationToken: cancellationToken).ConfigureAwait(false);
         var types = await connection.QueryAsync("""
-            SELECT TYPE_NAME, BASE_TYPE FROM COHESION_SCHEMA.TYPES
+            SELECT TYPE_NAME, BASE_TYPE, ALIASES, OWNER, OWNING_SCHEMA FROM COHESION_SCHEMA.TYPES
             WHERE IS_SQL_DEFINED = 'YES' AND IS_DOMAIN = 'NO' ORDER BY TYPE_NAME;
             """, cancellationToken: cancellationToken).ConfigureAwait(false);
+        ILookup<string, string>? enumLabels = null;
+        if (types.Any(row => row["BASE_TYPE"] is "ENUM"))
+        {
+            var labels = await connection.QueryAsync("""
+                SELECT TYPE_NAME, LABEL FROM COHESION_SCHEMA.ENUM_LABELS ORDER BY TYPE_NAME, POSITION;
+                """, cancellationToken: cancellationToken).ConfigureAwait(false);
+            enumLabels = labels.ToLookup(row => row.GetString("TYPE_NAME"), row => row.GetString("LABEL"),
+                StringComparer.OrdinalIgnoreCase);
+        }
         var domains = await connection.QueryAsync("""
-            SELECT DOMAIN_NAME, BASE_TYPE FROM COHESION_SCHEMA.DOMAINS WHERE IS_SQL_DEFINED = 'YES' ORDER BY DOMAIN_NAME;
+            SELECT DOMAIN_NAME, BASE_TYPE, OWNER, OWNING_SCHEMA FROM COHESION_SCHEMA.DOMAINS
+            WHERE IS_SQL_DEFINED = 'YES' ORDER BY DOMAIN_NAME;
             """, cancellationToken: cancellationToken).ConfigureAwait(false);
         var owners = await connection.QueryAsync("""
             SELECT TABLE_SCHEMA, TABLE_NAME, OBJECT_TYPE, OBJECT_NAME, OWNER, OWNING_SCHEMA
@@ -65,8 +75,7 @@ internal static class SqlCatalogReader
         var ownership = new Dictionary<(SqlObjectName, string, string), SqlOwnership>();
         foreach (SqlRow row in owners)
         {
-            ownership[(RelationName(row), row.GetString("OBJECT_TYPE"), row.GetString("OBJECT_NAME"))] =
-                new SqlOwnership(row.GetString("OWNER"), row["OWNING_SCHEMA"] as string);
+            ownership[(RelationName(row), row.GetString("OBJECT_TYPE"), row.GetString("OBJECT_NAME"))] = ReadOwnership(row);
         }
 
         var tablesBySchema = tables.Select(row =>
@@ -91,8 +100,8 @@ internal static class SqlCatalogReader
                 .Select(schema => new SqlSchemaMetadata(schema, [.. tablesBySchema[schema]], [.. viewsBySchema[schema]],
                     [.. sequencesBySchema[schema]]))],
             [.. functions.Select(ReadFunction)],
-            [.. types.Select(ReadType)],
-            [.. domains.Select(row => new SqlDomainMetadata(row.GetString("DOMAIN_NAME"), row.GetString("BASE_TYPE")))],
+            [.. types.Select(row => ReadType(row, ReadOwnership(row), enumLabels))],
+            [.. domains.Select(row => new SqlDomainMetadata(row.GetString("DOMAIN_NAME"), row.GetString("BASE_TYPE"), ReadOwnership(row)))],
             ownership);
     }
 
@@ -104,10 +113,10 @@ internal static class SqlCatalogReader
             FROM COHESION_SCHEMA.FUNCTIONS WHERE IS_BUILT_IN = 'YES' ORDER BY FUNCTION_NAME, PARAMETER_TYPES;
             """, cancellationToken: cancellationToken).ConfigureAwait(false);
         var types = await connection.QueryAsync("""
-            SELECT TYPE_NAME, BASE_TYPE FROM COHESION_SCHEMA.TYPES
+            SELECT TYPE_NAME, BASE_TYPE, ALIASES FROM COHESION_SCHEMA.TYPES
             WHERE IS_SQL_DEFINED = 'NO' AND IS_DOMAIN = 'NO' ORDER BY TYPE_NAME;
             """, cancellationToken: cancellationToken).ConfigureAwait(false);
-        return new([.. functions.Select(ReadFunction)], [.. types.Select(ReadType)]);
+        return new([.. functions.Select(ReadFunction)], [.. types.Select(row => ReadType(row))]);
     }
 
     internal static async ValueTask<IReadOnlyList<SqlColumnMetadata>> ReadSystemColumnsAsync(SqlConnection connection,
@@ -235,16 +244,39 @@ internal static class SqlCatalogReader
             }
         }
 
-        return new SqlTableDetails(columns, keys, [.. indexes.GroupBy(row => row.GetString("INDEX_NAME")).Select(group =>
+        return new SqlTableDetails(columns, keys, [.. indexes.GroupBy(row => row.GetString("INDEX_NAME"))
+            .Select(group => ReadIndex(group, ownership.GetValueOrDefault((name, "INDEX", group.Key))))], checkConstraints);
+    }
+
+    internal static SqlIndexMetadata ReadIndex(IGrouping<string, SqlRow> rows, SqlOwnership? ownership)
+    {
+        const string fullText = "FULLTEXT (";
+        var keys = new List<SqlIndexColumn>();
+        var included = new List<string>();
+        string? analyzer = null;
+        foreach (var row in rows)
         {
-            SqlRow first = group.First();
-            return new SqlIndexMetadata(group.Key,
-                [.. group.Where(row => row["DIRECTION"] is not "INCLUDE").Select(row => new SqlIndexColumn(
-                    row.GetString("COLUMN_NAME"), row["DIRECTION"] is "DESC", row["NULL_PLACEMENT"] as string))],
-                [.. group.Where(row => row["DIRECTION"] is "INCLUDE").Select(row => row.GetString("COLUMN_NAME"))],
-                IsYes(first, "IS_UNIQUE"), IsYes(first, "IS_PRIMARY_KEY"), first["PREDICATE"] as string,
-                ownership.GetValueOrDefault((name, "INDEX", group.Key)));
-        })], checkConstraints);
+            string column = row.GetString("COLUMN_NAME");
+            string? direction = row["DIRECTION"] as string;
+            if (direction == "INCLUDE")
+            {
+                included.Add(column);
+                continue;
+            }
+
+            // DIALECT.md documents the analyzer in DIRECTION on every full-text key.
+            if (direction is not null && direction.StartsWith(fullText, StringComparison.Ordinal)
+                && direction.EndsWith(')') && direction.Length > fullText.Length + 1)
+            {
+                analyzer ??= direction[fullText.Length..^1];
+                direction = null;
+            }
+            keys.Add(new SqlIndexColumn(column, direction, row["NULL_PLACEMENT"] as string));
+        }
+
+        var first = rows.First();
+        return new SqlIndexMetadata(rows.Key, keys, included, IsYes(first, "IS_UNIQUE"), IsYes(first, "IS_PRIMARY_KEY"),
+            first["PREDICATE"] as string, analyzer, ownership);
     }
 
     private static SqlForeignReference ReadReference(IEnumerable<SqlRow> rows)
@@ -270,7 +302,15 @@ internal static class SqlCatalogReader
         row.GetString("FUNCTION_KIND"), row["PARAMETER_TYPES"] as string, row["RETURN_TYPE"] as string,
         row["VOLATILITY"] as string, row["NULL_BEHAVIOR"] as string);
 
-    private static SqlTypeMetadata ReadType(SqlRow row) => new(row.GetString("TYPE_NAME"), row.GetString("BASE_TYPE"));
+    private static SqlTypeMetadata ReadType(SqlRow row, SqlOwnership? ownership = null, ILookup<string, string>? enumLabels = null)
+    {
+        string name = row.GetString("TYPE_NAME");
+        string baseType = row.GetString("BASE_TYPE");
+        return new(name, baseType, (row["ALIASES"] as string)?.Trim(),
+            baseType == "ENUM" && enumLabels is not null ? [.. enumLabels[name]] : null, ownership);
+    }
+
+    private static SqlOwnership ReadOwnership(SqlRow row) => new(row.GetString("OWNER"), row["OWNING_SCHEMA"] as string);
 
     private static SqlObjectName RelationName(SqlRow row) => new(row.GetString("TABLE_SCHEMA"), row.GetString("TABLE_NAME"));
 
