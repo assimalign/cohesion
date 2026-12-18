@@ -765,6 +765,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         public override void DropStorage(string databaseName) => _inner.DropStorage(databaseName);
 
         public override bool StorageExists(string databaseName, bool catalog) => _inner.StorageExists(databaseName, catalog);
+        internal override IEnumerable<DatabaseName> GetDatabaseNames() => _inner.GetDatabaseNames();
     }
 
     private static async Task<int[]> IdsAsync(SqlDatabaseSession session, string sql, object parameter)

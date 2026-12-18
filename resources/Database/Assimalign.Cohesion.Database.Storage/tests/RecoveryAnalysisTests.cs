@@ -38,9 +38,9 @@ public sealed class RecoveryAnalysisTests
             // Act: the oracle's first two passes were copied verbatim from 179db17d1.
             var expected = BaseStorageRecovery.Plan(baseData, baseJournal, protectedPages);
             var analysis = fusedJournal.ReadRecoveryAnalysis(CancellationToken.None, out _);
-            var actual = analysis.Pages.Where(entry => !protectedPages.Contains(entry.Key)
-                && (entry.Value.Committed || (entry.Key + 1) * Page.Size <= originalLength))
-                .Select(entry => (entry.Key, entry.Value.LastLsn, entry.Value.Committed)).OrderBy(entry => entry.Key);
+            var plans = StorageRecovery.GetPlans(analysis, originalLength, protectedPages, CancellationToken.None);
+            var records = baseJournal.ReadSequential().ToArray();
+            var actual = plans.Select(entry => (entry.Key, entry.Value.LastLsn, entry.Value.Committed)).OrderBy(entry => entry.Key);
 
             // Assert: classification, last applicable record, committed-page flag and exclusions.
             analysis.MaxSequence.ShouldBe(expected.MaxSequence, $"seed {seed}");
@@ -49,10 +49,24 @@ public sealed class RecoveryAnalysisTests
             actual.ShouldBe(expected.Pages.Select(entry => (entry.Key, entry.Value.LastLsn, entry.Value.Committed))
                 .OrderBy(entry => entry.Key), $"seed {seed}");
 
+            var counts = records.Where(record => BaseStorageRecovery.IsPageRecord(record.Type)
+                && expected.Pages.ContainsKey(record.PageId)
+                && (record.Type == JournalRecordType.FullPageImage || expected.Committed.Contains(record.TransactionSequence)))
+                .CountBy(record => (long)record.PageId).OrderBy(pair => pair.Key);
+            plans.Select(entry => KeyValuePair.Create(entry.Key, entry.Value.RecordCount))
+                .OrderBy(pair => pair.Key).ShouldBe(counts, $"seed {seed}");
+            var summary = fusedJournal.GetRecoverySummary();
+            summary.Sequences.Order().ShouldBe(records.Where(record => record.Type != JournalRecordType.Checkpoint)
+                .Select(record => record.TransactionSequence).Append(12L).Append(20L).Distinct().Order(), $"seed {seed}");
+            summary.CommittedSequences.Order().ShouldBe(expected.Committed.Order(), $"seed {seed}");
+
             // Act: compare the original redo as well, including its bounded cache retirements.
             int capacity = seed % 4 + 1;
             var baseResult = BaseStorageRecovery.Run(baseData, baseJournal, false, protectedPages, capacity);
-            var fusedResult = StorageRecovery.Run(fusedData, fusedJournal, false, protectedPages, capacity);
+            using var replayJournal = StorageJournal.Create(new MemoryStream(bytes));
+            using var staged = new StorageRecoveryBuffer(capacity);
+            replayJournal.EnsureInitialized(staged: staged);
+            var fusedResult = StorageRecovery.Run(fusedData, replayJournal, false, protectedPages, capacity, staged: staged);
 
             // Assert: intermediate page writes in order, their complete checksums, and final bytes.
             fusedResult.MaxSequence.ShouldBe(baseResult.MaxSequence, $"seed {seed}");
@@ -61,6 +75,143 @@ public sealed class RecoveryAnalysisTests
             fusedMedium.Writes.ShouldBe(baseMedium.Writes, $"seed {seed}");
             fusedMedium.ToArray().ShouldBe(baseMedium.ToArray(), $"seed {seed}");
         }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Recovery: grouped writes match ordered replay across one and two page ranges")]
+    public void Run_SeededOrderedJournal_ShouldMatchBaseDataFile()
+    {
+        for (int seed = 0; seed < 1_000; seed++)
+        {
+            // Arrange
+            byte[] bytes = RecoveryJournalScenario.Create(seed, ordered: true);
+            var protectedPages = new HashSet<long> { 2, seed % 3 + 4 };
+            int capacity = seed % 2 == 0 ? 5 : 10;
+            using var expected = new RecoveryRecordingStream();
+            using var actual = new RecoveryRecordingStream();
+            var original = new byte[(seed % 9 + 1) * Page.Size];
+            new Random(seed).NextBytes(original);
+            expected.Write(original);
+            actual.Write(original);
+            using var baseData = new StorageStream(expected);
+            using var data = new StorageStream(actual);
+            using var baseJournal = StorageJournal.Create(new MemoryStream(bytes));
+            using var journal = StorageJournal.Create(new MemoryStream(bytes));
+            using var staged = new StorageRecoveryBuffer(capacity);
+
+            // Act
+            var baseline = BaseStorageRecovery.Run(baseData, baseJournal, false, protectedPages, capacity);
+            journal.EnsureInitialized(staged: staged);
+            var recovered = StorageRecovery.Run(data, journal, false, protectedPages, capacity, staged: staged);
+
+            // Assert
+            recovered.RebuiltPages.Order().ShouldBe(baseline.RebuiltPages.Order(), $"seed {seed}");
+            actual.ToArray().ShouldBe(expected.ToArray(), $"seed {seed}");
+            actual.Writes.Count.ShouldBeLessThan(expected.Writes.Count, $"seed {seed}");
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Recovery: large images cross pooled blocks and a third range uses ordered replay")]
+    [InlineData(70)]
+    [InlineData(71)]
+    public void Run_LargeImagesAcrossBlocks_ShouldMatchBaseDataFile(int pages)
+    {
+        // Arrange
+        const int capacity = 35;
+        using var medium = new MemoryStream();
+        using (var writer = StorageJournal.Create(medium, leaveOpen: true))
+        {
+            var random = new Random(1669);
+            var image = new byte[Page.Size];
+            for (long id = pages; id > 0; id--)
+            {
+                random.NextBytes(image.AsSpan(Page.HeaderSize, 7_000));
+                writer.AppendPageImage(1, (PageId)id, JournalRecordType.FullPageImage, image);
+            }
+            writer.AppendCommit(1);
+        }
+        using var expected = new RecoveryRecordingStream();
+        using var actual = new RecoveryRecordingStream();
+        using var baseData = new StorageStream(expected);
+        using var data = new StorageStream(actual);
+        using var baseJournal = StorageJournal.Create(new MemoryStream(medium.ToArray()));
+        using var journal = StorageJournal.Create(medium, leaveOpen: true);
+        using var staged = new StorageRecoveryBuffer(capacity);
+        var protectedPages = new HashSet<long> { 16, 68 };
+
+        // Act
+        BaseStorageRecovery.Run(baseData, baseJournal, false, protectedPages, capacity);
+        journal.EnsureInitialized(staged: staged);
+        StorageRecovery.Run(data, journal, false, protectedPages, capacity, staged: staged);
+
+        // Assert
+        actual.ToArray().ShouldBe(expected.ToArray());
+        if (pages > 2 * capacity) { actual.Writes.ShouldBe(expected.Writes); }
+        else { actual.Writes.Count.ShouldBeLessThan(expected.Writes.Count); }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Recovery: a replacement journal with matching counts discards the original pages")]
+    public void Run_CheckpointReplacesStagedHistory_ShouldUseReplacementImage()
+    {
+        // Arrange
+        using var medium = new MemoryStream();
+        var image = new byte[Page.Size];
+        using (var writer = StorageJournal.Create(medium, leaveOpen: true))
+        {
+            image[500] = 1;
+            writer.AppendPageImage(1, (PageId)1L, JournalRecordType.FullPageImage, image);
+            writer.AppendCommit(1);
+        }
+        using var journal = StorageJournal.Create(medium, leaveOpen: true);
+        using var data = StorageStream.FromInMemory();
+        using var staged = new StorageRecoveryBuffer(1);
+        journal.EnsureInitialized(staged: staged);
+        journal.Checkpoint([], forceDurable: false);
+        image[500] = 2;
+        journal.AppendPageImage(2, (PageId)1L, JournalRecordType.FullPageImage, image);
+        journal.AppendCommit(2);
+
+        // Act
+        StorageRecovery.Run(data, journal, false, cacheCapacity: 1, staged: staged);
+
+        // Assert
+        data.ReadPage((PageId)1L, image);
+        image[500].ShouldBe((byte)2);
+        journal.GetRecoverySummary().CommittedSequences.ShouldBe([2L]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Storage] - Recovery: an unproven final change is excluded from both page ranges")]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Run_UncommittedLastChange_ShouldDiscardProvisionalBytes(int page)
+    {
+        // Arrange
+        using var medium = new MemoryStream();
+        using (var writer = StorageJournal.Create(medium, leaveOpen: true))
+        {
+            var image = new byte[Page.Size];
+            for (int id = 1; id <= 2; id++)
+            {
+                image[500] = (byte)id;
+                writer.AppendPageImage(1, (PageId)(long)id, JournalRecordType.FullPageImage, image);
+            }
+            writer.AppendCommit(1);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(image.AsSpan(Page.LsnFieldOffset), page);
+            image[500] = 99;
+            writer.AppendPageImage(2, (PageId)(long)page, JournalRecordType.CommittedPageImage, image);
+        }
+        using var journal = StorageJournal.Create(medium, leaveOpen: true);
+        using var data = StorageStream.FromInMemory();
+        using var staged = new StorageRecoveryBuffer(1);
+
+        // Act
+        journal.EnsureInitialized(staged: staged);
+        StorageRecovery.Run(data, journal, false, cacheCapacity: 1, staged: staged);
+
+        // Assert
+        var bytes = new byte[Page.Size];
+        data.ReadPage((PageId)(long)page, bytes);
+        bytes[500].ShouldBe((byte)page);
+        PageChecksum.Verify(bytes, (PageId)(long)page);
     }
 
     [Fact(DisplayName = "Cohesion Test [Storage] - Recovery analysis: thousands of rolled-back writers recycle bounded pending page dictionaries")]
@@ -195,6 +346,24 @@ public sealed class RecoveryAnalysisTests
         medium.GetBuffer()[37] ^= 0xFF;
 
         // Act / Assert
+        journal.ReadRecoveryRecords(token).ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Storage] - Recovery CRC trust: reading the summary revokes a pending replay token")]
+    public void ReadRecoveryRecords_InterveningSummary_ShouldInvalidateToken()
+    {
+        // Arrange
+        using var medium = new MemoryStream();
+        using var journal = StorageJournal.Create(medium, leaveOpen: true);
+        journal.AppendCommit(1);
+        journal.ReadRecoveryAnalysis(CancellationToken.None, out var token);
+
+        // Act
+        var snapshot = journal.GetRecoverySummary();
+        medium.GetBuffer()[(int)medium.Length - 1] ^= 1;
+
+        // Assert
+        snapshot.CommittedSequences.ShouldContain(1L);
         journal.ReadRecoveryRecords(token).ShouldBeEmpty();
     }
 

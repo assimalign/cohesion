@@ -7,8 +7,10 @@ abstract core. Every model supplies its existing published GetInstanceSnapshot. 
 it to a new read-only list, excludes closing instances as TryGetDatabase does, retains offline
 open instances, and returns empty after disposal. It takes no engine lock, does no I/O and never
 opens, reopens or waits for a database. OfflineDatabases still names offline open instances.
-GetDatabasesAsync retains model enumeration semantics: Documents, Graph and Blob open stored
-databases through recovery; SQL and KeyValue enumerate open instances. Health reads OpenDatabases,
+GetDatabasesAsync has one rule in every model (#1091): it opens every stored database through
+recovery, skips only a name whose open throws DatabaseNotFoundException, and returns each database
+once in ordinal name order ignoring case. Any other open failure propagates and is recorded in
+FailedOpens. Health reads OpenDatabases,
 pending reopens and FailedOpens in every model. A stored database never attempted by this process
 is absent; a failed open of stored data remains Unhealthy until successful open/create/drop,
 DatabaseNotFoundException or engine disposal clears its record (#1790).
@@ -1294,7 +1296,7 @@ lifetimes that cross flows use `Created`/`Opened`/`Closed`/`Begun` (rule 8).
 
 **Keywords.** Each family of high-volume `Verbose` events has one, so a tool can take one family
 without the rest: `Workers` = `0x1`, `Sessions` = `0x2`, `Statements` = `0x4`, `Transactions` =
-`0x8`. Events without a keyword (every `Informational`, `Warning` and `Error` event) are written
+`0x8`. Events without a keyword (every `Informational`, `Warning` and `Error` event) are eligible
 whenever the level is enabled. The in-process forwarder enables every keyword of a source it
 forwards, so keywords scope out-of-process tools only.
 
@@ -1325,14 +1327,14 @@ forwards, so keywords scope out-of-process tools only.
 | 23 | `SessionOpened` | Verbose | `Sessions` | `engineName`, `database`, `sessionNumber` | the `DatabaseSession` constructor |
 | 24 | `SessionClosed` | Verbose | `Sessions` | `database`, `sessionNumber`, `failed` | `DatabaseSession.DisposeAsync`, its first call |
 | 25 | `StatementStart` | Verbose | `Statements` | `database`, `sessionNumber`, `requestKind` (the request type's name, or `Text`) | `DatabaseExecutionSession<TRequest>.ExecuteAsync` and `DatabaseLanguageSession<TRequest>.ExecuteAsync`, outermost call only; KeyValuePair wire requests use the parsed verb request type |
-| 26 | `StatementStop` | Verbose | `Statements` | `database`, `sessionNumber`, `status` (`DatabaseResultStatus` name; `Error` or `Cancelled` for a core that threw), `affectedCount` (`-1` for a core that threw), `durationMilliseconds` | the same, only for a statement whose `StatementStart` was written (`System.Net.Http`'s `RequestStop` shape); events 27 and 28 are written either way |
+| 26 | `StatementStop` | Verbose | `Statements` | `database`, `sessionNumber`, `status` (`DatabaseResultStatus` name; `Error` or `Cancelled` for a core that threw), `affectedCount` (`-1` for a core that threw), `durationMilliseconds` | the same, only for a statement whose `StatementStart` was written (`System.Net.Http`'s `RequestStop` shape); events 27 and 28 are independent of the start |
 | 27 | `SlowStatement` | Warning | — | `engineName`, `model`, `database`, `sessionNumber`, `requestKind`, `status`, `durationMilliseconds`, `thresholdMilliseconds` | the same, when the statement ran at least `SlowStatementThresholdMs` |
-| 28 | `StatementFailed` | Error | — | `database`, `sessionNumber`, `requestKind`, `code`, `exceptionType`, `durationMilliseconds` | the same: for an `Error` result, `code` is its first error diagnostic's code (its first diagnostic's when it holds no error; empty when it holds none) and `exceptionType` is empty; for a core that threw, `exceptionType` is the exception's full type name and `code` is selected from `DatabaseException.Diagnostics` by the same first-error rule, empty when absent; never the message, which can quote the statement; never for a cancellation |
+| 28 | `StatementFailed` | Error | — | `database`, `sessionNumber`, `requestKind`, `code`, `exceptionType`, `durationMilliseconds`, `suppressedCount` (int) | the same: for an `Error` result, `code` is its first error diagnostic's code (its first diagnostic's when it holds no error; empty when it holds none) and `exceptionType` is empty; for a core that threw, `exceptionType` is the exception's full type name and `code` is selected from `DatabaseException.Diagnostics` by the same first-error rule, empty when absent; never the message, which can quote the statement; never for a cancellation |
 | 29 | `TransactionBegun` | Verbose | `Transactions` | `database`, `sessionNumber`, `transactionId`, `isolationLevel` | `DatabaseSession.BeginTransactionAsync`, once the transaction is the session's |
 | 30 | `TransactionCommitted` | Verbose | `Transactions` | `transactionId`, `durationMilliseconds` (the commit's own) | `DatabaseTransaction.CommitAsync` |
 | 31 | `TransactionRolledBack` | Verbose | `Transactions` | `transactionId`, `cause` (`Rollback`, `Dispose`, `SessionClosed`) | `RollbackAsync`, `DisposeAsync` and the session's teardown, when a kernel rollback ran |
 | 32 | `TransactionAborted` | Verbose | `Transactions` | `transactionId`, `exceptionType` (the cause's; not its message, which can quote the statement) | `AbortAsync`, for the failure that aborted the transaction (the statement's own failure is event 28) |
-| 33 | `TransactionCommitFailed` | Error | — | `transactionId`, `exceptionType` (never the message: a commit is an operation, and the model's refusal of an aborted transaction's commit repeats the operation's message) | `CommitAsync`: an offline refusal, a refused or aborted commit, a kernel commit that threw; never for a cancellation before the commit started |
+| 33 | `TransactionCommitFailed` | Error | — | `transactionId`, `exceptionType` (never the message: a commit is an operation, and the model's refusal of an aborted transaction's commit repeats the operation's message), `suppressedCount` (int) | `CommitAsync`: an offline refusal, a refused or aborted commit, a kernel commit that threw; never for a cancellation before the commit started |
 | 34 | `EngineDisposeFailed` | Error | — | `engineName`, `model`, `failureCount`, `exceptionType`, `exceptionMessage` (the first failure collected) | `DatabaseEngine.DisposeAsync`, before event 7 |
 | 35 | `WorkerLaneDelayed` | Warning | — | `workerName`, `workerKind`, `database`, `reason`, `elapsedSeconds` | Stuck admission slot or capacity deferral; at most once per second per database |
 | 36 | `WorkerLaneDisposalWaiting` | Warning | — | `workerName`, `workerKind`, `database`, `elapsedSeconds` | Once per second for each running lane while disposal joins it |
@@ -1361,7 +1363,7 @@ and `TransactionCommitFailed` their exception's type. Lifecycle and infrastructu
 
 **Endings.** Every `Stop` here carries `status`, a `DatabaseResultStatus` name, and is written on every
 path that leaves its work: `StatementStop` (the returned `DatabaseResultStatus`, including `Timeout`; an exception
-becomes `Error` after `StatementFailed` or `Cancelled`), `WorkerPassStop` (`Success`, `Error`, or `Cancelled` for a pass the engine's stop
+becomes `Error` or `Cancelled`), `WorkerPassStop` (`Success`, `Error`, or `Cancelled` for a pass the engine's stop
 cancelled) and `EngineDisposeStop` (`Success`, or `Error` after `EngineDisposeFailed`), the last two
 from a `finally`.
 
@@ -1379,8 +1381,21 @@ before parsing write no root statement event. Event 10 is throttled to one per s
 with `suppressedCount`; its occurrence counter includes suppressed and disabled reports.
 Blob has no execute member; its operations use kernel, server and client events.
 
-`StatementFailed` (28) reports every enabled failure, including caller errors (#1343 Q1).
-Rate limiting this event remains open (#1576).
+The source reports `StatementFailed` (28) and `TransactionCommitFailed` (33)
+at most once per second per event, with the suppressed count on the next report.
+The final `suppressedCount` field saturates at `int.MaxValue`. Failed results and thrown
+failures share event 28's interval. When the source is enabled at Error or a more verbose
+level at completion, `total-failed-statements` includes both reported and suppressed
+failures. The disabled source neither observes nor counts statement failures.
+With the `Statements` keyword enabled at Verbose throughout the statement, each
+suppressed failure is still visible in `StatementStop`
+(26) with status `Error`. Suppression leaves `SlowStatement` (27) independent.
+
+**Shared throttle.** The root, Graph, Sql, Blob and KeyValuePair each compile the root's
+`shared/EventThrottle` module. Each source owns one `DatabaseEventThrottle` per throttled
+event id. Shared source keeps the timestamp comparison and count reset consistent while
+keeping the helper internal. Instances stay in their assembly, so the helper needs no
+public API and each source retains its own identity and counters.
 
 **Cost while nobody listens** (rule 9; #1343 D5). Every write is behind
 `IsEnabled(level, keywords)`, and every string a payload needs is computed inside that check. The
@@ -1411,12 +1426,19 @@ restores the default, so a brief tool session's threshold never outlives it; ano
 set its own loses it then too. The in-process forwarder passes no arguments and gets the default:
 `dotnet-trace collect --providers "Assimalign.Cohesion.Database:0x4:4:SlowStatementThresholdMs=250"`.
 
-**Counter.** `current-sessions` ("Current Sessions", a gauge): sessions constructed and not yet
+**Counters.** `current-sessions` ("Current Sessions", a gauge): sessions constructed and not yet
 closed, process-wide. The `DatabaseSession` constructor counts a session in and its one close
 transition counts it out, whether or not anyone listens, so a tool that attaches late reads the exact
-value. It is created on the first enable command. No per-statement counter is kept (#1343 D6,
+value. Counters are created on the first enable command. No per-statement counter is kept (#1343 D6,
 a process-global `Interlocked` on every statement is a contention point); throughput is the kernel's
 `transactions-per-second`, since every autocommit statement is one kernel transaction.
+
+`total-failed-statements` counts every failed statement that completes while the source
+is enabled at Error or a more verbose level, even if event 28 is suppressed. While the source
+is disabled, it neither observes nor counts statement failures. The failed-statement total
+costs one interlocked increment on failure and nothing on success.
+`total-failed-commits` counts every failed explicit commit with or without a listener,
+including failures whose event 33 was suppressed. Cancellations increment neither total.
 
 A worker's counts are on the worker (`FailureCount`, `ConsecutiveFailures`), and the hosting health
 aggregate reports them. The health output names a failing worker and the type of its failure only,

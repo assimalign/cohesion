@@ -57,7 +57,7 @@ public sealed partial class StorageOwnerChainTests
         storage.GetOwnerPages(17).ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Storage] - Index owner pages survive allocation rollback and reclaim after reopen")]
+    [Fact(DisplayName = "Cohesion Test [Storage] - Only committed index allocations remain in the owner directory after reopen")]
     public void FreeOwnerPages_IndexOwners_ShouldRecoverAndReclaimWithoutJoiningRowScans()
     {
         // Arrange
@@ -70,11 +70,15 @@ public sealed partial class StorageOwnerChainTests
             page.MarkDirty();
             transaction.Commit();
         }
+        PageId discarded;
         using (var rollback = storage.BeginTransaction())
         {
             using var page = storage.AllocatePageForWrite(rollback, PageType.Index, ownerId: 17);
+            discarded = page.Id;
             page.MarkDirty();
         }
+        storage.GetOwnerIndexPageCount(17).ShouldBe(1);
+        storage.FreeSpaceMap.IsAllocated(discarded).ShouldBeFalse();
         storage.GetOwnerPages(17).ShouldBeEmpty();
         storage.HasOwnerPages(17).ShouldBeFalse();
         storage.Checkpoint();
@@ -82,6 +86,8 @@ public sealed partial class StorageOwnerChainTests
         // Act
         using var recovered = ChainStorage.Open(data.CaptureDurable(), journal.CaptureDurable());
         long free = recovered.FreeSpaceMap.FreePageCount;
+        recovered.GetOwnerIndexPageCount(17).ShouldBe(1);
+        recovered.FreeSpaceMap.IsAllocated(discarded).ShouldBeFalse();
         using (var batch = recovered.BeginTransaction())
         {
             recovered.FreeOwnerPages(batch, 17, 1).ShouldBe(1);
@@ -89,12 +95,12 @@ public sealed partial class StorageOwnerChainTests
         }
         using (var batch = recovered.BeginTransaction())
         {
-            recovered.FreeOwnerPages(batch, 17, 1).ShouldBe(1);
+            recovered.FreeOwnerPages(batch, 17, 1).ShouldBe(0);
             batch.Commit();
         }
 
         // Assert
-        recovered.FreeSpaceMap.FreePageCount.ShouldBe(free + 2);
+        recovered.FreeSpaceMap.FreePageCount.ShouldBe(free + 1);
         using var repeated = recovered.BeginTransaction();
         recovered.FreeOwnerPages(repeated, 17, 1).ShouldBe(0);
         repeated.Commit();

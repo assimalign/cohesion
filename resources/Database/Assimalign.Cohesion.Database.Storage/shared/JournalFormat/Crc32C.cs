@@ -31,6 +31,8 @@ namespace Assimalign.Cohesion.Database.Storage.Internal;
 internal static class Crc32C
 {
     private const uint initialState = 0xFFFFFFFFu;
+    private const int blockSize = 512;
+    private static readonly uint[] _shift = CreateShiftTable();
 
     /// <summary>
     /// Computes the CRC-32C of <paramref name="data"/>.
@@ -51,6 +53,23 @@ internal static class Crc32C
         ref byte start = ref MemoryMarshal.GetReference(data);
         int length = data.Length;
         int offset = 0;
+
+        // Independent accumulators hide the dependency latency of a long chain of CRC
+        // instructions. Each byte is consumed once, including on the software fallback.
+        while (length - offset >= 3 * blockSize)
+        {
+            uint second = 0;
+            uint third = 0;
+            int end = offset + blockSize;
+            for (; offset < end; offset += sizeof(ulong))
+            {
+                state = BitOperations.Crc32C(state, ReadUInt64(ref Unsafe.Add(ref start, offset)));
+                second = BitOperations.Crc32C(second, ReadUInt64(ref Unsafe.Add(ref start, offset + blockSize)));
+                third = BitOperations.Crc32C(third, ReadUInt64(ref Unsafe.Add(ref start, offset + 2 * blockSize)));
+            }
+            state = Shift(Shift(state) ^ second) ^ third;
+            offset += 2 * blockSize;
+        }
 
         for (; length - offset >= sizeof(ulong); offset += sizeof(ulong))
         {
@@ -97,6 +116,24 @@ internal static class Crc32C
     /// Completes an incremental CRC computation.
     /// </summary>
     internal static uint Finalize(uint state) => ~state;
+
+    // Before the final XOR, appending a block is linear over XOR. Advance the previous
+    // state through one zero block, then XOR in the block's CRC computed from state zero.
+    // Four byte lookups give the same shift as AppendZeros(state, blockSize).
+    private static uint[] CreateShiftTable()
+    {
+        var table = new uint[4 * 256];
+        for (int i = 0; i < table.Length; i++)
+        {
+            table[i] = AppendZeros((uint)(i & 255) << (8 * (i / 256)), blockSize);
+        }
+        return table;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint Shift(uint state)
+        => _shift[(byte)state] ^ _shift[256 + (byte)(state >> 8)]
+            ^ _shift[512 + (byte)(state >> 16)] ^ _shift[768 + (byte)(state >> 24)];
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ulong ReadUInt64(ref byte source)

@@ -593,6 +593,12 @@ path to the CRC of the page with its field zeroed, the RFC 3720 B.4 vectors and 
 `123456789` check value, and every length from 0 to 9,000 bytes at all 8 alignments against
 a bitwise reference (run incrementally, one byte at a time, so every prefix costs one pass).
 
+For large inputs the checksum loop interleaves three independent 512-byte blocks. The first
+starts with the incoming state and the others with zero. Before the final XOR, appending a
+block advances the incoming CRC through 512 zeros and XORs in the zero-seeded block CRC.
+Four byte lookups implement that advance. The ordinary loop consumes the remainder. This
+hides instruction latency on page images while preserving the checksum and format.
+
 Blob and Documents use the shared `Crc32C` for complete content in chain order. Their
 catalogs store the CRC directly, so an empty blob has checksum zero. The
 [x64 Linux measurements](#content-checksum-measurements) cover page checksums, content
@@ -1031,7 +1037,8 @@ object ids, so a table scan stops decoding the whole database.
   `Page.Size - Page.HeaderSize - (SlotCount + 1) * sizeof(PageSlot) - liveRecordBytes`.
   Insert subtracts payload plus entry size, delete/purge adds the deleted length,
   and update adds old length minus new length. Compaction does not change aggregate
-  capacity. Whole-page releases remove the hint; rollback restores an unmeasured hint.
+  capacity. Rollback restores an unmeasured hint for an existing page.
+  Whole-page releases, including rolled-back allocations, remove the hint.
   Updating a measured node reorders it without allocating a replacement node. The
   current target remains the fast preference; a heap supplies a fitting older target
   without copying or walking the owner directory. Among older pages it prefers the
@@ -1094,45 +1101,46 @@ object ids, so a table scan stops decoding the whole database.
   the standalone measurements and proposed upstream fix. This changes only the test
   host configuration, keeps runner parallelism uncapped and keeps the zero-byte bound.
   Model-engine suites exercise the storage under their own GC configuration.
-- **Owner tags are WAL-covered like all page bytes.** A fresh chain page is tagged
-  *before* its first-touch pre-image (and full page image) is captured, so a rolled-back allocation
-  restores an empty page still belonging to the chain — a safe leak the owner's
-  next insert reuses.
-- **A failed allocating touch releases its reservation.** If first-touch registration
-  throws before recording a pre-image, cleanup removes the data/index directory entry,
-  stamps a reclaimed page and returns its id under transaction then owner then map locks,
-  in the same transaction-lock hold that drops the failed touch's write lock. No rival
-  can claim or commit the reservation before cleanup.
-  Cleanup performs no device I/O, preserving the original registration error. If another
-  bracket already holds the allocation through the publication window tracked by #1365,
-  that bracket retains it: cleanup must never recycle a write-locked page. Closing that
-  publication window remains separate from generation validation.
+- **Owner tags belong to the allocating bracket.** First touch captures a cleared
+  `Reclaimed` page with its id. Storage then sets the type, owner and any slot header,
+  registers the page in the appropriate directory and publishes the reservation.
+  The bracket's pre-image entry keeps the allocation owner, including owner zero,
+  even if the image spills or a later delete clears the tag.
+- **A failed allocating touch releases its reservation.** If registration fails before
+  the bracket records the pre-image, the reserved page still has its reclaimed header
+  and has no directory entry. `ReleaseFailedAllocation` drops the pin and returns the id
+  without device I/O, under the transaction lock that just released the write lock,
+  then the owner and map locks.
 - **Chain release (`FreeOwnerPages`) is transactional with commit-deferred
-  reuse.** Each page is retyped `Reclaimed` under the transaction (a rollback restores the chain
-  bytes from the pre-image, and recovery redoes the release only once it committed), but the pages
-  re-enter the free-space map and leave the directory only when the transaction
-  **commits**. Freeing eagerly would let the allocator hand a page to a new owner
-  while the release could still roll back — the rollback's pre-image would then
-  resurrect old content over live data. Deferral makes that impossible.
+  reuse.** Each page is retyped `Reclaimed` under the transaction. Commit removes
+  it from its directory and returns it to the free-space map. Rollback restores
+  pre-existing pages and releases only pages allocated by this bracket, so even
+  a page both allocated and freed by the bracket is released once. Returning
+  an id before restoring its page could let rollback overwrite the next owner's data.
 - **Bounded owner reclamation (#1443).** `FreeOwnerPages(transaction, ownerId, maximumPages)`
   snapshots only the positive batch bound, from the record directory followed by a separate
   index-page owner directory. It never copies the whole owner's page set for a bounded call.
-  `AllocatePageForWrite` can stamp an index owner before first touch; B-tree roots and every
-  split allocation pass their object id. Index pages do not enter row iteration or empty-table
-  probes. `GetOwnerIndexPages(ownerId)` exposes a sorted snapshot of this directory so SQL
+  B-tree roots and split pages pass their object id to `AllocatePageForWrite`.
+  Index pages do not enter row iteration or empty-table probes.
+  `GetOwnerIndexPages(ownerId)` exposes a sorted snapshot of this directory so SQL
   retirement admission can measure stranded-tree WAL in O(the retiring owners' index pages).
-  Open rebuilds this second directory from existing header owner fields. Allocation
-  rollback retains that tag on its empty safe-leak page, so retiring the owner also reclaims
-  abandoned trees. Each batch's free headers, directory removals and FSM updates use the existing
+  Open rebuilds this second directory from the recovered header tags. A tree whose
+  build committed before its registration failed still belongs to its owner.
+  Each batch's free headers, directory removals and FSM updates use the existing
   commit protocol; interrupted frees undo, durable frees are skipped on reopen. Neither the
   storage format nor the B-tree node layout changes. SQL format 11 gates its required index tags
   and catalog kind-14 intent. The SQL worker supplies the reader horizon and immutable retired
   identity; storage supplies bounded physical reclamation, without a database apply gate.
-- **A page on the free list is never write-locked.** Commit releases the bracket's
-  page write locks and then returns its freed pages to the free-space map, in one hold
-  of the transaction lock that every page lock is taken under. Another transaction may
-  allocate a freed page the instant it is on the list; its first touch waits for that
-  lock and finds the page unlocked. The frees used to run first, under the owner lock
+- **A page on the free list is never write-locked.** Both commit and rollback
+  release the bracket's write locks and mark it inactive under the transaction lock.
+  In the same hold, Storage takes the owner lock, removes each released page's
+  free-byte hint, record and index directory entries and matching current write page,
+  then takes the map lock to return the id and advance its free generation.
+  Commit uses pending frees. Rollback uses the allocations recorded at first touch.
+  A failed restore leaves the bracket active and every id reserved for retry.
+  Another transaction can take an id as soon as it is free. Its first touch waits
+  for the transaction lock and finds the page unlocked.
+  The frees used to run first, under the owner lock
   only, and an allocation that took a page between them failed with "Page N is
   write-locked by transaction T" (the concurrency suite on CI runners). A page
   one transaction releases twice (its last record deleted, then its chain released) is
@@ -1140,7 +1148,7 @@ object ids, so a table scan stops decoding the whole database.
   it, and hand it to a second owner. A writer captures the page's free generation
   when it learns the id (#1273): current-write-page lookup and bounded owner-release
   snapshots capture both under `_ownerLock`, in owner-lock then free-map-lock order,
-  matching committed frees. The generation travels through pinning to registration,
+  matching both release paths. The generation travels through pinning to registration,
   which rechecks it under the transaction lock before granting a write lock; a page
   already write-locked by this bracket needs no recheck. The page manager combines
   allocation checking and generation capture in one map hold before the pin. A free
@@ -1204,12 +1212,13 @@ A free/reuse rewrite cannot publish torn geometry or a partly overwritten payloa
 reclamation still returns false and stable corruption still throws. This extends #1371's
 rollback-only confirmation to every in-place writer (D1).
 
-A scan meets the same reclamation without a reference. `StorageUnitIterator` pins a page and
-holds the pin across `MoveNext` calls, but not a latch, so the version purge deletes slots, a
-failed statement's rollback reverts the page to fewer slots, and an emptied page is freed while
-the scan stands on it or between its allocation check and its pin. The iterator pins through
-`TryGetPage` and reads each slot through `TryReadSlot`, so it skips what was reclaimed and still
-fails on a page it cannot read; a read any in-place write overlapped is read again (D1).
+A scan meets the same reclamation without a reference. `StorageUnitIterator`
+can retain an owner snapshot or a pin across `MoveNext` calls. Rollback can
+remove slots from an existing page or reclaim a newly allocated page in that
+snapshot. The iterator checks the map, pins through `TryGetPage` and confirms
+the page type, owner and slot under the frame sequence. It skips reclaimed
+pages and pages reassigned to another owner. A read that overlaps an in-place
+write is retried. A read failure still reaches the caller.
 Until #1342 it read the slot count, the slot's length and the
 slot as three separate reads, and a SQL `UPDATE` or `DELETE` that scanned its target table beside
 the purge failed with "Cannot read a deleted slot", an out-of-range slot index, or "Page N is not
@@ -1296,9 +1305,10 @@ Neo4j `54a7dcf7c25` and RavenDB `83399cb8bc8`.
     this journal does not. A storage bracket committed with `awaitDurability: false` (a statement
     bracket, an undo batch) is not acknowledged and stays buffered until the outer commit drains it,
     which is exactly the window in which it was always unproven.
-  - **every reader.** `ReadAll` and `ReadSequential` drain under the lock they read under, so
-    `StorageRecovery`, `TransactionRecovery.Analyze` and every test reading the journal see every
-    appended record. An offline journal is read as the file holds it.
+  - **every reader.** `ReadAll`, `ReadSequential` and a live `GetRecoverySummary` scan drain
+    under the medium lock. An offline reader sees only the file. Appending invalidates the
+    open-time summary before releasing the append lock, so a buffered commit participates
+    in the next classification.
   - **the write-ahead gate** lets a page reach the data file: `EnsureDurable(pageLsn)` when the
     storage flushes durably, `EnsureWritten(pageLsn)` under `None`, so the full page image a
     stolen page is rebuilt from is never still in the process when the page is on the file.
@@ -1358,8 +1368,17 @@ recorded as a follow-up for the FileSystem library rather than a journal-only sp
 Until storage format 3 every page a transaction touched journaled two full 8 KiB images: a
 before-image at its first touch and an after-image at commit. A one-row SQL `INSERT` (its heap
 page and one index leaf, in a statement bracket) wrote 33,072 bytes. Format 3 (#1253) journals
-a page's full image once per checkpoint interval and, at commit, only the bytes that changed.
-Every rule below is stated for a storage transaction (a *bracket*):
+a page's full image on first change since the checkpoint and, at commit, only the bytes that changed.
+
+These rules apply to a **physical storage bracket** such as Statement, Undo, SqlCatalog
+or IndexPrune. A failed or cancelled statement, a write conflict or an I/O failure can
+roll back the bracket itself. There is no savepoint inside it. A crash can also leave
+the bracket without a commit record. Both paths release its allocations.
+
+A user `ROLLBACK` after successful statements is different. The coordinator committed
+a separate Statement bracket for each of them. Logical undo runs in an Undo bracket
+that commits. The earlier allocations stay linked into their structures, including
+ordinary B-tree space created by splits. User rollback does not shrink the index.
 
 1. **Rule F: a full page image on the first change since the checkpoint.** A bracket's first
    touch of a page whose LSN is at or below the *redo point* — the LSN of the checkpoint the
@@ -1371,6 +1390,7 @@ Every rule below is stated for a storage transaction (a *bracket*):
    RedoRecPtr)` (`XLogRecordAssemble`, `src/backend/access/transam/xloginsert.c:684-699`). Its
    image is taken after the change and carries it; here the image is the page *before* the
    bracket's change, so it is committed content whatever becomes of the bracket.
+   For an allocation this image is the unowned `Reclaimed` page, before initialization.
 2. **Every first touch keeps a pre-image in memory.** The page as the bracket found it, encoded
    as its non-zero byte runs, with the LSN of the page's last record (its *base LSN*). Rollback
    restores it, and commit diffs against it ("The memory bound of pre-images" bounds them).
@@ -1392,18 +1412,19 @@ Every rule below is stated for a storage transaction (a *bracket*):
    which drains the append buffer and flushes durably; under `CommitDurability.None` the commit
    is acknowledged once the drain wrote the record (#1252). Data pages are *not* forced —
    recovery redoes them (no-force).
-5. **Rollback restores in memory.** Each pre-image is decoded back into its pooled page, with
-   its base LSN, so rollback is complete without I/O (a spilled pre-image is read back from its
-   full page image, "The memory bound of pre-images"); a rollback record marks the outcome. A
-   page whose image the rolled-back bracket journaled keeps that image's LSN: the image is
-   committed content, so the next bracket chains its delta onto it instead of imaging again.
-6. **Invariant A: allocation zeroes the page LSN.** `AllocatePage` clears every byte of the page
-   it hands out, the LSN included, before the caller initializes it (type, owner tag, slotted or
-   B-tree header) and touches it. Zero is at or below the redo point, so the allocating bracket's
-   touch images the page, initialization included. Without it, a page freed and reallocated in one
-   checkpoint interval would keep the LSN of its free, its next delta would chain onto the freed
-   page, and the initialization made before the touch would be in no record — recovery would
-   rebuild a page that never existed (`StorageRedoTests`, "freed and reallocated").
+5. **Rollback restores in memory.** Storage restores each pre-image and base LSN,
+   reading spilled images from the journal. Existing pages keep their earlier content
+   and can accept later deltas at that base. New pages revert to `Reclaimed`.
+   Only after every restore succeeds does Storage unlock the pages and return the
+   allocations to the map under the lock order above. The advisory rollback record
+   follows latch release. Checkpoints remain excluded through that append, even if it fails.
+6. **Invariant A. Allocation zeroes the page LSN.** `AllocatePage` clears the whole
+   buffer, sets the id and supplies type `Reclaimed` for a bracket. Zero is at or below
+   the redo point, so even a page freed and reallocated in the same checkpoint interval
+   gets a fresh full image. First touch journals it and stamps its LSN before the
+   requested type, owner tag, slot or tree header and payload are written. A delta
+   or committed image carries all those changes together (`StorageRedoTests`,
+   "freed and reallocated"). Reuse starts a new chain regardless of the prior owner.
 7. **Storage-qualified transaction ownership (#1286).** Every record or page mutation
    validates the bracket's owning Storage by reference before enlisting a latch or taking a pin, lock,
    pre-image or journal record. A foreign bracket throws `StorageTransactionException`
@@ -1414,7 +1435,7 @@ Every rule below is stated for a storage transaction (a *bracket*):
    first touch is an already-held structure latch and pin, then the transaction monitor;
    the pool monitor is released before that monitor is taken. Completion takes the owner
    directory and free-map locks inside the transaction monitor, and releases page locks
-   before publishing pending frees. These bracket paths acquire no structure latch under
+   before returning any ids. These bracket paths acquire no structure latch under
    the transaction monitor. An idle checkpoint instead takes transaction monitor, header,
    pool flush gate, pool monitor and journal, as documented at `Checkpoint`.
 
@@ -1481,6 +1502,22 @@ one run; RavenDB's Voron diffs in the same 32-byte blocks (`DiffPages.ComputeDif
   not zero costs bytes here, never correctness. A slotted page holding 3,000 bytes of records
   encodes in under 3,300 (`PageImageCodecTests`), a freshly initialized page as its few header
   fields, and the #1236 benchmark's B-tree leaves, 76% full, average 6,131 bytes of 8,192.
+- **Keep the slotted-page residue (#1282).** On 16 pages with 32 records of 240 bytes
+  each, deleting eight slots and inserting 512 bytes triggered 16 compactions. Each left
+  1,920 bytes of old data before the insert reused 512. Clearing that range at compaction
+  saved 1,408 bytes per image after the next checkpoint. With the last eight slots deleted,
+  the compaction bracket alone grew 242% and the entire workload saved just one byte.
+  That cost rules out clearing even though scattered deletes saved 4.8% overall.
+
+  The table counts framed journal bytes per record operation across the whole workload,
+  per insert in the compaction bracket, and payload bytes per `FullPageImage` on the
+  first update after the checkpoint. Each pair shows the existing gap and a cleared gap.
+
+  | Deleted slots | Journal B/op | Compaction B/insert | Image B/page | Total journal B |
+  |---|---:|---:|---:|---:|
+  | Every fourth starting at slot 1 | 525.86 → 500.38 | 6,220.75 → 6,507.69 | 7,865 → 6,456.94 | 370,206 → 352,268 |
+  | Slots 24–31 | 395.82 → 395.81 | 582.75 → 1,990.75 | 7,865 → 6,456.94 | 278,654 → 278,653 |
+
 - **No compression (decision).** PostgreSQL's `wal_compression` compresses full-page images only,
   with pglz, LZ4 or zstd, and defaults to `off` (`doc/src/sgml/config.sgml:3668-3699`). The BCL
   offers only Deflate and Brotli. Measured on the #1236 leaves after hole elision (Release, 549
@@ -1505,11 +1542,11 @@ pool's size; a `CREATE INDEX` runs in one durable bracket and held a copy of eve
 Two measures bound it now:
 
 - **Compact pre-images.** A pre-image is kept as its full image encoding, the page's non-zero
-  byte runs. A page the bracket allocated is a freshly initialized page, a dozen bytes or so, and
-  a page with a large free gap costs only its used bytes. An index build — almost every page it
-  touches is one it allocated — therefore holds a few dozen bytes per page with the bookkeeping
-  (`StoragePreImageTests`: a bracket allocating ten times a 128-page pool and filling each page
-  half-way peaks well under 2% of the 10 MiB of full copies, and spills nothing). A SQL
+  byte runs. An allocation's pre-image contains just its id and reclaimed type, and
+  a page with a large zeroed gap costs only its used bytes. Almost every page an index
+  build touches is one it allocated. In `StoragePreImageTests` a bracket that allocates
+  ten times a 128-page pool and fills each page halfway peaks below 2% of the 10 MiB of
+  full copies, including the table, and spills nothing. A SQL
   `CREATE INDEX` building 3,508 pages over a 1 MiB pool raised the managed heap by 4.4–5.1 MiB
   at its peak, against 31.8–33.4 MiB in format 2 ("Measurements (#1253)"). The Sql suite guards
   it (`SqlCreateIndexMemoryTests`, #1253 review): a file-backed `CREATE INDEX` builds 1,446
@@ -1518,11 +1555,10 @@ Two measures bound it now:
   fixed page bytes with no spills and release after commit. The former whole-process live-heap
   quarter bound also included runtime/worker state and varied across platforms; it did not
   isolate pre-images. Pool capacity plus compact pre-images account for at most 12% here.
-- **The spill past a budget.** Each bracket may keep `PreImageBudget` bytes of pre-images, half
-  the buffer pool's capacity and at least 16 MiB (16 MiB for the default 32 MiB pool and for the
-  1 MiB minimum, about 2,700 pre-images of three-quarters-full pages). The floor is generous on
-  purpose: a spilled page costs its full image in the journal, so a budget that a common bracket
-  outgrows turns warm deltas back into images. The #1236 benchmark's 1,000-insert brackets keep up
+- **The spill past a budget.** Each bracket admits pre-images against `PreImageBudget`,
+  half the buffer pool's capacity and at least 16 MiB (16 MiB for the default 32 MiB pool
+  and for the 1 MiB minimum). A spill costs a full image in the journal. A generous
+  floor lets common brackets keep journaling warm deltas. The #1236 benchmark's 1,000-insert brackets keep up
   to 455 leaf pre-images, about 2.7 MB, and a quarter of a 1 MiB pool (the first budget tried) made
   them journal an image per leaf. Past the budget, a first touch journals the page's full image
   even when rule F does not ask for one,
@@ -1536,17 +1572,30 @@ Two measures bound it now:
   rewriting ten times a 128-page pool of 7 KB records never holds more than the budget, and
   commits or rolls back correctly, also after a crash).
 
-So a bracket's pre-image memory is at most its budget plus the bookkeeping of each spilled page:
-its entry in the bracket's pre-image dictionary, a page id, the frame's location and base LSN,
-about 60 bytes, and up to twice that while the dictionary grows. The bookkeeping is not counted
-against the budget (#1253 review: a 75×-pool `UPDATE` spilled 5,456 pre-images and held its
-counted pre-images at exactly the 16 MiB budget), so a bracket touching a million pages beyond
-the budget holds about 60–120 MB of it; the pages themselves are in the journal. A cap
-(refusing brackets past a size) was rejected: it would fail exactly the large DDL and
-`INSERT ... SELECT` statements that need one bracket. Voron bounds its equivalent, the scratch
-pages of a write transaction, with scratch files (`MaxScratchBufferSize`, 256 MiB,
-`src/Voron/StorageEnvironmentOptions.cs:272`), because its transactions are no-steal; a steal
-pool with a journal of images makes the journal the natural spill target.
+**Count spilled locations (#1282).** A probe of 100,000 calls to `RecordSpilledPreImage`
+allocated 18,111,120 bytes including table growth, or 181.11 B/entry. The last two arrays
+held 156,437 slots in 9,386,272 bytes, or 93.86 B/entry at that occupancy. The previous
+charge was zero. On 64-bit .NET each capacity slot costs 60 bytes (56 for the entry,
+four for its bucket), plus 52 bytes per table for headers and alignment. Charging capacity
+covers the empty slots too. The transaction and storage totals now include those 9,386,272
+bytes. Replaced arrays cease to count when the table grows.
+
+The bracket reserves an eighth of the budget for the table. Without a reserve,
+charging the table as it grew took the 1,280-page test above to 1,150,760 bytes
+on a 1 MiB budget. An eighth leaves room for its 115,912-byte table even if
+encoded runs fill their share. The bracket allows for table growth, then keeps the
+runs only if their array (24-byte header, rounded up to eight bytes with its payload)
+fits alongside the larger of the table and its reserve. A 16 MiB budget thus admits at
+most 14 MiB of runs. The table can still grow past the reserve or even the budget. A
+million entries need at least 60 MB. A location cannot itself spill, so the bracket
+charges the excess and spills every further image once the budget is exhausted.
+This keeps large DDL and `INSERT ... SELECT` brackets possible. `StoragePreImageTests`
+crosses a 768-byte budget with locations alone, then allocates another page and verifies
+that both commit and rollback release the full charge.
+
+Voron bounds the scratch pages of a write transaction with scratch files
+(`MaxScratchBufferSize`, 256 MiB, `src/Voron/StorageEnvironmentOptions.cs:272`) because its
+transactions are no-steal. A steal pool can use its journal of images for spill.
 
 ### No reader sees a rollback's restore half done (#1371)
 
@@ -1676,10 +1725,12 @@ page write lock passes its latch to `OpenPageForWrite(transaction, page, latch)`
 `AllocatePageForWrite(transaction, type, latch)`. The storage refuses the write unless the calling
 thread holds the latch exclusively, enlists the latch with the transaction (once per latch) and
 marks the page as latched. `RollbackTransaction` restores every other page first, with no latch
-held, then takes every enlisted latch exclusively, restores the latched pages, and releases the
-latches before the rollback record is appended; a latch the rolling-back thread already holds
-exclusively is left as it is. A cursor therefore sees the tree as the failed statement left it or
-as it was before.
+held, then takes every enlisted latch exclusively in creation order. It restores
+existing latched pages first, removing parents' links before restoring newly allocated
+pages to `Reclaimed`. It releases write locks and returns the ids under the latches,
+then drops the latches before appending the rollback record. A latch the rolling-back
+thread already holds exclusively stays held. A cursor therefore sees the tree
+as the failed statement left it or as it was before.
 
 - **Record pages first, outside the latches (#1371 review).** The first version of the fix held
   every enlisted latch for the whole restore, record pages and the journal reads of their spilled
@@ -1730,8 +1781,8 @@ shadow with the pooled page, outside the LSN and checksum fields:
   touched and left unchanged; a commit's shadows take effect only with its commit record, as
   recovery's do;
 - after every rollback, each page it restored;
-- at every first touch that journals no image: the pre-image a delta will be computed against
-  must be exactly what recovery rebuilds at the page's LSN;
+- at every first touch above the redo point, before even a spill can replace the base
+  image. The pre-image must equal what recovery rebuilds at the page's LSN.
 - at every checkpoint, every shadowed page, before the truncation discards the records.
 
 Those compares cover the pages with a record since the redo point. **The audit of rule 8** covers
@@ -1757,26 +1808,42 @@ never enters the pool. What remains unchecked is a change never marked dirty to 
 neither touched nor written back again: readers see it until the page leaves the pool, and
 neither the data file nor the journal ever held it.
 
-A page above the redo point whose image this process did not journal (an open that recovered it
-and deferred its checkpoint) gets its shadow by replaying its records from the journal itself,
-which also checks invariant P: such a page must have an image there. The check is off unless the
-`COHESION_STORAGE_CONSISTENCY_CHECKS` environment variable is `1` or `true` (every storage of the
-process) or a test calls `EnableConsistencyChecks`; it costs a page copy per page imaged since the
-checkpoint, a compare per record, and a read of the data file's copy per imaging touch.
+The check is off unless `COHESION_STORAGE_CONSISTENCY_CHECKS` is `1` or `true` or a
+test calls `EnableConsistencyChecks`. Only an enabled check creates a shadow cache or
+tracks journal frames for comparison. A touch at or below the redo point still checks
+the data file's copy unless exempt.
 
-With the variable set, the Debug suites of the Database area (Storage, Transactions, Indexing,
-the Sql, Graph, Documents, Blob and KeyValuePair engines with their Storage, Catalog and Client
-projects, Hosting, Embedded and the area root, 2,993 tests after the #1253 review) pass except
-for two test cases, each failing for a known reason. The two Blob tests that stream 128 or
-256 MiB under a 64 MiB GC heap cap (`BlobProcessTests`, which also turns checkpoints off to keep
-a journal larger than the blob, and Blob.Client's wire-streaming test) run out of memory: the
-check keeps a shadow of every page imaged since the last checkpoint, and of every page a bracket
-changes until its commit record, so its memory is bounded by the checkpoint and the largest
-bracket, never by a heap cap. Before the review the two `FileSystemDurabilityTests` cases of
-#1018 failed too: they rolled back a bracket whose commit record the journal already held, which
-a commit now never leaves behind (below). The audit of pages at or below the redo point added by
-the review reports nothing in those suites. The seeded crash fuzz ran 60 seeds, 11,415 crash
-points, with it on.
+**Shadow bound (#1282).** Each check uses at most 128 materialized shadows (1 MiB
+of page bytes), including the comparison in progress. Committed shadows leave in
+least recently used order. A commit checks each change in the reproducible base's
+buffer before stamping the page. Only the commit record makes the result visible.
+Up to 127 pending results across all brackets stay pinned outside the eviction list.
+The remaining slot lets any bracket check another record. When all pins are taken,
+the check reuses this scratch buffer and retains just the pending frame location.
+Pending locations stay private until commit and are dropped on rollback. A failed
+commit therefore leaves the previous committed chain available for the rollback
+compare. No other shadow needs a pin.
+
+The check remembers each tracked page id until `Forget` or checkpoint, including
+evicted pages. It can replay up to eight frame locations per page directly from
+the journal's buffers or file, checking the frames and each base LSN. This avoids a
+full scan per streamed page. Longer chains and pages recovered before the check
+started use the journal scan to find commits and replay the page. After a failed
+drain the medium can lack committed records that a rollback still needs to compare.
+Only the live check continues the scan through the frozen detached and append
+buffers. It skips LSNs already read from the medium in case a partial write included
+complete frames. A missing image violates invariant P and fails the comparison.
+
+A checkpoint checks every tracked id before truncation. Only the page buffers
+have a fixed bound. The page index and write-back exemptions grow with pages,
+pending locations with changes awaiting commit, and the general scan temporarily
+collects committed transaction ids.
+
+The #1253 review's two memory failures reproduced under a 64 MiB GC heap cap.
+With the bound, both `BlobProcessTests` streaming 128 MiB with automatic checkpoints
+disabled and Blob.Client streaming 256 MiB over the wire pass with the check enabled.
+The earlier audit of pages at or below the redo point reported no differences in
+the #1253 review. The seeded crash fuzz ran 60 seeds and 11,415 crash points with it on.
 
 A rollback of a bracket whose commit record is in the journal is refused in every mode since the
 #1253 review, not only by the check: recovery would redo what the rollback undid in memory, and
@@ -2016,9 +2083,9 @@ engine) added three storage-side rules that keep the logical layer sound:
 - **Checkpoints carry logical writers; the open-time checkpoint is deferrable.**
   `Checkpoint(ReadOnlySpan<long>)` embeds the in-flight *logical* sequences it is given
   in the truncating checkpoint record and, first, in the header's checkpoint anchor
-  (their begin records are being destroyed; `TransactionRecovery.Analyze` reads them
-  back so an unproven sequence still classifies as aborted, even when the record itself
-  was lost; see "Checkpoints"). The transaction layer passes only its writers: a reader
+  before their begin records disappear. `TransactionRecovery.Analyze` combines the anchor
+  with the journal summary so an unproven writer still classifies as aborted even if the
+  checkpoint record was lost (see "Checkpoints"). The transaction layer passes only its writers: a reader
   stamps nothing. Storage-level brackets must still be quiescent — the
   active-count interlock is unchanged, and logical actives are the caller's to
   supply because storage cannot see above its own layer. Symmetrically,
@@ -2050,7 +2117,12 @@ Recovery is ordered, redo-only replay from the checkpoint the journal starts at
 (`StorageRecovery`, storage format 5):
 
 - **A full page image is restored unconditionally**, whatever became of the bracket that
-  journaled it: it is the page before that bracket changed it, committed content.
+  journaled it. For an allocation the image overwrites even an initialized page stolen
+  to disk. Without a commit, the open-time header scan finds `Reclaimed` and adds
+  the id to the free map without listing it in either owner directory. This holds
+  before, during and after rollback. If the file extension never reached disk,
+  the uncommitted image alone does not extend it. A later allocation of the same id
+  supplies its own image.
 - **A delta or committed image applies only with its bracket's commit record**, and only to a
   page rebuilt at exactly the base LSN it names. A delta of a bracket without a commit record is
   ignored (a crash between a bracket's last delta and its commit record leaves such deltas).
@@ -2138,19 +2210,41 @@ the page's image, so replay rebuilds a page from the journal alone and never rea
 for it. And the write-ahead gate, which makes the journal durable through a page's LSN before the
 page is written, has made that image durable before any stolen write of the page reached the file.
 
-**Memory.** Initialization verifies frames and collects committed brackets, the checkpoint,
-and each page's last applicable record. One streaming pass then replays records in file order.
-During initialization, unproven brackets retain their last record identity per page until their
-commit promotes it. A rollback releases its pending page entries and recycles their dictionary;
-only its sequence identity remains. Fresh sequences resume above the recovered maximum and
-header floor, but the adopted-sequence and journal APIs permit reuse before recovery. If a later
-commit reuses a rolled-back sequence, a fresh planning pass preserves the original rule that
-any commit admits all changes of that sequence. Other pending identities are discarded at the
-end. File ordinals keep a late commit from promoting an older record over a later full page image.
-A page is cached from its image to its last record and written then. When more pages are open at
-once than the cache holds (the buffer pool's capacity), the least
-recently used is written early, checksum-stamped, and read back — checksum- and LSN-verified — by
-its next record. Memory follows page identities plus the cache, not the journal's size.
+**Planning in the verification pass.** One scan verifies each frame before decoding it.
+It records the physical sequence floor, the checkpoint LSN, the transaction identities
+described below and each page's last applicable LSN and applicable record count. A page
+plan starts at an image. For its current writer the plan tracks the unconditional images
+and the outcome if all that writer's changes commit. On a change of writer, or at end
+of input, the commit set decides which outcome survives. File order decides the last
+LSN even for duplicate or decreasing LSNs. A change before the first image costs just
+the writer identity. If that writer commits, or a later commit proves a discarded
+writer, planning repeats over the verified prefix with the complete commit set.
+This preserves both the missing-image error and the rule that any commit admits all
+changes of a reused sequence. The replan performs no further CRC or classification work.
+
+**Bounded redo.** A writable open also applies verified page records in file order into
+private buffers. Each range spans at most the pool capacity, 4,096 pages or one
+sixteenth of the managed heap budget, whichever is smallest. Returned blocks can
+remain in the shared array pool while scrub fills the storage buffer pool. On a
+64 MiB heap this leaves just 4 MiB for candidate pages and a large Blob journal
+uses streaming replay. The first range uses pooled blocks of up to 32 pages.
+A second range keeps counts and LSNs and checks the same chains and byte runs
+using one scratch page. No candidate
+reaches the data file until the entire scan and header coverage check have succeeded.
+The plan excludes page zero, protected anchors and uncommitted extensions. For each
+remaining page the candidate saw every record, and the plan admits a subset. Equal
+counts prove the two histories identical. A missing base, malformed run, unequal count,
+non-increasing page-record LSN, invalidated analysis or third range sends the original
+journal through ordered, commit-gated replay. This also keeps an invalid uncommitted
+payload from causing a refusal.
+
+With that proof, recovery stamps each final checksum and writes adjacent selected pages
+together, stopping at each gap or block boundary. The second range, when present,
+reuses those buffers in one sequential replay. Each page's changes depend only on its
+own earlier bytes. The journal survives through the data flush and the existing
+checkpoint interlock, so an interrupted write can always be rebuilt from the same image.
+The general replay retains its bounded least-recently-used cache. Eviction writes a
+checksum-stamped page and the next change reads it back and checks its checksum and LSN.
 
 Recovery runs on open, writes directly to the data stream (bypassing the pool — a corrupt page
 must be overwritable), and finishes with a checkpoint unless the caller defers it.
@@ -2186,8 +2280,9 @@ cancellation and probe disposal issue no writes, truncation, checkpoint, backup 
 A read failure retains its existing I/O/corruption identity. A probe mutation is API misuse and
 throws resource-backed `NotSupportedException`, without a new Database diagnostic.
 
-The header and both valid checkpoint chains are read first. The existing journal analysis verifies
-frames and classifies commits. Analysis counts applicable records per page. Prefix sums allocate one exact flat long[] grouped
+The header and both valid checkpoint chains are read first. The same verification
+pass produces the transaction summary and page plan. The probe allocates no writable
+redo buffers. Analysis counts applicable records per page. Prefix sums allocate one exact flat long[] grouped
 by page, and a streaming pass fills it with locations selected by ShouldApply: a 48-bit offset in
 the low bits and a 16-bit frame length in the high bits. Frames exceeding 65,535 bytes or offsets
 exceeding 48 bits are refused as CK06003. Every range must fill exactly its planned count; overflow
@@ -2215,8 +2310,7 @@ record index charges exactly 8R bytes for packed frame locations, 28 bytes per d
 conservative object/array headers. With the pre-sized dictionary's capacity slack this is at most
 `8 * R + 56 * D + 256` bytes (`RetainedIndexBytes`, an allocation-free getter). Existing
 allocator/owner and analysis identity state is unchanged from physical recovery: file-page and
-transaction identities, distinct journal page identities, and pending transaction/page pairs, with no
-page payloads. Scan workspace is a returned 256 KiB journal chunk (or one larger frame), one page-header buffer and an optional 8 KiB page
+transaction identities and distinct journal page identities, with no retained payloads. Scan workspace is a returned 256 KiB journal chunk (or one larger frame), one page-header buffer and an optional 8 KiB page
 for existing owner-scan checksum verification. Model-decoded catalog
 metadata follows the gate-read pages. No journal-size cap refuses an otherwise openable database;
 there is no temporary file and no dependence on query spill. In-memory preflights borrow closed
@@ -2260,7 +2354,8 @@ and stolen uncommitted physical brackets in every engine and both SQL/KeyValuePa
 compare every file through engine disposal; current-format cases tear journal-covered root stamps
 and data pages and assert exact committed bytes after recovery and a second reopen. Storage tests
 compare every probe page with real recovery over mixed histories and protected anchors; the
-existing 1,000-history oracle still checks physical writes in order. The unread-journal and many-small-record
+1,000-history oracle checks intermediate writes in ordered replay and full-file byte parity
+for grouped writes. The unread-journal and many-small-record
 tests assert retained-byte ceilings, per-page replay byte and call ceilings for contiguous and round-robin layouts, and the pre-scan frame ceiling; durations never decide outcomes.
 A missing image is checked before the physical redo cache can evict and write another page.
 
@@ -2807,18 +2902,16 @@ Page 0 (the file header) carries its identity, recomputable bookkeeping, and the
 sequence floors and checkpoint anchor, which are not recomputable but need no journal: every
 checkpoint writes them into a new header generation and makes it durable before it
 truncates the journal ("Checkpoints"), and the alternating slots keep a torn write from
-destroying the previous generation. Page 0 and the anchor's overflow pages are flushed but
-never journaled; the overflow pages still follow the write-ahead rule, because they can reuse
-a page whose free is in the journal ("Checkpoints"). Page allocation is likewise
-not undone on rollback — a page allocated by an aborted transaction is restored to
-its empty initialized image and leaks safely until reused.
+destroying the previous generation. Page 0 and later rewrites of checkpoint
+anchors follow the header protocol above. Bracket allocations use the ordinary
+full image and commit records.
 
 ## Empty pages and streaming journal recovery
 
-Deleting the last live record in a data page retypes it as `Free` inside the
+Deleting the last live record in a data page retypes it as `Reclaimed` inside the
 physical bracket and registers a pending free, exactly as an owner-chain release
-does. The allocator and owner directory change only after commit. Rollback restores
-the original page image and keeps its owner membership. Inserts check page type
+does. Rollback restores an existing page and its owner membership or returns a
+new allocation to the map. Inserts check page type
 and owner before reusing a current-write-page hint, including a hint to a page
 pending release in the same bracket. Iterators release a pin before skipping a
 page that was freed during a scan.
@@ -2832,24 +2925,32 @@ that thread throws `InvalidOperationException`. Completion, early disposal, canc
 exceptions return the pooled buffer, restore the stream position and release the lock. Both
 paths drain before reading; offline readers see only the medium. The borrowed-reader allocation
 test measures the minimum of three warmed rounds across 20,000 frames and permits no per-frame
-allocation. Transaction recovery consumes owned public records across the assembly boundary.
+allocation.
 
-Initialization verifies each frame's CRC-32C and classifies commits and pages. Recovery consumes
-and releases that cached analysis, then uses a single-use token to reuse its verified prefix
-only for the immediately following redo enumeration on the same journal instance. An intervening
-read or append invalidates the token; every other public or borrowed read and every later
-analysis verifies CRCs afresh. Truncation clears both analysis and prefix before issuing
-`SetLength`, so a failed truncation cannot retain either. Replay order and transaction
-classification are unchanged.
-Restoring CRC verification on later reads adds measurable transaction-classification cost;
-recovery measurements must include it and account for tiered-JIT warm-up variation.
-Five warmed physical-file rounds still do not establish the required 5× improvement for
-50 MB recovery. This remains an independent acceptance criterion; #1511 does not replace it,
-and the owner decides closure.
+**Transaction summary.** `StorageJournal.GetRecoverySummary` supplies an immutable
+`StorageJournalSummary` from the same verified prefix, including empty journals and
+journals with no applicable pages. It records all commit sequences and the union of
+positive non-checkpoint header sequences and positive complete little-endian words
+from every checkpoint list. Its maximum covers that union. The physical sequence
+floor still uses every header, including a checkpoint's header, and ignores list
+entries. The header anchor remains separate. Storage has no dependency on Transactions.
+Only Transactions combines these facts with the anchor and decides which writers to scrub.
 
-Replay retains transaction/page identities plus a bounded page cache, with temporary identities
-per unproven transaction/page during initialization, without retaining journal payloads. This
-permits Blob journals larger than available memory to reopen.
+A read-only recovered open and a writable open with a deferred checkpoint each keep
+their own snapshot through format checks and classification. An append, an ordinary
+read or a truncation invalidates it. Truncation clears the snapshot, plan and replay
+permission before issuing `SetLength`, including on failure. A subsequent live request
+scans borrowed records under the reader's normal drain and offline rules. This covers
+the replacement checkpoint after an automatic checkpoint and later scrub appends.
+Neither path copies page payloads for classification.
+
+**Verified extent.** A torn frame contributes nothing, including its header. Replay is
+bounded by the end of the last verified frame. Only the immediate recovery enumeration
+on the same instance can reuse verification, through a single-use token. Every unrelated
+public or borrowed scan verifies frames afresh. A header fallback checks coverage against
+the first verified frame during initialization. The first later append still cuts off
+any torn tail. Memory scales with identities and the bounded page cache so recovery can
+stream journals larger than available memory.
 
 ## #1157: the access violation under concurrent ALTER TABLE
 
@@ -3204,6 +3305,94 @@ exactly wherever the workloads were the same (50,201 → 662 bytes per SQL state
   the open's page scan reads one more header field per page (and the whole page only for a page
   above the redo point that recovery did not rebuild), and the consistency check's new audits run
   only when it is on.
+
+## Measurements (#1282)
+
+Release, .NET 11, 64-bit Linux, four shared cores, one test project at a time.
+One full Storage run per build with the check enabled took 40 s for 844 passes
+before the change and 39 s for 857 passes after it. Both excluded three Windows-only
+tests. With checks off the same 857 passed in 39 s. Times exclude builds.
+The small-cache test journaled 48 pages in four brackets without a checkpoint.
+It peaked at one and three shadows for those respective limits, then compared
+all 48 pages at the checkpoint in both cases.
+
+With checks enabled and a 64 MiB heap cap, each Blob case ran once on the
+original code and once on the final code for this comparison. The 128 MiB
+local round trip ran out of memory in 1.77 s before the change and passed in
+4.79 s after it. The 256 MiB wire round trip ran out of memory in 1.93 s and
+then passed in 7.33 s. Times include test host startup.
+
+The byte probes used three runs per configuration with identical results. The
+slotted-page probe used `TornStorage` and seeded random bytes (1282). Each of 16
+owners had one page. Separate brackets filled the pages, deleted a quarter of the
+records, inserted one record per page and updated slot zero twice in place. A
+checkpoint and one further update per page brought the total to 704 operations.
+The probe measured the journal length on each side of truncation, including the
+checkpoint frame. It cleared the vacated range through `RecordPageCompacted`
+before the insert for the comparison in “Page records”.
+
+The spill probe used `GC.GetAllocatedBytesForCurrentThread` around 100,000
+dictionary insertions after 1,000 warm-up entries in a separate transaction.
+Measuring each growth separately isolated the retained arrays from the total
+allocation in “The memory bound of pre-images”. The charge rose from zero to
+9,386,272 bytes with the same 18,111,120 bytes allocated.
+
+## Measurements (#1669)
+
+A physical-file probe measured Release on .NET 11 with four shared cores and a warm
+file cache. Each version had five warm-ups and 13 measured opens per workload.
+Each open started from the same crash bytes restored outside the timer. Timing
+started before opening the handles and ended after
+`TransactionRecovery.Analyze(journal, storage.CheckpointActiveTransactions, cancellationToken)`.
+The writable open deferred its checkpoint. The timer includes the durable data flush
+and excludes model preflight, scrub, checkpoint and disposal.
+
+Both workloads used 7,000-byte records and 100 updates per bracket. For images,
+each bracket changed one byte on 100 distinct pages sampled from 8,000 with seed
+1669. The journal reached 50,143,085 bytes after 161 brackets. For deltas, each
+bracket changed 64 bytes on each of the same 100 pages. The 4,296 brackets produced
+429,600 updates and a 50,010,534-byte journal.
+
+Times are milliseconds. Each column gives independent phase medians and the total
+median with its full range. The phases need not sum to the total.
+
+| Phase | Images before | Images after | Deltas before | Deltas after |
+|---|---:|---:|---:|---:|
+| Initialization, CRC and page planning | 15.961 | 17.726 | 33.078 | 22.530 |
+| Select applicable pages | 0.467 | 0.607 | 0.035 | 0.033 |
+| Remaining redo, checksum stamping and writes | 156.287 | 34.993 | 32.409 | 0.305 |
+| Durable data flush | 26.460 | 22.307 | 0.699 | 0.478 |
+| Page header scan | 6.759 | 6.349 | 0.113 | 0.110 |
+| Transaction classification | 22.177 | 0.033 | 27.120 | 0.236 |
+| Other open work | 0.601 | 0.567 | 0.234 | 0.259 |
+| **Total** | **230.076** (200.234–270.511) | **84.343** (80.079–90.608) | **93.757** (92.679–109.246) | **24.315** (21.047–26.144) |
+
+Verification and page planning already shared a scan before this change. The same
+phase now includes building candidate pages and the transaction summary. Images
+span two ranges, so the remaining redo includes replay of the second range. Writes
+and durable flush dominate there. All hot pages fit in one range, so verification,
+planning and applying the deltas dominate that workload.
+
+The original base was unavailable. The yardstick assumes the starting tree was
+already 2.1× faster for images and 1.6× for deltas, so a 5× goal requires about
+2.4× and 3.1× more respectively. The **measured** median speedups over the starting
+tree were **2.73×** and **3.86×**. Multiplying by the assumed factors gives
+**5.73×** and **6.17×** against the base.
+
+A separate check reversed the order of the two versions between two comparisons.
+Each process again warmed up five times and measured seven opens per workload,
+giving 14 measured opens per version. The same files and binaries gave these totals.
+
+| Workload | Before, ms | After, ms | Measured speedup | Estimated vs base |
+|---|---:|---:|---:|---:|
+| Images | 196.685 (170.643–251.021) | 106.074 (96.482–118.009) | 1.85× | 3.89× |
+| Deltas | 91.228 (89.222–97.289) | 24.583 (23.352–26.940) | 3.71× | 5.94× |
+
+The image workload did not consistently reach 5× on the shared machine. The largest
+variation came from redo and writes. Their median changed from 156.287 to 114.644 ms
+on the starting tree and from 34.993 to 48.681 ms with grouped writes. The latter
+still required a further 25.273 ms median for the durable flush. The delta workload
+cleared the yardstick in both comparisons.
 
 ## Diagnostics
 

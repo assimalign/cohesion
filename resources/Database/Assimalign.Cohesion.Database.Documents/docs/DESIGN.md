@@ -2782,7 +2782,8 @@ the database: "Database 'x' cannot be opened. CK06001: …", the storage's
 acknowledge commits only after the journal is durable. Memory-backed databases
 use the identical storage/transaction implementation over in-memory streams.
 
-GetDatabasesAsync opens stored databases through recovery; health uses OpenDatabases instead.
+GetDatabasesAsync opens stored databases through recovery, skipping only names whose open throws
+DatabaseNotFoundException, while health reads the OpenDatabases snapshot without recovery.
 Health never opens, reopens or waits for a database and takes no engine lock. A stored database
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens, including when GetDatabasesAsync attempted

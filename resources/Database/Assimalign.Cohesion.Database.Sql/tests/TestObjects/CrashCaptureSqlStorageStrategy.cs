@@ -2,6 +2,7 @@ using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
@@ -357,6 +358,17 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
         lock (_sync)
         {
             return _live.ContainsKey(key) || _images.ContainsKey(key);
+        }
+    }
+
+    internal override IEnumerable<DatabaseName> GetDatabaseNames()
+    {
+        const string suffix = "/" + DataFileSet;
+        lock (_sync)
+        {
+            return _live.Keys.Union(_images.Keys, StringComparer.OrdinalIgnoreCase)
+                .Where(key => key.EndsWith(suffix, StringComparison.Ordinal))
+                .Select(key => new DatabaseName(key[..^suffix.Length])).ToArray();
         }
     }
 

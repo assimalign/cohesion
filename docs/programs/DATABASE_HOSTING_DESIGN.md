@@ -1043,6 +1043,9 @@ builder no longer expose Engines or AddServer. `IDatabaseApplication` inherits I
 its context exposes all engines, flattened servers and ordinal `GetEngine(string)` lookup.
 All five concrete engines implement Create/Open/Drop/TryGetDatabase with `DatabaseName`, matching
 the approved root change. Existing value-object implicit conversions preserve literal/string callers.
+In all five models, `GetDatabasesAsync` opens every stored database through recovery, skips only
+names whose open throws `DatabaseNotFoundException` and returns each database once in ordinal name
+order ignoring case.
 
 `IDatabaseEngineBuilder` exposes deferred `AddWorker(Func<IDatabaseEngine, IDatabaseEngineWorker>)`,
 deferred `AddServer(Func<IDatabaseEngine, IDatabaseServer>)`, and one-shot Build. Model Build creates

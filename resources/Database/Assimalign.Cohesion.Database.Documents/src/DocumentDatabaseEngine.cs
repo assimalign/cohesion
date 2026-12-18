@@ -386,7 +386,6 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
     /// opens a database.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled when the call is made, or while the enumeration opens a database.</exception>
-    /// <exception cref="DatabaseNotFoundException">Raised while the enumeration opens a database another caller dropped meanwhile.</exception>
     /// <exception cref="DatabaseException">Raised while the enumeration opens a database whose file set or index format is refused.</exception>
     public new IAsyncEnumerable<DocumentDatabase> GetDatabasesAsync(CancellationToken cancellationToken = default)
         => (IAsyncEnumerable<DocumentDatabase>)base.GetDatabasesAsync(cancellationToken);
@@ -819,7 +818,18 @@ public sealed class DocumentDatabaseEngine : DatabaseEngine
         }
         foreach (string name in names)
         {
-            yield return await OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
+            DocumentDatabase database;
+            try
+            {
+                database = await OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
+            }
+            catch (DatabaseNotFoundException)
+            {
+                // The name may have been dropped or its creation may never have finished.
+                continue;
+            }
+
+            yield return database;
         }
     }
 

@@ -88,6 +88,7 @@ public sealed class StorageStaleTouchTests
         storage.FreeSpaceMap.IsAllocated(failed).ShouldBeFalse();
         storage.HasOwnerPages(17).ShouldBeFalse();
         storage.GetOwnerPages(17).ShouldBeEmpty();
+        storage.GetOwnerIndexPages(17).ShouldBeEmpty();
         storage.FreeOwnerPages(transaction, 17).ShouldBe(0);
         transaction.PreImages.ShouldBeEmpty();
         storage.IsPageWriteLocked(failed).ShouldBeFalse();
@@ -99,6 +100,13 @@ public sealed class StorageStaleTouchTests
             pin.Page.Type.ShouldBe(PageType.Reclaimed);
         }
         transaction.Rollback();
+        storage.Log.Flush(forceDurable: true);
+        using (var reopened = TornStorage.Open(storage.CaptureDurable()))
+        {
+            reopened.FreeSpaceMap.IsAllocated(failed).ShouldBeFalse();
+            reopened.GetOwnerPages(17).ShouldBeEmpty();
+            reopened.GetOwnerIndexPages(17).ShouldBeEmpty();
+        }
         using (var retry = storage.BeginTransaction())
         {
             storage.Insert(retry, 99, [7]).PageId.ShouldBe(failed);
