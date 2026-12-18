@@ -181,7 +181,13 @@ relationship type can preview its first 100 matches. SQL and GQL previews double
 quotes in each server-provided identifier, and their node ids escape each segment. An
 incoming node id selects a registered preview.
 A failed catalog read produces **Catalog unavailable** under the requested node.
-Its description includes the client's error message.
+
+The tree, panels, commands, uploads and query status lines use `WireSession.Describe`
+for client errors. It shows `CODE: message` for the first diagnostic with a nonempty
+code, using the exception message if the diagnostic has no text. With multiple
+diagnostics, `(+N more)` counts all other entries. Without a coded diagnostic, the
+summary shows the protocol code and exception message. SQL and Key-Value include
+the client error kind as `Kind/Code` when it differs from the protocol code.
 
 ### System catalog
 
@@ -253,7 +259,7 @@ bytes, binary size and latest modification time in ISO 8601 UTC. Empty container
 zero counts and a blank timestamp. The full count in `TableView.TotalRowCount` lets the host
 report truncation.
 
-The panel reports listing and statistics failures with the client's error message.
+The panel uses `WireSession.Describe` for listing and statistics failures.
 If an `ExecutionFailure` closes the connection during a statistics read, the
 container may have been deleted since the listing. The workspace reconnects and
 checks a fresh listing. It skips the row and continues with the original names
@@ -343,11 +349,12 @@ The parsed expression also determines which exchange to send.
   The tool renders labels, properties and relationship direction. Other statements use
   `QueryAsync` for scalar rows and mutation counts.
 
-Each executed statement yields a timed status and any diagnostics. By default, the first failure
-marks later statements skipped. `continueOnError` permits further exchanges. Cancellation
-propagates to the host. Catalog failures produce a descriptive tree item, while query and browser
-failures produce messages. A missing database can surface as `DatabaseNotFound` or a transport
-closure during the handshake. The tool preserves the diagnostic the client actually supplied.
+Each executed statement yields a timed status followed by its individual diagnostics.
+By default, the first failure marks later statements skipped. `continueOnError` permits
+further exchanges. Cancellation propagates to the host. Catalog failures produce a
+descriptive tree item, while query and browser failures produce messages. A missing
+database can surface as `DatabaseNotFound` or a transport closure during the handshake.
+The tool preserves the diagnostic the client actually supplied.
 
 Display conversion stops allocating rows at 10,000 per table. Materialized query results and
 key scans may already occupy more memory in their clients. Paths and blob lists are drained for
@@ -390,6 +397,9 @@ iteration variables and graph bindings before classifying their uses, including
 uses that precede a declaration. The classifier recognizes function calls even
 where a name doubles as a keyword. GQL catalog words become keywords after a
 statement-leading `SHOW`. Elsewhere, `labels(n)` keeps its function kind.
+GQL data patterns can start with `MATCH`, `INSERT` or `MERGE`. A parenthesis directly
+after `CREATE` introduces no variable binding, label completion or hover. `CREATE`
+remains a keyword for schema statements and `MERGE ... ON CREATE SET`.
 Cancellation is checked throughout the scan. Grammar tests compare all three VS Code
 keyword and function patterns to the base vocabulary.
 
