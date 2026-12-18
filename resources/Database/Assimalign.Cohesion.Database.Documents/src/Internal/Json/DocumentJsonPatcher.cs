@@ -167,7 +167,15 @@ internal static class DocumentJsonPatcher
             else
             {
                 buffer.Write("\""u8);
-                buffer.Write(JsonEncodedText.Encode(name, DocumentJsonEncoder.Instance).EncodedUtf8Bytes);
+                try
+                {
+                    buffer.Write(JsonEncodedText.Encode(name, DocumentJsonEncoder.Instance).EncodedUtf8Bytes);
+                }
+                catch (ArgumentException error)
+                {
+                    // JsonEncodedText transcodes the name before calling the encoder.
+                    throw new DocumentPlanningException("CD02008", ErrorMessages.DocumentUnicodeInvalid, child.Target.Path.Location, error);
+                }
                 buffer.Write("\""u8);
             }
             buffer.Write(":"u8);

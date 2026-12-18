@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Net.Sockets;
 using System.Threading;
@@ -439,10 +440,8 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
 
     private async Task ExecuteAsync(ProtocolFrame frame, CancellationToken cancellationToken)
     {
-        // Decode before the statement boundary: malformed wire input terminates the session.
         DocumentProtocolExecuteMessage? execute = frame.Type == (ProtocolMessageType)DocumentProtocolMessageType.Execute
             ? DocumentProtocolExecuteMessage.Decode(frame.Payload.Span) : null;
-        DocumentProtocolCommandMessage? command = execute is null ? DocumentProtocolCommandMessage.Decode(frame.Payload.Span) : null;
         try
         {
             if (execute is not null)
@@ -478,7 +477,17 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
             }
             else
             {
-                await RunCommandAsync(command!, cancellationToken).ConfigureAwait(false);
+                DocumentProtocolCommandMessage command;
+                try
+                {
+                    command = DocumentProtocolCommandMessage.Decode(frame.Payload.Span);
+                }
+                catch (ProtocolException error) when (error.InnerException is JsonException ||
+                    error.InnerException is DecoderFallbackException && HasValidPutIdentifiers(frame.Payload.Span))
+                {
+                    throw DatabaseException.InvalidDocumentContent(error.InnerException);
+                }
+                await RunCommandAsync(command, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception exception) when (exception is DatabaseException or DatabaseTypeException or JsonException)
@@ -494,6 +503,21 @@ internal sealed class DocumentDatabaseServerSession : DatabaseServerSession
                 CreateFailure(code, exception.Message, diagnostics).Encode(), cancellationToken).ConfigureAwait(false);
             return;
         }
+    }
+
+    // The decoder wraps invalid UTF-8 in identifiers and content alike. Only the latter
+    // occurs after it has verified the complete PUT envelope.
+    private static bool HasValidPutIdentifiers(ReadOnlySpan<byte> payload)
+    {
+        if (payload.IsEmpty || payload[0] != (byte)DocumentProtocolOperation.Put) { return false; }
+        int position = 1;
+        try
+        {
+            _ = ProtocolPayload.ReadString(payload, ref position); // Collection
+            _ = ProtocolPayload.ReadString(payload, ref position); // Document ID
+            return true;
+        }
+        catch (ProtocolException) { return false; }
     }
 
     private static DocumentProtocolFailureMessage CreateFailure(ProtocolErrorCode code, string message, IReadOnlyList<Diagnostic> diagnostics)
