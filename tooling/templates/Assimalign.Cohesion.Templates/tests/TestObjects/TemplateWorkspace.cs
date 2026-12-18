@@ -37,17 +37,15 @@ internal sealed class TemplateWorkspace : IDisposable
         _installed = true;
     }
 
-    internal async Task<string> InstantiateAsync(string template, string name,
+    internal Task<string> InstantiateAsync(string template, string name,
         string? applicationName = null, CancellationToken cancellationToken = default)
+        => InstantiateAsync(template, name, applicationName is null ? [] : ["--applicationName", applicationName], cancellationToken);
+
+    internal async Task<string> InstantiateAsync(string template, string name,
+        IReadOnlyList<string> extraArguments, CancellationToken cancellationToken = default)
     {
         string output = Path.Combine(Root, Guid.NewGuid().ToString("N")[..8]);
-        var arguments = new List<string> { "new", template, "-n", name, "-o", output };
-        if (applicationName is not null)
-        {
-            arguments.AddRange(["--applicationName", applicationName]);
-        }
-
-        await RunAsync(Root, arguments, cancellationToken);
+        await RunAsync(Root, ["new", template, "-n", name, "-o", output, "--no-update-check", .. extraArguments], cancellationToken);
         return output;
     }
 

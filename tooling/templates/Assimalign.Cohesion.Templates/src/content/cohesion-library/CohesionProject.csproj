@@ -1,0 +1,7 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+  <!--#if (libraries) -->
+  <ItemGroup>
+    <FrameworkReference Include="Assimalign.Cohesion.App" />
+  </ItemGroup>
+  <!--#endif -->
+</Project>
