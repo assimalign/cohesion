@@ -7,6 +7,10 @@ on:
       - 'build/TestSupport/**'
       - 'fixtures/ResourceGenerationCheck/**'
       - 'fixtures/Directory.Build.props'
+      # Web.Hosting links the publisher and validates each development file against its schema.
+      - 'libraries/Hosting/Assimalign.Cohesion.Hosting/shared/DevelopmentFiles/**'
+      - 'assets/schemas/development.manifest.schema.json'
+      - 'assets/schemas/development.web.schema.json'
       # Web.Hosting's tests hold the binder and its published appconfig schema to each other.
       - 'assets/schemas/appconfig.web.schema.json'
       - '!resources/Web/**/*.slnx'

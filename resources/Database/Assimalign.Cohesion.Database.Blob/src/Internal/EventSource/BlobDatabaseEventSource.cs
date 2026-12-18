@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 
 namespace Assimalign.Cohesion.Database.Blob.Internal;
@@ -32,7 +33,7 @@ namespace Assimalign.Cohesion.Database.Blob.Internal;
 /// to a bound (256 characters for a name, 1024 for a message). Every write sits
 /// behind <see cref="EventSource.IsEnabled(EventLevel, EventKeywords)"/>, and every argument that
 /// allocates is computed inside that check. The counters' backing fields are maintained whether or
-/// not anyone listens, on the accept and close transitions only, never per frame or per row.
+/// not anyone listens, including failures whose reports are suppressed.
 /// </para>
 /// </remarks>
 [EventSource(Name = "Assimalign.Cohesion.Database.Blob")]
@@ -68,6 +69,34 @@ internal sealed class BlobDatabaseEventSource : EventSource
     private long _totalSessions;
     private long _rejectedSessions;
 
+    private readonly DatabaseEventThrottle _rejectionThrottle = new();
+    private readonly DatabaseEventThrottle _handshakeRefusalThrottle = new();
+    private readonly DatabaseEventThrottle _handshakeTimeoutThrottle = new();
+    private readonly DatabaseEventThrottle _protocolViolationThrottle = new();
+    private readonly DatabaseEventThrottle _databaseRefusalThrottle = new();
+    private readonly DatabaseEventThrottle _engineRefusalThrottle = new();
+    private readonly DatabaseEventThrottle _transferFailureThrottle = new();
+
+    private PollingCounter? _refusedHandshakesCounter;
+    private PollingCounter? _handshakeTimeoutsCounter;
+    private PollingCounter? _protocolViolationsCounter;
+    private PollingCounter? _databaseRefusalsCounter;
+    private PollingCounter? _engineRefusalsCounter;
+    private PollingCounter? _failedTransfersCounter;
+    private long _refusedHandshakes;
+    private long _handshakeTimeouts;
+    private long _protocolViolations;
+    private long _databaseRefusals;
+    private long _engineRefusals;
+    private long _failedTransfers;
+
+    internal long TotalRefusedHandshakes => Volatile.Read(ref _refusedHandshakes);
+    internal long TotalHandshakeTimeouts => Volatile.Read(ref _handshakeTimeouts);
+    internal long TotalProtocolViolations => Volatile.Read(ref _protocolViolations);
+    internal long TotalDatabaseRefusals => Volatile.Read(ref _databaseRefusals);
+    internal long TotalEngineRefusals => Volatile.Read(ref _engineRefusals);
+    internal long TotalFailedTransfers => Volatile.Read(ref _failedTransfers);
+
     private PollingCounter? _terminalDrainTimeoutsCounter;
     private long _terminalDrainTimeouts;
     private long _lastTerminalDrainWarning;
@@ -77,6 +106,18 @@ internal sealed class BlobDatabaseEventSource : EventSource
 
     private BlobDatabaseEventSource()
     {
+    }
+
+    [NonEvent]
+    internal void ResetThrottlesForTest()
+    {
+        _rejectionThrottle.ResetForTest();
+        _handshakeRefusalThrottle.ResetForTest();
+        _handshakeTimeoutThrottle.ResetForTest();
+        _protocolViolationThrottle.ResetForTest();
+        _databaseRefusalThrottle.ResetForTest();
+        _engineRefusalThrottle.ResetForTest();
+        _transferFailureThrottle.ResetForTest();
     }
 
     /// <summary>
@@ -209,12 +250,16 @@ internal sealed class BlobDatabaseEventSource : EventSource
     /// <param name="maxSessions">The server's session limit.</param>
     [NonEvent]
     public void SessionRejected(DatabaseEngine engine, string reason, int activeSessions, int maxSessions)
+        => SessionRejected(engine, reason, activeSessions, maxSessions, timestamp: null);
+
+    [NonEvent]
+    internal void SessionRejected(DatabaseEngine engine, string reason, int activeSessions, int maxSessions, long? timestamp)
     {
         Interlocked.Increment(ref _rejectedSessions);
-
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _rejectionThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            SessionRejected(engine.Name, reason, activeSessions, maxSessions);
+            SessionRejected(engine.Name, reason, activeSessions, maxSessions, suppressedCount);
         }
     }
 
@@ -228,10 +273,17 @@ internal sealed class BlobDatabaseEventSource : EventSource
     /// <param name="detail">The error frame's message. Written cut to 1024 characters.</param>
     [NonEvent]
     public void HandshakeRefused(DatabaseServerSession session, string database, string principal, ProtocolErrorCode code, string detail)
+        => HandshakeRefused(session, database, principal, code, detail, timestamp: null);
+
+    [NonEvent]
+    internal void HandshakeRefused(DatabaseServerSession session, string database, string principal, ProtocolErrorCode code, string detail, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _refusedHandshakes);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _handshakeRefusalThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            HandshakeRefused(session.Id, Bound(database, maxNameLength), Bound(principal, maxNameLength), code.ToString(), Bound(detail, maxTextLength));
+            HandshakeRefused(session.Id, Bound(database, maxNameLength), Bound(principal, maxNameLength),
+                code.ToString(), Bound(detail, maxTextLength), suppressedCount);
         }
     }
 
@@ -243,10 +295,16 @@ internal sealed class BlobDatabaseEventSource : EventSource
     /// <param name="timeout">The server's authentication timeout.</param>
     [NonEvent]
     public void HandshakeTimedOut(DatabaseServerSession session, TimeSpan timeout)
+        => HandshakeTimedOut(session, timeout, timestamp: null);
+
+    [NonEvent]
+    internal void HandshakeTimedOut(DatabaseServerSession session, TimeSpan timeout, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _handshakeTimeouts);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _handshakeTimeoutThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            HandshakeTimedOut(session.Id, timeout.TotalMilliseconds);
+            HandshakeTimedOut(session.Id, timeout.TotalMilliseconds, suppressedCount);
         }
     }
 
@@ -274,10 +332,16 @@ internal sealed class BlobDatabaseEventSource : EventSource
     /// <param name="message">The violation, as the error frame states it. Written cut to 1024 characters.</param>
     [NonEvent]
     public void SessionProtocolViolation(DatabaseServerSession session, string message)
+        => SessionProtocolViolation(session, message, timestamp: null);
+
+    [NonEvent]
+    internal void SessionProtocolViolation(DatabaseServerSession session, string message, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _protocolViolations);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _protocolViolationThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            SessionProtocolViolation(session.Id, Bound(message, maxTextLength));
+            SessionProtocolViolation(session.Id, Bound(message, maxTextLength), suppressedCount);
         }
     }
 
@@ -335,10 +399,16 @@ internal sealed class BlobDatabaseEventSource : EventSource
     /// <param name="detail">The refusal, as the error frame states it. Written cut to 1024 characters.</param>
     [NonEvent]
     public void DatabaseRefused(DatabaseServerSession session, DatabaseName database, string phase, string detail)
+        => DatabaseRefused(session, database, phase, detail, timestamp: null);
+
+    [NonEvent]
+    internal void DatabaseRefused(DatabaseServerSession session, DatabaseName database, string phase, string detail, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _databaseRefusals);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _databaseRefusalThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            DatabaseRefused(session.Id, Bound(database.ToString(), maxNameLength), phase, Bound(detail, maxTextLength));
+            DatabaseRefused(session.Id, Bound(database.ToString(), maxNameLength), phase, Bound(detail, maxTextLength), suppressedCount);
         }
     }
 
@@ -351,10 +421,16 @@ internal sealed class BlobDatabaseEventSource : EventSource
     /// <param name="state">The engine's state, as the refusal read it.</param>
     [NonEvent]
     public void EngineRefused(DatabaseEngine engine, string phase, EngineState state)
+        => EngineRefused(engine, phase, state, timestamp: null);
+
+    [NonEvent]
+    internal void EngineRefused(DatabaseEngine engine, string phase, EngineState state, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _engineRefusals);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _engineRefusalThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            EngineRefused(engine.Name, phase, state.ToString());
+            EngineRefused(engine.Name, phase, state.ToString(), suppressedCount);
         }
     }
 
@@ -374,6 +450,12 @@ internal sealed class BlobDatabaseEventSource : EventSource
     }
 
     /// <summary>
+    /// Counts a failed exchange when the pump skips decoding the frame for event 13.
+    /// </summary>
+    [NonEvent]
+    internal void TransferFailedUnreported() => Interlocked.Increment(ref _failedTransfers);
+
+    /// <summary>
     /// Writes that a container operation failed: an exchange the server ended the session over, or
     /// a stream's completion failure swallowed after its read already failed. Written by the wire
     /// code and the exception's type only: the engine's messages quote the blob's name.
@@ -384,14 +466,21 @@ internal sealed class BlobDatabaseEventSource : EventSource
     /// <param name="exception">The failure.</param>
     [NonEvent]
     public void TransferFailed(DatabaseServerSession? session, string container, ProtocolErrorCode? code, Exception exception)
+        => TransferFailed(session, container, code, exception, timestamp: null);
+
+    [NonEvent]
+    internal void TransferFailed(DatabaseServerSession? session, string container, ProtocolErrorCode? code, Exception exception, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Error, EventKeywords.None))
+        Interlocked.Increment(ref _failedTransfers);
+        if (IsEnabled(EventLevel.Error, EventKeywords.None) &&
+            _transferFailureThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
             TransferFailed(
                 session?.Id ?? Guid.Empty,
                 Bound(container, maxNameLength),
                 code?.ToString() ?? string.Empty,
-                exception.GetType().FullName ?? exception.GetType().Name);
+                exception.GetType().FullName ?? exception.GetType().Name,
+                suppressedCount);
         }
     }
 
@@ -399,25 +488,25 @@ internal sealed class BlobDatabaseEventSource : EventSource
     private void SessionAccepted(string engineName, Guid sessionId, int activeSessions)
         => WriteEvent(1, engineName, sessionId, activeSessions);
 
-    [Event(2, Level = EventLevel.Warning, Message = "The server of engine {0} rejected a connection ({1}): {2} of {3} session(s) active.")]
-    private void SessionRejected(string engineName, string reason, int activeSessions, int maxSessions)
-        => WriteEvent(2, engineName, reason, activeSessions, maxSessions);
+    [Event(2, Level = EventLevel.Warning, Message = "The server of engine {0} rejected a connection ({1}): {2} of {3} session(s) active; {4} repeat(s) suppressed.")]
+    private void SessionRejected(string engineName, string reason, int activeSessions, int maxSessions, int suppressedCount)
+        => WriteEvent(2, engineName, reason, activeSessions, maxSessions, suppressedCount);
 
-    [Event(3, Level = EventLevel.Warning, Message = "Session {0} was refused at its handshake for database '{1}' and principal '{2}' with {3}: {4}")]
-    private void HandshakeRefused(Guid sessionId, string database, string principal, string code, string detail)
-        => WriteEvent(3, sessionId, database, principal, code, detail);
+    [Event(3, Level = EventLevel.Warning, Message = "Session {0} was refused at its handshake for database '{1}' and principal '{2}' with {3}: {4}; {5} repeat(s) suppressed.")]
+    private void HandshakeRefused(Guid sessionId, string database, string principal, string code, string detail, int suppressedCount)
+        => WriteEvent(3, sessionId, database, principal, code, detail, suppressedCount);
 
-    [Event(4, Level = EventLevel.Warning, Message = "Session {0} did not complete its handshake within {1} ms and was dropped.")]
-    private void HandshakeTimedOut(Guid sessionId, double timeoutMilliseconds)
-        => WriteEvent(4, sessionId, timeoutMilliseconds);
+    [Event(4, Level = EventLevel.Warning, Message = "Session {0} did not complete its handshake within {1} ms and was dropped; {2} repeat(s) suppressed.")]
+    private void HandshakeTimedOut(Guid sessionId, double timeoutMilliseconds, int suppressedCount)
+        => WriteEvent(4, sessionId, timeoutMilliseconds, suppressedCount);
 
     [Event(5, Level = EventLevel.Verbose, Keywords = Keywords.Sessions, Message = "Session {0} closed ({1}) after {2} ms.")]
     private void SessionClosed(Guid sessionId, string reason, double durationMilliseconds)
         => WriteEvent(5, sessionId, reason, durationMilliseconds);
 
-    [Event(6, Level = EventLevel.Warning, Message = "Session {0} violated the protocol and was terminated: {1}")]
-    private void SessionProtocolViolation(Guid sessionId, string exceptionMessage)
-        => WriteEvent(6, sessionId, exceptionMessage);
+    [Event(6, Level = EventLevel.Warning, Message = "Session {0} violated the protocol and was terminated: {1}; {2} repeat(s) suppressed.")]
+    private void SessionProtocolViolation(Guid sessionId, string exceptionMessage, int suppressedCount)
+        => WriteEvent(6, sessionId, exceptionMessage, suppressedCount);
 
     [Event(7, Level = EventLevel.Error, Message = "Session {0} was terminated by an unexpected server error: {1}: {2}")]
     private void SessionFaulted(Guid sessionId, string exceptionType, string exceptionMessage)
@@ -431,21 +520,21 @@ internal sealed class BlobDatabaseEventSource : EventSource
     private void SessionsAborted(string engineName, int sessions, double drainTimeoutMilliseconds)
         => WriteEvent(9, engineName, sessions, drainTimeoutMilliseconds);
 
-    [Event(10, Level = EventLevel.Warning, Message = "Session {0} was refused database '{1}' at its {2}: {3}")]
-    private void DatabaseRefused(Guid sessionId, string database, string phase, string detail)
-        => WriteEvent(10, sessionId, database, phase, detail);
+    [Event(10, Level = EventLevel.Warning, Message = "Session {0} was refused database '{1}' at its {2}: {3}; {4} repeat(s) suppressed.")]
+    private void DatabaseRefused(Guid sessionId, string database, string phase, string detail, int suppressedCount)
+        => WriteEvent(10, sessionId, database, phase, detail, suppressedCount);
 
-    [Event(11, Level = EventLevel.Warning, Message = "The server of engine {0} refused work at its {1} because the engine is {2}.")]
-    private void EngineRefused(string engineName, string phase, string state)
-        => WriteEvent(11, engineName, phase, state);
+    [Event(11, Level = EventLevel.Warning, Message = "The server of engine {0} refused work at its {1} because the engine is {2}; {3} repeat(s) suppressed.")]
+    private void EngineRefused(string engineName, string phase, string state, int suppressedCount)
+        => WriteEvent(11, engineName, phase, state, suppressedCount);
 
     [Event(12, Level = EventLevel.Warning, Message = "Session {0} could not abort its host transaction after a failed exchange: {1}: {2}. The transaction stays faulted until its rollback.")]
     private void HostTransactionAbortFailed(Guid sessionId, string exceptionType, string exceptionMessage)
         => WriteEvent(12, sessionId, exceptionType, exceptionMessage);
 
-    [Event(13, Level = EventLevel.Error, Message = "A transfer of session {0} on container '{1}' failed: code '{2}', exception '{3}'.")]
-    private void TransferFailed(Guid sessionId, string container, string code, string exceptionType)
-        => WriteEvent(13, sessionId, container, code, exceptionType);
+    [Event(13, Level = EventLevel.Error, Message = "A transfer of session {0} on container '{1}' failed: code '{2}', exception '{3}'; {4} repeat(s) suppressed.")]
+    private void TransferFailed(Guid sessionId, string container, string code, string exceptionType, int suppressedCount)
+        => WriteEvent(13, sessionId, container, code, exceptionType, suppressedCount);
 
     [NonEvent]
     public void StatementCleanupFailed(DatabaseName database, Exception exception)
@@ -494,6 +583,30 @@ internal sealed class BlobDatabaseEventSource : EventSource
         // Created on the first enable command and kept for the source's lifetime. The backing
         // fields are maintained whether or not anyone listens, so a tool that attaches late still
         // reads exact values.
+        _refusedHandshakesCounter ??= new PollingCounter("total-refused-handshakes", this, () => TotalRefusedHandshakes)
+        {
+            DisplayName = "Total Refused Handshakes",
+        };
+        _handshakeTimeoutsCounter ??= new PollingCounter("total-handshake-timeouts", this, () => TotalHandshakeTimeouts)
+        {
+            DisplayName = "Total Handshake Timeouts",
+        };
+        _protocolViolationsCounter ??= new PollingCounter("total-protocol-violations", this, () => TotalProtocolViolations)
+        {
+            DisplayName = "Total Protocol Violations",
+        };
+        _databaseRefusalsCounter ??= new PollingCounter("total-database-refusals", this, () => TotalDatabaseRefusals)
+        {
+            DisplayName = "Total Database Refusals",
+        };
+        _engineRefusalsCounter ??= new PollingCounter("total-engine-refusals", this, () => TotalEngineRefusals)
+        {
+            DisplayName = "Total Engine Refusals",
+        };
+        _failedTransfersCounter ??= new PollingCounter("total-failed-transfers", this, () => TotalFailedTransfers)
+        {
+            DisplayName = "Total Failed Transfers",
+        };
         _terminalDrainTimeoutsCounter ??= new PollingCounter("total-terminal-drain-timeouts", this, () => Volatile.Read(ref _terminalDrainTimeouts))
         {
             DisplayName = "Total Terminal Drain Timeouts",

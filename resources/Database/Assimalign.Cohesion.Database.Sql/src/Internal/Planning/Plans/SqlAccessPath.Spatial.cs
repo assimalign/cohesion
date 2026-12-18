@@ -7,4 +7,8 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 // Costing resolves a snapshot-visible handle per execution. No statement
 // parameters, ranges or posting handles enter the reusable bound plan.
 internal sealed record SqlSpatialPath(SqlCatalogIndex Index, PostingIndex Posting, string Predicate,
-    SpatialKeyRange[] Ranges, bool Overflow) : SqlAccessPath;
+    SpatialKeyRange[] Ranges, bool Overflow) : SqlAccessPath
+{
+    [global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]
+    internal SqlSpatialComparisonCost? Comparison { get; init; }
+}

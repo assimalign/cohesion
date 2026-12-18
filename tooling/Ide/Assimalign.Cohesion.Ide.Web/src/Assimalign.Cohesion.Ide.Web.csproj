@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Assimalign.Cohesion.Ide.Web</RootNamespace>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <ItemGroup>
+        <CohesionProjectReference Include="Assimalign.Cohesion.Ide" />
+        <CohesionProjectReference Include="Assimalign.Cohesion.OpenApi.Serialization" />
+    </ItemGroup>
+    <ItemGroup>
+        <CohesionSharedSource Include="Assimalign.Cohesion.Hosting" Module="DevelopmentFiles" />
+        <CohesionSharedSource Include="Assimalign.Cohesion.Web.Hosting" Module="WebDevelopmentFiles" />
+    </ItemGroup>
+</Project>

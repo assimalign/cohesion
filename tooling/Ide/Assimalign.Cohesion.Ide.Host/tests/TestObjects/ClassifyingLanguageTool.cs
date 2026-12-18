@@ -4,9 +4,9 @@ using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Ide.Host.Tests;
 
-internal sealed class ClassifyingLanguageTool : FakeLanguageTool, ILanguageTool
+internal sealed class ClassifyingLanguageTool : FakeLanguageTool
 {
-    public ValueTask<IReadOnlyList<LanguageToken>> ClassifyAsync(LanguageDocument document,
+    public override ValueTask<IReadOnlyList<LanguageToken>> ClassifyAsync(LanguageDocument document,
         CancellationToken cancellationToken = default)
         => ValueTask.FromResult<IReadOnlyList<LanguageToken>>(document.TargetNodeId.HasValue
             ? [new(0, document.Text.Length, LanguageTokenKind.Type)]

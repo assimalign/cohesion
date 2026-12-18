@@ -12,9 +12,10 @@ using Assimalign.Cohesion.Configuration.CommandLine;
 using Assimalign.Cohesion.Configuration.Json;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.FileSystem;
+using Assimalign.Cohesion.Hosting;
+using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
-using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Internal;
 using Assimalign.Cohesion.Logging;
 using Assimalign.Cohesion.Web.Hosting.Internal;
@@ -65,6 +66,11 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
     /// its configuration declares a listener. Tests substitute an ephemeral port.
     /// </summary>
     internal IPEndPoint DevelopmentEndPoint { get; set; } = HttpServerConfiguration.DevelopmentEndPoint;
+
+    // Tests isolate publication and the stale folder sweep from the user's run directory.
+    internal string? DevelopmentFilesDirectory { get; set; }
+
+    internal WebDevelopmentFilePublisher? DevelopmentFilePublisher { get; private set; }
 
     public WebApplicationBuilder(WebApplicationOptions options)
         : this(options, args: null)
@@ -232,7 +238,11 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
             ShutdownTimeout = _options.ShutdownTimeout,
             StartupTimeout = _options.StartupTimeout,
         };
-        WebApplication app = new WebApplication(_context, applicationOptions);
+        DevelopmentFilePublisher = _isEntryPoint && Environment.IsLocal()
+            && HttpServerConfiguration.IsDevelopmentFilesEnabled(Configuration)
+            && (DevelopmentFilesDirectory ?? DevelopmentDirectory.DefaultRoot) is { } directory
+            ? new WebDevelopmentFilePublisher(directory) : null;
+        WebApplication app = new WebApplication(_context, applicationOptions, DevelopmentFilePublisher);
 
         Services.AddSingleton<IHostEnvironment>(Environment);
         Services.AddSingleton<IConfiguration>(Configuration);

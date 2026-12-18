@@ -25,16 +25,19 @@ internal class SqlAccessCost
     }
 }
 
-// Only a losing spatial alternative needs extra EXPLAIN evidence. Ordinary
-// seeks keep the same cost object size, and unique lookups need no object.
+// Keep the evidence for either winner on the statement's access path.
+// Ordinary seeks keep the same cost object size, and unique lookups need no object.
 internal sealed class SqlSpatialComparisonCost : SqlAccessCost
 {
-    internal SqlSpatialComparisonCost(BTreeRangeCount estimate, long spatialCount) : base([])
+    internal SqlSpatialComparisonCost(BTreeRangeCount estimate, long spatialCount, bool stoppedEarly, double? fallback) : base([])
     {
         Estimate = estimate;
         SpatialCount = spatialCount;
+        StoppedEarly = stoppedEarly;
+        FallbackEstimate = fallback;
     }
 
     internal long SpatialCount { get; }
-    internal bool StoppedEarly => SpatialCount > Estimate!.Value.Count;
+    internal bool StoppedEarly { get; }
+    internal double? FallbackEstimate { get; }
 }

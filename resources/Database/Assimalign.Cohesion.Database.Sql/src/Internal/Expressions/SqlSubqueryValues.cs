@@ -187,7 +187,7 @@ internal class SqlSubqueryValues
         {
             if (frame._scope == scope) { return frame; }
         }
-        throw new DatabaseException(ErrorMessages.SubqueryFrameMissing);
+        throw DatabaseException.CreateEngineFailure(SqlExecutionException.InternalErrorCode, ErrorMessages.SubqueryFrameMissing);
     }
 
     /// <summary>Records the values a subquery materialized.</summary>
@@ -234,7 +234,7 @@ internal class SqlSubqueryValues
     internal static object?[] Get(SqlSubqueryValues? subqueries, int slot)
         => subqueries is not null && subqueries.TryGet(slot, out var values)
             ? values
-            : throw new DatabaseException(ErrorMessages.EvaluatorNotMaterializedSqlPlanning);
+            : throw DatabaseException.CreateEngineFailure(SqlExecutionException.InternalErrorCode, ErrorMessages.EvaluatorNotMaterializedSqlPlanning);
 
     private sealed class DebugView
     {

@@ -61,7 +61,7 @@ public sealed class SqlBoundedSelectionRegressionTests
     public void Finish_EmptyDeferredOrdering_ShouldResolveCollation()
     {
         // Arrange
-        var failure = new DatabaseException("Deferred collation failure");
+        var failure = DatabaseException.CreateEngineFailure("CS02063", "Deferred collation failure");
         var collation = new SqlBoundCollation(new SqlDeferredCollation(
             SqlCollationCandidate.Deferred(new SqlCollationFailureTerm(() => throw failure)), default, Collation.Binary));
         var collector = new SqlRowCollector([new SqlBoundOrdering(new SqlBoundSlot(0), false, false, collation)],

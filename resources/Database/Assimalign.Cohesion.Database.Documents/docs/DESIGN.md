@@ -597,8 +597,7 @@ all. The unconfirmed commit's Diagnostics carry the model's code on every path, 
 commit and an automatic statement's own commit alike (owner decision 24 of 2026-10-06, #1272):
 `Database '{name}' went offline while a transaction was committing: ...`, built by the
 root's `DatabaseTransactionCommitUnconfirmedException.Create(code, database, cause)` with the
-kernel's `TransactionCommitUnconfirmedException` as its inner exception. Before #1272 this path
-carried the kernel's message alone, without a code. Storage failures still surface as the
+kernel's `TransactionCommitUnconfirmedException` as its inner exception. Storage failures still surface as the
 storage child root's exceptions. Since phase 4 of the concrete-types plan the end state machine
 this section describes is the root `DatabaseTransaction` base's, and the session state, the "already active" check and the
 one-statement hold are the root `DatabaseSession` base's; the model supplies `CD04101`,
@@ -725,10 +724,13 @@ CD00007 for the same count rule at parse and plan time:
 | `CD01058` | SEARCH requires a covering full-text index |
 | `CD01059` | Invalid SEARCH receiver or filter context |
 | `CD01060` | SEARCH_SCORE has no valid matching search in this query block |
-| `CD02029` | Invalid search argument or option object |
+| `CD02029` | Invalid search argument, index options or vector metric |
 | `CD02030` | Malformed query text, query limit or prefix expansion limit |
 | `CD02031` | Analyzed document exceeds the vector payload limit |
-| `CD03029` | USING FTS combined with UNIQUE, DISTINCT ARRAY, INCLUDE MISSING or WHERE |
+| `CD02032` | Point outside a planar index extent during build or write |
+| `CD02033` | Malformed planar query shape |
+| `CD02034` | Invalid GeoJSON query geometry or metre threshold |
+| `CD03029` | Unsupported full-text, vector, planar or geospatial index key, option placement or clause |
 | `CD03030` | Unknown full-text analyzer |
 
 `DocumentQueryRequest.FromOql` and a directly constructed typed query with parse errors
@@ -747,7 +749,7 @@ and these virtual OQL sources.
 
 | Source | Document properties | Cardinality |
 | --- | --- | --- |
-| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING`, `INDEX_KIND`, `ANALYZER` | INDEX_KIND is BTREE or FTS. ANALYZER is NULL or the analyzer name. One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
+| `COHESION_SCHEMA.INDEXES` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `INDEX_NAME`, `PATH`, `PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING`, `INDEX_KIND`, `ANALYZER`, `DIMENSION`, `SIMILARITY`, `MIN`, `MAX`, `BITS` | INDEX_KIND is BTREE, FTS, VECTOR, PLANAR or GEO. ANALYZER is the FTS analyzer name. DIMENSION and SIMILARITY hold vector options. MIN, MAX and BITS hold planar options. Inapplicable options are NULL. One document per visible definition; PATHS is the rendered key array, PATH its leading element, and both flags are the actual values |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One document per visible collection; `OBJECT_TYPE` is `COLLECTION` |
 | `COHESION_SCHEMA.COLLECTIONS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `OWNER`, `OWNING_SCHEMA`, `INDEX_COUNT` | One document per visible collection. The count includes its visible index definitions |
 | `COHESION_SCHEMA.FIELDS` | `COLLECTION_CATALOG`, `COLLECTION_NAME`, `FIELD_PATH`, `FIELD_DEPTH`, `DATA_TYPE`, `DOCUMENT_COUNT`, `SAMPLED_DOCUMENTS`, `IS_SAMPLE_COMPLETE`, `IS_PATH_LIST_COMPLETE` | One document per sampled collection, field path and JSON kind |
@@ -1116,7 +1118,8 @@ repeatedly. Expansion checks cancellation and transaction activity for every row
 and structural-equality loops also observe cancellation. The expansion method is internal for
 the owning test assembly to cancel from borrowed JSON reads and verify per-element checks.
 No reflection or runtime code generation is involved. No catalog, storage or wire layout
-changes, format bump or upgrade path are needed for these expressions; the current index record format is v5 (v3 introduced array descriptors in #1530).
+changes, format bump or upgrade path are needed for these expressions. Index records use v8
+(v3 introduced array descriptors in #1530).
 
 #### ARRAY and FIRST comprehensions (#1728)
 
@@ -1552,7 +1555,7 @@ columns retain long values. JSON numeric equality and wire digits are unchanged 
 The supported clause matrix lives in the language package's
 [DESIGN.md](../../Assimalign.Cohesion.Database.Documents.Language/docs/DESIGN.md).
 SELECT (ALL/DISTINCT and VALUE/RAW), object/array constructors, expression/derived FROM, UNNEST, key JOIN/NEST, quantified predicates, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET, CREATE COLLECTION, DROP COLLECTION,
-CREATE INDEX, DROP INDEX, INSERT, UPSERT, UPDATE, UNSET, DELETE, VALUES, UNION/INTERSECT/EXCEPT [ALL], IN, BETWEEN, LIKE and CASE are executed. OQL retains its name with a SQL++ basis.
+CREATE INDEX, CREATE VECTOR INDEX, DROP INDEX, DROP VECTOR INDEX, INSERT, UPSERT, UPDATE, UNSET, DELETE, VALUES, UNION/INTERSECT/EXCEPT [ALL], IN, BETWEEN, LIKE and CASE are executed. OQL retains its name with a SQL++ basis.
 Retired ODMG constructs are rejected positionally; general joins, deferred document mutations
 and server statements are rejected with `CK00001`. Expression subqueries execute as described above.
 The parser advertises only clauses this executor supports.
@@ -1648,7 +1651,7 @@ an absent value has `IsMissing(ordinal) == true`, `IsNull(ordinal) == false`, an
 `GetValue(ordinal) == null`. Explicit NULL has the reverse predicates. SELECT * keeps the
 whole source value. SQL, Graph and KeyValuePair leaves keep the default unsupported capability.
 The evaluator's sentinel remains internal to Documents; no catalog value or public sentinel
-type is introduced. Index definitions and physical registrations use v5; collections,
+type is introduced. Index definitions and physical registrations use v8. Collections,
 documents and content retain their current versions. Leading MISSING omits a sparse index entry; the typed catalog IncludeMissing mode retains it;
 trailing MISSING and NULL have distinct component tags. See the catalog's key-layout contract.
 Unary NULL/MISSING/VALUED tests never select an index seek.
@@ -1969,6 +1972,365 @@ is recorded for owner review; P8 (#1264) later absorbs the description into its 
 
 ## Index planning and writes
 
+### Geospatial indexes
+
+A GEO definition belongs to its collection and owns one nonunique B-tree.
+The existing private spatial options reference distinguishes GEO (no planar
+extent) from PLANAR and ordinary definitions. Equality and hashing include
+the method. The path list carries only paths. Scalar seek and ordering proofs
+exclude both spatial methods. See the [OQL contract](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#geospatial-indexes-and-queries).
+
+#### Reproducible postings
+
+Catalog navigates the path and calls the engine for a set of keys. The engine
+borrows the JSON element's original UTF-8 span, then calls
+`DatabaseGeography.FromGeoJson` and `SphericalGeography.IsValid`. Each valid
+nonempty value contributes its packed catalog reference under every distinct
+unsigned big-endian cell ID returned by `Cover(shape)`. A missing path gets
+one `0xC0` posting. Explicit NULL, wrong kinds, malformed or invalid GeoJSON
+(including out-of-range coordinates) and empty geometries get one `0xC1`
+posting.
+
+The immutable geography grid uses SRID 4326 and `SphericalGeography.MongoDbRadius`
+(6,378,100 metres). Documents pins `DocumentSpatialIndexOptions.GeoCoveringLimit`
+at **6**, bounding writes and undo at six postings per version. No definition reads
+a changing library default or stores a per-index limit. An update reconstructs
+the old keys by covering the old value again. **Changing the limit or the
+shared covering algorithm changes the stored postings and requires an index
+record version bump and a rebuild.** A Documents test pins the physical IDs
+for a point, a date-line crossing, a polar cap and a multipolygon.
+
+Build extracts a key set per visible version and uses the ordinary bounded
+64-entry chunks, original visibility stamps and publication protocol.
+Maintenance reserves both sets and undo receipts, tombstones every old
+posting and inserts the new version even for retained cells. Per-posting
+undo, snapshot visibility, crash cleanup, DROP and generation retirement
+therefore follow the same rules as the other B-trees.
+
+#### GEO and PLANAR postings without a cell
+
+Catalog index records **v8** replace GEO's absent postings and PLANAR's shared
+zero key with two disjoint prefixes in the same tree. The high three bits of a
+big-endian cell ID encode a cube face from 0 through 5 (only 0 for PLANAR).
+Even the largest descendant range ends below `0xC0`. The MISSING range
+`[0xC0, 0xC1)` and the other NULL-distance range `[0xC1, 0xC2)` therefore
+follow every cell. All six spatial predicates and the expanding nearest
+search use only the inclusive cell ranges. A direct catalog search with
+no upper bound stops before `0xC0` on either spatial index.
+
+`DocumentIndexKeys` uses the same path navigation for a build and for both
+versions of a write. If there is no cell, `DocumentSpatialKeys` appends the
+document ID in big-endian UTF-16 code units to the prefix. Unsigned byte order
+then agrees with ordinal string order, including shorter IDs and surrogate
+pairs. The B-tree limits a key to 1,024 bytes. For longer keys the reader
+finishes the group sharing the truncated suffix at the page boundary and
+ranks it by the full IDs in the visible catalog records. This requires no
+document content to break ties.
+
+The build and ordinary INSERT, UPDATE, UPSERT, put and DELETE paths use these
+keys with the same version stamps and undo records as cells. Replacing a
+document tombstones the old postings and writes the new ones, including
+moves between cells, MISSING and NULL. Rollback and crash recovery restore the
+whole change. DROP retires the single tree after older snapshots release it.
+The pre-recovery format check refuses v7 and earlier index records with
+`CD06105` because those trees cannot supply both prefixes.
+
+#### Covering limit measurements
+
+The minimum geography limit is **6**, one cell for each possible cube face.
+`CreateGeography` rejects 4 with `InvalidCoveringLimit` before it can build
+an index, so 4 has no posting or query counts.
+
+Each limit used a fresh index on the same 2,048 valid, nonempty shapes
+generated with `Random(1642)`. The table gives **mean / maximum postings per
+shape** for 256 shapes in each class. Document IDs sorted by class during
+the build. The sum of the per-document key counts matched the number of
+postings inserted.
+
+| Stored shape | 6 | 8 | 16 | 32 | 64 |
+|---|---:|---:|---:|---:|---:|
+| Points | 1.04 / 2 | 1.04 / 2 | 1.04 / 2 | 1.04 / 2 | 1.04 / 2 |
+| Polygons, 100 m | 5.91 / 6 | 7.93 / 8 | 15.96 / 16 | 31.97 / 32 | 63.98 / 64 |
+| Polygons, 10 km | 5.90 / 6 | 7.96 / 8 | 15.97 / 16 | 31.95 / 32 | 63.98 / 64 |
+| Polygons, 1,000 km | 5.91 / 6 | 7.97 / 8 | 15.99 / 16 | 31.97 / 32 | 63.98 / 64 |
+| Lines, 1 km | 5.92 / 6 | 7.96 / 8 | 15.97 / 16 | 31.94 / 32 | 63.98 / 64 |
+| Lines, 2,000 km | 5.90 / 6 | 7.93 / 8 | 15.94 / 16 | 31.96 / 32 | 63.99 / 64 |
+| Antimeridian polygons | 5.54 / 6 | 7.91 / 8 | 15.95 / 16 | 31.90 / 32 | 63.95 / 64 |
+| Polar polygons | 4.00 / 4 | 7.52 / 8 | 16.00 / 16 | 31.58 / 32 | 63.89 / 64 |
+| Overall | 5.01 / 6 | 7.03 / 8 | 14.10 / 16 | 28.04 / 32 | 56.10 / 64 |
+
+The first six classes split evenly between widely distributed centers and
+centers clustered around four query sites. Cluster distances ranged from
+10 m to 1,000 km on a logarithmic scale. Squares and lines used random
+bearings and sizes within 20% of the nominal side or length. The last two
+classes used rotated squares 1–1,000 km across, centered on longitude 180°
+or split evenly between the poles.
+
+The eight query centers in longitude and latitude were (−122.42, 37.77),
+(2.35, 48.86), (36.82, −1.29), (151.21, −33.87), (180, 15), (180, −45)
+and both poles. Each center supplied three squares with sides of 100 m,
+10 km and 1,000 km for GEO_WITHIN and GEO_INTERSECTS. GEO_WITHIN_DISTANCE
+used the center point and half each side as the radius. Each nearest query
+ordered by ascending GEO_DISTANCE to the center with LIMIT 10, projecting
+only the document ID.
+
+Each cell gives **candidate document reads / rows returned / index entries
+read**, summed over 24 queries per predicate or eight per nearest ordering.
+All limits returned the same ordered IDs for each query. The nearest columns
+below record the original covering comparison with v7 postings.
+
+| Limit | GEO_WITHIN | GEO_INTERSECTS | GEO_WITHIN_DISTANCE | Nearest | Nearest NULLS LAST |
+|---:|---:|---:|---:|---:|---:|
+| 6 | 2,962 / 1,192 / 10,603 | 2,962 / 2,639 / 10,603 | 3,019 / 2,619 / 11,140 | 18,167 / 80 / 1,953 | 1,783 / 80 / 1,953 |
+| 8 | 2,957 / 1,192 / 13,857 | 2,957 / 2,639 / 13,857 | 3,016 / 2,619 / 14,868 | 18,207 / 80 / 2,019 | 1,823 / 80 / 2,019 |
+| 16 | 2,910 / 1,192 / 24,380 | 2,910 / 2,639 / 24,380 | 2,975 / 2,619 / 26,890 | 18,374 / 80 / 2,300 | 1,990 / 80 / 2,300 |
+| 32 | 2,882 / 1,192 / 44,043 | 2,882 / 2,639 / 44,043 | 2,954 / 2,619 / 49,865 | 18,688 / 80 / 2,838 | 2,304 / 80 / 2,838 |
+| 64 | 2,857 / 1,192 / 82,125 | 2,857 / 2,639 / 82,125 | 2,932 / 2,619 / 95,382 | 19,371 / 80 / 3,969 | 2,987 / 80 / 3,969 |
+
+Range scans count document reads after deduplication. Nearest counts repeated
+candidate reads but excludes the final reread of each winner for projection
+(80 reads per column). In that comparison the default placement added
+8 × 2,048 reads to find NULL distances. With NULLS LAST the indexed
+candidates filled every page.
+
+Six cells minimized postings, index entries read and nearest candidate reads
+on this workload. Compared with 16, six reduced postings from 28,880 to
+10,269 and range entries read from 75,650 to 32,346. The tradeoff was 148
+more range candidate reads across 72 queries (8,795 to 8,943). Raising the
+limit from six to eight saved only 13 of those reads and added 4,123 postings.
+Build and maintenance reserve 8,192 bytes plus 256 per possible cell for
+key extraction (9,728 bytes at six cells). Maintenance also reserves 2,048
+bytes per possible cell for both key sets and undo, or 12,288 bytes per
+GEO definition at six cells. A key without a cell also reserves space for
+the encoded ID and its undo copy.
+
+#### Nearest candidate document reads
+
+`DocumentSpatialNearestTests` measures eight ID-only queries at the centers
+above with LIMIT 10. Each count excludes 80 winner reads for projection.
+`SpatialNearestWorkload` reconstructs the distribution above with the same
+seed and eight classes of 256 shapes. It generates a fresh sample because
+the repository contains only the original measurements. PLANAR indexes the
+same centers as points on [−181, 181) to include longitude 180. The final
+two rows use 2,048 alternating explicit NULL and missing paths, inserted
+in descending ID order.
+
+| Input | Placement | v7 reads | v8 reads | v8 index entries |
+|---|---|---:|---:|---:|
+| GEO shapes | Default | 18,201 | 1,817 | 2,087 |
+| GEO shapes | NULLS LAST | 1,817 | 1,817 | 2,087 |
+| PLANAR points | Default | 600 | 600 | 600 |
+| PLANAR points | NULLS LAST | 600 | 600 | 600 |
+| GEO without cells | Default | 80 | 0 | 88 |
+| PLANAR without cells | Default | 16,384 | 0 | 88 |
+
+On the original six-cell figures, removing the same 16,384 reads gives
+18,167 − 16,384 = 1,783. The reconstructed sample measures the same saving.
+PLANAR already skipped the empty zero list on valid points. For the
+all-NULL-distance inputs, GEO v7 built the full catalog directory and then
+read ten documents per query to classify them. PLANAR v7 read every zero
+posting to determine the ID order. The v8 readers need one entry of
+lookahead per query on these inputs and no content for classification.
+
+#### Exact queries and memory
+
+Bind fixed literal and parameter geometries before opening the input, including
+EXPLAIN and empty collections. Cache the validated shape by call identity
+only for the statement. Serialize literal tokens directly to UTF-8 to preserve
+repeated members and numeric precision for the shared reader. The engine uses
+spherical minimum distance and its
+inclusive threshold with the grid radius, shared intersection with its own
+ten-micrometre tolerance and `Covers(query, stored)` for boundary-inclusive
+containment. Empty operands retain the shared NULL distance and false relations.
+
+`GeoRangeScan` covers the query with the requested distance buffer or zero,
+then scans the merged inclusive ancestor and descendant ranges. One visible
+reference can occur in several cells. Deduplicate references before loading
+candidates and run the full WHERE in ordinal document order, including for
+UPDATE and DELETE. This removes coarse-cell and envelope false positives.
+
+`GeoNearest` shares the planar ordering, result inference and 4,096-row
+window rules below. Only a nonempty Point can seed the shared expanding
+search. Stored values may have any shape. If a closer shape were unseen, a
+cell covering its closest point would still lie outside the visited rings,
+whose lower bound already exceeds the cutoff. The callback checks the full
+predicate and uses exact shape distance. A bounded set keeps a multi-cell
+winner out of the OQL queue on subsequent encounters. An evicted identity
+cannot beat the improving cutoff. The nearest operator reads the two
+non-cell ranges at the statement snapshot for NULLS FIRST, an underfilled
+NULLS LAST page or result inference. It resolves only references from the
+index. A filled NULLS LAST page with fixed types skips both cursors.
+`ExactGeo` reports the reason for exact evaluation, including non-point
+or empty query shapes.
+
+The statement grant admits JSON construction, the parsed tree and topology
+scratch before parsing, plus the covering, cell and prefix cursor buffers,
+deduplication set, ranking queues and retained results. Build and maintenance
+lease content, JSON metadata and extraction scratch per version and account
+for the retained postings separately. Exhaustion raises CD05018. A malformed
+query raises CD02034. Traversal and spatial operations poll cancellation.
+
+### Planar indexes
+
+A planar definition owns one nonunique B-tree and inherits its collection's
+ad hoc or schema ownership. The [language contract](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#planar-indexes-and-queries)
+specifies the four calls, boundaries and options. Index metadata holds a private
+reference to the spatial options and compares them by value. The read-only
+path list contains only paths.
+Ordinary seek and ordering proofs ignore planar definitions. The engine supplies
+the cell lookup to Catalog through a callback, keeping the spatial library
+dependency in the engine alongside the text analysis binding.
+
+#### Keys and maintenance
+
+Every visible document version contributes its packed catalog reference once.
+Two finite JSON numbers define a point. Both axes must be in [min, max).
+After checking that constraint, use the same endpoints for the closed
+`SpatialCellIndex.CreatePlanar` grid (SRID zero, key format 1, default cover
+budget of 16). The level is the requested bits per axis. Store the unsigned
+Hilbert cell ID in eight big-endian bytes. As in GEO, a missing path gets
+prefix `0xC0` and explicit NULL, wrong kinds and malformed pairs get
+`0xC1`, each followed by the ordinal ID. Both lie above the last cell
+range and share the root, generation, undo binding and reclamation horizon.
+
+CREATE checks all visible points at its snapshot before creating pages.
+The bounded B-tree build then extracts one key per version and applies chunks
+of at most 64 entries using the original version stamps. It charges the
+identity list, extraction buffers, JSON metadata, path, grid arithmetic and
+retained chunk before use. Maintenance reserves both versions' key sets and
+undo records from the remaining statement grant and leases content and DOM
+scratch for one version at a time. Exhaustion raises CD05018. A well-formed
+pair outside the index extent raises CD02032 before posting application.
+The exact distance function has no index extent.
+
+The ordinary writer tombstones the previous reference and inserts the new one
+even for a move inside a cell. Each posting records its undo in the writing
+transaction. Statement, savepoint and transaction rollback, old snapshots,
+crash scrub and DROP therefore use the existing B-tree rules. A reader pinned
+before DROP keeps the old generation until purge can reclaim it.
+
+#### Exact execution
+
+A fixed shape is validated and retained per statement, including parameter
+shapes over empty inputs. The shared planar operations test closed boundaries
+with `Intersects` or `WithinDistance` and compute Euclidean `Distance`.
+The statement reserves the coordinate buffer and exact arithmetic workspace
+before validation and reserves transient edges for each exact recheck.
+Polygon rings close before validity checking. A malformed shape raises CD02033.
+The envelope endpoints can be clipped to the grid for candidate selection,
+including a buffered point for circles. The full shape remains unchanged.
+`PlanarRangeScan` reads disjoint inclusive ancestor and descendant ranges
+at one snapshot. The normal WHERE stage rechecks the original predicate in
+document identity order. This applies to UPDATE and DELETE membership too.
+
+`PlanarNearest` serves a single ascending distance key through 4,096 rows
+including OFFSET. The range callback checks visibility and the entire WHERE
+before yielding to `NearestAsync`. The shared search expands until no unseen
+point can improve the window. Its stopping distance includes a guard for
+the OQL decimal conversion so even decimal ties near zero are visited.
+A second bounded queue ranks visited entries by the actual OQL decimal and
+ordinal document ID, since physical references have a different tie order.
+
+For both PLANAR and GEO, the exact distance of a missing path is NULL.
+OQL orders the result of the distance call, so missing paths and explicit
+NULLs tie by ascending ordinal ID even for DESC. DESC continues to use
+exact evaluation. Nearest merges the two prefix cursors by ID before
+ranking cells for default ASC or NULLS FIRST, or after ranking for NULLS
+LAST. It stops once LIMIT plus OFFSET matching
+rows are retained, subject to the long-ID tie and type inference rules.
+The posting supplies the NULL distance. Only a residual predicate or
+data-dependent projection needs the content during this scan.
+
+The executor reloads only the winners for ordinary projection, ordering and
+paging. For data-dependent projection types, the nearest traversal visits
+every qualifying row and keeps a bounded set of observed types per column.
+For a star, every point-bearing root is JSON, so one such match and the
+complete NULL partition suffice. This preserves the unsliced result header. The range buffers, both queues, identities, candidate DOM and retained
+winners use the statement budget. Cursors and geometry operations poll cancellation.
+Candidate counter exhaustion reopens the complete input at the same snapshot.
+Larger windows and unsupported ordering use exact evaluation. EXPLAIN records
+the access and fallback reason.
+
+### Vector indexes
+
+A vector definition selects one document-relative path, dimension and similarity.
+See [Vector indexes and nearest neighbors](../../Assimalign.Cohesion.Database.Documents.Language/docs/DIALECT.md#vector-indexes-and-nearest-neighbors)
+for the OQL syntax, metric names, NULL semantics, diagnostics and limits. DDL on an
+ad hoc collection creates one ad hoc definition. The same collection ownership check
+protects schema-owned definitions on CREATE and DROP. `OBJECT_OWNERSHIP` continues to
+report collections. No separate index owner, code declaration or deployment action is
+introduced. The two physical owners count as one visible index in `COLLECTIONS` and
+`INDEXES`.
+
+#### Representation and maintenance
+
+`DocumentVectorValue` reads numeric JSON arrays as OQL decimals and converts each coordinate
+to float32 with the CLR decimal cast. It rejects nonfinite results. Both the graph and
+the distance functions use this conversion. COSINE maps to cosine distance, DOT to
+negative inner product and both Euclidean metrics to L2. The squared form squares the
+measured distance before conversion to an OQL decimal. Its catalog tag stays distinct
+for planning. A zero-norm operand has NULL cosine distance.
+
+Every visible document version contributes its packed catalog page and slot exactly
+once. An in-range array of the declared dimension goes into HNSW. A missing field,
+NULL, wrong dimension, nonnumeric member or any other unusable vector goes under
+one constant key in a nonunique B-tree. Its page owner is the positive Int64 graph
+generation with bit 63 set. Bit 63 alone remains reserved for content. Both owners
+resolve to the same definition versions and use the original generation at the
+retirement horizon.
+
+An update deletes the old reference and inserts the new one even when coordinates
+agree. Deletes leave snapshot-visible versions until purge. Each graph or tree
+mutation runs in the document statement bracket and records undo before the next
+mutation. The issuing transaction sees its writes. Rollback and savepoint rollback
+reverse these receipts. Graph registration joins the shared manager's recovery and
+purge work, including neighbor repair. Both roots use the signed registration protocol
+on build, recovery, index DROP and collection DROP. Old readers keep their generation
+until their snapshots drain.
+
+#### Build and memory
+
+The builder sorts a charged array of catalog name references and reads one visible
+version at a time. It creates detached HNSW and companion roots with negative receipts,
+uses the shared build loop with chunks of at most 64 references and values, then flips
+both roots positive and publishes one definition in the same durable bracket. Failed
+or cancelled builds leave reclaimable receipts. The graph uses the core defaults
+of 16 upper-layer neighbors and construction breadth 64.
+
+For dimension d, insertion reserves 96 KiB plus 136d bytes for the beam, visited
+table, rank and neighbor selection scratch. Maintenance checks the remaining
+statement grant, accounting for both versions and receipts across definitions and
+the largest sequential workspace. The build additionally reserves 16 KiB for
+initialization and charges chunk storage before filling it. Extraction charges
+content bytes, JSON traversal, path and coordinate buffers before use. Cancellation
+is checked between documents, coordinates, graph operations and scan batches.
+Exceeding the statement budget gives CD05018.
+
+#### Planning and filtered pages
+
+Only a leading ascending approximate distance with a matching collection path,
+literal similarity and query dimension can select `HnswScan`. The query vector must
+be a literal array or an array parameter. The planner keeps grouped, distinct,
+windowed and expanded input on the ordinary path. Exact calls, DESC, a preceding
+key, no matching index or a missing or oversized LIMIT also use ordinary evaluation.
+EXPLAIN records the reason in `ExactVectorDistance`. Other ordering and seek
+selection skips vector definitions.
+
+The demand is LIMIT plus OFFSET, up to 4,096. Unfiltered searches use the larger
+of 200 and demand. WHERE uses breadth 4,096 to give sparse predicates more candidates
+before the incremental scan advances its distance boundary. The executor reserves
+64 bytes per visit for up to 20,000 lifetime visits, plus query and row workspace.
+It checks the full predicate on each visible candidate before counting it toward
+demand. If a visit limit, late discovery or natural exhaustion leaves a short page,
+the executor releases the candidate workspace and evaluates the entire query exactly
+at the same snapshot. This also supplies any required NULLS LAST tail.
+
+Default ascending order scans the filtered companion entries first and retains the
+whole NULL tie for secondary sort keys. The executor also retains boundary ties
+from the graph, restores ordinal document identity order, then uses the ordinary
+projection, sort and paging stages. Distances are recomputed on the stored vectors.
+Only membership among finite-distance candidates can be approximate.
+
 ### Full-text indexes
 
 The engine supplies `DocumentTextAnalysis.Read` to the catalog, keeping the analyzer dependency
@@ -2027,7 +2389,7 @@ before choosing the first visible covering FTS definition in ordinal name order,
 the optional name. Compile clauses with its analyzer to positional `TextQuery` nodes. A
 clause over all paths becomes a disjunction of path-local expressions. Conjoin positive
 clauses within each alternative and subtract the union of its exclusions. Ordinary index
-selection skips FTS definitions. EXPLAIN emits `FullTextSearch` with the selected name.
+selection skips FTS, vector, planar and geospatial definitions. EXPLAIN emits `FullTextSearch` with the selected name.
 
 An execution stores visible hit sets by call identity and resolves scores by source binding.
 A positive mandatory conjunct on the driving collection can seed candidate reads. Choose the
@@ -2061,9 +2423,9 @@ count positions and compare scores within absolute error `0.000002`.
 
 ### Scalar and array indexes
 
-Index definition and physical registration records use catalog v5; other record kinds
+Index definition and physical registration records use catalog v8. Other record kinds
 retain their current versions. Startup validates metadata and tree formats before the recovery
-scrub. V1 through v4 index catalogs are refused with a recreate remedy; no legacy reader or upgrade exists.
+scrub. V1 through v7 index catalogs are refused with a recreate remedy. There is no legacy reader or upgrade.
 The engine-level preflight refusal names the database before constructing its coordinator and leaves
 clean or crashed file sets byte-identical, for both older definition and registration records.
 
@@ -2492,7 +2854,8 @@ the database: "Database 'x' cannot be opened. CK06001: …", the storage's
 acknowledge commits only after the journal is durable. Memory-backed databases
 use the identical storage/transaction implementation over in-memory streams.
 
-GetDatabasesAsync opens stored databases through recovery; health uses OpenDatabases instead.
+GetDatabasesAsync opens stored databases through recovery, skipping only names whose open throws
+DatabaseNotFoundException, while health reads the OpenDatabases snapshot without recovery.
 Health never opens, reopens or waits for a database and takes no engine lock. A stored database
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens, including when GetDatabasesAsync attempted
@@ -2655,6 +3018,10 @@ disposes the transport and completes/removes the registry entry. ObjectDisposedE
 draining input means the transport closed, including a TLS reader closed by output completion;
 it is not SessionCleanupFailed.
 
+From the moment a session appears in `Sessions`, its `Completion` task belongs to that
+session's pump. Both `Completion` and `DisposeAsync` wait for teardown, including rollback
+of any open transaction, removal from `Sessions` and the `SessionClosed` event.
+
 StopCoreAsync intentionally joins all session and rejection completions after hard abort,
 without another timeout. Abort must release transport I/O, and teardown must join that I/O
 before disposing its token sources, transport and engine session. Abandoning the final join
@@ -2759,9 +3126,8 @@ message length at 4+C, message bytes at 8+C, and the five i32 fields start at 8+
 -1 represents nullable start/end/severity/location; line is one-based. Severity and location use
 Database.Types enum values. Failure accepts only ParseFailure, ExecutionFailure and Unavailable.
 The Failure diagnostics come from the exception carrier, preserving code, message, severity,
-location kind and nullable Start/End/Line fields. Older offline and unconfirmed-commit exceptions
-with an empty carrier retain their existing unlocated CD06102 fallback; a supplied carrier
-always takes precedence. Other uncoded engine failures have an empty diagnostics list.
+location kind and nullable Start/End/Line fields. Offline and unconfirmed-commit exceptions
+carry CD06102. Failures outside the `DatabaseException` hierarchy can have an empty list.
 The server limits failure/diagnostic messages to 4096 UTF-16 characters,
 diagnostic codes to 256 characters and the list to 256 entries. Truncated text is marked and
 omitted entries are announced in the failure message. Surrogate pairs are not split; all retained
@@ -3217,23 +3583,34 @@ by those bytes; length -1 means null where explicitly allowed. Strings use stric
 are the 16 bytes produced by `Guid.ToByteArray()` (the .NET mixed-endian layout). These choices
 are explicit so a reader in another language can decode the format without .NET serialization.
 
+Invalid UTF-8 in collection names, document identifiers or index names (including
+physical registrations) raises `CD06105` at the catalog boundary. The underlying
+`CK06003` identifies the page and slot of the malformed record.
+
 The fields below appear consecutively beginning at offset 18. No trailing fields are accepted.
 
 | Kind | Owner pages | Payload fields, in order |
 | --- | --- | --- |
-| 1 collection | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
-| 2 document | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 IEEE CRC-32 |
-| 4 index definition (v5) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS); UInt64 physical generation identity |
-| 5 physical registration (v5) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index) |
+| 1 collection (v2) | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
+| 2 document (v2) | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 CRC-32C |
+| 4 index definition (v8) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS, 16 for a vector followed by UInt16 dimension and byte similarity, 32 for a planar path followed by binary64 minimum, binary64 maximum and byte bits, 64 for GEO with no option bytes), UInt64 physical generation identity |
+| 5 physical registration (v8) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index, 3 HNSW) |
 
-Kinds 1 and 2 remain v1. Every index uses v5, including scalar-only definitions and physical
-registrations. V1 through v4 index records are refused at the pre-recovery fence with CD06105,
-found/supported versions and a recreate remedy. There is no upgrade path or legacy reader.
-Earlier readers refuse v5 at their fences. The shared storage and B-tree page formats
-are unchanged. Engines predating the fence must never open these files.
+Collections and documents use v2. Every index uses v8, including scalar-only definitions
+and physical registrations. Before recovery writes, `DocumentCatalog.EnsureIndexFormat`
+checks each header through `DocumentCatalogCodec.EnsureVersion`. The engine refuses unsupported
+versions, v1 through v7 for index records, with `CD06105`, reports the found and supported
+versions and advises recreation. There is no upgrade path or legacy reader. The shared storage
+and B-tree page formats are unchanged.
 
 FTS uses only scalar path descriptors. Its flag fixes analyzer version 1 with accent folding disabled.
-Other flag combinations are invalid. The posting registration names the shared posting root.
+The posting registration names the shared posting root. Flag 16 requires a single scalar
+path and a dimension from 1 through 2,000. Similarity tags are 1 COSINE, 2 DOT, 3 L2 and
+4 L2_SQUARED. The companion registration has kind 0. Flag 32 requires one scalar path,
+finite increasing bounds and 1 through 30 bits. Flag 64 requires one scalar path and
+adds no field before the generation identity. Both spatial methods use a single kind 0
+registration. Other flag combinations and unknown bits are corruption (CD06105).
+The version also fixes the spatial posting layout, including the two non-cell prefixes.
 
 Each key descriptor is a byte kind (0 scalar path, 1 DISTINCT array), then a string path.
 For an array key the path is element-relative (empty means the element itself), followed by
@@ -3281,7 +3658,7 @@ Each index has 1..32 ordered keys and immutable UNIQUE and IncludeMissing flags.
 matches PostgreSQL `src/include/pg_config_manual.h:79` (INDEX_MAX_KEYS). Paths retain the
 lossless dotted/bracket-string encoding: `customer.address.zip`, `items[0].price`, and
 `['root.name']`. Wildcards and sort directions remain unsupported. The typed catalog API additionally admits one DISTINCT array key (#1530).
-The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v5.
+The single-path catalog overload remains a convenience for a nonunique, sparse definition; it writes v8.
 
 A scalar-only document index emits one entry when the leading path is not MISSING, or when IncludeMissing is true. Absent members, incompatible
 shapes, navigation through NULL and out-of-range subscripts yield MISSING; reading a NULL
@@ -3400,13 +3777,24 @@ UNIQUE checks are immediate, under the caller's database writer lock, before the
 statement bracket. A latest-state snapshot includes the caller's own earlier writes and
 excludes committed contexts from its in-flight set, including during the interval between
 writer-lock release and coordinator untracking. A cursor
-probes equal keys while excluding the document's own previous entry. Build detects duplicate
-encoded keys before creating any tree or registration. Keys containing NULL or MISSING never
+probes equal keys while excluding the document's own previous entry. A build checks adjacent
+encoded keys in the completed tree before publishing its definition. Keys containing NULL or MISSING never
 conflict (PostgreSQL's NULLS DISTINCT default, `doc/src/sgml/ref/create_index.sgml:340-347`),
 including trailing NULL/MISSING. This differs from Cohesion SQL's equal-NULL index policy.
 Arrays and objects in an indexed UNIQUE key fail with CD02021 naming the index and path.
 Duplicate writes/builds raise CD03020 (SQLSTATE 23505, PostgreSQL
-`src/backend/utils/errcodes.txt:239`), naming the collection and index without echoing key data.
+`src/backend/utils/errcodes.txt:239`). For example, `Unique index 'uq' on collection 'items' rejects key (a, b) = (1.00, true) held by document 'one' and duplicated by document 'two'.`
+The paths appear in declaration order and are always complete. When two stored spellings
+give the same key (`1` and `1.00`, an escaped and a literal character), the message uses
+the duplicating document's stored JSON spelling even if the holder's text differs. It includes no other document content. The value list
+includes quotes, escapes and comma-space separators in its 128 UTF-16 code unit limit.
+Longer lists end with an ellipsis after the last complete character or JSON escape that
+fits, keeping escaped surrogate pairs together.
+On a build the earlier ID in ordinal scan order is the holder. On a write the holder is the
+document found by the uniqueness probe and the incoming document supplies the values.
+The build releases its cursor before using the two entry references to resolve the IDs.
+Only the duplicate's content is read for display. Its byte buffer, JSON metadata and path
+workspace use the same memory charges as index extraction.
 Both use the public `DocumentConstraintViolationException : DatabaseException` owned by this
 catalog package. The physical B+Trees deliberately stay nonunique: the catalog implements
 NULLS DISTINCT and arbitration. Kind 4 and kind 5 retain the UNIQUE flag across restart.
@@ -3433,9 +3821,9 @@ creation; those snapshots use scans.
 
 #### Catalog: Retired trees and bounded builds (#1808)
 
-Index definitions and registrations now use version 5. Earlier versions are refused by the
-recovered read-only fence before any write. The layout adds signed-root semantics: a positive
-root attaches a tree; a negative root is a committed retirement receipt and is never opened.
+Index definitions and registrations use version 8. Earlier versions are refused by the
+recovered read-only fence before any write. The layout retains signed-root semantics. A
+positive root attaches a tree. A negative root is a committed retirement receipt and is never opened.
 A receipt with a recovered live definition, including an abandoned DROP deleter, is damage
 (CD06105). The gate checks this liveness using read-only lifecycle analysis, then attachment
 checks it again after logical scrub. A physical generation is its own page owner, disjoint
@@ -3452,7 +3840,7 @@ or retained definition into receipts after all format/liveness checks pass.
 
 Scalar and array builds use the shared 64-posting loop with a durable root/registration bracket, durable chunks
 and one final definition publication. The logical transaction and writer reservation span all
-chunks. An exact-size array snapshots references to existing catalog names (24 + 8 bytes per name), preserving ordinal validation order. Visible versions resolve briefly under the catalog monitor once per source chunk. The build retains only a bounded chunk and one document's extracted keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys without a collection-wide set. Build state shares the configured statement memory budget; direct raw catalogs default to 256 MiB. Duplicate refusal keeps CD03020 and still names the same index and collection.
+chunks. An exact-size array snapshots references to existing catalog names (24 + 8 bytes per name), preserving ordinal validation order. Visible versions resolve briefly under the catalog monitor once per source chunk. The build retains only a bounded chunk and one document's extracted keys, charged by actual entries and encoded sizes. UNIQUE validation walks adjacent built keys without a collection-wide set. It retains the previous entry reference and resolves the two document IDs only on a collision. Build state shares the configured statement memory budget; direct raw catalogs default to 256 MiB.
 The existing CD05018 retained-memory refusal applies. Start/stop events 15/16 carry database,
 physical objectId and succeeded on stop; event 17 reports committed pages reclaimed. No values
 are emitted and no new diagnostic identity or wire layout is added. Crash boundaries are root
@@ -3609,7 +3997,7 @@ and allocation are specified by Database.Storage. The writer/deleter prefix foll
 | 0 | 8 | Logical writer sequence, UInt64 |
 | 8 | 8 | Logical deleter sequence, UInt64; zero means not tombstoned |
 | 16 | 1 | Record kind: 1 collection, 2 document metadata, 3 content chunk, 4 index definition, 5 physical tree registration |
-| 17 | 1 | Record-format version, currently 1 |
+| 17 | 1 | Record-format version by kind, 2 for collections and documents, 1 for chunks, 7 for index definitions and registrations |
 
 Collection, document, and index-definition metadata use owner-zero pages and the formats in
 [Documents.Catalog](DESIGN.md#catalog-component).
@@ -3645,16 +4033,21 @@ writer and deleter stamps, and every chunk bracket runs under the coordinator's 
 holds chunks of many transactions, so it returns to the free-space map only when the last of them
 is undone or purged. A full 8,064-byte chunk still takes a page alone, and the partly filled page it
 passes over is not revisited until the kernel tracks partial free space (Database.Storage
-DESIGN.md, "Per-owner record chains"). A file written with per-writer owners needs no migration:
-owner tags only group pages, so its chunks stay readable and its pages simply take no new chunks.
+DESIGN.md, "Per-owner record chains").
 
-The catalog stores the first location, total byte length, and IEEE CRC-32 over all content bytes.
-CRC-32 uses polynomial `0xedb88320`, initial state `0xffffffff`, and final bitwise complement.
+The catalog stores the first location, total byte length, and CRC-32C of the complete original
+UTF-8 content. Both streams use the shared `Crc32C` implementation (Castagnoli, reflected
+polynomial `0x82F63B78`, initial value `0xFFFFFFFF` and final XOR `0xFFFFFFFF`).
+Index builds and field sampling verify the same checksum through the content reference.
 Every chunk payload must fit the advertised remaining length. Only the chunk exhausting that
 length may have a zero next pointer; a truncated chain, unexpected continuation, or checksum
 disagreement is corruption. A valid JSON document is nonempty, so its reference always has a
 nonzero head and positive length, at most `Int32.MaxValue`. Streaming primitives can represent an
 empty byte chain, but catalog publication rejects it as a document.
+
+On x64 Linux with SSE4.2, inserting and reading 20,000 2 KiB JSON documents in memory took
+1,128.20 ms with IEEE CRC-32 and 925.73 ms with CRC-32C (process CPU 1,143.48 and 934.59 ms
+respectively, medians of 15 [Release measurements](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#content-checksum-measurements)).
 
 A write buffers one chunk, inserts it in a shared physical statement bracket, and links the
 previous tail in that same bracket. All chunks and the later metadata version carry the same
@@ -4020,12 +4413,12 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-## Model failure producer completion
+## Engine failure diagnostics
 
-Previously uncoded engine refusals now attach an Error diagnostic at their producer. Exception
-types and message detail are preserved; the code stays in Diagnostics. These refusals have no
-statement span, so Start and End remain absent. Existing argument, disposal and cancellation
-exceptions retain their identity, and transaction disposal retains its original abort cause.
+The engine attaches an Error diagnostic to each of the following failures. The code lives
+in `Diagnostics`. These failures have no statement span, so `Start` and `End` are absent.
+Argument, disposal and cancellation exceptions retain their identity. Transaction disposal
+retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |
@@ -4180,7 +4573,11 @@ IndexBuildBegan and IndexBuildEnded report build lifetimes without EventSource S
 
 Before direct open records a receipt for an unknown index owner, it loads every page of that owner through checksum verification. Ordinary registered owners incur no extra reads. The reserved owner enters the retirement queue before the root bracket. Its active creator pins the retirement horizon, so early purge passes only requeue it. A failed root bracket with no registration records its receipt during live retirement after the creator ends, so its allocated page does not wait for reopen.
 
-Index builds read immutable stored content with chain checksum verification and skip its write-time JSON validation pass. Extraction reserves its own DOM; measured wide-object cases include 100,000 and 700,000 distinct property names. UNIQUE validation additionally reserves its bounded cursor batch using the 64 largest built key lengths, with bounded charged bookkeeping and separate continuation/previous-key space. Non-scalar or oversized keys anywhere refuse before duplicate detection in the completed tree; the existing CD02021, CD02026 and CD03020 identities remain.
+Index builds read immutable stored content with chain checksum verification and skip its write-time JSON validation pass. Extraction reserves its own DOM; measured wide-object cases include 100,000 and 700,000 distinct property names. UNIQUE validation additionally reserves its bounded cursor batch using the 64 largest built key lengths, with bounded charged bookkeeping and separate continuation/previous-key space.
+The build skips non-scalar (CD02021) and oversized (CD02026) UNIQUE keys while remembering
+the first such error in scan order. A duplicate among valid keys takes precedence (CD03020).
+Otherwise the build raises the saved error before publishing the definition. Cancellation,
+storage failures and memory refusals still stop the build immediately.
 
 During a build, extraction bounds scalar and composite encodings from borrowed JSON bytes before decoding strings or allocating key buffers. An oversized scalar encoding is recorded without allocating its key bytes; CD02026 is raised only when a key is formed, so an empty or filtered array can produce no postings. Scalar validation still reaches a later non-scalar UNIQUE component first (CD02021). Permitted component and composite workspace is reserved before allocation. Bounded scalar string decoding uses stack UTF-8 and UTF-16 buffers, so escaped keys do not rent an uncharged unescaping buffer. WHEN string equality and inequality compare borrowed JSON bytes with ValueEquals, including escapes; ordered comparisons reserve an upper bound for the decoded UTF-16 string and any pooled unescaping buffer before GetString. Transient WHEN scratch is charged through a per-document high-water mark: constant transcoding, pooled unescaping and the ordered comparison's decoded string contribute only the largest single comparison, rather than accumulating per array element. Predicate paths are charged once per document. Every accessed key or WHEN string that the stored extractor decodes is validated without heap decoding, including oversized components and components after an oversized one; invalid UTF-8 or unpaired surrogate escapes retain the stored extractor's InvalidOperationException refusal. Ordinary writes use the existing stored-content extractor and early-stopping TryGetProperty walk to retain their allocation floors. Raw OpenWrite content receives CK06003 for malformed JSON, a duplicate of an accessed property, or an accessed number that fails the exact decimal round-trip rule of ValidateContent. Number validation uses borrowed UTF-8 and fixed stack space. Duplicates and numbers off the accessed path are no longer refused at build time. Duplicate detection walks only the accessed object and uses no property-name set. The cumulative DOM growth charge intentionally refuses a document with about 1.4 million small tokens under the default 64 MiB grant; the former peak-only estimate admitted that case.
 

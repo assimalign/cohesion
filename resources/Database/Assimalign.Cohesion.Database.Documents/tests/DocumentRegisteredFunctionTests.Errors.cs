@@ -44,7 +44,7 @@ public sealed partial class DocumentRegisteredFunctionTests
     {
         Exception cause = kind switch
         {
-            "database" => new DatabaseException("application owned failure"),
+            "database" => DatabaseException.CreateEngineFailure("CD05017", "application owned failure"),
             "io" => new IOException("storage read failed"),
             _ => new TimeoutException("operation timed out"),
         };

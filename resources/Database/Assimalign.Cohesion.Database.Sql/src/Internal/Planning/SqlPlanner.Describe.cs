@@ -458,12 +458,22 @@ internal sealed partial class SqlPlanner
         {
             var leaf = access as SqlCoveredIndexPath;
             if (leaf is not null) { access = leaf.Seek; }
-            estimate ??= access switch { SqlIndexSeekPath seekPath => seekPath.Cost?.Estimate, SqlScanPath scanPath => scanPath.Cost?.Estimate, _ => null };
+            // Join costing may still have the first count for this input.
+            // Show the probe used by the final access decision.
+            var comparison = access is SqlSpatialPath path ? path.Comparison :
+                (access as SqlIndexSeekPath)?.Cost as SqlSpatialComparisonCost;
+            estimate = comparison?.Estimate ?? estimate ?? (access switch
+            {
+                SqlIndexSeekPath seekPath => seekPath.Cost?.Estimate,
+                SqlScanPath scanPath => scanPath.Cost?.Estimate,
+                _ => null,
+            });
             string? probe = estimate is { } count ?
                 $"estimate_kind={(count.IsComplete ? "exact_probe" : "lower_bound")}; probe_entries={count.EntriesExamined}; probe_pages={count.PagesVisited}" : null;
             if (access is SqlSpatialPath spatial)
             {
                 string detail = $"SPATIAL ({spatial.Index.ColumnNames[0]}) {spatial.Predicate}; ranges={spatial.Ranges.Length}; recheck=WHERE";
+                if (comparison is not null) { detail += $"; {probe}; {SpatialCounts(comparison)}"; }
                 if (metrics is not null)
                 {
                     detail += $"; overflow_candidates={metrics.ActualCandidates(spatial) ?? 0}";
@@ -479,8 +489,7 @@ internal sealed partial class SqlPlanner
                 {
                     SqlIndexSeekPath { IsUniqueEquality: true } when SqlPlanExecutor.MayUseSpatial(where, offset, table.Columns.Count)
                         => "unique seek",
-                    SqlIndexSeekPath { Cost: SqlSpatialComparisonCost comparison }
-                        => $"btree_count={comparison.Estimate!.Value.Count}; spatial_count{(comparison.StoppedEarly ? ">=" : "=")}{comparison.SpatialCount}",
+                    SqlIndexSeekPath when comparison is not null => SpatialCounts(comparison),
                     SqlScanPath { SpatialReason: { } why } => why,
                     _ => "no eligible spatial filter on this scan (distance ordering uses an exact sort)",
                 };
@@ -511,6 +520,14 @@ internal sealed partial class SqlPlanner
                 (proof is not null ? "; partial_predicate=" + seek.Index.Predicate + "; implied_by=" + proof : "") + (probe is null ? string.Empty : "; " + probe) +
                 (leaf is not null && metrics is not null ? $"; index_entries_read={metrics.IndexEntriesRead}; base_rows_fetched={metrics.BaseRowsFetched}" : ""),
                 estimated: estimate?.Count ?? (seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count ? 1 : null), actual: actual);
+        }
+
+        static string SpatialCounts(SqlSpatialComparisonCost comparison)
+        {
+            var tree = comparison.Estimate!.Value;
+            string counts = $"btree_count{(tree.IsComplete ? "=" : ">=")}{tree.Count}; " +
+                $"spatial_count{(comparison.StoppedEarly ? ">=" : "=")}{comparison.SpatialCount}";
+            return comparison.FallbackEstimate is { } rows ? $"{counts}; btree_estimate={rows}" : counts;
         }
 
         void Add(string name, int? parent, string? target = null, string? index = null, string? detail = null, long? estimated = null, long? actual = null)

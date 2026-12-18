@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Protocol;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Storage;
@@ -19,6 +20,12 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 public sealed partial class DocumentCatalogTests
 {
     [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Earlier index records are refused before recovery writes (#1530)")]
+    [InlineData((byte)4, (byte)7)]
+    [InlineData((byte)5, (byte)7)]
+    [InlineData((byte)4, (byte)6)]
+    [InlineData((byte)5, (byte)6)]
+    [InlineData((byte)4, (byte)5)]
+    [InlineData((byte)5, (byte)5)]
     [InlineData((byte)4, (byte)4)]
     [InlineData((byte)5, (byte)4)]
     [InlineData((byte)4, (byte)1)]
@@ -29,7 +36,7 @@ public sealed partial class DocumentCatalogTests
     [InlineData((byte)5, (byte)3)]
     public async Task EnsureIndexFormat_EarlierIndexRecord_ShouldRefuseWithoutWritesAsync(byte kind, byte version)
     {
-        // Arrange: hand-build a v1 header on an otherwise current physical record.
+        // Arrange: encode the earlier definition or registration independently of the current codec.
         await using var fixture = await Fixture.Create();
         await fixture.CreateIndex("by_a", "a");
         using (var records = fixture.Storage.GetUnitIterator(kind == 5 ? 1UL : 0UL))
@@ -48,16 +55,17 @@ public sealed partial class DocumentCatalogTests
                 {
                     writer.Write(fixture.Collection.Id.ToByteArray());
                     writer.Write(4); writer.Write("by_a"u8);
-                    if (version == 2) { writer.Write(1); }
+                    if (version >= 2) { writer.Write(1); }
+                    if (version >= 3) { writer.Write((byte)0); }
                     writer.Write(1); writer.Write("a"u8);
-                    if (version == 2) { writer.Write(false); }
+                    if (version >= 2) { writer.Write(false); }
                     writer.Write(1UL);
                 }
                 else
                 {
                     writer.Write(1UL); writer.Write(1L);
                     writer.Write(4); writer.Write("by_a"u8);
-                    if (version == 2) { writer.Write(false); }
+                    if (version >= 2) { writer.Write(false); }
                 }
                 using var bracket = fixture.Storage.BeginTransaction();
                 fixture.Storage.UpdateEntry(bracket, unit.PageId, unit.SlotIndex, stream.ToArray());
@@ -72,7 +80,7 @@ public sealed partial class DocumentCatalogTests
         var error = Should.Throw<DocumentCatalogException>(() => DocumentCatalog.EnsureIndexFormat(fixture.Storage));
 
         // Assert.
-        error.Message.ShouldContain($"found {version}, supported 5");
+        error.Message.ShouldContain($"found {version}, supported 8");
         error.Message.ShouldContain("Recreate");
         fixture.Data.ToArray().ShouldBe(before);
         fixture.Journal.ToArray().ShouldBe(journal);
@@ -95,6 +103,48 @@ public sealed partial class DocumentCatalogTests
         first.GetHashCode().ShouldBe(second.GetHashCode());
         new[] { first }.SequenceEqual([second]).ShouldBeTrue();
         first.Paths.ShouldBe(["a", "b.c"]);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Copies preserve planar options independently of the path list")]
+    public void With_PlanarMetadata_ShouldPreserveOptionsAndPaths()
+    {
+        var plain = new DocumentIndexMetadata(Guid.NewGuid(), "ix", "p", 10);
+        var options = new DocumentPlanarOptions(-128, 256, 12);
+        var original = plain with { Planar = options };
+
+        var copy = original with { };
+        var equivalent = plain with { Planar = new DocumentPlanarOptions(-128, 256, 12) };
+
+        plain.Planar.ShouldBeNull();
+        original.Paths.ShouldBeSameAs(plain.Paths);
+        copy.Paths.ShouldBeSameAs(plain.Paths);
+        copy.Planar.ShouldBe(options);
+        copy.ShouldBe(equivalent);
+        copy.GetHashCode().ShouldBe(equivalent.GetHashCode());
+        (copy with { Planar = null }).ShouldBe(plain);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Default metadata has no planar options and equals itself")]
+    public void Equals_DefaultMetadata_ShouldHaveNoOptionsAndEqualItself()
+    {
+        var metadata = default(DocumentIndexMetadata);
+
+        metadata.Planar.ShouldBeNull();
+        metadata.Equals(metadata).ShouldBeTrue();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Each planar option participates in index equality")]
+    [InlineData(-179, 180, 26)]
+    [InlineData(-180, 179, 26)]
+    [InlineData(-180, 180, 25)]
+    public void Equals_OnePlanarOptionChanged_ShouldDiffer(double min, double max, int bits)
+    {
+        var original = new DocumentIndexMetadata(Guid.NewGuid(), "ix", "p", 10)
+        { Planar = new DocumentPlanarOptions(-180, 180, 26) };
+
+        var changed = original with { Planar = new DocumentPlanarOptions(min, max, bits) };
+
+        changed.ShouldNotBe(original);
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Default index metadata has an empty leading path and can be formatted (#1135)")]
@@ -133,7 +183,7 @@ public sealed partial class DocumentCatalogTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Documents.Catalog] - Composite UNIQUE records round trip on reopen (#1135)")]
-    public async Task Open_CompositeUniqueIndex_ShouldRoundTripV5RecordsAsync()
+    public async Task Open_CompositeUniqueIndex_ShouldRoundTripV8RecordsAsync()
     {
         // Arrange.
         await using var fixture = await Fixture.Create();
@@ -152,7 +202,7 @@ public sealed partial class DocumentCatalogTests
         actual.Paths.ShouldBe(["a", "b[0]", "['x.y']"]);
         using var registrations = fixture.Storage.GetUnitIterator(1);
         registrations.MoveNext().ShouldBeTrue();
-        registrations.Current.Data.Span[17].ShouldBe((byte)5);
+        registrations.Current.Data.Span[17].ShouldBe((byte)8);
         registrations.Current.Data.Span[^1].ShouldBe((byte)1);
         await fixture.Coordinator.CommitAsync(reader);
     }

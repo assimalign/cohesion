@@ -108,6 +108,12 @@ function results(state: ResultState) {
             case "table":
                 tables.set(index, resultTable(panel, view, key, index));
                 break;
+            case "text": {
+                const content = element("pre", "result-text", view.text);
+                content.tabIndex = 0;
+                panel.append(content);
+                break;
+            }
             case "properties":
                 panel.append(properties(view.items));
                 break;

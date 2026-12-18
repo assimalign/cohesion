@@ -63,4 +63,28 @@ public enum GqlScalarFunction
     CurrentDate,
     /// <summary>The current_timestamp function.</summary>
     CurrentTimestamp,
+    /// <summary>
+    /// The point constructor.
+    /// </summary>
+    Point,
+    /// <summary>
+    /// The Float32 vector constructor.
+    /// </summary>
+    Vector,
+    /// <summary>
+    /// The vector.similarity.cosine function.
+    /// </summary>
+    VectorSimilarityCosine,
+    /// <summary>
+    /// The vector.similarity.euclidean function.
+    /// </summary>
+    VectorSimilarityEuclidean,
+    /// <summary>
+    /// The point.distance function.
+    /// </summary>
+    PointDistance,
+    /// <summary>
+    /// The point.withinBBox function.
+    /// </summary>
+    PointWithinBBox,
 }

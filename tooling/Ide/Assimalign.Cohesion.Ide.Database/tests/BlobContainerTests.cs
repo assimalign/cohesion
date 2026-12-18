@@ -9,7 +9,6 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Blob;
 using Assimalign.Cohesion.Database.Blob.Client;
-using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Ide.Database.Internal;
 
 namespace Assimalign.Cohesion.Ide.Database.Tests;
@@ -61,11 +60,11 @@ public sealed class BlobContainerTests
 
         // Assert
         database.ReloadOnExpand.ShouldBeTrue();
-        initial.Select(node => node.Label).ShouldBe(["Z/declared", "a-files"]);
+        initial.Select(node => node.Label).ShouldBe(["Z/declared", "a-files", "System"]);
         initial[0].Id.Value.ShouldBe($"{database.Id}/containers/Z%2Fdeclared");
         initial[0].Properties.ShouldBe([new ToolProperty("Owner", "Schema"), new("Owning schema", "smoke")]);
         initial[1].Properties.ShouldBe([new ToolProperty("Owner", "Adhoc"), new("Owning schema", "None")]);
-        foreach (var container in initial)
+        foreach (var container in initial.SkipLast(1))
         {
             container.Icon.ShouldBe("container");
             container.Context.ShouldBe("container");
@@ -78,16 +77,16 @@ public sealed class BlobContainerTests
 
         missing.ChangedNodes.ShouldBe([database.Id]);
         duplicate.ChangedNodes.ShouldBe([database.Id]);
-        merged.Select(node => node.Label).ShouldBe(["Z/declared", "a-files", "0/missing"]);
+        merged.Select(node => node.Label).ShouldBe(["Z/declared", "a-files", "0/missing", "System"]);
         merged[1].Id.ShouldBe(initial[1].Id);
         merged[1].Properties.ShouldBe(initial[1].Properties);
         merged[2].Id.Value.ShouldBe($"{database.Id}/containers/0%2Fmissing");
         merged[2].Description.ShouldBe("Opened by name");
         merged[2].Properties.ShouldBeNull();
         merged[2].Actions.ShouldBe(initial[0].Actions);
-        afterCreate.Select(node => node.Label).ShouldBe(["Z/declared", "a-files", "b-new", "0/missing"]);
+        afterCreate.Select(node => node.Label).ShouldBe(["Z/declared", "a-files", "b-new", "0/missing", "System"]);
         added.Properties.ShouldBe(initial[1].Properties);
-        afterDrop.Select(node => node.Id).ShouldBe([initial[0].Id, merged[2].Id, initial[1].Id]);
+        afterDrop.Select(node => node.Id).ShouldBe([initial[0].Id, merged[2].Id, initial[1].Id, initial[2].Id]);
         afterDrop[2].Description.ShouldBe("Opened by name");
         afterDrop[2].Properties.ShouldBeNull();
         stale.Code.ShouldBe(ToolErrorCode.UnknownNode);
@@ -112,7 +111,7 @@ public sealed class BlobContainerTests
             .AddServer(program.Configure).BuildAsync(token);
         await using var ide = new DatabaseIde(token);
         var database = await ide.ConnectAsync("Blob", await program.StartAsync(engine, token), token);
-        var listed = (await ide.BranchAsync(database, token)).Children.ShouldHaveSingleItem();
+        var listed = (await ide.BranchAsync(database, token)).Children.Single(node => node.Context == "container");
         await ide.InvokeAsync(database, "database.container.open", new JsonObject { ["name"] = "opened" }, cancellationToken: token);
 
         // Act
@@ -122,34 +121,42 @@ public sealed class BlobContainerTests
             ide.Tool.OpenPanelAsync(listed.Id, "database.blob.browse", token).AsTask());
 
         // Assert
-        children.Select(node => node.Label).ShouldBe(["Catalog unavailable", "opened"]);
+        children.Select(node => node.Label).ShouldBe(["Catalog unavailable", "opened", "System"]);
         children[0].Id.Value.ShouldBe($"{database.Id}/error");
         children[0].Description.ShouldNotBeNullOrWhiteSpace();
         children[1].Description.ShouldBe("Opened by name");
         children[1].Properties.ShouldBeNull();
         stale.Code.ShouldBe(ToolErrorCode.UnknownNode);
+        (await ide.ChildrenAsync(children.Last(), token)).ShouldHaveSingleItem().Label.ShouldBe("Container statistics");
     }
 
     /// <summary>
-    /// Compatibility depends on both the client error code and the capability message prefix.
+    /// Closing the connection before the first enumeration step exercises the listing guard deterministically.
     /// </summary>
-    /// <param name="code">The protocol code reported by the Blob client.</param>
-    /// <param name="message">The Blob client error message.</param>
-    /// <param name="unsupported">Whether the error denotes a missing listing capability.</param>
-    [Theory(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Blob containers: Should recognize only the client capability refusal")]
-    [InlineData(ProtocolErrorCode.ExecutionFailure, "CB07001: Container listing requires the blob.container-list capability.", true)]
-    [InlineData(ProtocolErrorCode.ExecutionFailure, "Server reported a listing failure containing CB07001.", false)]
-    [InlineData(ProtocolErrorCode.ConnectionFailure, "CB07001: Container listing requires the blob.container-list capability.", false)]
-    public void IsContainerListingUnsupported_BlobClientException_ShouldRequireCodeAndPrefix(
-        ProtocolErrorCode code, string message, bool unsupported)
+    /// <returns>The deferred listing failure check.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Blob containers: Should recognize a listing guard failure only for a closed connection")]
+    public async Task IsFailure_ConnectionClosesBeforeEnumeration_ShouldRecognizeClosedBlobConnectionAsync()
     {
         // Arrange
-        var exception = new BlobClientException(code, message);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = BlobDatabaseEngine.CreateBuilder("ide-blob-deferred");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        string endpoint = await program.StartAsync(engine, token);
+        await using var session = new WireSession(WireSession.ParseLocalEndPoint($"cohesion-db://{endpoint}").ShouldNotBeNull(),
+            DatabaseModel.Blob, "smoke");
+        var connection = await session.ConnectAsync<BlobConnection>(token);
+        await using var listing = connection.GetContainersAsync(token).GetAsyncEnumerator();
 
         // Act
-        bool actual = DatabaseWorkspace.IsContainerListingUnsupported(exception);
+        await connection.DisposeAsync();
+        var error = await Should.ThrowAsync<ObjectDisposedException>(() => listing.MoveNextAsync().AsTask());
 
         // Assert
-        actual.ShouldBe(unsupported);
+        session.IsFailure(error).ShouldBeTrue();
+        (await session.ConnectAsync<BlobConnection>(token)).IsOpen.ShouldBeTrue();
+        session.IsFailure(error).ShouldBeFalse();
     }
 }

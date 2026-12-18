@@ -56,6 +56,8 @@ internal static class GraphOrderComparer
             (GraphPath a, GraphPath b) => Paths(a, b, token),
             (string a, string b) => StringComparer.Ordinal.Compare(a, b),
             (bool a, bool b) => a.CompareTo(b),
+            (Types.DatabaseVector a, Types.DatabaseVector b) => a.Dimension == b.Dimension ? a.CompareTo(b) : a.Dimension.CompareTo(b.Dimension),
+            (GraphPoint a, GraphPoint b) => Points(a, b),
             (DateOnly a, DateOnly b) => a.CompareTo(b),
             (DateTimeOffset a, DateTimeOffset b) => a.CompareTo(b),
             (int a, int b) => a.CompareTo(b),
@@ -81,13 +83,23 @@ internal static class GraphOrderComparer
         GraphRelationship => 2,
         object?[] => 3,
         GraphPath => 4,
-        DateTimeOffset => 5,
-        DateOnly => 6,
-        string => 7,
-        bool => 8,
-        null => 10,
-        _ => 9,
+        Types.DatabaseVector => 5,
+        GraphPoint => 6,
+        DateTimeOffset => 7,
+        DateOnly => 8,
+        string => 9,
+        bool => 10,
+        null => 12,
+        _ => 11,
     };
+
+    private static int Points(GraphPoint left, GraphPoint right)
+    {
+        int order = left.Srid.CompareTo(right.Srid);
+        if (order == 0) { order = left.X.CompareTo(right.X); }
+        if (order == 0) { order = left.Y.CompareTo(right.Y); }
+        return order != 0 ? order : Nullable.Compare(left.Z, right.Z);
+    }
 
     private static int Lists(object?[] left, object?[] right, CancellationToken token)
     {

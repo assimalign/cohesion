@@ -234,7 +234,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         _database.ThrowIfOffline();
         if (isolationLevel == IsolationLevel.Serializable)
         {
-            throw new DatabaseException(
+            throw DatabaseException.CreateEngineFailure("CK04001",
                 ErrorMessages.BeginTransactionCoreAsyncDatabase);
         }
 
@@ -473,14 +473,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         if (failure is SqlEvaluationException evaluation) { return evaluation.At(location); }
         if (failure is SqlPlanningException planning) { return planning.At(location); }
         if (failure is SqlFunctionResultMismatchException mismatch) { return mismatch.At(location); }
-        if (failure.Diagnostics.Count > 0 && (location is null || failure.Diagnostics.All(diagnostic => diagnostic.Start is not null))) { return failure; }
+        if (location is null || failure.Diagnostics.All(diagnostic => diagnostic.Start is not null)) { return failure; }
         // Child failures already translated by the preceding catch keep their authored type.
         if (failure is not (SqlCatalogException or DatabaseObjectLockedException) && failure.GetType() != typeof(DatabaseException)) { return failure; }
-        var diagnostics = failure.Diagnostics.Count == 0
-            ? new[] { new Diagnostic { Code = failure is DatabaseObjectLockedException ? SqlExecutionException.InsufficientPrivilegeCode : SqlExecutionException.InternalErrorCode,
-                Message = failure.Message, Severity = DiagnosticSeverity.Error } }
-            : failure.Diagnostics;
-        var located = diagnostics.Select(diagnostic => diagnostic.Start is not null || location is null ? diagnostic : new Diagnostic
+        var located = failure.Diagnostics.Select(diagnostic => diagnostic.Start is not null ? diagnostic : new Diagnostic
         {
             Code = diagnostic.Code, Message = diagnostic.Message, Severity = diagnostic.Severity,
             Start = location.Start, End = location.End, Line = location.StartLine, Location = DiagnosticLocation.Absolute,
@@ -732,7 +728,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 }
                 catch (TransactionAbortedException exception)
                 {
-                    throw new DatabaseTransactionAbortedException(exception.Message, exception);
+                    throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, exception);
                 }
                 finally
                 {
@@ -807,7 +803,7 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
         catch (TransactionAbortedException exception)
         {
             await RollbackAutoCommitAsync(context).ConfigureAwait(false);
-            throw new DatabaseTransactionAbortedException(exception.Message, exception);
+            throw DatabaseTransactionAbortedException.CreateEngineAbort(SqlDatabaseTransaction.AbortedCode, exception);
         }
         catch
         {

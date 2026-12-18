@@ -9,12 +9,13 @@ Repository maintenance scripts live in [root scripts](../scripts/README.md).
 | [IDE contract](Ide/Assimalign.Cohesion.Ide/docs/OVERVIEW.md) | Tool interfaces, views and framed JSON-RPC messages for IDE windows. |
 | [IDE host](Ide/Assimalign.Cohesion.Ide.Host/docs/OVERVIEW.md) | NativeAOT executable that owns a window's tools and serves requests over standard streams. |
 | [IDE Database tool](Ide/Assimalign.Cohesion.Ide.Database/docs/OVERVIEW.md) | SQL, OQL and GQL query documents, key scans and multi-file Blob uploads over TCP. |
+| [IDE Web APIs tool](Ide/Assimalign.Cohesion.Ide.Web/docs/OVERVIEW.md) | Local route and OpenAPI browsing, HTTP requests and response display. |
 | [Templates](templates/README.md) | `Assimalign.Cohesion.Templates`: `dotnet new` applications and standalone resources. |
 | [Database Studio](Studio/Assimalign.Cohesion.Database.Studio/README.md) | Throw-away, Windows-only MAUI editor for exercising the Database engines as a consumer. Not shipped: `IsPackable=false`, in no solution or CI matrix. |
 
 ## IDE tools
 
-The [IDE solution](Ide/Assimalign.Cohesion.Ide.slnx) builds the three projects and their tests.
+The [IDE solution](Ide/Assimalign.Cohesion.Ide.slnx) builds the four projects, their tests and fixtures.
 The arrows show assembly references in the IDE family and its approved L1 to L3 client dependency.
 
 ```mermaid
@@ -22,13 +23,17 @@ flowchart LR
     Host["Ide.Host"] --> Contract["Ide"]
     Host --> Database["Ide.Database"]
     Database --> Contract
+    Host --> Web["Ide.Web"]
+    Web --> Contract
+    Web --> OpenApi["OpenAPI serialization"]
     Database --> Clients["Database clients, protocol and language packages"]
 ```
 
-The host composes the Database tool directly. Both depend on the contract. Only the Database
-tool references resource packages for parsing and client access. The integration tests start
-engines on loopback. The [IDE workflow](../.github/workflows/tooling-ide.yml) builds and tests
-all three projects together. They have no NuGet or framework release entries.
+The host composes Database and Web APIs in picker order. Both tools link the shared
+Hosting manifest reader and their respective host file formats. The integration tests
+start database engines and a Web fixture
+on loopback. The [IDE workflow](../.github/workflows/tooling-ide.yml) builds and tests
+all four projects together. They have no NuGet or framework release entries.
 
 ## The cohesion tool
 

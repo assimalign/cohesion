@@ -2,11 +2,10 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Documents.Storage;
-
-using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Storage.Internal;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
@@ -25,7 +24,7 @@ internal sealed class DocumentWriteStream : Stream
     private long _length;
     private ulong _head;
     private ulong _tail;
-    private uint _checksum = uint.MaxValue;
+    private uint _checksum = Crc32C.Begin();
     private bool _disposed;
     private bool _failed;
 
@@ -75,7 +74,7 @@ internal sealed class DocumentWriteStream : Stream
                 int count = Math.Min(_buffer.Length - _buffered, buffer.Length);
                 var content = buffer[..count];
                 content.CopyTo(_buffer.AsSpan(_buffered));
-                _checksum = DocumentContentChecksum.Append(_checksum, content);
+                _checksum = Crc32C.Append(_checksum, content);
                 _buffered += count;
                 _length = checked(_length + count);
                 buffer = buffer[count..];
@@ -107,7 +106,7 @@ internal sealed class DocumentWriteStream : Stream
                 int count = Math.Min(_buffer.Length - _buffered, buffer.Length);
                 var content = buffer[..count];
                 content.CopyTo(_buffer.AsMemory(_buffered));
-                _checksum = DocumentContentChecksum.Append(_checksum, content.Span);
+                _checksum = Crc32C.Append(_checksum, content.Span);
                 _buffered += count;
                 _length = checked(_length + count);
                 buffer = buffer[count..];
@@ -231,7 +230,7 @@ internal sealed class DocumentWriteStream : Stream
         {
             await PersistBufferAsync(default).ConfigureAwait(false);
             _lifetimeCancellation.ThrowIfCancellationRequested();
-            await _complete(new DocumentContentReference(_head, _length, ~_checksum)).ConfigureAwait(false);
+            await _complete(new DocumentContentReference(_head, _length, Crc32C.Finalize(_checksum))).ConfigureAwait(false);
         }
         catch
         {

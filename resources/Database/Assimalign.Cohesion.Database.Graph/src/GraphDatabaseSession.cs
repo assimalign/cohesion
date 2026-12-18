@@ -312,7 +312,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
         {
             if (request.Parameters is not null)
             {
-                foreach (var pair in request.Parameters) { GraphCompositeValues.RefuseVectorParameter(pair.Value); }
+                foreach (var pair in request.Parameters) { GraphCompositeValues.ValidateParameterTypes(pair.Value); }
             }
             return ExecuteTransactionControlAsync(request, cancellationToken);
         }
@@ -362,6 +362,34 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
 
     private static bool ValidSchemaCommand(GqlSchemaCommand command)
     {
+        if (command.IsPoint || command.CartesianMin.HasValue || command.CartesianMax.HasValue)
+        {
+            return command.IsPoint && command.Kind == GqlSchemaObjectKind.Index && !command.Drop && !command.IsText &&
+                command.Dimension is null && command.Similarity is null && command.FullText is null &&
+                command.GraphType is null && command.Type is null &&
+                command.CartesianMin.HasValue == command.CartesianMax.HasValue && GraphPointExtent.From(command.CartesianMin, command.CartesianMax).Valid &&
+                (command.Name is null || !string.IsNullOrWhiteSpace(command.Name)) &&
+                !string.IsNullOrWhiteSpace(command.Variable) && !string.IsNullOrWhiteSpace(command.Definition) &&
+                !string.IsNullOrWhiteSpace(command.Property);
+        }
+        if (command.Dimension is not null || command.Similarity is not null)
+        {
+            return command.Kind == GqlSchemaObjectKind.Index && !command.Drop && !command.IsText &&
+                command.FullText is null && command.GraphType is null && command.Type is null &&
+                command.Dimension is >= 1 and <= 2000 && command.Similarity is null or "cosine" or "euclidean" &&
+                (command.Name is null || !string.IsNullOrWhiteSpace(command.Name)) &&
+                !string.IsNullOrWhiteSpace(command.Variable) && !string.IsNullOrWhiteSpace(command.Definition) &&
+                !string.IsNullOrWhiteSpace(command.Property);
+        }
+        if (command.FullText is { } target)
+        {
+            return command.Kind == GqlSchemaObjectKind.Index && !command.Drop && !command.IsText && command.GraphType is null &&
+                command.Definition is null && command.Property is null && command.Type is null && !string.IsNullOrWhiteSpace(command.Variable) &&
+                (command.Name is null || !string.IsNullOrWhiteSpace(command.Name)) && ValidNames(target.LabelsOrTypes) && ValidNames(target.Properties);
+
+            static bool ValidNames(IReadOnlyList<string> names) => names is { Count: > 0 } && !names.Any(string.IsNullOrWhiteSpace)
+                && names.Distinct(StringComparer.Ordinal).Count() == names.Count;
+        }
         if (command.GraphType is { } graphType)
         {
             return command.Kind == GqlSchemaObjectKind.GraphType && Enum.IsDefined(graphType.Operation) && graphType.Nodes is not null && graphType.Edges is not null &&
@@ -493,7 +521,7 @@ public sealed class GraphDatabaseSession : DatabaseLanguageSession<GraphRequest>
 
         if (operation is not null)
         {
-            await operation.AbortAsync(new DatabaseException(_errorSessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
+            await operation.AbortAsync(DatabaseException.CreateEngineFailure("CK07004", _errorSessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
         }
     }
 

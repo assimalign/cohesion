@@ -93,7 +93,7 @@ public sealed class DocumentIndexDamagedOwnerTests
             await database.Coordinator.RollbackAsync(context, guard.Token);
         }
         refusals.ShouldBe(1);
-        database.DataStorage.GetOwnerIndexPages(owner).ShouldHaveSingleItem();
+        database.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
         // Act.
         for (int pass = 0; pass < 8; pass++) { database.Coordinator.RunVersionPurgePass(guard.Token); }
 

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
@@ -28,7 +29,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// (<c>Assimalign.Cohesion.Database</c>), so the server does not repeat it. Every write sits
 /// behind <see cref="EventSource.IsEnabled(EventLevel, EventKeywords)"/>, and every argument that
 /// allocates is computed inside that check. The counters' backing fields are maintained whether or
-/// not anyone listens, on the accept and close transitions only, never per frame or per row.
+/// not anyone listens, including failures whose reports are suppressed.
 /// </para>
 /// </remarks>
 [EventSource(Name = "Assimalign.Cohesion.Database.Sql")]
@@ -63,6 +64,26 @@ internal sealed class SqlDatabaseEventSource : EventSource
     private long _totalSessions;
     private long _rejectedSessions;
 
+    private readonly DatabaseEventThrottle _rejectionThrottle = new();
+    private readonly DatabaseEventThrottle _handshakeRefusalThrottle = new();
+    private readonly DatabaseEventThrottle _handshakeTimeoutThrottle = new();
+    private readonly DatabaseEventThrottle _protocolViolationThrottle = new();
+    private readonly DatabaseEventThrottle _complexityRefusalThrottle = new();
+
+    private PollingCounter? _refusedHandshakesCounter;
+    private PollingCounter? _handshakeTimeoutsCounter;
+    private PollingCounter? _protocolViolationsCounter;
+    private PollingCounter? _statementComplexityRefusalsCounter;
+    private long _refusedHandshakes;
+    private long _handshakeTimeouts;
+    private long _protocolViolations;
+    private long _statementComplexityRefusals;
+
+    internal long TotalRefusedHandshakes => Volatile.Read(ref _refusedHandshakes);
+    internal long TotalHandshakeTimeouts => Volatile.Read(ref _handshakeTimeouts);
+    internal long TotalProtocolViolations => Volatile.Read(ref _protocolViolations);
+    internal long TotalStatementComplexityRefusals => Volatile.Read(ref _statementComplexityRefusals);
+
     private PollingCounter? _terminalDrainTimeoutsCounter;
     private long _terminalDrainTimeouts;
     private long _lastTerminalDrainWarning;
@@ -72,6 +93,16 @@ internal sealed class SqlDatabaseEventSource : EventSource
 
     private SqlDatabaseEventSource()
     {
+    }
+
+    [NonEvent]
+    internal void ResetThrottlesForTest()
+    {
+        _rejectionThrottle.ResetForTest();
+        _handshakeRefusalThrottle.ResetForTest();
+        _handshakeTimeoutThrottle.ResetForTest();
+        _protocolViolationThrottle.ResetForTest();
+        _complexityRefusalThrottle.ResetForTest();
     }
 
     /// <summary>
@@ -182,12 +213,16 @@ internal sealed class SqlDatabaseEventSource : EventSource
     /// <param name="maxSessions">The server's session limit.</param>
     [NonEvent]
     public void SessionRejected(DatabaseEngine engine, string reason, int activeSessions, int maxSessions)
+        => SessionRejected(engine, reason, activeSessions, maxSessions, timestamp: null);
+
+    [NonEvent]
+    internal void SessionRejected(DatabaseEngine engine, string reason, int activeSessions, int maxSessions, long? timestamp)
     {
         Interlocked.Increment(ref _rejectedSessions);
-
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _rejectionThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            SessionRejected(engine.Name, reason, activeSessions, maxSessions);
+            SessionRejected(engine.Name, reason, activeSessions, maxSessions, suppressedCount);
         }
     }
 
@@ -201,10 +236,17 @@ internal sealed class SqlDatabaseEventSource : EventSource
     /// <param name="detail">The error frame's message. Written cut to 1024 characters.</param>
     [NonEvent]
     public void HandshakeRefused(DatabaseServerSession session, string database, string principal, ProtocolErrorCode code, string detail)
+        => HandshakeRefused(session, database, principal, code, detail, timestamp: null);
+
+    [NonEvent]
+    internal void HandshakeRefused(DatabaseServerSession session, string database, string principal, ProtocolErrorCode code, string detail, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _refusedHandshakes);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _handshakeRefusalThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            HandshakeRefused(session.Id, Bound(database, maxNameLength), Bound(principal, maxNameLength), code.ToString(), Bound(detail, maxTextLength));
+            HandshakeRefused(session.Id, Bound(database, maxNameLength), Bound(principal, maxNameLength),
+                code.ToString(), Bound(detail, maxTextLength), suppressedCount);
         }
     }
 
@@ -216,10 +258,16 @@ internal sealed class SqlDatabaseEventSource : EventSource
     /// <param name="timeout">The server's authentication timeout.</param>
     [NonEvent]
     public void HandshakeTimedOut(DatabaseServerSession session, TimeSpan timeout)
+        => HandshakeTimedOut(session, timeout, timestamp: null);
+
+    [NonEvent]
+    internal void HandshakeTimedOut(DatabaseServerSession session, TimeSpan timeout, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _handshakeTimeouts);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _handshakeTimeoutThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            HandshakeTimedOut(session.Id, timeout.TotalMilliseconds);
+            HandshakeTimedOut(session.Id, timeout.TotalMilliseconds, suppressedCount);
         }
     }
 
@@ -247,10 +295,16 @@ internal sealed class SqlDatabaseEventSource : EventSource
     /// <param name="message">The violation, as the error frame states it. Written cut to 1024 characters.</param>
     [NonEvent]
     public void SessionProtocolViolation(DatabaseServerSession session, string message)
+        => SessionProtocolViolation(session, message, timestamp: null);
+
+    [NonEvent]
+    internal void SessionProtocolViolation(DatabaseServerSession session, string message, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _protocolViolations);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _protocolViolationThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            SessionProtocolViolation(session.Id, Bound(message, maxTextLength));
+            SessionProtocolViolation(session.Id, Bound(message, maxTextLength), suppressedCount);
         }
     }
 
@@ -309,10 +363,16 @@ internal sealed class SqlDatabaseEventSource : EventSource
 
     [NonEvent]
     public void StatementTooComplex(DatabaseName database, int depth)
+        => StatementTooComplex(database, depth, timestamp: null);
+
+    [NonEvent]
+    internal void StatementTooComplex(DatabaseName database, int depth, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _statementComplexityRefusals);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _complexityRefusalThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            StatementTooComplex(database.ToString(), depth);
+            StatementTooComplex(database.ToString(), depth, suppressedCount);
         }
     }
 
@@ -515,25 +575,25 @@ internal sealed class SqlDatabaseEventSource : EventSource
     private void SessionAccepted(string engineName, Guid sessionId, int activeSessions)
         => WriteEvent(1, engineName, sessionId, activeSessions);
 
-    [Event(2, Level = EventLevel.Warning, Message = "The server of engine {0} rejected a connection ({1}): {2} of {3} session(s) active.")]
-    private void SessionRejected(string engineName, string reason, int activeSessions, int maxSessions)
-        => WriteEvent(2, engineName, reason, activeSessions, maxSessions);
+    [Event(2, Level = EventLevel.Warning, Message = "The server of engine {0} rejected a connection ({1}): {2} of {3} session(s) active; {4} repeat(s) suppressed.")]
+    private void SessionRejected(string engineName, string reason, int activeSessions, int maxSessions, int suppressedCount)
+        => WriteEvent(2, engineName, reason, activeSessions, maxSessions, suppressedCount);
 
-    [Event(3, Level = EventLevel.Warning, Message = "Session {0} was refused at its handshake for database '{1}' and principal '{2}' with {3}: {4}")]
-    private void HandshakeRefused(Guid sessionId, string database, string principal, string code, string detail)
-        => WriteEvent(3, sessionId, database, principal, code, detail);
+    [Event(3, Level = EventLevel.Warning, Message = "Session {0} was refused at its handshake for database '{1}' and principal '{2}' with {3}: {4}; {5} repeat(s) suppressed.")]
+    private void HandshakeRefused(Guid sessionId, string database, string principal, string code, string detail, int suppressedCount)
+        => WriteEvent(3, sessionId, database, principal, code, detail, suppressedCount);
 
-    [Event(4, Level = EventLevel.Warning, Message = "Session {0} did not complete its handshake within {1} ms and was dropped.")]
-    private void HandshakeTimedOut(Guid sessionId, double timeoutMilliseconds)
-        => WriteEvent(4, sessionId, timeoutMilliseconds);
+    [Event(4, Level = EventLevel.Warning, Message = "Session {0} did not complete its handshake within {1} ms and was dropped; {2} repeat(s) suppressed.")]
+    private void HandshakeTimedOut(Guid sessionId, double timeoutMilliseconds, int suppressedCount)
+        => WriteEvent(4, sessionId, timeoutMilliseconds, suppressedCount);
 
     [Event(5, Level = EventLevel.Verbose, Keywords = Keywords.Sessions, Message = "Session {0} closed ({1}) after {2} ms.")]
     private void SessionClosed(Guid sessionId, string reason, double durationMilliseconds)
         => WriteEvent(5, sessionId, reason, durationMilliseconds);
 
-    [Event(6, Level = EventLevel.Warning, Message = "Session {0} violated the protocol and was terminated: {1}")]
-    private void SessionProtocolViolation(Guid sessionId, string exceptionMessage)
-        => WriteEvent(6, sessionId, exceptionMessage);
+    [Event(6, Level = EventLevel.Warning, Message = "Session {0} violated the protocol and was terminated: {1}; {2} repeat(s) suppressed.")]
+    private void SessionProtocolViolation(Guid sessionId, string exceptionMessage, int suppressedCount)
+        => WriteEvent(6, sessionId, exceptionMessage, suppressedCount);
 
     [Event(7, Level = EventLevel.Error, Message = "Session {0} was terminated by an unexpected server error: {1}: {2}")]
     private void SessionFaulted(Guid sessionId, string exceptionType, string exceptionMessage)
@@ -551,9 +611,9 @@ internal sealed class SqlDatabaseEventSource : EventSource
     private void StatementPlanned(string database, string accessPath, long recordsExamined)
         => WriteEvent(10, database, accessPath, recordsExamined);
 
-    [Event(11, Level = EventLevel.Warning, Message = "Database '{0}' refused a statement too complex to execute (depth {1}; -1 means unknown).")]
-    private void StatementTooComplex(string database, int depth)
-        => WriteEvent(11, database, depth);
+    [Event(11, Level = EventLevel.Warning, Message = "Database '{0}' refused a statement too complex to execute (depth {1}; -1 means unknown); {2} repeat(s) suppressed.")]
+    private void StatementTooComplex(string database, int depth, int suppressedCount)
+        => WriteEvent(11, database, depth, suppressedCount);
 
     [Event(12, Level = EventLevel.Verbose, Keywords = Keywords.Statements, Message = "Database '{0}' self-committed catalog changes for {1}.")]
     private void DdlSelfCommitted(string database, string commandType)
@@ -625,6 +685,22 @@ internal sealed class SqlDatabaseEventSource : EventSource
         // Created on the first enable command and kept for the source's lifetime. The backing
         // fields are maintained whether or not anyone listens, so a tool that attaches late still
         // reads exact values.
+        _refusedHandshakesCounter ??= new PollingCounter("total-refused-handshakes", this, () => TotalRefusedHandshakes)
+        {
+            DisplayName = "Total Refused Handshakes",
+        };
+        _handshakeTimeoutsCounter ??= new PollingCounter("total-handshake-timeouts", this, () => TotalHandshakeTimeouts)
+        {
+            DisplayName = "Total Handshake Timeouts",
+        };
+        _protocolViolationsCounter ??= new PollingCounter("total-protocol-violations", this, () => TotalProtocolViolations)
+        {
+            DisplayName = "Total Protocol Violations",
+        };
+        _statementComplexityRefusalsCounter ??= new PollingCounter("total-statement-complexity-refusals", this, () => TotalStatementComplexityRefusals)
+        {
+            DisplayName = "Total Statement Complexity Refusals",
+        };
         _terminalDrainTimeoutsCounter ??= new PollingCounter("total-terminal-drain-timeouts", this, () => Volatile.Read(ref _terminalDrainTimeouts))
         {
             DisplayName = "Total Terminal Drain Timeouts",

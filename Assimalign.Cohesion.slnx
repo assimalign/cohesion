@@ -93,7 +93,9 @@
 	<Folder Name="/cohesion/assets/schemas/">
 		<File Path="assets/schemas/README.md" />
 		<File Path="assets/schemas/appconfig.web.schema.json" />
-		<File Path="assets/schemas/cohesion.run.json" />
+		<File Path="assets/schemas/development.database.schema.json" />
+		<File Path="assets/schemas/development.manifest.schema.json" />
+		<File Path="assets/schemas/development.web.schema.json" />
 	</Folder>
 	<Folder Name="/cohesion/build/" />
 	<Folder Name="/cohesion/fixtures/IntegrationCheck/">
@@ -930,16 +932,6 @@
 	<Folder Name="/cohesion/libraries/Hosting/Assimalign.Cohesion.Hosting/tests/">
 		<Project Path="libraries/Hosting/Assimalign.Cohesion.Hosting/tests/Assimalign.Cohesion.Hosting.Tests.csproj" />
 	</Folder>
-	<Folder Name="/cohesion/libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/docs/">
-		<File Path="libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/docs/DESIGN.md" />
-		<File Path="libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/docs/OVERVIEW.md" />
-	</Folder>
-	<Folder Name="/cohesion/libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/src/">
-		<Project Path="libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/src/Assimalign.Cohesion.Hosting.Agent.csproj" />
-	</Folder>
-	<Folder Name="/cohesion/libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/tests/">
-		<Project Path="libraries/Hosting/Assimalign.Cohesion.Hosting.Agent/tests/Assimalign.Cohesion.Hosting.Agent.Tests.csproj" />
-	</Folder>
 	<Folder Name="/cohesion/libraries/Http/">
 		<File Path="libraries/Http/Directory.Build.props" />
 		<File Path="libraries/Http/Directory.Build.targets" />
@@ -1734,6 +1726,9 @@
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph/docs/">
 		<File Path="resources/Database/Assimalign.Cohesion.Database.Graph/docs/DESIGN.md" />
 		<File Path="resources/Database/Assimalign.Cohesion.Database.Graph/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/">
+		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/Assimalign.Cohesion.Database.Graph.RecoveryFixture.csproj" />
 	</Folder>
 	<Folder Name="/cohesion/resources/Database/Assimalign.Cohesion.Database.Graph/src/">
 		<Project Path="resources/Database/Assimalign.Cohesion.Database.Graph/src/Assimalign.Cohesion.Database.Graph.csproj" />
@@ -2851,6 +2846,19 @@
 	</Folder>
 	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Host/tests/">
 		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Host/tests/Assimalign.Cohesion.Ide.Host.Tests.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Web/docs/">
+		<File Path="tooling/Ide/Assimalign.Cohesion.Ide.Web/docs/OVERVIEW.md" />
+		<File Path="tooling/Ide/Assimalign.Cohesion.Ide.Web/docs/DESIGN.md" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Web/src/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Web/src/Assimalign.Cohesion.Ide.Web.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Web/tests/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Web/tests/Assimalign.Cohesion.Ide.Web.Tests.csproj" />
+	</Folder>
+	<Folder Name="/cohesion/tooling/Ide/Assimalign.Cohesion.Ide.Web/fixtures/">
+		<Project Path="tooling/Ide/Assimalign.Cohesion.Ide.Web/fixtures/Assimalign.Cohesion.Ide.Web.WebFixture/Assimalign.Cohesion.Ide.Web.WebFixture.csproj" />
 	</Folder>
 	<Folder Name="/cohesion/tooling/templates/">
 		<File Path="tooling/templates/README.md" />

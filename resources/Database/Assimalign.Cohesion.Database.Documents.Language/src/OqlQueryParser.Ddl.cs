@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 using Assimalign.Cohesion.Database.Language;
@@ -68,11 +69,24 @@ public sealed partial class OqlQueryParser
         return (start, _tokens.Count);
     }
 
+    private bool IsVectorIndex(string verb)
+    {
+        if (!Is(verb)) { return false; }
+        int next = _position + 1;
+        if (verb == "CREATE" && next < _tokens.Count && IsWord(_tokens[next], "UNIQUE")) { next++; }
+        return next + 1 < _tokens.Count && IsWord(_tokens[next], "VECTOR") && IsWord(_tokens[next + 1], "INDEX");
+    }
+
     private OqlCreateIndexExpression ParseCreateIndex()
     {
         var start = Current;
+        int end = FindIndexKeyRange().End;
+        bool geoSuffix = end >= 0 && end + 2 < _tokens.Count &&
+            IsWord(_tokens[end + 1], "USING") && IsWord(_tokens[end + 2], "GEO");
         Advance(); // CREATE
         bool unique = Take("UNIQUE");
+        bool vector = Take("VECTOR");
+        if (vector && unique) { Error("CD03029", ErrorMessages.VectorDefinition, Previous); }
         Expect("INDEX");
         bool ifNotExists = ParseIfExists(negated: true);
         string indexName = Identifier();
@@ -84,7 +98,13 @@ public sealed partial class OqlQueryParser
         do
         {
             var token = Current;
+            // A repeated key or ALL ARRAY would otherwise report a generic
+            // key error before parsing the conflicting USING method.
+            if (geoSuffix && !vector && (paths.Count == 1 || Is("ALL")))
+            { Error("CD03029", ErrorMessages.GeoDefinition, token); break; }
             if (paths.Count == 32) { Error("CD00009", ErrorMessages.OqlQueryParserParseCreateIndexVoid, token); break; }
+            if (vector && (Is("ALL") || Is("DISTINCT")))
+            { Error("CD03029", ErrorMessages.VectorDefinition, token); break; }
             if (Is("ALL"))
             {
                 _diagnostics.Add(QueryDiagnostics.UnsupportedClause("ALL array index key", Profile.Language, Span(token, token)));
@@ -111,6 +131,13 @@ public sealed partial class OqlQueryParser
             if (paths.OfType<OqlPathExpression>().Any(prior => prior.Segments.SequenceEqual(path.Segments)))
             { Error("CD00002", ErrorMessages.OqlQueryParserParseCreateIndexVoid2, token); break; }
             paths.Add(path);
+            if (vector)
+            {
+                if (!Take("VECTOR") || Current.Type != TokenType.RightParen)
+                { Error("CD03029", ErrorMessages.VectorDefinition, Current); }
+                break;
+            }
+            if (Is("VECTOR")) { Error("CD03029", ErrorMessages.VectorDefinition, Current); break; }
             if (Take("INCLUDE"))
             {
                 if (paths.Count != 1) { Error("CD00002", ErrorMessages.IncludeMissingLeadingKey, Previous); break; }
@@ -120,33 +147,150 @@ public sealed partial class OqlQueryParser
         } while (Take(TokenType.Comma));
         if (!Failed) { Expect(TokenType.RightParen, "')'"); }
 
-        string? analyzer = null;
-        if (!Failed && Take("USING"))
+        if (vector)
         {
-            Expect("FTS");
-            if (!Failed && (unique || includeMissing || paths.Any(path => path is OqlComprehensionExpression)))
-            { Error("CD03029", ErrorMessages.FullTextDefinition, Previous); }
-            analyzer = "simple";
-            if (!Failed && Take("WITH"))
-            {
-                var option = SearchOption("analyzer");
-                if (!Failed && option.Members[0].Value is OqlLiteralExpression { Value: string name })
-                {
-                    analyzer = name;
-                    if (name is not ("simple" or "english"))
-                    { Error("CD03030", ErrorMessages.FullTextAnalyzer, _tokens[_position - 2]); }
-                }
-            }
-            if (!Failed && Is("WHERE")) { Error("CD03029", ErrorMessages.FullTextDefinition, Current); }
+            var (dimension, similarity) = ParseVectorOptions();
+            return new OqlCreateIndexExpression(indexName, collection, paths, false, ifNotExists, Span(start, Previous))
+            { Method = OqlIndexMethod.Vector, VectorDimension = dimension, VectorSimilarity = similarity };
         }
+
+        if (Failed || !Take("USING"))
+        {
+            return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing)
+            { Method = OqlIndexMethod.BTree };
+        }
+
+        var method = Current;
+        if (!IsIndexMethod(method)) { Error("CD00002", ErrorMessages.IndexMethod, method); }
+        else { Advance(); }
+        bool planar = IsWord(method, "PLANAR");
+        bool geo = IsWord(method, "GEO");
+        string definition = geo ? ErrorMessages.GeoDefinition : planar ? ErrorMessages.PlanarDefinition : ErrorMessages.FullTextDefinition;
+        if (!Failed && (unique || includeMissing || paths.Any(path => path is OqlComprehensionExpression) ||
+            (planar || geo) && paths.Count != 1 || geo && Is("WITH")))
+        { Error("CD03029", definition, method); }
+
+        string? analyzer = null;
+        double? min = null, max = null;
+        int? bits = null;
+        if (!Failed && Take("WITH"))
+        {
+            ParseIndexOptions();
+            if (!Failed && planar && (min ?? -180) >= (max ?? 180)) { InvalidOption(Previous); }
+        }
+        if (!Failed && Is("WHERE")) { Error("CD03029", definition, Current); }
         return new OqlCreateIndexExpression(indexName, collection, paths, unique, ifNotExists, Span(start, Previous), includeMissing)
-        { FullTextAnalyzer = analyzer };
+        {
+            Method = geo ? OqlIndexMethod.Geo : planar ? OqlIndexMethod.Planar : OqlIndexMethod.FullText,
+            FullTextAnalyzer = planar || geo ? null : analyzer ?? "simple",
+            PlanarMin = planar ? min ?? -180 : null,
+            PlanarMax = planar ? max ?? 180 : null,
+            PlanarBits = planar ? bits ?? 26 : null
+        };
+
+        // WITH has one object grammar for all USING methods. Only the allowed
+        // names, value types and defaults depend on the method.
+        void ParseIndexOptions()
+        {
+            if (!Take(TokenType.LeftBrace)) { InvalidOption(Current); return; }
+            if (planar && Take(TokenType.RightBrace)) { return; }
+            do
+            {
+                var option = Current;
+                if (OptionString() is not string key || !Take(TokenType.Colon)) { InvalidOption(option); return; }
+                switch (key)
+                {
+                    case "analyzer" when !planar && analyzer is null && OptionString() is string name:
+                        if (name is not ("simple" or "english"))
+                        { Error("CD03030", ErrorMessages.FullTextAnalyzer, Previous); return; }
+                        analyzer = name;
+                        break;
+                    case "min" when planar && min is null:
+                    case "max" when planar && max is null:
+                        bool negative = Take(TokenType.Minus);
+                        if (!negative) { Take(TokenType.Plus); }
+                        if (Current.Type is not (TokenType.Integer or TokenType.Float) ||
+                            !double.TryParse(Current.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                            !double.IsFinite(value))
+                        { InvalidOption(Current); return; }
+                        Advance();
+                        if (key == "min") { min = negative ? -value : value; }
+                        else { max = negative ? -value : value; }
+                        break;
+                    case "bits" when planar && bits is null && Current.Type == TokenType.Integer &&
+                        int.TryParse(Current.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int level) && level is >= 1 and <= 30:
+                        bits = level;
+                        Advance();
+                        break;
+                    default:
+                        InvalidOption(option);
+                        return;
+                }
+            } while (Take(TokenType.Comma));
+            if (!Take(TokenType.RightBrace)) { InvalidOption(Current); }
+        }
+
+        void InvalidOption(Lexeme token) => Error("CD02029", planar ? ErrorMessages.PlanarOptions :
+            string.Format(CultureInfo.CurrentCulture, ErrorMessages.SearchOption, "analyzer"), token);
+    }
+
+    private static bool IsIndexMethod(Lexeme token) => IsWord(token, "FTS") || IsWord(token, "PLANAR") || IsWord(token, "GEO");
+
+    private (int Dimension, string Similarity) ParseVectorOptions()
+    {
+        int dimension = 0;
+        string? similarity = null;
+        if (!Failed && !VectorSuffix() && Take("WITH") && Take(TokenType.LeftBrace))
+        {
+            do
+            {
+                var option = Current;
+                if (OptionString() is not string key || !Take(TokenType.Colon)) { break; }
+                switch (key)
+                {
+                    case "dimension" when dimension == 0 && Current.Type == TokenType.Integer &&
+                        int.TryParse(Current.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int count) && count is >= 1 and <= 2000:
+                        dimension = count;
+                        Advance();
+                        break;
+                    case "similarity" when similarity is null && OptionString() is string metric:
+                        similarity = metric.ToUpperInvariant() switch
+                        {
+                            "L2" or "EUCLIDEAN" => "L2",
+                            "L2_SQUARED" or "EUCLIDEAN_SQUARED" => "L2_SQUARED",
+                            "DOT" => "DOT",
+                            "COSINE" => "COSINE",
+                            _ => null
+                        };
+                        if (similarity is null) { Error("CD02029", ErrorMessages.VectorOptions, Previous); }
+                        break;
+                    default:
+                        Error("CD02029", ErrorMessages.VectorOptions, option);
+                        break;
+                }
+                if (!Failed && dimension != 0 && Take(TokenType.RightBrace))
+                {
+                    VectorSuffix();
+                    return (dimension, similarity ?? "L2_SQUARED");
+                }
+            } while (!Failed && Take(TokenType.Comma));
+        }
+        if (!Failed) { Error("CD02029", ErrorMessages.VectorOptions, Current); }
+        return default;
+
+        bool VectorSuffix()
+        {
+            if (!(Is("INCLUDE") || Is("PARTITION") || Is("WHERE") || Is("USING"))) { return false; }
+            Error("CD03029", ErrorMessages.VectorDefinition, Current);
+            return true;
+        }
     }
 
     private OqlDropIndexExpression ParseDropIndex()
     {
         var start = Current;
         Advance(); // DROP
+        Take("VECTOR");
         Expect("INDEX");
         bool ifExists = ParseIfExists(negated: false);
         string indexName = Identifier();

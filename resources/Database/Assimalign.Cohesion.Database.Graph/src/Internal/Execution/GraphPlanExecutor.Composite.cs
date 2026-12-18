@@ -40,7 +40,8 @@ internal static partial class GraphPlanExecutor
         var nullable = new bool[types.Length];
         int columnCount = types.Length;
         var compositeColumns = Enumerable.Range(0, columnCount)
-            .Select(i => composite.Operands.Any(plan => plan.Projections[i].MayBeComposite)).ToArray();
+            .Select(i => types[i] is DatabaseType.Vector or DatabaseType.Geometry ||
+                composite.Operands.Any(plan => plan.Projections[i].MayBeComposite)).ToArray();
         var budget = operation.QueryBudget ??= new ExpansionBudget();
         using var retained = new GraphMemoryOwner(budget.Memory);
         retained.Add(128L + 64L * columnCount);
@@ -55,7 +56,7 @@ internal static partial class GraphPlanExecutor
                 for (int i = 0; i < row.Length; i++)
                 {
                     bool unsigned = row[i] is byte or ushort or uint or ulong;
-                    if (unsigned || row[i] is decimal) { compositeColumns[i] = true; }
+                    if (unsigned || row[i] is decimal or DatabaseVector or GraphPoint) { compositeColumns[i] = true; }
                 }
             }
             if (!paths) { GraphResultRowEncoder.Validate(row, compositeColumns); }

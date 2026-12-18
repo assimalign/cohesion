@@ -206,6 +206,9 @@ public sealed class LanguageTests
 
         // Act
         var labels = await CompleteAtMarkerAsync(ide, db, "gql", "MATCH (:|", token);
+        var insert = await CompleteAtMarkerAsync(ide, db, "gql", "INSERT (n:|", token);
+        var create = await CompleteAtMarkerAsync(ide, db, "gql", "CREATE (n:|", token);
+        var index = await CompleteAtMarkerAsync(ide, db, "gql", "CREATE INDEX ix FOR (n:|", token);
         var types = await CompleteAtMarkerAsync(ide, db, "gql", "MATCH ()-[:|", token);
         var keys = await CompleteAtMarkerAsync(ide, db, "gql", "MATCH (n:Person) RETURN n.|", token);
         var wrongCase = await CompleteAtMarkerAsync(ide, db, "gql", "MATCH (n:person) RETURN n.|", token);
@@ -220,9 +223,14 @@ public sealed class LanguageTests
         colored.Where(t => t.Kind == LanguageTokenKind.Property).Select(t => match.Substring(t.Start, t.Length))
             .ShouldBe(["name", "since"]);
         labels.Items.ShouldContain(item => item.Label == "Person");
+        insert.Items.ShouldContain(item => item.Label == "Person");
+        create.Items.ShouldNotContain(item => item.Kind == LanguageCompletionKind.Type);
+        create.Items.ShouldContain(item => item.Kind == LanguageCompletionKind.Keyword && item.Label == "CREATE");
+        index.Items.ShouldContain(item => item.Label == "Person");
         types.Items.ShouldHaveSingleItem().Label.ShouldBe("MEMBER");
         keys.Items.ShouldHaveSingleItem().Label.ShouldBe("name");
         wrongCase.Items.ShouldNotContain(item => item.Kind == LanguageCompletionKind.Field);
+        (await ide.Tool.HoverAsync(document with { Text = "CREATE (n:Person)" }, 10, token)).ShouldBeNull();
         (await ide.Tool.HoverAsync(document with { Text = "MATCH (n:person) RETURN n" }, 10, token)).ShouldBeNull();
         foreach (string label in new[] { "name", "title", "since" })
         {

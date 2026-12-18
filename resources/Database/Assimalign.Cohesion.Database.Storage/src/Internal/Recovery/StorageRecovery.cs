@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace Assimalign.Cohesion.Database.Storage.Internal;
@@ -44,11 +45,11 @@ using Assimalign.Cohesion.Database.Storage.Units;
 /// </para>
 /// <para>
 /// <b>Memory.</b> Initialization classifies committed transactions and plans each page while verifying
-/// frames. One further streaming pass replays records in their original order. The replay
-/// keeps a page in a bounded cache from its first image to its last record and writes it then; when
-/// more pages are open at once than the cache holds, the least recently used is written early and
-/// read back (checksum- and LSN-verified) by its next record. Memory therefore follows page
-/// identities plus the cache, not the journal's size.
+/// frames. A bounded buffer can also rebuild pages in file order during that scan. Once the
+/// plan confirms every applied change, adjacent pages can be written together. A second range
+/// reuses the buffer with a streaming replay. If these checks fail, ordered replay uses a bounded
+/// cache, writing the least recently used page early and verifying its checksum and LSN on
+/// reload. Memory follows page and writer identities plus the cache capacity.
 /// </para>
 /// <para>
 /// A page past the end of the data file that only images of uncommitted transactions describe is
@@ -87,6 +88,8 @@ internal static class StorageRecovery
     /// <param name="forceDurable">Whether the final flush must be durable.</param>
     /// <param name="protectedPages">Pages that hold either live checkpoint anchor chain; never replayed onto.</param>
     /// <param name="cacheCapacity">The most pages the replay holds in memory at once.</param>
+    /// <param name="cancellationToken">Observed between records and pages.</param>
+    /// <param name="staged">Candidate pages built during this journal's initialization, if available.</param>
     /// <returns>What recovery found and did.</returns>
     /// <exception cref="StorageCorruptionException">A page's chain of records has a gap, or a record does not decode.</exception>
     internal static StorageRecoveryResult Run(
@@ -95,7 +98,8 @@ internal static class StorageRecovery
         bool forceDurable,
         IReadOnlySet<long>? protectedPages = null,
         int cacheCapacity = Storage.DefaultBufferPoolCapacity,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        StorageRecoveryBuffer? staged = null)
     {
         var analysis = journal.ReadRecoveryAnalysis(cancellationToken, out var replayToken);
         long maxSequence = analysis.MaxSequence;
@@ -111,7 +115,20 @@ internal static class StorageRecovery
             return new StorageRecoveryResult(maxSequence, checkpointLsn, new HashSet<long>());
         }
 
-        // Redo: the ordered replay.
+        bool written = staged?.TryWrite(data, journal, analysis, replayToken, plans, cancellationToken) == true;
+        staged?.Dispose();
+        if (!written)
+        {
+            Replay(data, journal, replayToken, plans, committed, cacheCapacity, cancellationToken);
+        }
+        data.Flush(durable: forceDurable);
+        return new StorageRecoveryResult(maxSequence, checkpointLsn, new HashSet<long>(plans.Keys));
+    }
+
+    private static void Replay(StorageStream data, StorageJournal journal, object replayToken,
+        Dictionary<long, StorageRecoveryPagePlan> plans, IReadOnlySet<long> committed, int cacheCapacity,
+        CancellationToken cancellationToken)
+    {
         var cache = new RedoCache(data, Math.Max(1, cacheCapacity));
         var imaged = new HashSet<long>();
         foreach (var record in journal.ReadRecoveryRecords(replayToken))
@@ -141,8 +158,6 @@ internal static class StorageRecovery
         }
 
         cache.WriteAll();
-        data.Flush(durable: forceDurable);
-        return new StorageRecoveryResult(maxSequence, checkpointLsn, new HashSet<long>(plans.Keys));
     }
 
     /// <summary>
@@ -172,7 +187,13 @@ internal static class StorageRecovery
 
     // The physical replay and the read-only recovered view use exactly the same decoder,
     // base-LSN checks and LSN stamping. Neither trusts stolen or torn data-file bytes.
-    internal static void Apply(JournalRecord record, byte[] page, bool imaged)
+    internal static void Apply(JournalRecord record, Span<byte> page, bool imaged)
+        => TryApply(record, page, imaged, provisional: false);
+
+    // A speculative change might lack a commit. Leave diagnosis to ordered, commit-gated
+    // replay so a malformed but inapplicable record can never cause a refusal.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryApply(in JournalRecord record, Span<byte> page, bool imaged, bool provisional)
     {
         var payload = record.Payload.Span;
         string? problem;
@@ -184,15 +205,21 @@ internal static class StorageRecovery
         {
             if (!imaged)
             {
+                if (provisional) { return false; }
                 throw new StorageCorruptionException(record.PageId,
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageRecoveryRunFailure,
                         (long)record.PageId, Describe(record.Type), record.Lsn));
             }
-            if (payload.Length < PageImageCodec.BaseLsnSize) { throw Malformed(record, "it is shorter than its base LSN"); }
+            if (payload.Length < PageImageCodec.BaseLsnSize)
+            {
+                if (provisional) { return false; }
+                throw Malformed(record, "it is shorter than its base LSN");
+            }
             long baseLsn = BinaryPrimitives.ReadInt64LittleEndian(payload);
-            long pageLsn = BinaryPrimitives.ReadInt64LittleEndian(page.AsSpan(Page.LsnFieldOffset));
+            long pageLsn = BinaryPrimitives.ReadInt64LittleEndian(page[Page.LsnFieldOffset..]);
             if (pageLsn != baseLsn)
             {
+                if (provisional) { return false; }
                 throw new StorageCorruptionException(record.PageId,
                     string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StorageRecoveryRunFailure2,
                         (long)record.PageId, Describe(record.Type), record.Lsn, baseLsn, pageLsn));
@@ -201,8 +228,13 @@ internal static class StorageRecovery
             problem = record.Type == JournalRecordType.PageDelta
                 ? PageImageCodec.TryApplyRuns(runs, page) : PageImageCodec.TryApplyImage(runs, page);
         }
-        if (problem is not null) { throw Malformed(record, problem); }
-        BinaryPrimitives.WriteInt64LittleEndian(page.AsSpan(Page.LsnFieldOffset), record.Lsn);
+        if (problem is not null)
+        {
+            if (provisional) { return false; }
+            throw Malformed(record, problem);
+        }
+        BinaryPrimitives.WriteInt64LittleEndian(page[Page.LsnFieldOffset..], record.Lsn);
+        return true;
     }
 
     private static string Describe(JournalRecordType type) => type switch

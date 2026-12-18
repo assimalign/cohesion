@@ -222,4 +222,10 @@
   <data name="HttpInterceptorServiceTypeInvalid" xml:space="preserve">
     <value>The registration {0} uses the service type {1}, which is assignable to IHttpExchangeInterceptor but is not IHttpExchangeInterceptor. The default server consumes only IHttpExchangeInterceptor registrations, so this interceptor would never reach its listener. Register it with AddSingleton&lt;IHttpExchangeInterceptor&gt;.</value>
   </data>
+  <data name="DevelopmentDirectoryLink" xml:space="preserve">
+    <value>The development files directory cannot be a symbolic link.</value>
+  </data>
+  <data name="DevelopmentFileTooLarge" xml:space="preserve">
+    <value>A development file exceeds the format limits.</value>
+  </data>
 </root>

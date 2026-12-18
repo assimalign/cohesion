@@ -213,10 +213,13 @@ public sealed class StorageRecordReclamationTests
         // Arrange: the slot entry's offset moved to the last byte of the page.
         using var storage = RecordStorage.Create(new CrashSimulationStream(), new CrashSimulationStream());
         var location = Insert(storage, ownerValue, "alpha");
-        using (var handle = storage.PageManager.GetPage(location.PageId))
+        // Undo the intentional damage before the shutdown checkpoint audits the page.
+        using var damage = storage.BeginTransaction();
+        using (var handle = storage.OpenPageForWrite(damage, location.PageId))
         {
             var entry = handle.Page.AsSpan().Slice(Page.Size - ((location.SlotIndex + 1) * 4), 4);
             BinaryPrimitives.WriteUInt16LittleEndian(entry, Page.Size - 1);
+            handle.MarkDirty();
         }
 
         // Act

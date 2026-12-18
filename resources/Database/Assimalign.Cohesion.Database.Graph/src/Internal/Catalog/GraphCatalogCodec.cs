@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 using Assimalign.Cohesion.Database.Transactions;
@@ -14,7 +15,8 @@ namespace Assimalign.Cohesion.Database.Graph.Internal;
 
 internal static class GraphCatalogCodec
 {
-    internal const byte FormatVersion = 6;
+    internal const byte FormatVersion = 9;
+    internal const int MaxFullTextProperties = 127;
 
     private static readonly UTF8Encoding _utf8 = new(false, true);
 
@@ -41,8 +43,32 @@ internal static class GraphCatalogCodec
         }
         else if (record.Index is { } index)
         {
-            WriteString(binary, index.PropertyKey);
-            binary.Write(index.IsText ? (byte)1 : (byte)0);
+            WriteString(binary, index.Properties[0]);
+            binary.Write((byte)index.Kind);
+            if (index.Kind == GraphIndexKind.Vector)
+            {
+                binary.Write((byte)index.ElementKind);
+                binary.Write(index.Dimension!.Value);
+                binary.Write((byte)index.Similarity!.Value);
+            }
+            else if (index.Kind == GraphIndexKind.Point)
+            {
+                var extent = index.Extent!;
+                binary.Write((byte)index.ElementKind);
+                binary.Write(extent.MinX);
+                binary.Write(extent.MinY);
+                binary.Write(extent.MaxX);
+                binary.Write(extent.MaxY);
+            }
+            else if (index.Kind == GraphIndexKind.FullText)
+            {
+                binary.Write((byte)index.ElementKind);
+                WriteString(binary, index.Analyzer);
+                binary.Write(index.DefinitionIds.Count - 1);
+                foreach (var id in index.DefinitionIds.Skip(1)) { binary.Write(id.ToByteArray()); }
+                binary.Write(index.Properties.Count - 1);
+                foreach (var key in index.Properties.Skip(1)) { WriteString(binary, key); }
+            }
         }
         else if (record.Constraint is { } constraint)
         {
@@ -133,8 +159,7 @@ internal static class GraphCatalogCodec
             }
             else if (kind == 4)
             {
-                result = new CatalogRecord(index: new GraphIndexMetadata(id, name,
-                    ReadString(reader) ?? throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecDecodeGraphCatalog4), ReadIndexKind(reader)));
+                result = new CatalogRecord(index: ReadIndex(reader, id, name));
             }
             else if (kind == 5)
             {
@@ -184,6 +209,53 @@ internal static class GraphCatalogCodec
         }
     }
 
+    private static GraphIndexMetadata ReadIndex(BinaryReader reader, Guid id, string name)
+    {
+        string firstKey = ReadKey(reader);
+        var method = (GraphIndexKind)reader.ReadByte();
+        if (!Enum.IsDefined(method)) { throw new GraphCatalogException("CG06006", ErrorMessages.TextIndexKindInvalid); }
+        if (method is GraphIndexKind.Exact or GraphIndexKind.Text) { return new GraphIndexMetadata(id, name, firstKey, method); }
+
+        var element = (GraphIndexElementKind)reader.ReadByte();
+        if (!Enum.IsDefined(element)) { throw new GraphCatalogException("CG06006", ErrorMessages.TextIndexKindInvalid); }
+        if (method == GraphIndexKind.Point)
+        {
+            var extent = new GraphPointExtent(reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble());
+            return new GraphIndexMetadata(name, method, element, [id], [firstKey], null, extent: extent);
+        }
+        if (method == GraphIndexKind.Vector)
+        {
+            int dimension = reader.ReadInt32();
+            var similarity = (GraphVectorSimilarity)reader.ReadByte();
+            return new GraphIndexMetadata(name, method, element, [id], [firstKey], null, dimension, similarity);
+        }
+        string? analyzer = ReadString(reader);
+
+        // Counts exclude the first owner and key. Leave room for the key count after the fixed-width IDs.
+        int owners = reader.ReadInt32();
+        if (owners < 0 || 16L * owners + sizeof(int) > reader.BaseStream.Length - reader.BaseStream.Position)
+        { throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecDecodeGraphCatalog7); }
+        var ids = new Guid[owners + 1];
+        ids[0] = id;
+        for (int i = 1; i < ids.Length; i++) { ids[i] = new Guid(reader.ReadBytes(16)); }
+
+        int keys = reader.ReadInt32();
+        if (keys < 0 || keys >= MaxFullTextProperties || keys * sizeof(int) > reader.BaseStream.Length - reader.BaseStream.Position)
+        { throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecDecodeGraphCatalog7); }
+        var properties = new string[keys + 1];
+        properties[0] = firstKey;
+        for (int i = 1; i < properties.Length; i++) { properties[i] = ReadKey(reader); }
+        return new GraphIndexMetadata(name, method, element, ids, properties, analyzer);
+
+        static string ReadKey(BinaryReader reader)
+        {
+            string? key = ReadString(reader);
+            if (string.IsNullOrWhiteSpace(key))
+            { throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecDecodeGraphCatalog7); }
+            return key;
+        }
+    }
+
     internal static void Validate(CatalogRecord record)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(record.Name);
@@ -201,30 +273,32 @@ internal static class GraphCatalogCodec
         {
             throw new GraphCatalogException("CG06006", ErrorMessages.GraphCatalogCodecValidateArgument3);
         }
-        if (record.Property?.Type is { } type && (byte)type > (byte)DatabaseType.JsonBinary)
+        if (record.Property?.Type is { } type && (byte)type > (byte)DatabaseType.JsonBinary && type is not (DatabaseType.Vector or DatabaseType.Geometry))
         {
             throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument3);
         }
         if (record.Index is { } index)
         {
-            ArgumentException.ThrowIfNullOrWhiteSpace(index.PropertyKey);
+            foreach (string key in index.Properties) { ArgumentException.ThrowIfNullOrWhiteSpace(key); }
+            if (!Enum.IsDefined(index.Kind) || !Enum.IsDefined(index.ElementKind) || index.DefinitionIds.Contains(Guid.Empty) ||
+                index.DefinitionIds.Distinct().Count() != index.DefinitionIds.Count ||
+                index.Properties.Distinct(StringComparer.Ordinal).Count() != index.Properties.Count ||
+                index.Kind == GraphIndexKind.Point && (index.DefinitionIds.Count != 1 || index.Properties.Count != 1 ||
+                    index.Extent is not { Valid: true }) ||
+                index.Kind == GraphIndexKind.Vector && (index.DefinitionIds.Count != 1 || index.Properties.Count != 1 ||
+                    index.Dimension is not (>= 1 and <= 2000) || index.Similarity is not { } metric || !Enum.IsDefined(metric)) ||
+                index.Kind == GraphIndexKind.FullText && (index.Analyzer is not ("simple" or "english") || index.Properties.Count > MaxFullTextProperties))
+            { throw new ArgumentException(ErrorMessages.TextIndexKindInvalid); }
         }
         if (record.Constraint is { } constraint)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(constraint.Name);
             ArgumentException.ThrowIfNullOrWhiteSpace(constraint.PropertyKey);
-            if (constraint.Type is { } constraintType && (byte)constraintType > (byte)DatabaseType.JsonBinary)
+            if (constraint.Type is { } constraintType && (byte)constraintType > (byte)DatabaseType.JsonBinary && constraintType is not (DatabaseType.Vector or DatabaseType.Geometry))
             {
                 throw new ArgumentException(ErrorMessages.GraphCatalogCodecValidateArgument3);
             }
         }
-    }
-
-    private static bool ReadIndexKind(BinaryReader reader)
-    {
-        byte kind = reader.ReadByte();
-        if (kind > 1) { throw new GraphCatalogException("CG06006", ErrorMessages.TextIndexKindInvalid); }
-        return kind == 1;
     }
 
     private static void WriteString(BinaryWriter writer, string? value)
@@ -255,7 +329,15 @@ internal static class GraphCatalogCodec
         long size = 34L + StringSize(record.Name);
         if (record.Kind <= 2) { return size + 1 + StringSize(record.OwningSchema); }
         if (record.Property is not null) { return size + 2; }
-        if (record.Index is { } index) { return size + StringSize(index.PropertyKey) + 1; }
+        if (record.Index is { } index)
+        {
+            size += StringSize(index.Properties[0]) + 1;
+            if (index.Kind == GraphIndexKind.Point) { return size + 33; }
+            if (index.Kind == GraphIndexKind.Vector) { return size + 6; }
+            if (index.Kind != GraphIndexKind.FullText) { return size; }
+            foreach (var key in index.Properties.Skip(1)) { size += StringSize(key); }
+            return size + 9 + StringSize(index.Analyzer) + 16L * (index.DefinitionIds.Count - 1);
+        }
         if (record.Constraint is { } constraint) { return size + StringSize(constraint.PropertyKey) + 1; }
         if (record.NodeType is { } node)
         {

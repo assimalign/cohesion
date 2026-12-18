@@ -310,9 +310,9 @@ metadata. For document-ordered input, the model can still use `IndexBuildLoop`
 to commit ordinary inserts in chunks of at most 64 documents. For term-ordered
 input it can use the sorted posting build described below.
 
-A failed B-tree dictionary split can temporarily misroute a term lookup until
-the caller rolls back (#1835). A posting split claims the existing ancestor
-path before narrowing a leaf. A held parent page therefore fails fast while
+The B-tree dictionary [prepares its split pages](#splits) before changing a
+live node, so a refused split leaves term lookups intact. A posting split
+claims the existing ancestor path before narrowing a leaf. A held parent page therefore fails fast while
 its committed references remain findable. A later I/O or allocation failure
 during non-root split publication can still leave an old bound in place until
 rollback. A seek past the narrowed leaf’s maximum can end a scan early on the
@@ -550,16 +550,20 @@ and fixed root page. It supplies a pinned statement snapshot for each operation.
 (1–2,000), metric (the four numbered values above), upper-layer degree m (4–16, default 16)
 and construction breadth (m–1,024, default 64) are immutable. Argument range guards reject
 an invalid definition before allocating pages. Unsupported graph roots raise CK06101. A damaged page or missing edge target raises CK06102 during traversal. The graph can
-start empty and requires no training data. The shared core has no model or query-language dependency. Model integration
-is separate work under #1638 and #1639.
+start empty and requires no training data. The shared core has no model or query-language dependency. Documents adopted
+it under #1638. [Graph](../../Assimalign.Cohesion.Database.Graph/docs/DESIGN.md#vector-indexes)
+uses this graph for node and relationship search. Its model references identify
+element versions and its two metrics are cosine and L2.
 
 ### Model format gate and graph format 2
 
 Before publishing a graph, an adopting model must bump the catalog or data-storage
 format marker that its older engines check on open. Those engines then refuse the store
-before attaching an index. No model currently publishes graph registrations.
-On open, the adopting model checks its marker, then calls `HnswIndexManager.EnsureFormat`
-on the recovered read-only view before attaching any graphs. An unknown root kind or version
+before attaching an index. Documents publishes graph registrations from index record
+version 6 (#1638). Graph publishes kind-6 registrations behind its catalog format 9 gate.
+On open, the adopting model calls `HnswIndexManager.EnsureFormat` on the recovered read-only view
+alongside its other root checks. Its marker gate and those checks both precede
+writable recovery and graph attachment. An unknown root kind or version
 raises CK06101. The check also validates each graph's reference dictionary root. Graph format 1 is refused before attachment. The slot stride, vacancy encoding and side-page header changed in format 2.
 Storage continues to use its existing file and journal formats. Ownership is reconstructed
 from standard Index page headers. The structure directory maintains its adapters in memory.
@@ -765,9 +769,8 @@ A reader arriving during linking waits. After the latch is released it can trave
 complete uncommitted element, but returns it only if its writer is visible and its
 deleter is absent or invisible. A tombstone can route a search until maintenance detaches it.
 Its bit always excludes it from results. Storage takes the enlisted latch before restoring page pre-images on rollback,
-so readers see restored links and slot boundaries together. Storage can retain a newly
-allocated page as an empty, owner-tagged page after rollback. No published link reaches
-that page, and retirement reclaims it with the rest of the owner.
+so readers see restored links and slot boundaries together. A physical rollback
+restores the links before returning newly allocated pages to Storage.
 
 As with postings, insert needs an absent latest version or a deletion visible to its
 writer. Delete needs a live latest version whose creator is visible. A stale snapshot,
@@ -1000,6 +1003,12 @@ latch before it publishes the new occupant. Each scan marks that address invalid
 in its bounded traversal state. A resumed expansion checks the mark and the
 current slot's reference and writer under the read latch. Reclamation without
 reuse and rollback to a vacant slot also invalidate the remembered position.
+A rollback can also return the whole element page to Storage (#2143). A resumed
+expansion checks the free-space map before it pins the page. A page that is
+unallocated, that now belongs to another owner, or that this graph took back as
+a free page, a side page or a reference-dictionary page is a vacancy, and the
+queued candidate is skipped. A page still registered to this graph whose owner
+tag or body is wrong remains `IndexCorruptionException`.
 The mark covers reuse with the same reference and writer, including retries of
 a rolled-back statement. Comparing reference and writer alone would accept such
 a retry with its predecessor's distance. This method costs one notification per
@@ -1255,11 +1264,12 @@ reach the B-tree format fence without disabling page integrity checks or grantin
 to storage internals.
 
 All newly allocated root and split pages carry their object's identity in the storage header
-(#1443). The tag is set before the WAL pre-image, including an allocation later rolled back.
+(#1443). Storage sets the tag after first touch, so recovery applies it only on commit.
 The storage owner directory for index pages is separate from its row directory. SQL's deferred
-table reclamation uses these tags to free complete retired trees, including abandoned allocations,
-after its reader horizon; no B-tree traversal or tree-wide latch is needed once that identity is
-unreachable. SQL format 11 requires this tagging, with no upgrade reader. The B-tree node format
+table reclamation uses these tags to free complete retired trees, including trees committed
+before registration failed. Once the reader horizon passes and the identity is unreachable,
+no traversal or tree-wide latch is needed. SQL format 11 requires this tagging, with no
+upgrade reader. The B-tree node format
 is unchanged. Standalone DROP INDEX removes the registration and reclaims its own physical owner after the model's reader horizon.
 
 `BTreeIndexManager.Create(options)` composes B+Trees over `PageType.Index` pages —
@@ -1582,8 +1592,8 @@ per entry. With no old reader, opportunistic removal bounds repeated hot-key upd
 
 The insertion walk holds the existing key lock then the tree write latch. Pruning joins
 the caller's statement bracket, so a refused or canceled statement restores all of it.
-Splits repair the cached ancestor child slots, including root relocation and recursive
-internal splits; insertion resumes in the selected half without another root descent.
+Splits use the cached child slots to prepare the ancestor changes. The incoming
+entry goes into the selected half before publication, without another root descent.
 `ChooseLeafSplit` and its shape policy are unchanged. PostgreSQL's cached insertion
 state is the reference (`src/backend/access/nbtree/nbtinsert.c:118-124`, `:170`, `:213`,
 `:258-264`); Cohesion's full-identity descent checks both sides of its insertion leaf
@@ -1597,6 +1607,38 @@ per update in the first/last 256 updates before the fix (146.9759× growth), ver
 physical work. Disabling opportunistic removal fails at 127.4697× growth; restoration passes.
 
 ### Splits
+
+**Acquire the entire write path before changing a live node.** A writer takes any
+required key lock before the tree write latch. It opens the leaf for write and,
+if present, its next neighbor, whose back link will change. Using the descent's
+child slots, it opens parents from the bottom up. At each full parent it computes
+the byte midpoint and promotes the same separator the split will use. Its actual
+encoded size decides whether the next parent has room. The first parent with room
+ends the walk. Storage page locks fail on conflict, and the writer keeps the pins
+until publication finishes. It never waits for another tree latch or a key lock
+while holding this latch.
+
+The writer allocates one sibling per split level, leaf first. If the root splits,
+it allocates one more page for the root's lower half. The fixed root is already
+open for write. The writer packs the upper halves into the new pages and stages
+each lower half in a page-sized buffer. It includes the incoming entry or grown
+payload in the staged layout. Scratch space, pins and first touches are bounded
+by tree height. Storage accounts for the pre-images under its usual budget.
+
+After the final cancellation check, the first parent with room accepts the
+separator, or the staged root replaces the fixed root. The writer copies the
+remaining staged bodies into their pinned pages and fixes the neighbor's back
+link under the same latch. No page acquisition or cancellation check interrupts
+publication. A refused allocation, conflict or cancellation therefore leaves
+both the original descent and the bidirectional leaf chain intact. Readers can
+use the same paths while the failed bracket awaits rollback.
+
+The writer claims every existing page on the split path before allocating
+the first sibling, so a write conflict leaves no new pages behind. On failure
+the writer disposes the page handles it holds. When the physical bracket rolls
+back, Storage restores the parent links, reclaims the new split pages and
+returns their ids under the tree latch. A split in a committed statement stays
+linked if the user later rolls back the logical transaction.
 
 - **Inserts into a duplicate run keep append locality only while references grow
   with insertion order.** An entry now goes to its reference's place in the run,
@@ -1638,8 +1680,12 @@ physical work. Disabling opportunistic removal fails at 127.4697× growth; resto
   `count / 2` with two nonempty halves that admits it is chosen by entry footprints,
   excluding orphaned bytes (and discounting the old entry for replacement). At the
   split slot, the separator comparison decides the destination, including truncated
-  keys and identity tiebreakers. The retry loop remains a safety net. Fixed-size
-  leaves and the measured shapes below are unchanged. This adapts PostgreSQL's
+  keys and identity tiebreakers. A fitting cut always exists. If a cut at the
+  incoming slot sends the entry to a side too full to hold it, the opposite
+  side holds less than one incoming footprint. Moving the cut one slot toward
+  the full side sends the entry to that other side along with one existing
+  entry. Three maximum footprints occupy 6,234 of the 8,064 available bytes.
+  An edge insertion can always share a half with just one old entry. This adapts PostgreSQL's
   rightmost and single-value strategies (`src/backend/access/nbtree/nbtsplitloc.c:287-292`,
   `:971`, `:987-1033`): PostgreSQL's single-value strategy likewise requires the
   whole page, including the new item, to contain duplicates. The nearest upper
@@ -1660,10 +1706,9 @@ physical work. Disabling opportunistic removal fails at 127.4697× growth; resto
 - **Order is checked in every build.** A leaf split fails unless its separator
   falls strictly after the last entry kept left and at or before the first entry
   moved right, and every separator written into a parent must be strictly between
-  its neighbours; `IndexException` then leaves the caller's storage bracket to roll
-  the half-done split back. A misordered separator that reached disk would misroute
-  lookups permanently (there is no repair path, #1152), and the checks cost four
-  comparisons per split.
+  its neighbours. The order checks run before publication, including on the
+  selected half of a split parent. A violation raises `IndexException` while
+  the live nodes still contain their original entries.
 
 ### Update workloads after sequential loads
 
@@ -1783,8 +1828,8 @@ upgrades are #1152). How each model surfaces the refusal:
 When both the model marker and B-tree page stamp are old, refusal order is stable for clean
 and abruptly stopped images: SQL reports CS06041, KeyValuePair CV06107, Documents CD06105,
 and Graph CK06101. SQL/KeyValuePair check their catalog marker first; Documents checks catalog
-headers before roots; Graph checks entity/registration and root formats before catalog v6.
-Graph's CK06101 retains its existing message-only carrier. FormatOrderIntegrationTests in
+headers before roots; Graph checks entity/registration and root formats before catalog v9.
+Graph carries CK06101 in `DatabaseException.Diagnostics`. FormatOrderIntegrationTests in
 each model repeats the open and compares every file byte (#1809, #1644).
 
 Every engine runs its format checks against Storage's shared recovered read-only view (#1744).
@@ -1837,16 +1882,12 @@ or spill the pre-image; skipping MarkDirty does not promise zero WAL. An unchang
 needs no commit delta. An equal-length replacement overwrites only the payload in place,
 with no compaction or split. A different length first tests
 `needed <= FreeSpace + OrphanedLeafBytes + old`, including the old directory slot.
-If necessary it splits with the old entry present, finds that identity again and retries.
-Both halves are nonempty, so its leaf loses entries each time; a one-entry leaf always
-fits the bounded replacement. Once it fits, compaction is staged before removal, then
-removal, any compacted-body copy and insertion use one write handle with no allocation,
-entry-access callback or cancellation check after removal. Cancellation is honored before
-changing the entry's page and between splits. Failures require rollback of the caller's
-bracket because splits can already have changed structural pages. The pre-existing failed
-parent-insertion window can still hide an old entry from a bounded seek until rollback;
-a forward leaf-chain scan can see it on the sibling. Keeping the old entry prevents an
-additional removal-before-insert failure window; it does not make split failure atomic.
+If the replacement requires a [split](#splits), the old entry stays on the live
+leaf until the replacement and its complete separator path are ready. When the
+replacement fits without a split, compaction is staged before removal. Removal,
+any compacted-body copy and insertion use one write handle with no allocation,
+entry-access callback or cancellation check after removal. In either case the
+caller rolls back its bracket on failure.
 
 Three maximum entries followed by 41 empty-payload, 16-byte-key entries occupy 8,038 bytes.
 Inserting a maximum entry first now splits once into leaves of 3 and 42 entries, with
@@ -1970,6 +2011,32 @@ against the tree: a rollback waits while a reader holds the latch (the root stil
 grown tree's under the hold, the committed one after), and cursors racing rolled-back
 splits read exactly the committed entries (both fail against a rollback that takes no
 latch: a cursor read 62 or 304 of 400 entries, or met `CK06102`).
+
+**A rollback also returns the pages its bracket allocated (#2143).** Under the same
+latch hold, after the existing pages and the parents' links are restored, Storage restores
+each page the bracket allocated to its reserved image and returns its id. The id can be
+handed out again at once, to another owner or to this structure in another role. The rule
+for every reader in this library follows: **no page id is kept across a latch release
+unless the page was committed.** Committed pages of a live structure never return to
+Storage; they move only to the structure's own free list. The readers that keep state
+between latch holds, and what each keeps:
+
+| Reader | Keeps between latch holds | After a returned page |
+| --- | --- | --- |
+| B+Tree range cursor | A copy of the separator fence and the last examined identity | Descends from the root each batch |
+| B+Tree prune pass | A copy of the separator fence | Descends from the root each grant. It kept the next leaf's id until #2143 |
+| HNSW scan | Element addresses of queued candidates | Checks the map, the owner and the page role before it expands a retained candidate. It reported corruption until #2143 |
+| HNSW undo receipt | The element address of a committed statement | A failed statement discards its ledger suffix, so no receipt names a returned page |
+| HNSW prune pass | Element addresses in the metadata page | Written in the bracket they describe and read again under the write latch |
+| Posting cursor and query term | A logical (reference, ordinal) position | Reads the dictionary value under the latch each batch |
+| Posting leaf continuation | The leaf id and its decoded byte prefix | The decoder state is a function of the prefix alone, so equal bytes resume correctly on any page |
+| Posting bulk build | The rightmost branch and the previous leaf, across chunk brackets | A failed chunk ends the build. It is never resumed |
+
+A handle is a reader too. `BTreeIndex`, `PostingIndex` and `HnswIndex` keep the root
+their creating bracket allocated. When that bracket rolls back, the caller must discard
+the handle and its directory entry: Graph and Documents reopen their handles from the
+restored registrations, SQL drops the unpublished directory entry, and Key-Value fails
+the open.
 
 - **No new wait cycle.** A rollback waits only for the latch's readers (a cursor holds
   one latch, briefly, and waits for nothing else while it holds it) and its writers
@@ -2275,8 +2342,12 @@ nonzero and strictly below a proven safe snapshot bound. Callers serialize catal
 and physical statement rollback with the coordinator's apply gate. The coordinator supplies
 the horizon; Indexing does not inspect transaction commit state or model pages.
 
-One call visits at most 64 leaf pages across the directory, resuming at its saved tree/leaf.
-An empty leaf consumes one page of the budget. The directory tracks create/drop in constant
+One call visits at most 64 leaf pages across the directory, resuming at its saved tree and
+at the separator fence above the last leaf it visited. No page id survives a grant: a split in
+a bracket that later rolls back returns its sibling leaf to Storage, which can hand that id to
+another owner or back to this tree in another role (#2143). Each grant therefore descends from
+the root by the saved separator, at the cost of one descent per leaf, and reaches the restored
+leaf whatever became of the provisional sibling. An empty leaf consumes one page of the budget. The directory tracks create/drop in constant
 time and a drop swaps the last registration into the vacated position; the saved directory
 position remains valid and later passes reach the remaining trees. Each page takes the tree write latch for its entry walk, checks
 cancellation per entry, lazily opens a storage bracket on its first removal, releases the

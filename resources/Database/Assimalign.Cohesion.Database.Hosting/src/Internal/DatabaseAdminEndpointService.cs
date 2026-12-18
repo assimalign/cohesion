@@ -18,8 +18,6 @@ namespace Assimalign.Cohesion.Database.Hosting.Internal;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Hosting.Internal.DatabaseAdminEndpointService.DebugView))]
 internal sealed class DatabaseAdminEndpointService : IHostService, IDisposable, IAsyncDisposable
 {
-    private static readonly string[] _databaseHealthTags = [HealthTags.Ready, HealthTags.Live];
-
     private readonly WebApplication _application;
     private readonly Uri _endpoint;
 
@@ -135,16 +133,24 @@ internal sealed class DatabaseAdminEndpointService : IHostService, IDisposable, 
         builder.AddCheck(
             DatabaseApplicationContext.HealthCheckName,
             (_, cancellationToken) => applicationContext.CheckAsync(cancellationToken),
-            tags: _databaseHealthTags);
+            tags: [HealthTags.Ready]);
 
         // The private admin web host starts before the wire-protocol servers so it can report
         // startup progress. Readiness must therefore carry an explicit outer-host gate: it does
         // not turn healthy until every server's StartAsync has confirmed that it is accepting.
-        // This check is readiness-only so liveness continues to describe the process itself.
         builder.AddCheck(
             "database.accepting",
             () => applicationContext.CheckReadiness(),
             tags: [HealthTags.Ready]);
+
+        // A restart cannot repair a damaged database and discards its offline record.
+        // The listener can still answer during startup and while servers drain.
+        builder.AddCheck(
+            "database.process",
+            () => applicationContext.State == HostState.Failed || applicationContext.DisposeTask is { IsCompleted: true }
+                ? HealthCheckResult.Unhealthy()
+                : HealthCheckResult.Healthy(),
+            tags: [HealthTags.Live]);
 
         return builder.Build();
     }

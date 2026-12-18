@@ -4,6 +4,11 @@ The Web runtime composes a concrete `WebApplication : Host<WebApplicationContext
 through `WebApplication.CreateBuilder(args)`. It implements the root application and
 builder contracts and integrates DI, configuration, logging, and HTTP transports at builder time.
 
+In `Local`, an entry-point program publishes its bound HTTP and HTTPS addresses, routes
+and OpenAPI document locations in [web.json](DESIGN.md#development-files) beside `manifest.json` in its own
+folder under `~/.cohesion/run/` until shutdown. Set `Cohesion:DevelopmentFiles` to `false` to opt out.
+Nested hosts created with `CreateBuilder()` or `CreateBuilder(options)` skip publication.
+
 ## Composition and lifecycle
 
 Feature packages register through `WebApplicationBuilder.Services`, with component-integration

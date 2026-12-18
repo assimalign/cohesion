@@ -36,6 +36,10 @@ public sealed class DatabaseApplicationContext : HostContext, IDatabaseApplicati
     /// </summary>
     internal const string HealthCheckName = "database";
 
+    // DatabaseApplication publishes its single disposal task under its disposal lock.
+    // Liveness observes completion without waiting for an orderly stop to finish.
+    internal volatile Task? DisposeTask;
+
     private DatabaseHealthTrace? _healthTrace;
     private readonly HostEnvironment _environment;
     private IReadOnlyList<DatabaseEngine> _engines;

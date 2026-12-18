@@ -14,6 +14,8 @@ internal sealed partial class SqlPlanExecutor
 {
     // Optional test observation; ordinary statements retain no additional counters.
     internal static Action<BTreeRangeCount>? CostProbeCompleted { get; set; }
+    // A smaller ceiling can be exercised without affecting parallel statements.
+    internal static readonly AsyncLocal<int> SpatialProbeEntryLimit = new();
     internal static Action<SqlSearchedJoinPlan>? JoinSearchCompleted { get; set; }
 
     // Costing follows binding, so ordinary unique lookups allocate neither a cost context nor
@@ -30,7 +32,8 @@ internal sealed partial class SqlPlanExecutor
         {
             // Scans and complete unique lookups are ready here. Other seeks
             // compete only after CostSelect has obtained the normal B-tree count.
-            if (ChooseSpatialAccess(select.Table, select.Where, select.Access, statement, cancellationToken) is { } choice)
+            bool definitionChanged = false;
+            if (ChooseSpatialAccess(select.Table, select.Where, select.Access, statement, cancellationToken, ref definitionChanged) is { } choice)
             { return ReferenceEquals(choice, select.Access) ? select : select with { Access = choice }; }
             if (FindCoveredAccess(select, cancellationToken) is { } covered)
             {
@@ -106,7 +109,7 @@ internal sealed partial class SqlPlanExecutor
                     SqlOrderedIndexPath ordered => ChooseOrdered(select, ordered, distinctOn),
                     _ => Choose(select.Table, select.Access),
                 };
-            chosen = ChooseSpatialAccess(select.Table, select.Where, chosen, statement, cancellationToken) ?? chosen;
+            chosen = ChooseSpatialAccess(select.Table, select.Where, chosen, statement, cancellationToken, ref definitionChanged) ?? chosen;
             if (select.Access is SqlCoveredIndexPath covered && chosen is SqlIndexSeekPath seek)
             { chosen = covered with { Seek = seek }; }
             return ReferenceEquals(chosen, select.Access) ? select : select with { Access = chosen };
@@ -242,30 +245,7 @@ internal sealed partial class SqlPlanExecutor
         }
 
         BTreeRangeCount? Probe(SqlCatalogTable table, SqlIndexSeekPath? seek)
-        {
-            // DROP detaches the directory entry; statement/snapshot reclamation fences retain
-            // its pages. CountRange owns the tree read latch, including against rollback/pruning,
-            // so this immutable key shape needs no transaction lock. Validate identities around
-            // the observation instead. A changed definition invalidates only the estimate;
-            // readers can still use their bound shape, and writes recheck during execution.
-            if (!HasCurrentDefinition(table)) { return null; }
-            var description = seek?.Index ?? FullRangeIndex(_catalog.GetIndexes(table.ObjectId));
-            if (description is null || !TryResolveSeekTree(table, description, out var tree)) { return null; }
-            var range = seek is null ? IndexKeyRange.All : BuildSeekRange(table, seek,
-                _definitions.Get(table, cancellationToken).GetKey(description.ColumnNames).Ordinals);
-            var count = tree.CountRange(statement.Snapshot, range, cancellationToken: cancellationToken);
-            CostProbeCompleted?.Invoke(count);
-            if (!HasCurrentDefinition(table)) { return null; }
-            return TryResolveSeekTree(table, description, out var current) && ReferenceEquals(tree, current) ? count : null;
-        }
-
-        bool HasCurrentDefinition(SqlCatalogTable table)
-        {
-            if (definitionChanged) { return false; }
-            if (_catalog.TryGetTable(table.Schema, table.Name, out var current) && ReferenceEquals(table, current)) { return true; }
-            definitionChanged = true;
-            return false;
-        }
+            => ProbeRange(table, seek, statement, cancellationToken, ref definitionChanged);
 
         SqlAccessPath Choose(SqlCatalogTable table, SqlAccessPath path)
         {
@@ -322,7 +302,7 @@ internal sealed partial class SqlPlanExecutor
                 // An earlier input can change while a later input's count is observed.
                 // Invalidate the entire optional rewrite, including all memoized subplans.
                 foreach (var binding in join.Bindings)
-                { if (binding.Source.Table is { } table) { _ = HasCurrentDefinition(table); } }
+                { if (binding.Source.Table is { } table) { _ = HasCurrentDefinition(table, ref definitionChanged); } }
                 return searched;
             }
             if (join.Tree is { } root)
@@ -403,7 +383,7 @@ internal sealed partial class SqlPlanExecutor
             // join probe still gets its key from the outer tuple.
             if (!pinFirst && MayUseSpatial(join.Where))
             {
-                ChooseSpatialJoinInputs(join, inputs, steps, first, statement, cancellationToken);
+                ChooseSpatialJoinInputs(join, inputs, steps, first, statement, cancellationToken, ref definitionChanged);
             }
             return join with { Inputs = inputs, Steps = steps, FirstBinding = first, InputEstimates = join.InputEstimates ?? estimates };
 
@@ -432,6 +412,37 @@ internal sealed partial class SqlPlanExecutor
             bool UniqueInput(int binding) => inputs[binding].Access is SqlIndexSeekPath seek &&
                 seek.Index.IsUnique && seek.EqualityValues.Count == seek.Index.ColumnNames.Count;
         }
+    }
+
+    private BTreeRangeCount? ProbeRange(SqlCatalogTable table, SqlIndexSeekPath? seek, SqlStatementContext statement,
+        CancellationToken cancellationToken, ref bool definitionChanged, int? entryLimit = null)
+    {
+        // DROP detaches the directory entry; statement/snapshot reclamation fences retain
+        // its pages. CountRange owns the tree read latch, including against rollback/pruning,
+        // so this immutable key shape needs no transaction lock. Validate identities around
+        // the observation instead. A changed definition invalidates only the estimate;
+        // readers can still use their bound shape, and writes recheck during execution.
+        if (!HasCurrentDefinition(table, ref definitionChanged)) { return null; }
+        var description = seek?.Index ?? FullRangeIndex(_catalog.GetIndexes(table.ObjectId));
+        if (description is null || !TryResolveSeekTree(table, description, out var tree)) { return null; }
+        var range = seek is null ? IndexKeyRange.All : BuildSeekRange(table, seek,
+            _definitions.Get(table, cancellationToken).GetKey(description.ColumnNames).Ordinals);
+        // Scale the ordinary 512-entry, 32-page budget proportionally, keeping
+        // the initial page allowance if the first probe ran out of pages.
+        var count = entryLimit is int limit
+            ? tree.CountRange(statement.Snapshot, range, limit, Math.Max(32, (limit + 15) / 16), cancellationToken)
+            : tree.CountRange(statement.Snapshot, range, cancellationToken: cancellationToken);
+        CostProbeCompleted?.Invoke(count);
+        if (!HasCurrentDefinition(table, ref definitionChanged)) { return null; }
+        return TryResolveSeekTree(table, description, out var current) && ReferenceEquals(tree, current) ? count : null;
+    }
+
+    private bool HasCurrentDefinition(SqlCatalogTable table, ref bool definitionChanged)
+    {
+        if (definitionChanged) { return false; }
+        if (_catalog.TryGetTable(table.Schema, table.Name, out var current) && ReferenceEquals(table, current)) { return true; }
+        definitionChanged = true;
+        return false;
     }
 
     internal static SqlCatalogIndex? FullRangeIndex(IReadOnlyList<SqlCatalogIndex> indexes)

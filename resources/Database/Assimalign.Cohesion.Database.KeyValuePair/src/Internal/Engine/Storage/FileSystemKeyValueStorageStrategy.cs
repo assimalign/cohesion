@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.Types;
@@ -132,6 +133,18 @@ internal sealed class FileSystemKeyValueStorageStrategy : KeyValueStorageStrateg
     /// <inheritdoc />
     public override bool StorageExists(string databaseName, bool catalog)
         => File.Exists(DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), GetFileSet(catalog)).Data);
+
+    internal override IEnumerable<DatabaseName> GetDatabaseNames()
+    {
+        foreach (string directory in Directory.EnumerateDirectories(_rootPath))
+        {
+            string name = Path.GetFileName(directory);
+            if (DatabaseFileNames.IsStorageName(name) && File.Exists(DatabaseFileNames.GetFiles(directory, DataFileSet).Data))
+            {
+                yield return name;
+            }
+        }
+    }
 
     // As in Documents, at most one page means creation stopped before both initial pages
     // reached disk. Inspect only the length: a refused open must not recover either set.

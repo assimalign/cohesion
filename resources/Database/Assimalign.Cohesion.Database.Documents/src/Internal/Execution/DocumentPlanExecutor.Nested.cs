@@ -59,7 +59,7 @@ internal static partial class DocumentPlanExecutor
             query.Unnest.Count > 0 ? DocumentSourceName.Of(query) : null, database.Engine.Functions, database.Name, operation: operation, nested: nested);
         if (plan.Access is DocumentOrderingPath { Consumed: { } consumed })
         { return await ExecuteNestedOrderedSelectAsync(database, operation, plan, consumed, evaluator, cancellationToken, nested).ConfigureAwait(false); }
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access is DocumentOrderingPath ordering ? ordering.Input : plan.Access, cancellationToken, nested).ConfigureAwait(false);
+        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access is DocumentOrderingPath ordering ? ordering.Input : plan.Access, cancellationToken, nested, evaluator).ConfigureAwait(false);
 
         using var sourceMemory = evaluator.Memory.Reserve();
         // Catalog identities and the ordinal sort's staging arrays remain live with

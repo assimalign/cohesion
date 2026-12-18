@@ -379,7 +379,6 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
     /// opens a database.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled when the call is made, or while the enumeration opens a database.</exception>
-    /// <exception cref="DatabaseNotFoundException">Raised while the enumeration opens a database another caller dropped meanwhile.</exception>
     /// <exception cref="DatabaseException">Raised while the enumeration opens a database whose file set, index or graph record format is refused; unsupported graph records carry <c>CG06017</c> in <see cref="DatabaseException.Diagnostics"/>.</exception>
     public new IAsyncEnumerable<GraphDatabase> GetDatabasesAsync(CancellationToken cancellationToken = default)
         => (IAsyncEnumerable<GraphDatabase>)base.GetDatabasesAsync(cancellationToken);
@@ -622,7 +621,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
                     if (!create)
                     {
                         // Preserve absence semantics for a directory without its data file.
-                        throw new DatabaseNotFoundException(refusal.Message, refusal);
+                        throw new DatabaseNotFoundException(refusal.Message, refusal.Diagnostics, refusal);
                     }
                     throw refusal;
                 }
@@ -721,7 +720,7 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
                 // The storage refused the file set before recovery wrote anything; the refusal
                 // names the formats and the remedy, and this names the database.
                 storage?.Dispose();
-                throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenRefused, name, exception.Message), exception);
+                throw DatabaseException.CreateEngineFailure(StorageFormatException.ErrorCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenRefused, name, exception.Message), exception);
             }
             catch
             {
@@ -803,7 +802,18 @@ public sealed class GraphDatabaseEngine : DatabaseEngine
         }
         foreach (string name in names)
         {
-            yield return await OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
+            GraphDatabase database;
+            try
+            {
+                database = await OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
+            }
+            catch (DatabaseNotFoundException)
+            {
+                // The name may have been dropped or its creation may never have finished.
+                continue;
+            }
+
+            yield return database;
         }
     }
 

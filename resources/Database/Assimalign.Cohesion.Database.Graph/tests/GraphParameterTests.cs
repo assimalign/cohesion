@@ -62,21 +62,20 @@ public sealed class GraphParameterTests
         row[1].ShouldBe(3L);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph] - Vector parameters, properties and typed declarations are refused")]
-    public async Task Execute_VectorInput_ShouldRefuseBeforePublishingAndKeepSession()
+    [Fact(DisplayName = "Cohesion Test [Graph] - Vector parameters, properties and typed declarations preserve the vector")]
+    public async Task Execute_VectorInput_ShouldPreserveParametersAndProperties()
     {
         await using var engine = GraphDatabaseEngine.Create("parameters", new());
         var database = await engine.CreateDatabaseAsync("graph");
         await using var session = await database.CreateSessionAsync();
         var vector = DatabaseVector.Create([1f, 2f]);
         var parameters = new Dictionary<string, object?> { ["v"] = vector };
-        var parameter = await Should.ThrowAsync<DatabaseException>(async () => await session.ExecuteAsync("RETURN $v", parameters));
-        parameter.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        var property = await Should.ThrowAsync<DatabaseException>(async () => await database.CreateNodeAsync(session, ["Item"], parameters));
-        property.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        Should.Throw<DatabaseException>(() => GraphPropertyType.Create("v", DatabaseType.Vector)).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        Should.Throw<DatabaseException>(() => GraphFunctionType.Of<DatabaseVector>()).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG03003");
-        (await RowsAsync(session, "MATCH (n) RETURN n")).ShouldBeEmpty();
+        (await RowsAsync(session, "RETURN $v", parameters)).Single()[0].ShouldBe(vector);
+        var node = await database.CreateNodeAsync(session, ["Item"], parameters);
+        node.Properties["v"].ShouldBe(vector);
+        GraphPropertyType.Create("v", DatabaseType.Vector).Type.ShouldBe(DatabaseType.Vector);
+        GraphFunctionType.Of<DatabaseVector>().ScalarType.ShouldBe(DatabaseType.Vector);
+        (await RowsAsync(session, "MATCH (n:Item) RETURN n.v")).Single()[0].ShouldBe(vector);
         (await session.ExecuteAsync("INSERT (:After)")).AffectedCount.ShouldBe(1);
     }
 

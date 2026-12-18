@@ -7,7 +7,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Client;
-using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.Ide.Database.Internal;
 
 namespace Assimalign.Cohesion.Ide.Database;
@@ -29,7 +29,7 @@ public sealed class DatabaseTool : ILanguageTool
     /// <summary>
     /// Creates a tool that starts looking for local programs on the first tree request.
     /// </summary>
-    public DatabaseTool() : this(ConnectionFile.DefaultDirectory, TimeSpan.FromSeconds(2))
+    public DatabaseTool() : this(DevelopmentDirectory.DefaultRoot, TimeSpan.FromSeconds(2))
     {
     }
 

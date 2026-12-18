@@ -51,7 +51,7 @@ public static class SqlMigrationScriptGenerator
         if (currentSchema is not null &&
             !string.Equals(plan.SourceHash, currentSchema.Hash, StringComparison.Ordinal))
         {
-            throw new SqlSchemaMigrationException(
+            throw SqlSchemaMigrationException.Create("CS03106",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ScriptGeneratorGenerateFailure, plan.SourceHash ?? "<empty>", currentSchema.Hash));
         }
 
@@ -152,7 +152,7 @@ public static class SqlMigrationScriptGenerator
         }
         catch (Exception exception) when (exception is DatabaseException or ArgumentException)
         {
-            throw new SqlSchemaMigrationException(
+            throw SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MigrationScriptGeneratorRenderFailure, operation.Kind, QualifiedName(operation), exception.Message),
                 exception);
         }
@@ -236,7 +236,7 @@ public static class SqlMigrationScriptGenerator
     {
         if (!string.Equals(operation.ObjectName, payloadName, StringComparison.Ordinal))
         {
-            throw new SqlSchemaMigrationException(
+            throw SqlSchemaMigrationException.Create("CS03106",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.GeneratorRequireMatchingNameFailure, operation.Kind, operation.ObjectName, payloadKind, payloadName));
         }
     }
@@ -249,12 +249,12 @@ public static class SqlMigrationScriptGenerator
     private static SqlSchemaMigrationException InvalidPayload(
         SqlSchemaMigrationOperation operation,
         string expected)
-        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ScriptGeneratorInvalidPayloadFailure, operation.Kind, QualifiedName(operation), expected));
+        => SqlSchemaMigrationException.Create("CS03106", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ScriptGeneratorInvalidPayloadFailure, operation.Kind, QualifiedName(operation), expected));
 
     private static SqlSchemaMigrationException Unsupported(
         SqlSchemaMigrationOperation operation,
         string reason)
-        => new(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ScriptGeneratorUnsupportedFailure, operation.Kind, QualifiedName(operation), reason));
+        => SqlSchemaMigrationException.Create(SqlProvisioningCodes.PolicyRefused, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ScriptGeneratorUnsupportedFailure, operation.Kind, QualifiedName(operation), reason));
 
     private static string QualifiedName(SqlSchemaMigrationOperation operation)
         => operation.ParentName is null

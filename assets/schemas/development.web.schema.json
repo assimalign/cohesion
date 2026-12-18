@@ -1,0 +1,91 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://raw.githubusercontent.com/assimalign/cohesion/schemas/development.web.schema.json",
+    "title": "Cohesion development files for Web",
+    "description": "Bound listeners, routes and OpenAPI document locations at startup. The UTF-8 file is limited to 1 MiB (1048576 bytes).",
+    "examples": [
+        {
+            "schema": 1,
+            "endpoints": ["http://127.0.0.1:5000", "https://[::1]:5001"],
+            "routes": [
+                {
+                    "methods": ["GET"],
+                    "pattern": "/orders/{id:int}",
+                    "name": "getOrder"
+                },
+                {
+                    "methods": ["POST", "PUT"],
+                    "pattern": "/orders"
+                },
+                {
+                    "methods": [],
+                    "pattern": "/status"
+                }
+            ],
+            "openApi": [
+                {
+                    "document": "/openapi/v1.json",
+                    "format": "json"
+                },
+                {
+                    "document": "/docs/orders.yml",
+                    "format": "yaml"
+                }
+            ]
+        }
+    ],
+    "type": "object",
+    "required": ["schema", "endpoints", "routes"],
+    "additionalProperties": true,
+    "properties": {
+        "schema": {
+            "description": "The file format version. Only breaking changes require a new version.",
+            "type": "integer",
+            "const": 1
+        },
+        "endpoints": {
+            "description": "Bound IP listener URLs in server order. Wildcards use the corresponding loopback address.",
+            "type": "array",
+            "items": { "type": "string", "maxLength": 512, "pattern": "^https?://[^/@?#]+:[0-9]+$" }
+        },
+        "routes": {
+            "description": "The first 4096 ordinary routes in table order. Document routes appear separately in openApi.",
+            "type": "array",
+            "maxItems": 4096,
+            "items": {
+                "type": "object",
+                "required": ["methods", "pattern"],
+                "properties": {
+                    "methods": {
+                        "description": "Upper-case HTTP method tokens. An empty array accepts any method.",
+                        "type": "array",
+                        "items": { "type": "string", "maxLength": 32, "pattern": "^[!#$%&'*+.^_`|~0-9A-Z-]+$" }
+                    },
+                    "pattern": {
+                        "description": "The raw route pattern, or an empty string when the route has no pattern text.",
+                        "type": "string",
+                        "maxLength": 512
+                    },
+                    "name": { "type": "string", "minLength": 1, "maxLength": 512 }
+                }
+            }
+        },
+        "routesTruncated": {
+            "description": "True when more than 4096 ordinary routes were mapped.",
+            "type": "boolean",
+            "default": false
+        },
+        "openApi": {
+            "description": "Document routes in table order, independent of the ordinary route limit.",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["document", "format"],
+                "properties": {
+                    "document": { "type": "string", "maxLength": 512 },
+                    "format": { "type": "string", "enum": ["json", "yaml"] }
+                }
+            }
+        }
+    }
+}

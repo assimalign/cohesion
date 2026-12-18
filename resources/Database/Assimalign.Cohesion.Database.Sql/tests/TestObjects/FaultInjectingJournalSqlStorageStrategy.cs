@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -186,7 +187,7 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
         {
             if (!_storages.TryAdd(key, files))
             {
-                throw new DatabaseException($"Fault-injecting storage for '{key}' already exists.");
+                throw DatabaseException.CreateEngineFailure("CK03001", $"Fault-injecting storage for '{key}' already exists.");
             }
         }
 
@@ -209,7 +210,7 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
         {
             if (!_storages.TryGetValue(key, out var closed))
             {
-                throw new DatabaseNotFoundException($"Database '{databaseName}' does not exist.");
+                throw DatabaseNotFoundException.CreateEngineAbsence("CK03002", $"Database '{databaseName}' does not exist.");
             }
 
             if (readOnly)
@@ -249,6 +250,17 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
         lock (_sync)
         {
             return _storages.ContainsKey(Key(databaseName, catalog));
+        }
+    }
+
+    internal override IEnumerable<DatabaseName> GetDatabaseNames()
+    {
+        const string suffix = "/" + DataFileSet;
+        lock (_sync)
+        {
+            return _storages.Keys
+                .Where(key => key.EndsWith(suffix, StringComparison.Ordinal))
+                .Select(key => new DatabaseName(key[..^suffix.Length])).ToArray();
         }
     }
 

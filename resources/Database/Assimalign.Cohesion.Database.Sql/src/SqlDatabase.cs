@@ -218,7 +218,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
             _indexManager = SqlIndexManager.Create(new BTreeIndexManagerOptions
             {
                 Storage = storage,
-                TransactionSource = ResolveStatementBracket,
+                TransactionSource = context => ResolveStatementBracket(_coordinator, context),
                 PruneBound = () => _coordinator.PruneBound,
                 LockManager = _coordinator.LockManager,
                 ExistingIndexes = _catalog.GetIndexRegistrations(),
@@ -233,8 +233,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
             // a damaged root, or pages written by another engine build — fails the
             // open before recovery writes anything, never a read later.
             _coordinator.DisposeAsync().AsTask().GetAwaiter().GetResult();
-            throw new SqlDataStorageFormatException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDatabaseFailure, name, _catalog.RecordSpaceFormatVersion, exception.Message), exception);
+            throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDatabaseFailure, name, _catalog.RecordSpaceFormatVersion, exception.Message), IndexFormatException.ErrorCode, exception);
         }
         catch
         {
@@ -244,6 +243,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
             throw;
         }
         _catalog.IndexPageOwner = _indexManager.PageOwner;
+        _catalog.DetachIndex = _indexManager.DetachIndex;
         _catalog.IndexOwnerKnown = registration => _indexManager.IsKnownRegistration(registration) &&
             _storage.GetOwnerIndexPageCount(_indexManager.PageOwner(registration)) != 0;
         TableReclamation = new SqlTableReclamation(this);
@@ -312,7 +312,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         catch (IndexFormatException exception)
         {
             throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.SqlDatabaseFailure, name, catalog.RecordSpaceFormatVersion, exception.Message), exception);
+                ErrorMessages.SqlDatabaseFailure, name, catalog.RecordSpaceFormatVersion, exception.Message), IndexFormatException.ErrorCode, exception);
         }
     }
 
@@ -341,12 +341,11 @@ public sealed partial class SqlDatabase : DatabaseInstance
         if (version == 0)
         {
             throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture,
-                ErrorMessages.MissingFormatMarker, name, current));
+                ErrorMessages.MissingFormatMarker, name, current), "CS06041");
         }
 
         string remedy = version < current ? ErrorMessages.ThrowIfFormatIsNotCurrentFailure3 : ErrorMessages.ThrowIfFormatIsNotCurrentFailure4;
-        throw new SqlDataStorageFormatException(
-            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ThrowIfFormatIsNotCurrentFailure, name, version, current, remedy));
+        throw new SqlDataStorageFormatException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ThrowIfFormatIsNotCurrentFailure, name, version, current, remedy), "CS06041");
     }
 
     /// <summary>
@@ -362,7 +361,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     {
         if (_catalog.RecordSpaceFormatVersion != 0 || _catalog.Tables.Count != 0)
         {
-            throw new DatabaseException(
+            throw DatabaseException.CreateEngineFailure("CS06041",
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDatabaseStampNewCatalogDatabase, Name, _catalog.RecordSpaceFormatVersion, _catalog.Tables.Count));
         }
 
@@ -568,8 +567,10 @@ public sealed partial class SqlDatabase : DatabaseInstance
     internal Exception TranslateFailure(Exception error, bool selfCommitted = false)
     {
         if (error is DatabaseException { Diagnostics: [{ Code: "CK06003" }, ..] }) { return error; }
-        // A transaction refusal owns its diagnostic even when its cause is storage corruption.
-        if (error is DatabaseException { Diagnostics: [{ Code: "CS04005" }, ..] }) { return error; }
+        // A subsequent command on an aborted transaction keeps its refusal. The original
+        // kernel abort can still identify a storage failure that took the database offline.
+        if (error is DatabaseException { Diagnostics: [{ Code: SqlDatabaseTransaction.AbortedCode }, ..] }
+            and not DatabaseTransactionAbortedException) { return error; }
         var translated = TranslateOffline(error, selfCommitted);
         if (!ReferenceEquals(translated, error)) { return translated; }
         if (error is DatabaseException { Diagnostics: [{ Code: "CS06041" }, ..] }) { return error; }
@@ -788,17 +789,18 @@ public sealed partial class SqlDatabase : DatabaseInstance
     /// Resolves the index manager's storage transaction for a context: the statement bracket
     /// the shared coordinator owns, with the area's pairing error at the engine boundary.
     /// </summary>
+    /// <param name="coordinator">The transaction coordinator for the index.</param>
     /// <param name="context">The transaction an index mutation belongs to.</param>
     /// <returns>The context's current statement bracket.</returns>
     /// <exception cref="DatabaseException">No statement of the transaction is applying on this database.</exception>
-    private StorageTransaction ResolveStatementBracket(TransactionContext context)
+    internal static StorageTransaction ResolveStatementBracket(TransactionCoordinator coordinator, TransactionContext context)
     {
-        if (_coordinator.TryGetStorageTransaction(context, out var transaction))
+        if (coordinator.TryGetStorageTransaction(context, out var transaction))
         {
             return transaction;
         }
 
-        throw new DatabaseException(
+        throw DatabaseException.CreateEngineFailure("CK04003",
             string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ResolveStatementBracketDatabase, context.Sequence));
     }
 

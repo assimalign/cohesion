@@ -117,6 +117,34 @@ public sealed class ClassificationTests
     }
 
     /// <summary>
+    /// Checks GQL bindings while keeping CREATE available for schema statements and MERGE actions.
+    /// </summary>
+    /// <param name="text">The GQL statement.</param>
+    /// <param name="binds">Whether the pattern declares n.</param>
+    [Theory(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Classify: Should recognize GQL pattern bindings")]
+    [InlineData("INSERT (n:Person)", true)]
+    [InlineData("CREATE (n:Person)", false)]
+    [InlineData("CrEaTe /* comment */ (n:Person)", false)]
+    [InlineData("CREATE (n)", false)]
+    [InlineData("MERGE (n:Person)", true)]
+    [InlineData("MERGE (n:Person) ON CREATE SET n.k = 1", true)]
+    [InlineData("CREATE INDEX ix FOR (n:Person) ON (n.k)", true)]
+    [InlineData("MATCH p = (n:Person) RETURN p", true)]
+    [InlineData("MATCH ()-[:KNOWS]->(n) RETURN n", true)]
+    public void Classify_GraphPatterns_ShouldRecognizeVariableBindings(string text, bool binds)
+    {
+        // Arrange
+        int start = text.IndexOf("(n", StringComparison.Ordinal) + 1;
+
+        // Act
+        var tokens = QueryClassifier.Classify(new("gql", text), null);
+
+        // Assert
+        tokens[0].Kind.ShouldBe(LanguageTokenKind.Keyword);
+        tokens.Any(token => token.Start == start && token.Kind == LanguageTokenKind.Variable).ShouldBe(binds);
+    }
+
+    /// <summary>
     /// Catalog vocabulary is contextual to the GQL SHOW statement.
     /// </summary>
     /// <param name="statement">A SHOW statement published by the Graph System folder.</param>

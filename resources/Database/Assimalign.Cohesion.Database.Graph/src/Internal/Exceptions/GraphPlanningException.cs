@@ -38,7 +38,7 @@ internal sealed class GraphPlanningException : DatabaseException
     // Measure has already bounded ordinary lists and maps. Graph entities are opaque to it.
     private static bool SupportedScalars(object? value)
     {
-        if (value is DatabaseVector or DatabaseGeometry or DatabaseGeography) { return false; }
+        if (value is DatabaseGeometry or DatabaseGeography) { return false; }
         if (value is GraphNode node) { return SupportedProperties(node.Properties); }
         if (value is GraphRelationship edge) { return SupportedProperties(edge.Properties); }
         if (value is GraphPath path)
@@ -89,7 +89,7 @@ internal sealed class GraphPlanningException : DatabaseException
 
         bool Visit(object? value)
         {
-            if (value is DatabaseVector or DatabaseGeometry or DatabaseGeography) { return false; }
+            if (value is DatabaseGeometry or DatabaseGeography) { return false; }
             object? container = value switch
             {
                 GraphNode node => node.Properties,

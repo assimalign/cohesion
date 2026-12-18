@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Threading;
 
+using Assimalign.Cohesion.Database.Internal;
 using Assimalign.Cohesion.Database.Protocol;
 
 namespace Assimalign.Cohesion.Database.Graph.Internal;
@@ -101,6 +102,26 @@ internal sealed class GraphDatabaseEventSource : EventSource
     private long _totalSessions;
     private long _rejectedSessions;
 
+    private readonly DatabaseEventThrottle _rejectionThrottle = new();
+    private readonly DatabaseEventThrottle _handshakeRefusalThrottle = new();
+    private readonly DatabaseEventThrottle _handshakeTimeoutThrottle = new();
+    private readonly DatabaseEventThrottle _protocolViolationThrottle = new();
+    private readonly DatabaseEventThrottle _parseFailureThrottle = new();
+
+    private PollingCounter? _refusedHandshakesCounter;
+    private PollingCounter? _handshakeTimeoutsCounter;
+    private PollingCounter? _protocolViolationsCounter;
+    private PollingCounter? _statementParseFailuresCounter;
+    private long _refusedHandshakes;
+    private long _handshakeTimeouts;
+    private long _protocolViolations;
+    private long _statementParseFailures;
+
+    internal long TotalRefusedHandshakes => Volatile.Read(ref _refusedHandshakes);
+    internal long TotalHandshakeTimeouts => Volatile.Read(ref _handshakeTimeouts);
+    internal long TotalProtocolViolations => Volatile.Read(ref _protocolViolations);
+    internal long TotalStatementParseFailures => Volatile.Read(ref _statementParseFailures);
+
     private PollingCounter? _terminalDrainTimeoutsCounter;
     private long _terminalDrainTimeouts;
     private long _lastTerminalDrainWarning;
@@ -110,6 +131,16 @@ internal sealed class GraphDatabaseEventSource : EventSource
 
     private GraphDatabaseEventSource()
     {
+    }
+
+    [NonEvent]
+    internal void ResetThrottlesForTest()
+    {
+        _rejectionThrottle.ResetForTest();
+        _handshakeRefusalThrottle.ResetForTest();
+        _handshakeTimeoutThrottle.ResetForTest();
+        _protocolViolationThrottle.ResetForTest();
+        _parseFailureThrottle.ResetForTest();
     }
 
     /// <summary>
@@ -217,12 +248,16 @@ internal sealed class GraphDatabaseEventSource : EventSource
     /// <param name="maxSessions">The server's session limit.</param>
     [NonEvent]
     public void SessionRejected(DatabaseEngine engine, string reason, int activeSessions, int maxSessions)
+        => SessionRejected(engine, reason, activeSessions, maxSessions, timestamp: null);
+
+    [NonEvent]
+    internal void SessionRejected(DatabaseEngine engine, string reason, int activeSessions, int maxSessions, long? timestamp)
     {
         Interlocked.Increment(ref _rejectedSessions);
-
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _rejectionThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            SessionRejected(engine.Name, reason, activeSessions, maxSessions);
+            SessionRejected(engine.Name, reason, activeSessions, maxSessions, suppressedCount);
         }
     }
 
@@ -236,10 +271,17 @@ internal sealed class GraphDatabaseEventSource : EventSource
     /// <param name="detail">The error frame's message. Written cut to 1024 characters.</param>
     [NonEvent]
     public void HandshakeRefused(DatabaseServerSession session, string database, string principal, ProtocolErrorCode code, string detail)
+        => HandshakeRefused(session, database, principal, code, detail, timestamp: null);
+
+    [NonEvent]
+    internal void HandshakeRefused(DatabaseServerSession session, string database, string principal, ProtocolErrorCode code, string detail, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _refusedHandshakes);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _handshakeRefusalThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            HandshakeRefused(session.Id, Bound(database, maxNameLength), Bound(principal, maxNameLength), code.ToString(), Bound(detail, maxTextLength));
+            HandshakeRefused(session.Id, Bound(database, maxNameLength), Bound(principal, maxNameLength),
+                code.ToString(), Bound(detail, maxTextLength), suppressedCount);
         }
     }
 
@@ -251,10 +293,16 @@ internal sealed class GraphDatabaseEventSource : EventSource
     /// <param name="timeout">The server's authentication timeout.</param>
     [NonEvent]
     public void HandshakeTimedOut(DatabaseServerSession session, TimeSpan timeout)
+        => HandshakeTimedOut(session, timeout, timestamp: null);
+
+    [NonEvent]
+    internal void HandshakeTimedOut(DatabaseServerSession session, TimeSpan timeout, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _handshakeTimeouts);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _handshakeTimeoutThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            HandshakeTimedOut(session.Id, timeout.TotalMilliseconds);
+            HandshakeTimedOut(session.Id, timeout.TotalMilliseconds, suppressedCount);
         }
     }
 
@@ -282,10 +330,16 @@ internal sealed class GraphDatabaseEventSource : EventSource
     /// <param name="message">The violation, as the error frame states it. Written cut to 1024 characters.</param>
     [NonEvent]
     public void SessionProtocolViolation(DatabaseServerSession session, string message)
+        => SessionProtocolViolation(session, message, timestamp: null);
+
+    [NonEvent]
+    internal void SessionProtocolViolation(DatabaseServerSession session, string message, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.None))
+        Interlocked.Increment(ref _protocolViolations);
+        if (IsEnabled(EventLevel.Warning, EventKeywords.None) &&
+            _protocolViolationThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            SessionProtocolViolation(session.Id, Bound(message, maxTextLength));
+            SessionProtocolViolation(session.Id, Bound(message, maxTextLength), suppressedCount);
         }
     }
 
@@ -382,14 +436,21 @@ internal sealed class GraphDatabaseEventSource : EventSource
     /// </param>
     [NonEvent]
     public void StatementParseFailed(DatabaseServerSession session, DatabaseName database, Exception exception)
+        => StatementParseFailed(session, database, exception, timestamp: null);
+
+    [NonEvent]
+    internal void StatementParseFailed(DatabaseServerSession session, DatabaseName database, Exception exception, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Error, EventKeywords.None))
+        Interlocked.Increment(ref _statementParseFailures);
+        if (IsEnabled(EventLevel.Error, EventKeywords.None) &&
+            _parseFailureThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
             StatementParseFailed(
                 session.Id,
                 database.ToString(),
                 FailureCode(exception),
-                exception.GetType().FullName ?? exception.GetType().Name);
+                exception.GetType().FullName ?? exception.GetType().Name,
+                suppressedCount);
         }
     }
 
@@ -438,25 +499,25 @@ internal sealed class GraphDatabaseEventSource : EventSource
     private void SessionAccepted(string engineName, Guid sessionId, int activeSessions)
         => WriteEvent(1, engineName, sessionId, activeSessions);
 
-    [Event(2, Level = EventLevel.Warning, Message = "The server of engine {0} rejected a connection ({1}): {2} of {3} session(s) active.")]
-    private void SessionRejected(string engineName, string reason, int activeSessions, int maxSessions)
-        => WriteEvent(2, engineName, reason, activeSessions, maxSessions);
+    [Event(2, Level = EventLevel.Warning, Message = "The server of engine {0} rejected a connection ({1}): {2} of {3} session(s) active; {4} repeat(s) suppressed.")]
+    private void SessionRejected(string engineName, string reason, int activeSessions, int maxSessions, int suppressedCount)
+        => WriteEvent(2, engineName, reason, activeSessions, maxSessions, suppressedCount);
 
-    [Event(3, Level = EventLevel.Warning, Message = "Session {0} was refused at its handshake for database '{1}' and principal '{2}' with {3}: {4}")]
-    private void HandshakeRefused(Guid sessionId, string database, string principal, string code, string detail)
-        => WriteEvent(3, sessionId, database, principal, code, detail);
+    [Event(3, Level = EventLevel.Warning, Message = "Session {0} was refused at its handshake for database '{1}' and principal '{2}' with {3}: {4}; {5} repeat(s) suppressed.")]
+    private void HandshakeRefused(Guid sessionId, string database, string principal, string code, string detail, int suppressedCount)
+        => WriteEvent(3, sessionId, database, principal, code, detail, suppressedCount);
 
-    [Event(4, Level = EventLevel.Warning, Message = "Session {0} did not complete its handshake within {1} ms and was dropped.")]
-    private void HandshakeTimedOut(Guid sessionId, double timeoutMilliseconds)
-        => WriteEvent(4, sessionId, timeoutMilliseconds);
+    [Event(4, Level = EventLevel.Warning, Message = "Session {0} did not complete its handshake within {1} ms and was dropped; {2} repeat(s) suppressed.")]
+    private void HandshakeTimedOut(Guid sessionId, double timeoutMilliseconds, int suppressedCount)
+        => WriteEvent(4, sessionId, timeoutMilliseconds, suppressedCount);
 
     [Event(5, Level = EventLevel.Verbose, Keywords = Keywords.Sessions, Message = "Session {0} closed ({1}) after {2} ms.")]
     private void SessionClosed(Guid sessionId, string reason, double durationMilliseconds)
         => WriteEvent(5, sessionId, reason, durationMilliseconds);
 
-    [Event(6, Level = EventLevel.Warning, Message = "Session {0} violated the protocol and was terminated: {1}")]
-    private void SessionProtocolViolation(Guid sessionId, string exceptionMessage)
-        => WriteEvent(6, sessionId, exceptionMessage);
+    [Event(6, Level = EventLevel.Warning, Message = "Session {0} violated the protocol and was terminated: {1}; {2} repeat(s) suppressed.")]
+    private void SessionProtocolViolation(Guid sessionId, string exceptionMessage, int suppressedCount)
+        => WriteEvent(6, sessionId, exceptionMessage, suppressedCount);
 
     [Event(7, Level = EventLevel.Error, Message = "Session {0} was terminated by an unexpected server error: {1}: {2}")]
     private void SessionFaulted(Guid sessionId, string exceptionType, string exceptionMessage)
@@ -478,9 +539,9 @@ internal sealed class GraphDatabaseEventSource : EventSource
     private void IndexRecoveryStop(string database, string status, double durationMilliseconds)
         => WriteEvent(11, database, status, durationMilliseconds);
 
-    [Event(12, Level = EventLevel.Error, Message = "A statement session {0} received for database '{1}' failed to parse: code '{2}', exception '{3}'.")]
-    private void StatementParseFailed(Guid sessionId, string database, string code, string exceptionType)
-        => WriteEvent(12, sessionId, database, code, exceptionType);
+    [Event(12, Level = EventLevel.Error, Message = "A statement session {0} received for database '{1}' failed to parse: code '{2}', exception '{3}'; {4} repeat(s) suppressed.")]
+    private void StatementParseFailed(Guid sessionId, string database, string code, string exceptionType, int suppressedCount)
+        => WriteEvent(12, sessionId, database, code, exceptionType, suppressedCount);
 
     [NonEvent]
     public void StatementCleanupFailed(DatabaseName database, Exception exception)
@@ -544,6 +605,22 @@ internal sealed class GraphDatabaseEventSource : EventSource
         _pathSendTimeCounter ??= new PollingCounter("path-send-milliseconds", this,
             () => Volatile.Read(ref _pathSendTicks) * 1000.0 / Stopwatch.Frequency)
         { DisplayName = "Path Send Milliseconds" };
+        _refusedHandshakesCounter ??= new PollingCounter("total-refused-handshakes", this, () => TotalRefusedHandshakes)
+        {
+            DisplayName = "Total Refused Handshakes",
+        };
+        _handshakeTimeoutsCounter ??= new PollingCounter("total-handshake-timeouts", this, () => TotalHandshakeTimeouts)
+        {
+            DisplayName = "Total Handshake Timeouts",
+        };
+        _protocolViolationsCounter ??= new PollingCounter("total-protocol-violations", this, () => TotalProtocolViolations)
+        {
+            DisplayName = "Total Protocol Violations",
+        };
+        _statementParseFailuresCounter ??= new PollingCounter("total-statement-parse-failures", this, () => TotalStatementParseFailures)
+        {
+            DisplayName = "Total Statement Parse Failures",
+        };
         _terminalDrainTimeoutsCounter ??= new PollingCounter("total-terminal-drain-timeouts", this, () => Volatile.Read(ref _terminalDrainTimeouts))
         {
             DisplayName = "Total Terminal Drain Timeouts",

@@ -7,6 +7,35 @@ namespace Assimalign.Cohesion.Database.Documents.Language.Tests;
 
 public sealed class OqlIndexDdlParserTests
 {
+    [Theory(DisplayName = "Cohesion Test [OQL] - Index creation preserves the method on text replay")]
+    [InlineData("CREATE INDEX ix ON items (p)", OqlIndexMethod.BTree)]
+    [InlineData("CREATE UNIQUE INDEX IF NOT EXISTS ix ON items (p)", OqlIndexMethod.BTree)]
+    [InlineData("CREATE INDEX IF NOT EXISTS ix ON items (DISTINCT ARRAY x FOR x IN tags END)", OqlIndexMethod.BTree)]
+    [InlineData("CREATE INDEX ix ON items (p) USING FTS", OqlIndexMethod.FullText)]
+    [InlineData("CREATE VECTOR INDEX ix ON items (p VECTOR) WITH {\"dimension\":3}", OqlIndexMethod.Vector)]
+    [InlineData("CREATE INDEX ix ON items (p) USING PLANAR", OqlIndexMethod.Planar)]
+    [InlineData("CREATE INDEX ix ON items (p) USING GEO", OqlIndexMethod.Geo)]
+    public void Parse_CreateIndex_ShouldPreserveMethod(string query, OqlIndexMethod expected)
+    {
+        var statement = Parse(query);
+        statement.Diagnostics.ShouldBeEmpty();
+        var create = statement.OqlExpression.ShouldBeOfType<OqlCreateIndexExpression>();
+        create.Method.ShouldBe(expected);
+
+        var replay = Parse(create.Text!);
+        replay.Diagnostics.ShouldBeEmpty();
+        replay.OqlExpression.ShouldBeOfType<OqlCreateIndexExpression>().Method.ShouldBe(expected);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [OQL] - Public index creation constructors default to BTree")]
+    public void CreateIndex_PublicConstructors_ShouldDefaultToBTree()
+    {
+        var path = Parse("CREATE INDEX ix ON items (p)").OqlExpression.ShouldBeOfType<OqlCreateIndexExpression>().Path;
+        new OqlCreateIndexExpression("ix", "items", path).Method.ShouldBe(OqlIndexMethod.BTree);
+        new OqlCreateIndexExpression("ix", "items", new[] { path }, true, false).Method.ShouldBe(OqlIndexMethod.BTree);
+        new OqlCreateIndexExpression("ix", "items", new OqlExpression[] { path }, false, true).Method.ShouldBe(OqlIndexMethod.BTree);
+    }
+
     [Fact]
     public void CreateIndex_ParsesNameCollectionAndNestedDocumentPath()
     {

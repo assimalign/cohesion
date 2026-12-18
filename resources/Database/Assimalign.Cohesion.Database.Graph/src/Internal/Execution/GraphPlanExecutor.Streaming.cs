@@ -157,7 +157,14 @@ internal static partial class GraphPlanExecutor
         }
     }
 
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamMatchClauseAsync(GraphDatabase database,
+    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamMatchClauseAsync(GraphDatabase database,
+        GraphOperation operation, GraphMatchClausePlan clause, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> input,
+        GraphBindingLayout layout, ExpansionBudget budget, IReadOnlyDictionary<string, object?>? parameters, CancellationToken token)
+        => clause is GraphSearchPlan search
+            ? StreamSearchAsync(database, operation, search, input, layout, budget, parameters, token)
+            : StreamPatternAsync(database, operation, clause, input, layout, budget, parameters, token);
+
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamPatternAsync(GraphDatabase database,
         GraphOperation operation, GraphMatchClausePlan clause, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> input,
         GraphBindingLayout layout, ExpansionBudget budget, IReadOnlyDictionary<string, object?>? parameters,
         [EnumeratorCancellation] CancellationToken token)
@@ -368,7 +375,8 @@ internal static partial class GraphPlanExecutor
         IReadOnlyDictionary<string, object?>? parameters, CancellationToken token, bool paths, bool scalarsOnly, long affected)
     {
         if (plan.Grouping is { } grouping) { input = StreamGroupsAsync(grouping, input, operation, parameters, token); }
-        var compositeColumns = plan.Projections.Select(projection => projection.MayBeComposite).ToArray();
+        var compositeColumns = plan.Projections.Select(projection =>
+            projection.MayBeComposite || projection.Type is DatabaseType.Vector or DatabaseType.Geometry).ToArray();
         var budget = operation.QueryBudget ??= new ExpansionBudget();
         using var retained = new GraphMemoryOwner(budget.Memory);
         using var distinctMemory = new GraphMemoryOwner(budget.Memory);
@@ -402,7 +410,7 @@ internal static partial class GraphPlanExecutor
                     for (int i = 0; i < row.Length; i++)
                     {
                         bool unsigned = row[i] is byte or ushort or uint or ulong;
-                        if (unsigned || row[i] is decimal)
+                        if (unsigned || row[i] is decimal or DatabaseVector or GraphPoint)
                         { valueColumnsAdded |= !compositeColumns[i]; compositeColumns[i] = true; }
                     }
                 }

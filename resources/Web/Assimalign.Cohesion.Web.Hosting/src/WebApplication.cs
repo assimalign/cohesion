@@ -26,19 +26,36 @@ public sealed class WebApplication : Host<WebApplicationContext>, IWebApplicatio
     private readonly List<Func<WebApplicationMiddleware, WebApplicationMiddleware>> _middleware;
     private readonly WebApplicationContext _context;
     private readonly WebApplicationOptions _options;
+    private readonly WebDevelopmentFilePublisher? _developmentFiles;
 
     private bool _isBuilt;
 
     internal WebApplication(
         WebApplicationContext context,
-        WebApplicationOptions options) : base(options)
+        WebApplicationOptions options,
+        WebDevelopmentFilePublisher? developmentFiles) : base(options)
     {
         _context = context;
         _options = options;
+        _developmentFiles = developmentFiles;
         _middleware = new List<Func<WebApplicationMiddleware, WebApplicationMiddleware>>();
     }
 
     public override WebApplicationContext Context => _context;
+
+    /// <inheritdoc />
+    protected override Task OnStartedAsync(CancellationToken cancellationToken = default)
+    {
+        _developmentFiles?.Publish(_context);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    protected override Task OnStoppingAsync(CancellationToken cancellationToken = default)
+    {
+        _developmentFiles?.Remove();
+        return Task.CompletedTask;
+    }
 
     /// <inheritdoc />
     protected override async ValueTask DisposeAsync(bool disposing)
@@ -149,6 +166,11 @@ public sealed class WebApplication : Host<WebApplicationContext>, IWebApplicatio
         // The default server sizes each exchange's feature collection for these, so stamping them
         // never grows it.
         _context.StampedFeatureCount = features.Length;
+        if (_developmentFiles is not null)
+        {
+            // Capture the same feature UseRouting chose. A replacement pipeline stamps none.
+            _developmentFiles.Routing = features.OfType<IRouterFeature>().FirstOrDefault();
+        }
 
         if (features.Length > 0)
         {
@@ -212,6 +234,12 @@ public sealed class WebApplication : Host<WebApplicationContext>, IWebApplicatio
     /// (<c>appconfig.json</c>, <c>COHESION_CONFIG__</c> environment variables, the command line) and, when
     /// nothing else is configured, listens on the default endpoints.
     /// </summary>
+    /// <remarks>
+    /// In the Local environment the application publishes its bound IP endpoints, routes and
+    /// OpenAPI document locations in <c>web.json</c> alongside <c>manifest.json</c> in its own
+    /// folder under <c>~/.cohesion/run/</c> until shutdown. Set
+    /// <c>Cohesion:DevelopmentFiles</c> to <see langword="false"/> before building to opt out.
+    /// </remarks>
     /// <param name="args">The application command-line arguments.</param>
     /// <returns>A new Web application builder.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>

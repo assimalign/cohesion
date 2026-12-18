@@ -58,36 +58,38 @@ and closes the local workspaces. Construction, configuration and change subscrip
 start no scans. **Refresh** (`database.local.refresh`) scans immediately and returns
 `local` in `changedNodes`.
 
-Each [Local Database program](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file)
-publishes a [version 1 connection file](../../../../assets/schemas/cohesion.run.json)
-in `~/.cohesion/run/`. The tool links the internal `ConnectionFiles` module from
-Database.Hosting, so both sides use the same format and process checks without loading
-the hosting assembly. The snapshot lists databases open when the program started.
+Each [Local Database program](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#development-files)
+publishes a [manifest](../../../../assets/schemas/development.manifest.schema.json) and
+[database.json](../../../../assets/schemas/development.database.schema.json) in its own
+folder under `~/.cohesion/run/`. The tool links Hosting's
+[DevelopmentFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/shared/DevelopmentFiles)
+and Database.Hosting's [DatabaseDevelopmentFiles module](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/shared/DatabaseDevelopmentFiles)
+to share the reader and process checks without loading either hosting assembly.
 
-Each scan reads `*.json` files up to 64 KiB. It skips symbolic links and, on Unix,
-files writable by the group or others. All resource kinds count toward the limit of 64.
-The parser skips other kinds and ignores unknown properties. Each `database` resource
-can have up to 16 endpoints and 256 databases. Strings are limited to 512 characters.
-Application, engine and database names must contain a non-whitespace character.
-Malformed files and other schema versions stay on disk.
-Only a parsed file whose process is gone or whose UTC start time differs by more than
-two seconds is deleted, on a best-effort basis. If access to the start time is denied,
-the program counts as live. A missing directory yields an empty list.
+A scan reads each manifest (up to 64 KiB), checks the PID and UTC start time with a
+two-second tolerance and reads `database.json` (up to 1 MiB) only if listed and live.
+An inaccessible start time counts as live. The reader skips links and files writable by
+the group or others on Unix. Stale, malformed, missing or unsupported files yield no
+nodes. The publisher owns cleanup. Unknown properties and formatting changes do not
+trigger a redraw. A snapshot contains up to 64 engines with at most 16 endpoints
+and 256 databases each. Strings are limited to 512 characters. Application, engine
+and database names must contain a non-whitespace character.
 
-Only files with at least one `database` resource appear in the tree. Each program appears
+Only snapshots with at least one engine appear in the tree. Each program appears
 by application name with its PID. Expand it to see engines by name
 and model, then their open databases. The first usable `cohesion-db://` endpoint must have
 an IP literal or `localhost` and an explicit port. An engine without one is skipped.
 Local sessions use the `anonymous` principal. The tool maps `Document` to `Documents`
-and `KeyValueStore` to `KeyValue`. `Sql`, `Graph` and `Blob` keep their names.
+and `KeyValuePair` to `KeyValue`. `Sql`, `Graph` and `Blob` keep their names.
 New models can appear in version 1 files. The tool keeps each nonempty model name and
 shows unsupported engines as **Custom engine (not supported)** or, for example,
 **TimeSeries engine (not supported)**. An engine with an empty database list shows
 **No open databases**.
 
-The program id is `local:<URI-escaped file stem>:<UTC start ticks>`. The stem omits
-the final `.json` and keeps any sequence suffix, so two applications sharing a process
-have distinct ids. The engine and database each append a colon and a URI-escaped name.
+The program id is `local:<URI-escaped stem>:<UTC start ticks>`. The stem is the folder
+name without the `.database` host marker. It retains the PID, sanitized application name
+and any sequence suffix, so two applications sharing a process have distinct ids.
+The engine and database each append a colon and a URI-escaped name.
 Manual ids start with `connection:`, even if a connection
 is named after a local node. A rescan preserves a running database's id and reuses its
 workspace while the model and endpoint match. Restarting the program changes its id,
@@ -145,7 +147,8 @@ in the workspace.
 
 ## Tree and execution
 
-Local and manual databases share the same workspace actions and catalog queries. SQL reads
+Local and manual databases share the same workspace actions and catalog queries. The catalog
+readers bind columns and JSON fields by name. SQL reads
 `INFORMATION_SCHEMA.SCHEMATA` in name order and lists user schemas in the main tree.
 Each schema has **Tables**, **Views** and **Sequences**. Database-level **Functions**, **Types**
 and **Domains** appear when their SQL-defined rows exist. The Types folder filters for
@@ -155,11 +158,16 @@ children.
 Expanding a table loads its columns, keys, checks and indexes in one series of queries
 filtered to the table. The reader resolves referenced keys through the constraint and key
 column views. When a constraint name identifies multiple tables in the catalog, it shows
-details only where those rows agree. Indexes use `COHESION_SCHEMA.INDEXES` and its key and
-included column ordinals. Column details show length for character and binary types,
+details only where those rows agree. Column details show length for character and binary types,
 precision and scale for NUMERIC and DECIMAL, and datetime precision for time and timestamp
-types when the catalog supplies those values. Views show their definition in details and
-load their columns on expansion. The workspace maps cached records to node properties.
+types when the catalog supplies those values. The column query left joins
+`INFORMATION_SCHEMA.COLUMNS` to `INFORMATION_SCHEMA.ELEMENT_TYPES` on catalog, schema,
+relation name and `DTD_IDENTIFIER = COLLECTION_TYPE_IDENTIFIER`. One round trip supplies
+both scalar and array columns for a table or view. For `ARRAY`, the description and
+**Data type** use the element declaration followed by `[]`, including `INTEGER[]`,
+`TEXT[]` for unbounded `CHARACTER VARYING`, and modifiers such as `VARCHAR(4)[]`.
+The engine currently supports one dimension. Views show their definition in details
+and load their columns on expansion. The workspace maps cached records to node properties.
 The next fetch of a database's children clears the cache before reading again. Catalog
 reads use the same serial session gate as Run Query.
 
@@ -172,11 +180,65 @@ database has set a type. Its details show the mode and canonical definition. A l
 relationship type can preview its first 100 matches. SQL and GQL previews double embedded
 quotes in each server-provided identifier, and their node ids escape each segment. An
 incoming node id selects a registered preview.
-An unavailable catalog produces **Catalog unavailable** under the requested node.
+A failed catalog read produces **Catalog unavailable** under the requested node.
+
+The tree, panels, commands, uploads and query status lines use `WireSession.Describe`
+for client errors. It shows `CODE: message` for the first diagnostic with a nonempty
+code, using the exception message if the diagnostic has no text. With multiple
+diagnostics, `(+N more)` counts all other entries. Without a coded diagnostic, the
+summary shows the protocol code and exception message. SQL and Key-Value include
+the client error kind as `Kind/Code` when it differs from the protocol code.
+
+### SQL indexes and types
+
+`SqlCatalogReader` reads `COHESION_SCHEMA.INDEXES` once per table, filtered by `TABLE_SCHEMA`
+and `TABLE_NAME`. It groups by `INDEX_NAME` in `ORDINAL_POSITION` order and binds `COLUMN_NAME`,
+`IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION` and `NULL_PLACEMENT`. Each leaf shows
+**Kind** and the ownership reported by `COHESION_SCHEMA.OBJECT_OWNERSHIP`.
+
+- For `b-tree`, a null direction means ascending and `DESC` means descending. Details
+  supply the default null placement (first for ascending, last for descending). The summary
+  omits defaults. `INCLUDE` rows go into **Included columns**. An unfamiliar direction
+  stays verbatim in both key displays, with no inferred order or null placement.
+- [DIALECT.md, Full-text search](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
+  specifies `FULLTEXT (<analyzer>)` in `DIRECTION` and a null `NULL_PLACEMENT` for every
+  key of an index created with `USING FULLTEXT`. The reader takes the text inside the
+  parentheses as **Analyzer**. The leaf shows `full-text` and lists just the key names,
+  with a summary such as `(title, body), full-text (english)`. Index leaves have no script action.
+
+Both type queries bind `TYPE_NAME`, `BASE_TYPE` and `ALIASES` from `COHESION_SCHEMA.TYPES`.
+For SQL-defined non-domain types, the reader also binds `OWNER` and `OWNING_SCHEMA`.
+It reads `DOMAIN_NAME`, `BASE_TYPE` and the same ownership columns from
+`COHESION_SCHEMA.DOMAINS`. Types and domains use the same owner properties as tables and views.
+
+If any type has `BASE_TYPE = 'ENUM'`, one query reads `TYPE_NAME` and `LABEL` from
+`COHESION_SCHEMA.ENUM_LABELS`, ordered by `TYPE_NAME, POSITION`. Both views return the
+stored identifier with SQL quoting already removed. The lookup uses ordinal case-insensitive
+type names and preserves label case and whitespace. **Labels** lists SQL string literals
+in position order, doubling embedded single quotes. Each enum stays a leaf with a summary
+such as `enum (3 labels)`, including a count of zero for an empty enum.
+
+### Graph indexes
+
+`GraphCatalogReader` binds `DATABASE_NAME`, `LABEL_ID`, `LABEL_NAME`, `INDEX_NAME`,
+`PROPERTY_KEY`, `IS_UNIQUE`, `INDEX_KIND`, `ELEMENT_KIND`, `ANALYZER`, `DIMENSION` and
+`SIMILARITY` from `SHOW INDEXES`. The engine emits one row per owner and property key.
+Index names are unique within the database under ordinal comparison. Grouping by that name
+produces one record and one leaf at `{database}/indexes/{escaped index name}`. Distinct
+owners and keys retain first-seen order, and **Owner IDs** follows the owner names in order.
+For `NODE`, the label columns supply **Labels**. For `RELATIONSHIP`, those same columns
+identify **Relationship types**. GQL completion and coloring use the definitions and
+`SHOW PROPERTY KEYS` independently of these groups.
+
+**Kind** displays `exact`, `text`, `full-text`, `vector` or `point`. **Element** displays
+`node` or `relationship`. The summary keeps `Person (name)` for an exact index and
+appends the kind otherwise, as in `Movie, Person (title, body), full-text`. Details
+show an analyzer for full-text or text indexes when reported, and dimension and similarity
+when present.
 
 ### System catalog
 
-SQL, Documents and Graph append one **System** folder after the database's ordinary children.
+All five models append one **System** folder after the database's ordinary children.
 It starts collapsed. Opening the database performs its usual catalog queries. The System branch
 loads its own metadata on expansion and waits for a preview action to run a query for rows.
 **Running locally** uses the same workspace and folder as a saved connection.
@@ -193,6 +255,8 @@ preview statement and shows its results.
 SQL also lists **Built-in functions** and **Built-in types**. Expansion reads the function rows
 whose `IS_BUILT_IN` is `YES`, and the type rows whose `IS_SQL_DEFINED` and `IS_DOMAIN` are both
 `NO`. The type filter selects the native types and excludes engine-registered domains.
+A non-null `ALIASES` value appears in the summary and **Aliases** property. Only the outer
+whitespace is trimmed, preserving the engine's list and spelling, for example `INT, INT4`.
 Function details use the returned signature, volatility and null behavior where supplied.
 
 The Documents branch lists **COHESION_SCHEMA.COLLECTIONS**, **COHESION_SCHEMA.FIELDS**,
@@ -210,13 +274,51 @@ The Graph branch lists **Labels**, **Relationship types**, **Property keys**, **
 corresponding `SHOW` statement in Details. **Run** opens a GQL document and shows the statement's
 result table. Expanding the folder uses the statement names already known to the tool.
 
-Key-Value exposes key scans and item operations. Blob exposes container listing and ownership.
-Their System folders depend on the pending engine catalog calls.
+Expanding a Key-Value database calls `KeyValueConnection.GetKeySpacesAsync`. Each key space
+appears under its primary index name, with the index kind and uniqueness beside it. Details
+include the database, key space ID and entry space format version. **Browse keys** stays on
+the database because a scan accepts key bounds or a prefix and has no key space selector.
+
+Key-Value **System** contains **Functions** followed by **Statistics**. Each database
+has one implicit key space. Expanding **System** calls `GetStatisticsAsync` once under
+the session gate. The engine reads a fixed record. **Entries** counts live entries and
+**Key and value bytes** sums the byte lengths of their keys and values before encoding.
+This excludes indexes, previous versions and file overhead. **Approximate size** displays
+the same byte count in powers of 1,024 with one decimal place. The description combines
+the entry count and size. Counts use invariant grouping.
+
+Expanding **Functions** calls
+`GetFunctionsAsync` under the same session gate as key scans. Each registered overload has
+its own leaf in server order. The signature uses the SQL function catalog's native type names.
+Details include the parameter and return types and whether the body receives null inputs.
+An empty registration list yields no children.
+
+The workspace caches successful reads until the database branch refreshes.
+If the statistics read fails, **Catalog unavailable** appears beside **Functions**.
+If the function list fails, the error appears under **Functions**. **System** remains
+available after a failed key space read.
+
+Blob **System** has one leaf, **Container statistics**. Expanding the folder does no wire
+work. **Show statistics** drains a fresh `GetContainersAsync` listing, then calls
+`GetContainerStatisticsAsync` sequentially for the first 100 names under the session gate.
+The separate action and cap bound the number of catalog walks, each of which grows with
+the container's blob count. The table follows listing order and excludes names known only
+from **Open a container by name**. Each row shows the container, blob count, exact content
+bytes, binary size and latest modification time in ISO 8601 UTC. Empty containers have two
+zero counts and a blank timestamp. The full count in `TableView.TotalRowCount` lets the host
+report truncation.
+
+The panel uses `WireSession.Describe` for listing and statistics failures.
+If an `ExecutionFailure` closes the connection during a statistics read, the
+container may have been deleted since the listing. The workspace reconnects and
+checks a fresh listing. It skips the row and continues with the original names
+only if the container has disappeared.
 
 ### Documents catalog
 
 Each catalog load reads `COHESION_SCHEMA.COLLECTIONS` and `COHESION_SCHEMA.INDEXES`
-once through `DocumentConnection.QueryAsync`. A collection keeps its **Select first 100
+once through `DocumentConnection.QueryAsync`. The workspace publishes the catalog only
+after both queries succeed. A collection keeps its **Select first 100
 documents** action and displays its catalog, owner, owning schema and index count.
 It lists **Fields** first, followed by **Indexes**.
 
@@ -239,13 +341,19 @@ array can have overlapping counts for different kinds, and a capped path list ca
 omit kinds. When the rows cannot yield an exact path total, the **Documents** property
 reports each returned kind's count.
 
-The **Indexes** folder lists the ordered key paths and shows the unique and include
-missing flags. An empty **Indexes** folder has no children.
+For **Indexes**, `DocumentsCatalogReader` groups by `COLLECTION_NAME` and binds `INDEX_NAME`,
+`PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING` and `INDEX_KIND`. The summary lists paths in key order in parentheses,
+then the kind unless it is `BTREE`, then `unique` when set, as in `(title, body), full-text`. Details always show **Kind** and
+both flags. A JSON null omits the corresponding setting. Numeric fields use invariant formatting.
+An empty **Indexes** folder has no children.
 
-An `ExecutionFailure` with the single `CD01002` diagnostic from the `COLLECTIONS`
-query identifies an older server that cannot resolve that source. That catalog load
-uses `GetCollectionsAsync` and displays collection leaves with their preview action.
-Other wire errors follow the usual catalog failure path.
+| `INDEX_KIND` | Display | Additional fields |
+| --- | --- | --- |
+| `BTREE` | `b-tree` | None |
+| `FTS` | `full-text` | `ANALYZER` |
+| `VECTOR` | `vector` | `DIMENSION` (integer), `SIMILARITY` |
+| `PLANAR` | `planar` | `MIN` and `MAX` (doubles), `BITS` (integer) |
+| `GEO` | `geo` | None |
 
 The workspace shares a cached catalog and per-collection samples between the tree
 and OQL completion. Opening a database branch anew and successful collection or
@@ -273,18 +381,18 @@ as their description. If a name appears in the catalog, the listed node represen
 with the same id. Re-expansion clears the listing cache and reloads the server's
 snapshot, so a dropped container disappears unless it was also opened by name.
 
-The client reports a missing `blob.container-list` capability locally as a
-`BlobClientException` with `ExecutionFailure` and a message starting with `CB07001`.
-The workspace checks that prefix because the client exposes neither the negotiated
-capabilities nor a distinct error code. It returns the original opened-only tree,
-with the connection still available for browsing and uploads. Other wire failures
-show **Catalog unavailable** followed by the opened names. An interrupted listing
-publishes no partial results.
+If listing fails, the tree shows **Catalog unavailable**, followed by the names
+opened manually and then **System**. An interrupted listing publishes no partial results.
+A TCP close can reach the client between the workspace's connection check and
+the first enumeration step.
+The workspace treats the resulting `ObjectDisposedException` as a wire failure only
+when the Blob rental is closed.
 
 ### Query execution
 
 `database.query.new` opens a document with the database id and `sql`, `oql` or `gql`. File names
-and extensions play no role. Selection offsets form a half-open UTF-16 range. The shared
+and extensions play no role. A nonempty selection forms a half-open UTF-16 range.
+Equal offsets describe a caret and execute the full script, just like omitted offsets. The shared
 `TokenLexer` sees the selection as typed, including CR and nested comments. Only GQL enables
 left arrows. A semicolon token stays with its statement, and blank segments are ignored.
 Trimming adjusts the start position before adding parser and wire offsets. A diagnostic with
@@ -301,11 +409,12 @@ The parsed expression also determines which exchange to send.
   The tool renders labels, properties and relationship direction. Other statements use
   `QueryAsync` for scalar rows and mutation counts.
 
-Each executed statement yields a timed status and any diagnostics. By default, the first failure
-marks later statements skipped. `continueOnError` permits further exchanges. Cancellation
-propagates to the host. Catalog failures produce a descriptive tree item, while query and browser
-failures produce messages. A missing database can surface as `DatabaseNotFound` or a transport
-closure during the handshake. The tool preserves the diagnostic the client actually supplied.
+Each executed statement yields a timed status followed by its individual diagnostics.
+By default, the first failure marks later statements skipped. `continueOnError` permits
+further exchanges. Cancellation propagates to the host. Catalog failures produce a
+descriptive tree item, while query and browser failures produce messages. A missing
+database can surface as `DatabaseNotFound` or a transport closure during the handshake.
+The tool preserves the diagnostic the client actually supplied.
 
 Display conversion stops allocating rows at 10,000 per table. Materialized query results and
 key scans may already occupy more memory in their clients. Paths and blob lists are drained for
@@ -348,6 +457,9 @@ iteration variables and graph bindings before classifying their uses, including
 uses that precede a declaration. The classifier recognizes function calls even
 where a name doubles as a keyword. GQL catalog words become keywords after a
 statement-leading `SHOW`. Elsewhere, `labels(n)` keeps its function kind.
+GQL data patterns can start with `MATCH`, `INSERT` or `MERGE`. A parenthesis directly
+after `CREATE` introduces no variable binding, label completion or hover. `CREATE`
+remains a keyword for schema statements and `MERGE ... ON CREATE SET`.
 Cancellation is checked throughout the scan. Grammar tests compare all three VS Code
 keyword and function patterns to the base vocabulary.
 

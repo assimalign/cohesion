@@ -479,7 +479,7 @@ public sealed class KeyValueTransactionFailureTests
         // Assert
         unspent.ShouldBe(0);
         StorageOfflineException.Find(error).ShouldNotBeNull();
-        error.Code.ShouldBe("CV06102");
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CV06102");
         stateAfterCommit.ShouldBe(TransactionState.Faulted);
         session.CurrentTransaction.ShouldBeNull();
         (await Keys(recovered, observer)).ShouldBeEmpty();

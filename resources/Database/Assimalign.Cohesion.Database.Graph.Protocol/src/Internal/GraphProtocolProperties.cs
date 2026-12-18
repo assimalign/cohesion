@@ -65,6 +65,7 @@ internal static class GraphProtocolProperties
                 12 => BitConverter.Int32BitsToSingle(ProtocolPayload.ReadInt32(payload, ref position)),
                 13 => BitConverter.Int64BitsToDouble(ProtocolPayload.ReadInt64(payload, ref position)),
                 14 => ReadDecimal(payload, ref position),
+                15 or 16 => ReadTyped(payload, ref position, tag == 15),
                 _ => throw new ProtocolException(ErrorMessages.GraphProtocolPropertiesReadProtocol),
             };
             if (value is float single && !float.IsFinite(single) || value is double number && !double.IsFinite(number))
@@ -74,6 +75,14 @@ internal static class GraphProtocolProperties
             if (!properties.TryAdd(name, value)) { throw new ProtocolException(ErrorMessages.GraphProtocolPropertiesReadProtocol3); }
         }
         return properties;
+    }
+
+    private static object ReadTyped(ReadOnlySpan<byte> payload, ref int position, bool vector)
+    {
+        var bytes = payload[position..];
+        var value = GraphTypedEncoding.Read<GraphEncodingMessages>(ref bytes, vector);
+        position = payload.Length - bytes.Length;
+        return value;
     }
 
     private static byte ReadByte(ReadOnlySpan<byte> payload, ref int position)

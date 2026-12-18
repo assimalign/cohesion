@@ -27,6 +27,9 @@
 		<File Path="Assimalign.Cohesion.Database.Testing/docs/DESIGN.md" />
 		<File Path="Assimalign.Cohesion.Database.Testing/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost/">
+		<Project Path="Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost/Assimalign.Cohesion.Database.SampleHost.csproj" />
+	</Folder>
 	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Testing/src/">
 		<Project Path="Assimalign.Cohesion.Database.Testing/src/Assimalign.Cohesion.Database.Testing.csproj" />
 	</Folder>

@@ -70,7 +70,8 @@ public sealed class GraphUpdateConcurrencyTests
         (await first.ExecuteAsync("MATCH (a:P) SET a.x=2 SET a.x=1")).AffectedCount.ShouldBe(1);
 
         // Assert
-        await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await stale.ExecuteAsync("MATCH (a:P) SET a.x=3"));
+        (await Should.ThrowAsync<DatabaseTransactionAbortedException>(async () => await stale.ExecuteAsync("MATCH (a:P) SET a.x=3")))
+            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG04007");
         await snapshot.RollbackAsync();
     }
 

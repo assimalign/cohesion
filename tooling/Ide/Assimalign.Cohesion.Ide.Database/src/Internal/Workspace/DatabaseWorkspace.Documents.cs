@@ -22,24 +22,29 @@ internal sealed partial class DatabaseWorkspace
             string name = collection.Name;
             ToolNodeId id = $"{_database.Id}/collections/{Uri.EscapeDataString(name)}";
             _previews[id] = new(action.Id, $"SELECT * FROM {QueryRunner.QuoteIdentifier(name)} LIMIT 100;");
-            IReadOnlyList<ToolProperty>? properties = null;
-            if (catalog.HasMetadata)
-            {
-                ToolNodeId indexes = $"{id}/indexes";
-                var folder = CatalogFolder(indexes, "Indexes", "indexes", [.. collection.Indexes.Select(index =>
-                    new ToolNode($"{indexes}/{Uri.EscapeDataString(index.Name)}", index.Name, "index", false, "index", [],
-                        index.Paths + (index.Unique ? ", unique" : ""), Properties(("Index name", index.Name),
-                            ("Paths", index.Paths), ("Unique", YesNo(index.Unique)), ("Include missing", YesNo(index.IncludeMissing)))))]);
-                _documentCollections[id] = (name, folder);
-                _documentFieldFolders[$"{id}/fields"] = name;
-                properties = Properties(("Catalog", collection.Catalog), ("Owner", collection.Owner),
-                    ("Owning schema", collection.OwningSchema ?? "None"), ("Indexes", Number(collection.IndexCount)));
-            }
-
-            children.Add(new ToolNode(id, name, "collection", catalog.HasMetadata, "collection", [action], Properties: properties));
+            ToolNodeId indexes = $"{id}/indexes";
+            var folder = CatalogFolder(indexes, "Indexes", "indexes",
+                [.. collection.Indexes.Select(index => DocumentIndexNode(indexes, index))]);
+            _documentCollections[id] = (name, folder);
+            _documentFieldFolders[$"{id}/fields"] = name;
+            var properties = Properties(("Catalog", collection.Catalog), ("Owner", collection.Owner),
+                ("Owning schema", collection.OwningSchema ?? "None"), ("Indexes", Number(collection.IndexCount)));
+            children.Add(new ToolNode(id, name, "collection", true, "collection", [action], Properties: properties));
         }
 
         return children;
+    }
+
+    private static ToolNode DocumentIndexNode(ToolNodeId folder, DocumentIndexMetadata index)
+    {
+        string kind = DisplayIndexKind(index.Kind);
+        string summary = $"({index.Paths})" + (index.Kind == "BTREE" ? "" : $", {kind}") + (index.Unique ? ", unique" : "");
+        return new ToolNode($"{folder}/{Uri.EscapeDataString(index.Name)}", index.Name, "index", false, "index", [], summary,
+            Properties(("Index name", index.Name), ("Kind", kind), ("Paths", index.Paths),
+                ("Unique", YesNo(index.Unique)), ("Include missing", YesNo(index.IncludeMissing)),
+                ("Analyzer", index.Analyzer), ("Dimension", Number(index.Dimension)), ("Similarity", index.Similarity),
+                ("Min", index.Min?.ToString(CultureInfo.InvariantCulture)), ("Max", index.Max?.ToString(CultureInfo.InvariantCulture)),
+                ("Bits", Number(index.Bits))));
     }
 
     private IReadOnlyList<ToolNode> GetDocumentSystemChildren(ToolNodeId folder)

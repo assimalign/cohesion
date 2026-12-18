@@ -352,6 +352,34 @@ internal sealed class GraphUpdates : IDisposable
         }
     }
 
+    // A spatial probe must consider both creations and replacements. In
+    // particular a replacement may have moved into the query from another cell.
+    internal IEnumerable<ulong> PendingPoints(GraphAnchor anchor, string property, Action visit, CancellationToken token)
+    {
+        if (anchor.Label is { } label)
+        {
+            if (!_nodeLabels.TryGetValue(label, out var ids)) { yield break; }
+            foreach (ulong id in ids)
+            {
+                token.ThrowIfCancellationRequested();
+                visit();
+                if (_nodes[id].Properties.TryGetValue(property, out var value) && value is GraphPoint) { yield return id; }
+            }
+        }
+        else
+        {
+            foreach (var (id, edge) in _relationships)
+            {
+                token.ThrowIfCancellationRequested();
+                visit();
+                if (edge.Type == anchor.RelationshipTypes![0] &&
+                    edge.Properties.TryGetValue(property, out var value) && value is GraphPoint) { yield return id; }
+            }
+        }
+    }
+
+    internal bool HasPendingPoint(bool node, ulong id) => node ? _nodes.ContainsKey(id) : _relationships.ContainsKey(id);
+
     private IEnumerable<GraphNode> PendingNodes(IReadOnlyList<string> labels, GraphMemoryOwner? memory = null)
     {
         var selected = new HashSet<ulong>();
@@ -821,8 +849,10 @@ internal sealed class GraphUpdates : IDisposable
     internal async ValueTask<long> PublishAsync(CancellationToken token)
     {
         long count = 0;
-        var budget = _database.Store.HasTextIndexes ? _operation.EnsureQueryBudget() : null;
-        Action? visit = budget is null ? null : budget.Consume;
+        if (_database.Store.HasVectorIndexes && (_nodes.Count != 0 || _relationships.Count != 0))
+        { Charge(GraphStore.VectorWorkspace); }
+        var budget = _database.Store.HasBudgetedIndexes ? _operation.EnsureQueryBudget() : null;
+        Action<int>? visit = budget is null ? null : budget.Consume;
         Action<long>? reserve = visit is null ? null : Charge;
         foreach (var node in _nodes.Values)
         {
@@ -841,10 +871,10 @@ internal sealed class GraphUpdates : IDisposable
                     : _database.Catalog.GetEdgeTypeForWrite(edge.Type, _operation.Context.Snapshot, _database.LatestSnapshot(_operation.Context));
                 Action<StoredGraphNode, StoredGraphNode>? validate = type is null ? null : GraphDatabase.EdgeEndpointValidator(type, edge.Properties);
                 await _database.Store.CreateRelationshipAsync(new StoredGraphRelationship(edge.Id.Value, edge.From.Value, edge.To.Value, edge.Type, edge.Properties),
-                    _createdTypes[edge.Id.Value], _operation.Context, token, validate).ConfigureAwait(false);
+                    _createdTypes[edge.Id.Value], _operation.Context, token, validate, visit, reserve).ConfigureAwait(false);
             }
             else
-            { await _database.Store.UpdateRelationshipAsync(edge.Id.Value, edge.Properties, _operation.Context, token).ConfigureAwait(false); }
+            { await _database.Store.UpdateRelationshipAsync(edge.Id.Value, edge.Properties, _operation.Context, token, visit, reserve).ConfigureAwait(false); }
             if (_changed.Contains((false, edge.Id.Value)) && !_created.Contains((false, edge.Id.Value))) { count++; }
         }
         return count;

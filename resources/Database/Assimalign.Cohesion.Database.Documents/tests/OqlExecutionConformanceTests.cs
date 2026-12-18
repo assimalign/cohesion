@@ -572,6 +572,18 @@ public sealed class OqlExecutionConformanceTests
     private static readonly IReadOnlyDictionary<string, FunctionCase> _functionCases =
         new Dictionary<string, FunctionCase>(StringComparer.OrdinalIgnoreCase)
         {
+            ["GEO_DISTANCE"] = ScalarCase("GEO_DISTANCE({type:'Point',coordinates:[0,0]},{type:'Point',coordinates:[0,0]})", 0m),
+            ["GEO_WITHIN"] = ScalarCase("GEO_WITHIN({type:'Point',coordinates:[0,0]},{type:'Point',coordinates:[0,0]})", true),
+            ["GEO_INTERSECTS"] = ScalarCase("GEO_INTERSECTS({type:'Point',coordinates:[0,0]},{type:'Point',coordinates:[1,0]})", false),
+            ["GEO_WITHIN_DISTANCE"] = ScalarCase("GEO_WITHIN_DISTANCE({type:'Point',coordinates:[0,0]},{type:'Point',coordinates:[0,0]},0)", true),
+            ["PLANAR_WITHIN_BOX"] = ScalarCase("PLANAR_WITHIN_BOX([1,2],[0,0],[1,3])", true),
+            ["PLANAR_WITHIN_CIRCLE"] = ScalarCase("PLANAR_WITHIN_CIRCLE([3,4],[0,0],5)", true),
+            ["PLANAR_WITHIN_POLYGON"] = ScalarCase("PLANAR_WITHIN_POLYGON([1,2],[[0,0],[4,0],[0,4]])", true),
+            ["PLANAR_DISTANCE"] = ScalarCase("PLANAR_DISTANCE([1,2],[4,6])", 5m),
+            ["VECTOR_DISTANCE"] = ScalarCase("VECTOR_DISTANCE([1,2],[4,6],'L2')", 5m),
+            ["APPROX_VECTOR_DISTANCE"] = ScalarCase("APPROX_VECTOR_DISTANCE([1,2],[4,6],'euclidean_squared')", 25m),
+            ["KNN_DISTANCE"] = ScalarCase("KNN_DISTANCE([1,2],[4,6],'DOT')", -16m),
+            ["ANN_DISTANCE"] = ScalarCase("ANN_DISTANCE([1,0],[0,1],'COSINE')", 1m),
             ["SEARCH"] = SearchFunctionCase(score: false),
             ["SEARCH_SCORE"] = SearchFunctionCase(score: true),
             ["META"] = new("META().id", [["a"], ["b"], ["c"], ["d"]]),

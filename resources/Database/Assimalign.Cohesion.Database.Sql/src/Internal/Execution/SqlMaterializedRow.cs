@@ -45,7 +45,7 @@ internal sealed class SqlMaterializedRow : DatabaseRow
         null => ReadOnlyMemory<byte>.Empty,
         byte[] bytes => bytes,
         SqlJsonbValue jsonb => (byte[])jsonb.Text.Clone(),
-        _ => throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlMaterializedRowGetBytesDatabase, ordinal)),
+        _ => throw DatabaseException.CreateEngineFailure("CK02001", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlMaterializedRowGetBytesDatabase, ordinal)),
     };
 
     /// <inheritdoc />
@@ -76,7 +76,7 @@ internal sealed class SqlMaterializedRow : DatabaseRow
             : _values[ordinal] is SqlJsonbValue jsonb ? (byte[])jsonb.Text.Clone() : SqlCharacter.Output(_values[ordinal]);
 
     private object RequireValue(int ordinal)
-        => SqlCharacter.Output(_values[ordinal]) ?? throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MaterializedRowRequireValueDatabase, ordinal));
+        => SqlCharacter.Output(_values[ordinal]) ?? throw DatabaseException.CreateEngineFailure("CK02002", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.MaterializedRowRequireValueDatabase, ordinal));
 
     private sealed class DebugView
     {

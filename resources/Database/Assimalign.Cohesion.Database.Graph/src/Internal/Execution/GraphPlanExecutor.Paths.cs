@@ -183,9 +183,12 @@ internal static partial class GraphPlanExecutor
             { endpoints.Add(other); }
             candidates = StreamBoundNodesAsync(endpoints, budget, token);
         }
-        else { candidates = anchor.RelationshipTypes is null ? operation.Updates.StreamAnchorAsync(anchor, budget, token) : null; }
+        else { candidates = anchor.RelationshipTypes is null && anchor.Value is not GraphPointAnchor ? operation.Updates.StreamAnchorAsync(anchor, budget, token) : null; }
 
-        await foreach (var candidate in StreamPathSeedsAsync(operation, anchor, shape, candidates, budget, token).ConfigureAwait(false))
+        var seeds = candidates is null && anchor.Value is GraphPointAnchor point
+            ? StreamPointSeedsAsync(operation, anchor, point, shape, input, parameters, budget, token)
+            : StreamPathSeedsAsync(operation, anchor, shape, candidates, budget, token);
+        await foreach (var candidate in seeds.ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
             var node = GraphDatabase.Materialize(candidate.Node);

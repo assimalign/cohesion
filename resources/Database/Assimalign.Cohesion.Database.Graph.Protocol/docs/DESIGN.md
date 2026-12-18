@@ -2,9 +2,24 @@
 
 The Graph encoder writes `IList` values, including typed CLR arrays, with
 list tag 1. Values assignable to `byte[]` use the binary scalar encoding.
-A peer that sends SQL array tag 21 or a vector in a scalar envelope receives
-`CG03003` at statement admission, even inside a list or map. Either scalar
-type in a result is a protocol violation.
+
+## Vector and point encoding
+
+Value tags 8 and 9 and path property tags 15 and 16 belong to the single Graph
+wire format on both InMemory and TCP. Peers do not negotiate these tags.
+
+| Value | Parameter or GraphValueCodec tag | Path property tag | Bytes after tag |
+| --- | --- | --- | --- |
+| `DatabaseVector` | 8 | 15 | Little-endian Int32 byte count and one shared vector component (9–64,005 bytes) |
+| `GraphPoint` | 9 | 16 | Little-endian Int32 SRID, dimension byte 2 or 3, then little-endian Float64 X, Y and optional Z |
+
+The shared component encodes 1–16,000 finite Float32 coordinates. Supported SRIDs
+are 0 (2D or 3D), 4326 and 7203 (2D), 4979 and 9157 (3D). A result column uses
+bit 7 and row tag 1 followed by a little-endian Int32 length and the tagged value.
+Declared types use `DatabaseType.Vector` and `DatabaseType.Geometry` respectively.
+The same values can occur in a list or map. A malformed component or an invalid
+result header is a protocol violation. SQL arrays, vectors and general spatial
+values in a scalar envelope fail parameter admission with `CG03003`.
 
 This independently consumable contract library owns Graph framing payloads, validation and transferred values. Its direct contract references are Database.Protocol and Database.Types for scalar and diagnostic values. The engine and client use the same CLR DTO types and family singleton; there are no duplicate DTOs or type forwarders. Model request, planner, executor, catalog, storage and server state remain engine-owned.
 
@@ -28,6 +43,21 @@ with the original primitive codec for every property tag, Unicode and reverse tr
 Path payloads still repeat entities; no entity deduplication, capability or version change is
 introduced (#1539 owner default).
 GraphValueCodec is the sole public facade. The stateless internal GraphValueEncoding algorithm is compiled through explicit CohesionSharedSource items in Graph and Graph.Protocol. Each local wrapper supplies an internal struct implementing static abstract message getters. The generic algorithm reads a getter only on a throw path, preserving the culture active at failure and local resource ownership with zero resource lookups on successful encoding, decoding or size measurement. No strings are cached. Only CompositeLimit, CompositeMalformed and CompositeRequired are shared resource text; engine-only keys stay in Graph. No family singleton, EventSource, lock or mutable static state is linked.
+
+## Index definitions and ranked search results
+
+The client sends CREATE POINT INDEX, CREATE FULLTEXT INDEX, CREATE VECTOR INDEX, SEARCH and DROP INDEX as ordinary GQL.
+Full-text queries take strings. Vector queries accept a DatabaseVector or numeric
+array parameter, including a CLR float array. SCORE AS returns a Float64 column
+through the existing result encoding on InMemory and TCP. SHOW INDEXES appends
+INDEX_KIND, ELEMENT_KIND, ANALYZER, DIMENSION and SIMILARITY to DATABASE_NAME, LABEL_ID, LABEL_NAME,
+INDEX_NAME, PROPERTY_KEY and IS_UNIQUE. Each label or type and property pair
+occupies one row. The label columns identify the type for RELATIONSHIP rows.
+ANALYZER applies only to FULLTEXT. VECTOR supplies DIMENSION (Int32) and
+SIMILARITY (String, cosine or euclidean). Other kinds return NULL in both columns.
+POINT has NULL for ANALYZER, DIMENSION and SIMILARITY. Its extent stays in the
+engine catalog. The existing GraphPoint parameter tag, Float64 distance and
+Boolean box result use ordinary row framing over InMemory and TCP.
 
 ## Execution budgets (#1533)
 

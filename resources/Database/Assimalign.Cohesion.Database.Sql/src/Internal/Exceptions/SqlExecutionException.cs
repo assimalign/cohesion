@@ -90,15 +90,9 @@ internal sealed class SqlExecutionException : DatabaseException
     internal SqlExecutionException WithContext(string context)
         => new(Diagnostics[0].Code!, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ErrorWithContext, context, Message), this, _location);
 
-    /// <summary>Preserves a wrapped carrier, coding an unclassified inner failure when necessary.</summary>
-    internal static IReadOnlyList<Diagnostic> DiagnosticsOf(DatabaseException failure, string fallbackCode = InternalErrorCode,
-        bool discardLocations = false)
+    /// <summary>Copies the diagnostics without offsets from the persisted expression.</summary>
+    internal static IReadOnlyList<Diagnostic> WithoutLocations(DatabaseException failure)
     {
-        if (failure.Diagnostics.Count == 0)
-        {
-            return [new Diagnostic { Code = fallbackCode, Message = failure.Message, Severity = DiagnosticSeverity.Error }];
-        }
-        if (!discardLocations) { return failure.Diagnostics; }
         var diagnostics = new Diagnostic[failure.Diagnostics.Count];
         for (int index = 0; index < diagnostics.Length; index++)
         {
@@ -125,7 +119,7 @@ internal sealed class SqlExecutionException : DatabaseException
             constraint.ConstraintKind, offendingValue: constraint.OffendingValue, innerException: constraint); }
         if (failure is SqlExecutionException execution)
         { return new SqlExecutionException(execution.Diagnostics[0].Code!, execution.Message, execution); }
-        return new DatabaseException(failure.Message, DiagnosticsOf(failure, discardLocations: true), failure);
+        return new DatabaseException(failure.Message, WithoutLocations(failure), failure);
     }
 
     /// <summary>Classifies a failed store assignment without changing its existing message.</summary>

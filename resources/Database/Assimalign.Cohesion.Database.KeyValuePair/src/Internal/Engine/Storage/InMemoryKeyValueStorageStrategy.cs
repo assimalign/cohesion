@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 using Assimalign.Cohesion.Database;
 using Assimalign.Cohesion.Database.KeyValuePair.Storage;
 using Assimalign.Cohesion.Database.Storage;
@@ -78,6 +80,14 @@ internal sealed class InMemoryKeyValueStorageStrategy : KeyValueStorageStrategy
 
     /// <inheritdoc />
     public override bool StorageExists(string databaseName, bool catalog) => _files.Exists(databaseName, GetFileSet(catalog));
+
+    internal override IEnumerable<DatabaseName> GetDatabaseNames()
+    {
+        foreach (string name in _files.Names)
+        {
+            if (_files.Exists(name, DataFileSet)) { yield return name; }
+        }
+    }
 
     /// <summary>
     /// Releases every file set's bytes, once the engine that owns the strategy closed its databases

@@ -16,11 +16,10 @@ public interface ILanguageTool : IQueryTool
     /// </summary>
     /// <param name="document">The snapshot being colored, with an optional bound target.</param>
     /// <param name="cancellationToken">Cancels classification.</param>
-    /// <returns>Ordered, non-overlapping spans of positive length. The default returns no spans.</returns>
+    /// <returns>Ordered, non-overlapping spans of positive length, or an empty list if no tokens match.</returns>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
     ValueTask<IReadOnlyList<LanguageToken>> ClassifyAsync(LanguageDocument document,
-        CancellationToken cancellationToken = default)
-        => ValueTask.FromResult<IReadOnlyList<LanguageToken>>([]);
+        CancellationToken cancellationToken = default);
 
     /// <summary>Checks the syntax of every statement without executing the document.</summary>
     /// <param name="document">The snapshot to check.</param>

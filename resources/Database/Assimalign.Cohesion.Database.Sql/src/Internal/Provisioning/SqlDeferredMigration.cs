@@ -42,7 +42,9 @@ internal sealed class SqlDeferredMigration
     internal required SqlJointMigrationPlan JointPlan { get; init; }
     internal DatabaseProvisioningProgress? JointFailureProgress { get; init; }
     internal IDisposable? JointMetadata { get; init; }
+    internal IDisposable? InlineDdl { get; set; }
     internal bool ReleaseApplyGate { get; set; }
+    internal Task Completion => _completion.Task;
     internal bool SpaceAdmitted { get; init; }
     internal long SpaceAvailableBeforeIntent { get; init; }
 

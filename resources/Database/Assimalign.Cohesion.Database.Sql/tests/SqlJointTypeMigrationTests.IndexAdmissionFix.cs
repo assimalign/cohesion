@@ -2,12 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.Tracing;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.Connections;
+using Assimalign.Cohesion.Connections.InMemory;
+using Assimalign.Cohesion.Connections.Tcp;
+using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Client;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Sql.Schema;
@@ -40,26 +46,70 @@ public sealed partial class SqlJointTypeMigrationTests
         decoded.ShouldBe(257);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Catalog-only DROP hands a partially reclaimed owner to retirement instead of pruning its freed root (#1808)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - InMemory catalog DROP keeps the name on rollback and releases it before reclamation")]
     public async Task PruneAsync_CatalogOnlyDrop_ShouldSkipRetiringOwner()
+        => await VerifyCatalogDropAsync(tcp: false);
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - TCP catalog DROP keeps the name on rollback and releases it before reclamation")]
+    public Task DropIndexAsync_CatalogOnlyDrop_ShouldAllowTcpRecreation()
+        => VerifyCatalogDropAsync(tcp: true);
+
+    private static async Task VerifyCatalogDropAsync(bool tcp, CancellationToken cancellationToken = default)
     {
         // Arrange.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var guard = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        guard.CancelAfter(TimeSpan.FromSeconds(90));
         await using var engine = SqlDatabaseEngine.Create("catalog-drop-prune", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
+        await using IDuplexConnectionListener listener = tcp
+            ? TcpConnectionListener.Create(options => options.EndPoint = new IPEndPoint(IPAddress.Loopback, 0))
+            : new InMemoryConnectionListener();
+        await using var server = SqlDatabaseServer.Create(engine, new() { Listener = listener });
+        await server.StartAsync(guard.Token);
+        await using var client = SqlClient.Create(new()
+        {
+            Settings = new() { Database = "typed", Principal = "indexes", EndPoint = listener.EndPoint },
+            ConnectionFactory = tcp ? new TcpConnectionFactory() : ((InMemoryConnectionListener)listener).CreateFactory(),
+        });
+        await using var connection = await client.ConnectAsync(guard.Token);
         await WithPausedMaintenanceAsync(engine, guard.Token, async () =>
         {
             await using var writer = await database.CreateSessionAsync(guard.Token);
             await writer.ExecuteAsync("CREATE TABLE items(v VARCHAR(400))", cancellationToken: guard.Token);
-            SeedRaw(database, [new string('x', 300)], 2048);
-            await writer.ExecuteAsync("CREATE INDEX kept ON items(v)", cancellationToken: guard.Token);
-            await writer.ExecuteAsync("CREATE INDEX lost ON items(v)", cancellationToken: guard.Token);
-            ulong owner = database.IndexManager.PageOwner(database.IndexManager.ExportRegistrations().Single(item => item.Definition.Name == "lost"));
+            SeedRaw(database, [new string('x', 300)], 2047);
+            await connection.ExecuteAsync("INSERT INTO items VALUES ('needle')", cancellationToken: guard.Token);
+            const string create = "CREATE INDEX lost ON items(v)";
+            await connection.ExecuteAsync(create, cancellationToken: guard.Token);
+
+            // The catalog checks the script target after staging the deletions and retirement
+            // in its storage transaction. A mismatched receipt rolls that transaction back.
+            var catalog = database.Catalog;
+            ulong table = Table(database).ObjectId;
+            var original = catalog.GetIndexRegistrations().ShouldHaveSingleItem();
+            var wrongTarget = new SqlCatalogScriptPublication("drop", new string('A', 64), 1, null,
+                catalog.DdlGeneration, null, "I:\"dbo\".\"items\".\"other\"");
+            var refusal = await Should.ThrowAsync<SqlCatalogException>(async () =>
+                await catalog.DropIndexAsync(table, "lost", [], wrongTarget, guard.Token));
+            refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03201");
+            catalog.GetPendingTableReclamations().ShouldBeEmpty();
+            catalog.GetIndexRegistrations().ShouldHaveSingleItem().ShouldBe(original);
+            var restored = database.IndexManager.ExportRegistrations().ShouldHaveSingleItem();
+            restored.ShouldBe(original);
+            ulong owner = database.IndexManager.PageOwner(restored);
             int before = database.DataStorage.GetOwnerIndexPageCount(owner);
             before.ShouldBeGreaterThan(64);
+            const string query = "SELECT v FROM items WHERE v='needle'";
+            var plan = await connection.QueryAsync("EXPLAIN ANALYZE " + query, cancellationToken: guard.Token);
+            plan.ShouldContain(row => Equals(row[4], "lost") && (Equals(row[2], "IndexSeek") || Equals(row[2], "IndexOnlyScan")));
+            (await connection.QueryAsync(query, cancellationToken: guard.Token)).ShouldHaveSingleItem()[0].ShouldBe("needle");
 
-            // Act: free a first batch containing the root, with the old manager still attached.
-            await database.Catalog.DropIndexAsync(Table(database).ObjectId, "lost", [], guard.Token);
+            // DROP is a server-side catalog call. Recreate on the same open connection
+            // while the entire old tree is still waiting for its first retirement batch.
+            await writer.ExecuteAsync("CREATE INDEX kept ON items(v)", cancellationToken: guard.Token);
+            await catalog.DropIndexAsync(table, "LOST", [], guard.Token);
+            catalog.GetPendingTableReclamations().ShouldHaveSingleItem().ShouldBe(owner);
+            await connection.ExecuteAsync(create, cancellationToken: guard.Token);
+            catalog.GetIndexRegistrations().Single(item => item.Definition.Name == "lost").RootPageId.ShouldNotBe(original.RootPageId);
             database.TableReclamation.RunBatch(guard.Token);
             database.DataStorage.GetOwnerIndexPageCount(owner).ShouldBe(before - SqlTableReclamation.BatchSize);
             using (var lease = TransactionCheckpointInterlock.ForStorage(database.DataStorage).Enter("PruneAfterCatalogDrop", cancellationToken: guard.Token))
@@ -70,6 +120,7 @@ public sealed partial class SqlJointTypeMigrationTests
 
             // Assert.
             database.IsOffline.ShouldBeFalse();
+            (await connection.QueryAsync(query, cancellationToken: guard.Token)).ShouldHaveSingleItem()[0].ShouldBe("needle");
             (await RowsAsync(writer, "SELECT COUNT(*) FROM items", guard.Token)).Single()[0].ShouldBe(2048L);
         });
     }

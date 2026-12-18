@@ -137,7 +137,7 @@ internal sealed partial class BlobBrowser
             }
 
             string summary = string.Format(CultureInfo.CurrentCulture,
-                uploaded == 1 ? Resources.UploadCompletedSingle : Resources.UploadCompleted, uploaded, FormatBytes(uploadedBytes));
+                uploaded == 1 ? Resources.UploadCompletedSingle : Resources.UploadCompleted, uploaded, Bytes.FormatSize(uploadedBytes, binary: false));
             if (skipped > 0)
             {
                 summary += " " + string.Format(CultureInfo.CurrentCulture, Resources.UploadSkippedSummary, skipped);
@@ -149,7 +149,7 @@ internal sealed partial class BlobBrowser
             message = new(ToolMessageSeverity.Warning, string.Format(CultureInfo.CurrentCulture,
                 Resources.UploadCancelled, uploaded, files.Length));
         }
-        catch (Exception exception) when (IsUploadFailure(exception))
+        catch (Exception exception) when (IsUploadFailure(session, exception))
         {
             message = new(ToolMessageSeverity.Error, string.Format(CultureInfo.CurrentCulture, Resources.UploadStopped,
                 currentName, WireSession.Describe(exception).TrimEnd('.'), uploaded, files.Length));
@@ -250,7 +250,7 @@ internal sealed partial class BlobBrowser
             RememberListFilter(panelId, prefix);
             return new ToolCommandResult(Panel: panel, Message: message);
         }
-        catch (Exception exception) when (IsUploadFailure(exception) || exception is OperationCanceledException)
+        catch (Exception exception) when (IsUploadFailure(session, exception) || exception is OperationCanceledException)
         {
             var severity = message.Severity == ToolMessageSeverity.Error ? ToolMessageSeverity.Error : ToolMessageSeverity.Warning;
             return new ToolCommandResult(Message: new(severity, string.Format(CultureInfo.CurrentCulture,
@@ -258,21 +258,8 @@ internal sealed partial class BlobBrowser
         }
     }
 
-    private static bool IsUploadFailure(Exception exception)
-        => WireSession.IsFailure(exception) || exception is IOException or UnauthorizedAccessException or ArgumentException;
-
-    private static string FormatBytes(long bytes)
-    {
-        ReadOnlySpan<string> units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
-        decimal size = bytes;
-        int unit = 0;
-        while (size >= 1000)
-        {
-            size /= 1000;
-            unit++;
-        }
-        return $"{size:0.#} {units[unit]}";
-    }
+    private static bool IsUploadFailure(WireSession session, Exception exception)
+        => session.IsFailure(exception) || exception is IOException or UnauthorizedAccessException or ArgumentException;
 
     private sealed record UploadFile(string Path, string Name, long Length);
 }

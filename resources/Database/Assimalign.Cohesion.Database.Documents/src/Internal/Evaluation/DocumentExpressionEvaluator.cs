@@ -209,6 +209,36 @@ internal sealed partial class DocumentExpressionEvaluator
                 ValidateInputs(binary.Right);
                 break;
             case OqlCallExpression call:
+                if (DocumentGeoShape.IsFunction(call.Name) && OqlFunctions.Find(call.Name)!.AcceptsArity(call.Arguments.Count) &&
+                    DocumentGeoShape.FixedArguments(call))
+                {
+                    ValidateInputs(call.Arguments[0]);
+                    _ = GeoShape(call);
+                    break;
+                }
+                if (DocumentPlanarShape.IsFunction(call.Name) && OqlFunctions.Find(call.Name)!.AcceptsArity(call.Arguments.Count) &&
+                    DocumentPlanarShape.FixedArguments(call))
+                {
+                    ValidateInputs(call.Arguments[0]);
+                    _ = PlanarShape(call);
+                    break;
+                }
+                if (DocumentVectors.IsDistance(call.Name) && call.Arguments.Count == 3)
+                {
+                    // Refuse explicit string operands even on empty inputs. A document
+                    // field that happens to contain a string is simply a non-vector.
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var operand = call.Arguments[i];
+                        if (!TryVectorInput(operand, out _)) { ValidateInputs(operand); }
+                        if (operand is OqlLiteralExpression or OqlParameterExpression && VectorOperand(operand, default, null) is string)
+                        { throw new DocumentPlanningException("CD02008", ErrorMessages.VectorString, operand.Location); }
+                    }
+                    ValidateInputs(call.Arguments[2]);
+                    if (call.Arguments[2] is OqlLiteralExpression or OqlParameterExpression)
+                    { _ = DocumentVectors.Similarity(Evaluate(call.Arguments[2], default) as string); }
+                    break;
+                }
                 foreach (var argument in call.Arguments) { ValidateInputs(argument); }
                 break;
         }

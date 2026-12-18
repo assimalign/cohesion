@@ -11,7 +11,7 @@ namespace Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 internal static class RecoveryJournalScenario
 {
-    internal static byte[] Create(int seed, int replayMode = 0)
+    internal static byte[] Create(int seed, int replayMode = 0, bool ordered = false)
     {
         var random = new Random(seed);
         var records = new List<JournalRecord>();
@@ -19,7 +19,7 @@ internal static class RecoveryJournalScenario
         void Add(long sequence, JournalRecordType type, long pageId = 0)
         {
             // File order, rather than LSN comparison, must decide the last applicable record.
-            lsn = random.Next(5) == 0 ? random.Next(1, 12) : lsn + 1;
+            lsn = !ordered && random.Next(5) == 0 ? random.Next(1, 12) : lsn + 1;
             records.Add(new JournalRecord(lsn, sequence, type, (PageId)pageId, default));
         }
 
@@ -56,6 +56,12 @@ internal static class RecoveryJournalScenario
                 _ => JournalRecordType.PageDelta,
             };
             Add(sequence, type, StorageRecovery.IsPageRecord(type) ? random.Next(0, 10) : 0);
+        }
+        if (ordered)
+        {
+            // Make every change applicable. Keep the final uncommitted image and the
+            // earlier rollbacks, including sequences committed after their rollback.
+            for (int sequence = 1; sequence <= 11; sequence++) { Add(sequence, JournalRecordType.CommitTransaction); }
         }
         // This uncommitted FPI follows committed changes on the shared page in every seed.
         Add(21, JournalRecordType.FullPageImage, 1);

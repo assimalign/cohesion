@@ -10,6 +10,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Units;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
@@ -140,6 +141,55 @@ public sealed class DocumentDatabaseNameTests : IDisposable
         var recreated = await engine.CreateDatabaseAsync("Sales", Token());
         recreated.Name.ToString().ShouldBe("Sales");
         await engine.DisposeAsync();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - Enumeration skips a name dropped after listing and continues without a failed open")]
+    public async Task GetDatabasesAsync_NameDroppedAfterListing_ShouldSkipItAndContinue()
+    {
+        // Arrange
+        var token = Token();
+        var strategy = new FaultInjectingJournalStorageStrategy();
+        await using var engine = DocumentDatabaseEngine.Create("names", new() { StorageStrategy = strategy });
+        await engine.CreateDatabaseAsync("alpha", token);
+        var middle = await engine.CreateDatabaseAsync("middle", token);
+        var last = await engine.CreateDatabaseAsync("zulu", token);
+        await middle.DisposeAsync();
+        await last.DisposeAsync();
+
+        // Act after the engine has captured the strategy's names but before it opens the second.
+        await using var databases = engine.GetDatabasesAsync(token).GetAsyncEnumerator();
+        (await databases.MoveNextAsync()).ShouldBeTrue();
+        databases.Current.Name.ToString().ShouldBe("alpha");
+        strategy.DropStorage("middle");
+
+        // Assert
+        (await databases.MoveNextAsync()).ShouldBeTrue();
+        databases.Current.Name.ToString().ShouldBe("zulu");
+        (await databases.MoveNextAsync()).ShouldBeFalse();
+        engine.FailedOpens.ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Documents] - Enumeration propagates a refused file set and records the failed open")]
+    public async Task GetDatabasesAsync_RefusedFileSet_ShouldThrowAndRecordFailure()
+    {
+        // Arrange
+        var token = Token();
+        await using (var first = CreateEngine(onDisk: true))
+        {
+            await first.CreateDatabaseAsync("legacy", token);
+        }
+        StorageFormatFiles.WriteVersion(Path.Combine(_rootPath, "legacy", "document.dat"), version: 4);
+        await using var engine = CreateEngine(onDisk: true);
+        await using var databases = engine.GetDatabasesAsync(token).GetAsyncEnumerator();
+
+        // Act
+        var refusal = await Should.ThrowAsync<DatabaseException>(async () => await databases.MoveNextAsync());
+
+        // Assert
+        refusal.InnerException.ShouldBeOfType<StorageFormatException>().FoundVersion.ShouldBe(4);
+        var failure = engine.FailedOpens.ShouldHaveSingleItem();
+        failure.Name.ToString().ShouldBe("legacy");
+        failure.ExceptionType.ShouldBe(nameof(DatabaseException));
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Documents] - Names: the engine lists a database once, by the name it was created with, however it was opened (#1392)")]
@@ -469,7 +519,7 @@ public sealed class DocumentDatabaseNameTests : IDisposable
         var identity = await WriteAsync(database, "acknowledged");
         await database.DisposeAsync();
         var full = new StorageIOException("Buffer pool is full and all pages are pinned.");
-        strategy.OpenFailure = wrapped ? new DatabaseException("Open failed.", full) : full;
+        strategy.OpenFailure = wrapped ? DatabaseException.CreateEngineFailure("CD06104", "Open failed.", full) : full;
 
         // Act
         var refusal = await Should.ThrowAsync<DatabaseException>(() => engine.OpenDatabaseAsync("sales", CancellationToken.None).AsTask());

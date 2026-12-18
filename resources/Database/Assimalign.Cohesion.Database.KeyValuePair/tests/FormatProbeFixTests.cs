@@ -136,5 +136,6 @@ public sealed class FormatProbeFixTests
         private StorageStream Open(bool catalog, string extension) => StorageStream.FromFile(Path.Combine(_root, "probe", (catalog ? "catalog" : "keyvalue") + "." + extension), FileMode.Open, FileShare.Read);
         public override void DropStorage(string databaseName) => throw new NotSupportedException();
         public override bool StorageExists(string databaseName, bool catalog) => true;
+        internal override IEnumerable<DatabaseName> GetDatabaseNames() => ["probe"];
     }
 }

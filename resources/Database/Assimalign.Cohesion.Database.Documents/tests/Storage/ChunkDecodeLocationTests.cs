@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading.Tasks;
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 using Shouldly;
 using Xunit;
@@ -27,7 +28,7 @@ public sealed class ChunkDecodeLocationTests
             bracket.Commit();
         }
         var content = new DocumentContentReference(DocumentStorage.PackLocation(location.PageId, location.SlotIndex),
-            payload.Length, ~DocumentContentChecksum.Append(uint.MaxValue, payload));
+            payload.Length, Crc32C.Compute(payload));
         var reader = await coordinator.BeginAsync(IsolationLevel.Snapshot);
         byte[] malformed = original.AsSpan().ToArray();
         malformed[17] = byte.MaxValue;

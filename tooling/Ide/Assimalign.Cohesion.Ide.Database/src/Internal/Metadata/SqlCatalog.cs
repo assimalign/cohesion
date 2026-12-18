@@ -25,7 +25,7 @@ internal sealed record SqlTableDetails(IReadOnlyList<SqlColumnMetadata> Columns,
 
 internal sealed record SqlColumnMetadata(string Name, long Position, string DataType, long? Length,
     long? Precision, long? Scale, long? DateTimePrecision, bool? Nullable, string? Default,
-    SqlIdentityMetadata? Identity);
+    SqlIdentityMetadata? Identity, string? ElementType = null);
 
 internal sealed record SqlIdentityMetadata(string? Generation, string? Start, string? Increment, string? Minimum,
     string? Maximum, bool? Cycle);
@@ -37,9 +37,12 @@ internal sealed record SqlForeignReference(SqlObjectName? Table, IReadOnlyList<s
     string? MatchOption, string? UpdateRule, string? DeleteRule);
 
 internal sealed record SqlIndexMetadata(string Name, IReadOnlyList<SqlIndexColumn> Keys, IReadOnlyList<string> Included,
-    bool Unique, bool PrimaryKey, string? Predicate, SqlOwnership? Ownership);
+    bool Unique, bool PrimaryKey, string? Predicate, string? Analyzer, SqlOwnership? Ownership)
+{
+    internal string Kind => Analyzer is null ? "BTREE" : "FULLTEXT";
+}
 
-internal sealed record SqlIndexColumn(string Name, bool Descending, string? NullPlacement);
+internal sealed record SqlIndexColumn(string Name, string? Direction, string? NullPlacement);
 
 internal sealed record SqlCheckMetadata(string Name, string? Clause, bool Deferrable, bool InitiallyDeferred);
 
@@ -52,6 +55,7 @@ internal sealed record SqlSequenceMetadata(string Name, string DataType, long Pr
 internal sealed record SqlFunctionMetadata(string Name, string Kind, string? ParameterTypes, string? ReturnType,
     string? Volatility, string? NullBehavior);
 
-internal sealed record SqlTypeMetadata(string Name, string BaseType);
+internal sealed record SqlTypeMetadata(string Name, string BaseType, string? Aliases, IReadOnlyList<string>? Labels,
+    SqlOwnership? Ownership);
 
-internal sealed record SqlDomainMetadata(string Name, string BaseType);
+internal sealed record SqlDomainMetadata(string Name, string BaseType, SqlOwnership Ownership);

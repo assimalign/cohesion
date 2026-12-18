@@ -49,6 +49,9 @@ internal class FakeTool : IQueryTool
         return [new ToolNode("root", "Root", "folder", false, "test", [])];
     }
 
+    public async ValueTask<TreeBranch> GetBranchAsync(ToolNodeId? parent, CancellationToken cancellationToken = default)
+        => new(await GetChildrenAsync(parent, cancellationToken).ConfigureAwait(false));
+
     public ValueTask<ToolPanel> OpenPanelAsync(ToolNodeId node, ToolActionId action,
         CancellationToken cancellationToken = default) => ValueTask.FromResult(Panel(10_001));
 

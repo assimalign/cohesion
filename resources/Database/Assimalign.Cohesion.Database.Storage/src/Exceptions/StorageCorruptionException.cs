@@ -25,6 +25,11 @@ public sealed class StorageCorruptionException : StorageException
     {
     }
 
+    internal StorageCorruptionException(string message, Exception inner)
+        : base(message, inner)
+    {
+    }
+
     /// <summary>
     /// Initializes a new <see cref="StorageCorruptionException"/> for a specific page.
     /// </summary>

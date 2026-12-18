@@ -8,6 +8,7 @@ Types for immutable coordinates and geometry structure.
 ```mermaid
 flowchart LR
     Root["Assimalign.Cohesion.Database"] --> Spatial["Database.Types.Spatial"]
+    Graph["Database.Graph"] --> Spatial
     Root --> Types["Database.Types"]
     Spatial --> Types
 ```
@@ -163,9 +164,10 @@ reference refusal without runtime code generation.
 in degrees. [Types](../../Assimalign.Cohesion.Database.Types/docs/DESIGN.md#spatial-values-and-interchange)
 already enforces finite coordinates, longitude in [−180,180], latitude in
 [−90,90], and SRID 4326 or 0. Documents can rely on that refusal. Graph
-can clamp raw ordinates before constructing the value. Spatial applies
+wraps longitude and validates latitude in GraphPoint. It passes the horizontal
+coordinate of either geographic SRID to the same spherical operations. Spatial applies
 the same extent checks to bare geographic positions. It
-performs no reprojection. Models remain independent of these operations.
+performs no reprojection.
 
 | Consumer semantics | Measurement | Source |
 |---|---|---|
@@ -401,6 +403,12 @@ and the Neo4j [station-to-office example](https://neo4j.com/docs/cypher-manual/c
 The NativeAOT sample checks both measurement models.
 
 ## Cell index
+
+[Graph point indexes](../../Assimalign.Cohesion.Database.Graph/docs/DESIGN.md#point-indexes)
+store one `CellAt` leaf per element version. Graph clamps Cartesian coordinates
+to the catalog extent and prefixes keys by the original SRID. Its spherical
+covers use a unit radius and angular distances. Only descendants can contain
+a stored leaf, so Graph scans `LeafRange` for each disjoint cover cell.
 
 `SpatialCellIndex` is a reusable, immutable definition. A model inserts one
 entry for each cell returned by `Cover`, with the row version's unsigned

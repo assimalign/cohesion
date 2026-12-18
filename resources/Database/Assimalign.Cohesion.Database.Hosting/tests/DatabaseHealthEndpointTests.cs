@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,6 +20,123 @@ namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
 public sealed class DatabaseHealthEndpointTests
 {
+    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Health: database conditions affect readiness only")]
+    [InlineData("healthy", "Healthy", "engineCount", "1")]
+    [InlineData("offline", "Unhealthy", "engine.0.offlineDatabases", "paused")]
+    [InlineData("failed open", "Unhealthy", "engine.0.failedOpenDatabases", "stored")]
+    [InlineData("held schema", "Degraded", "engine.0.provisioning.0.failureCode", "CS03105")]
+    [InlineData("provisioning", "Degraded", "engine.0.provisioning.0.state", "Running")]
+    [InlineData("provisioning failed", "Degraded", "engine.0.provisioning.0.failureCode", "CS03402")]
+    [InlineData("throwing inventory", "Unhealthy", null, null)]
+    [InlineData("zero engines", "Healthy", "engineCount", "0")]
+    public async Task AddHealthEndpoint_WithDatabaseConditions_ShouldKeepProcessHealthy(
+        string condition, string expectedStatus, string? dataKey, string? dataValue)
+    {
+        // Arrange
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var engine = new RecordingEngine("facts");
+        await using var database = new HealthDatabase(engine);
+        engine.Instances = [database];
+        switch (condition)
+        {
+            case "offline":
+                engine.Offline = [database.Name];
+                break;
+            case "failed open":
+                await Should.ThrowAsync<NotSupportedException>(() => engine.OpenDatabaseAsync("stored", guard.Token).AsTask());
+                engine.FailedOpens.ShouldHaveSingleItem();
+                break;
+            case "held schema":
+                database.HoldSchema();
+                break;
+            case "provisioning":
+            case "provisioning failed":
+                database.Provision(failed: condition == "provisioning failed");
+                break;
+            case "throwing inventory":
+                engine.InventoryException = new IOException("Cannot read /private/paused.db");
+                break;
+        }
+
+        for (int attempt = 1; ; attempt++)
+        {
+            Uri endpoint = TestHealthEndpoint.Create();
+            var builder = DatabaseApplication.CreateBuilder();
+            builder.Options.ReopenOfflineDatabases = false;
+            if (condition != "zero engines") { builder.AddEngine(engine); }
+            builder.AddHealthEndpoint(endpoint);
+            await using var application = builder.Build(guard.Token);
+            if (!await TestHealthEndpoint.TryBindAsync(((IHost)application).StartAsync(guard.Token), endpoint, attempt)) { continue; }
+            using var client = new HttpClient { BaseAddress = endpoint };
+
+            // Act / Assert
+            foreach (string path in new[] { "/healthz", "/readyz" })
+            {
+                var entries = await TestHealthEndpoint.ReadEntriesAsync(client, path, expectedStatus, guard.Token);
+                var aggregate = entries.GetProperty("database");
+                aggregate.GetProperty("status").GetString().ShouldBe(expectedStatus);
+                entries.GetProperty("database.accepting").GetProperty("status").GetString().ShouldBe("Healthy");
+                if (dataKey is null)
+                {
+                    aggregate.GetProperty("description").GetString().ShouldBe("The check threw an exception.");
+                }
+                else
+                {
+                    aggregate.GetProperty("data").GetProperty(dataKey).ToString().ShouldBe(dataValue);
+                }
+            }
+            int reads = engine.OfflineReads;
+            await TestHealthEndpoint.AssertLivenessAsync(client, "Healthy", guard.Token);
+            engine.OfflineReads.ShouldBe(reads);
+            return;
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Liveness: a failed or disposed outer host needs a restart")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Liveness_WithFailedOrDisposedHost_ShouldReportOnlyProcessFailure(bool failStart)
+    {
+        // Arrange
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var failure = new IOException("Cannot open /private/orders.db");
+        await using var engine = new RecordingEngine("orders");
+        engine.AddServer(owner => new RecordingServer([], engine: owner) { StartException = failStart ? failure : null });
+        var builder = DatabaseApplication.CreateBuilder();
+        builder.AddEngine(engine);
+        await using var application = builder.Build(guard.Token);
+        IHost host = application;
+
+        // Keep a real admin listener outside the host's rollback and disposal order.
+        for (int attempt = 1; ; attempt++)
+        {
+            Uri endpoint = TestHealthEndpoint.Create();
+            await using var listener = new DatabaseAdminEndpointService(endpoint, application.Context);
+            if (!await TestHealthEndpoint.TryBindAsync(listener.StartAsync(guard.Token), endpoint, attempt)) { continue; }
+            using var client = new HttpClient { BaseAddress = endpoint };
+            await TestHealthEndpoint.AssertLivenessAsync(client, "Healthy", guard.Token);
+
+            // Act
+            if (failStart)
+            {
+                (await Should.ThrowAsync<IOException>(() => host.StartAsync(guard.Token))).ShouldBeSameAs(failure);
+                application.Context.State.ShouldBe(HostState.Failed);
+            }
+            else
+            {
+                await host.StartAsync(guard.Token);
+                await host.StopAsync(guard.Token);
+                application.Context.State.ShouldBe(HostState.Stopped);
+                await TestHealthEndpoint.AssertLivenessAsync(client, "Healthy", guard.Token);
+                await host.DisposeAsync();
+            }
+
+            // Assert
+            await TestHealthEndpoint.AssertLivenessAsync(client, "Unhealthy", guard.Token);
+            return;
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Health: explicit endpoint answers probes with and without a control plane")]
     [InlineData(false)]
     [InlineData(true)]
@@ -61,6 +180,18 @@ public sealed class DatabaseHealthEndpointTests
             {
                 using HttpResponseMessage response = await client.GetAsync(path, guard.Token);
                 response.StatusCode.ShouldBe(HttpStatusCode.OK);
+                var report = JsonElement.Parse(await response.Content.ReadAsStringAsync(guard.Token));
+                report.GetProperty("status").GetString().ShouldBe("Healthy");
+                var tags = report.GetProperty("entries").EnumerateObject().ToDictionary(
+                    entry => entry.Name,
+                    entry => entry.Value.GetProperty("tags").EnumerateArray().ShouldHaveSingleItem().GetString());
+                if (path != "/livez")
+                {
+                    tags["database"].ShouldBe("ready");
+                    tags["database.accepting"].ShouldBe("ready");
+                }
+                if (path != "/readyz") { tags["database.process"].ShouldBe("live"); }
+                tags.Count.ShouldBe(path switch { "/healthz" => 3, "/readyz" => 2, _ => 1 });
             }
             await ((IHost)application).StopAsync(guard.Token);
             // A fresh connection observes listener shutdown without depending on the OS's

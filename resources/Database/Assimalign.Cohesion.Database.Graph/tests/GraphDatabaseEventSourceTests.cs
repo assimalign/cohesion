@@ -17,6 +17,7 @@ using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Graph.Internal;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Tests;
 
 using Assimalign.Cohesion.Database.Graph.Protocol;
 
@@ -33,7 +34,49 @@ namespace Assimalign.Cohesion.Database.Graph.Tests;
 [Collection(nameof(GraphDatabaseEventSourceCollection))]
 public sealed class GraphDatabaseEventSourceTests
 {
+    public GraphDatabaseEventSourceTests()
+    {
+        // A previous test may have reported any of these process-wide events.
+        GraphDatabaseEventSource.Log.ResetThrottlesForTest();
+    }
+
     private static readonly string[] _sessionClosedPayload = ["sessionId", "reason", "durationMilliseconds"];
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each repeatable event has its own interval and exact total")]
+    public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
+    {
+        var source = GraphDatabaseEventSource.Log;
+        await using var engine = GraphDatabaseEngine.Create(UniqueEngineName(), new GraphDatabaseEngineOptions());
+        var session = new StubServerSession();
+        var database = new DatabaseName("db");
+        var failure = new DatabaseParseException("syntax", [new Types.Diagnostic { Code = "CG00003", Severity = Types.DiagnosticSeverity.Error }]);
+
+        EventThrottleAssertions.Verify(source, 2, EventLevel.Warning, () => source.TotalRejectedSessions,
+            timestamp => source.SessionRejected(engine, "SessionLimit", 1, 1, timestamp));
+        EventThrottleAssertions.Verify(source, 3, EventLevel.Warning, () => source.TotalRefusedHandshakes,
+            timestamp => source.HandshakeRefused(session, "db", "user", ProtocolErrorCode.AuthenticationFailed, "refused", timestamp));
+        EventThrottleAssertions.Verify(source, 4, EventLevel.Warning, () => source.TotalHandshakeTimeouts,
+            timestamp => source.HandshakeTimedOut(session, TimeSpan.FromSeconds(1), timestamp));
+        EventThrottleAssertions.Verify(source, 6, EventLevel.Warning, () => source.TotalProtocolViolations,
+            timestamp => source.SessionProtocolViolation(session, "violation", timestamp));
+        EventThrottleAssertions.Verify(source, 12, EventLevel.Error, () => source.TotalStatementParseFailures,
+            timestamp => source.StatementParseFailed(session, database, failure, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - Each unexpected session fault remains visible")]
+    public void SessionFaulted_RepeatedFault_ShouldReportBothOccurrences()
+    {
+        var source = GraphDatabaseEventSource.Log;
+        var session = new StubServerSession();
+        var failure = new InvalidOperationException("failure");
+        using var recorder = new Assimalign.Cohesion.Testing.EventSourceRecorder(source, EventLevel.Error);
+
+        source.SessionFaulted(session, failure);
+        source.SessionFaulted(session, failure);
+
+        recorder.Events.Count(e => e.EventId == 7 && Equals(e.Payload![0], session.Id)).ShouldBe(2);
+        recorder.Events.ShouldNotContain(e => e.EventId == 0);
+    }
 
     [Fact(DisplayName = "Cohesion Test [Database.Graph] - GraphDatabaseEventSource: Should be named for its assembly")]
     public void GetName_GraphDatabaseEventSource_ShouldEqualAssemblyName()
@@ -125,8 +168,8 @@ public sealed class GraphDatabaseEventSourceTests
         recorder.Events.Where(e => e.EventId == 2 && Equals(e.Payload![0], engineName)).ShouldHaveSingleItem();
         rejected.EventName.ShouldBe("SessionRejected");
         rejected.Level.ShouldBe(EventLevel.Warning);
-        rejected.PayloadNames.ShouldBe(["engineName", "reason", "activeSessions", "maxSessions"]);
-        rejected.Payload.ShouldBe([engineName, "SessionLimit", 1, 1]);
+        rejected.PayloadNames.ShouldBe(["engineName", "reason", "activeSessions", "maxSessions", "suppressedCount"]);
+        rejected.Payload.ShouldBe([engineName, "SessionLimit", 1, 1, 0]);
         GraphDatabaseEventSource.Log.TotalRejectedSessions.ShouldBe(rejectedBefore + 1);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
@@ -184,7 +227,7 @@ public sealed class GraphDatabaseEventSourceTests
         var refused = recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem();
         refused.EventName.ShouldBe("HandshakeRefused");
         refused.Level.ShouldBe(EventLevel.Warning);
-        refused.PayloadNames.ShouldBe(["sessionId", "database", "principal", "code", "detail"]);
+        refused.PayloadNames.ShouldBe(["sessionId", "database", "principal", "code", "detail", "suppressedCount"]);
         refused.Payload![1].ShouldBe(refusal == "StartupExpected" ? string.Empty : database);
         refused.Payload[2].ShouldBe(refusal == "StartupExpected" ? string.Empty : "mallory");
         refused.Payload[3].ShouldBe(code);
@@ -212,7 +255,7 @@ public sealed class GraphDatabaseEventSourceTests
         var timedOut = recorder.Events.Where(e => IsFor(e, 4, sessionId)).ShouldHaveSingleItem();
         timedOut.EventName.ShouldBe("HandshakeTimedOut");
         timedOut.Level.ShouldBe(EventLevel.Warning);
-        timedOut.PayloadNames.ShouldBe(["sessionId", "timeoutMilliseconds"]);
+        timedOut.PayloadNames.ShouldBe(["sessionId", "timeoutMilliseconds", "suppressedCount"]);
         timedOut.Payload![1].ShouldBe(200d);
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("HandshakeTimedOut");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -269,7 +312,7 @@ public sealed class GraphDatabaseEventSourceTests
 
         // Assert
         var refused = recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem();
-        refused.Payload.ShouldBe([sessionId, new string('d', 256) + "...", new string('p', 256) + "...", nameof(ProtocolErrorCode.UnsupportedVersion), error.Message]);
+        refused.Payload.ShouldBe([sessionId, new string('d', 256) + "...", new string('p', 256) + "...", nameof(ProtocolErrorCode.UnsupportedVersion), error.Message, 0]);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
 
@@ -328,7 +371,7 @@ public sealed class GraphDatabaseEventSourceTests
         var violation = recorder.Events.Where(e => IsFor(e, 6, sessionId)).ShouldHaveSingleItem();
         violation.EventName.ShouldBe("SessionProtocolViolation");
         violation.Level.ShouldBe(EventLevel.Warning);
-        violation.PayloadNames.ShouldBe(["sessionId", "exceptionMessage"]);
+        violation.PayloadNames.ShouldBe(["sessionId", "exceptionMessage", "suppressedCount"]);
         violation.Payload![1].ShouldBe(error.Message);
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("ProtocolViolation");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -407,6 +450,7 @@ public sealed class GraphDatabaseEventSourceTests
     {
         // Arrange
         string[] counters = ["current-server-sessions", "total-server-sessions", "total-rejected-sessions",
+            "total-refused-handshakes", "total-handshake-timeouts", "total-protocol-violations", "total-statement-parse-failures",
             "path-execute-calls", "path-encode-calls", "path-send-calls", "path-execute-milliseconds",
             "path-encode-milliseconds", "path-send-milliseconds"];
 
@@ -616,8 +660,8 @@ public sealed class GraphDatabaseEventSourceTests
         var failed = recorder.Events.Where(e => e.EventId == 12 && Equals(e.Payload![0], sessionId)).ShouldHaveSingleItem();
         failed.EventName.ShouldBe("StatementParseFailed");
         failed.Level.ShouldBe(EventLevel.Error);
-        failed.PayloadNames.ShouldBe(["sessionId", "database", "code", "exceptionType"]);
-        failed.Payload.ShouldBe([sessionId, GraphServerHarness.DatabaseName, "CG00008", typeof(DatabaseParseException).FullName]);
+        failed.PayloadNames.ShouldBe(["sessionId", "database", "code", "exceptionType", "suppressedCount"]);
+        failed.Payload.ShouldBe([sessionId, GraphServerHarness.DatabaseName, "CG00008", typeof(DatabaseParseException).FullName, 0]);
         failed.Payload!.OfType<string>().ShouldNotContain(error.Message, "A parse error quotes the statement; the event writes its type only.");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
 
@@ -649,7 +693,7 @@ public sealed class GraphDatabaseEventSourceTests
         recorder.Events.ShouldNotContain(e => e.EventId == 12);
         long sessionNumber = (long)root.Events.Where(e => e.EventId == 23 && Equals(e.Payload![0], engineName)).ShouldHaveSingleItem().Payload![2]!;
         var failed = root.Events.Where(e => e.EventId == 28 && Equals(e.Payload![1], sessionNumber)).ShouldHaveSingleItem();
-        failed.PayloadNames.ShouldBe(["database", "sessionNumber", "requestKind", "code", "exceptionType", "durationMilliseconds"]);
+        failed.PayloadNames.ShouldBe(["database", "sessionNumber", "requestKind", "code", "exceptionType", "durationMilliseconds", "suppressedCount"]);
         failed.Payload![3].ShouldBe("CG00008");
         failed.Payload![4].ShouldBe(typeof(DatabaseParseException).FullName);
         failed.Payload!.OfType<string>().ShouldNotContain(failure.Message);

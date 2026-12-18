@@ -120,7 +120,9 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     /// </remarks>
     public IReadOnlyList<DatabaseOpenFailure> FailedOpens => IsDisposed ? Array.Empty<DatabaseOpenFailure>() : Volatile.Read(ref _failedOpens);
 
-    /// <summary>Gets a new read-only snapshot of open database instances, including offline instances.</summary>
+    /// <summary>
+    /// Gets a read-only snapshot of only the databases already open, including offline instances.
+    /// </summary>
     /// <remarks>
     /// Never opens, reopens or waits for a database, takes no engine lock, and excludes instances
     /// whose close has started. Stored databases this process has not opened are absent. A disposed
@@ -681,13 +683,21 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Enumerates the logical databases the engine manages. The engine state and the token are
-    /// checked when the call is made, not when the enumeration starts.
+    /// Enumerates all open and stored databases, opening each through <see cref="OpenDatabaseAsync"/>.
+    /// The engine checks disposal and cancellation when called.
     /// </summary>
     /// <param name="cancellationToken">Cancels the enumeration.</param>
-    /// <returns>An async sequence of the databases.</returns>
-    /// <exception cref="ObjectDisposedException">The engine has been disposed when the call is made.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled when the call is made.</exception>
+    /// <returns>Each database once, with its original spelling, in ordinal name order ignoring case.</returns>
+    /// <exception cref="ObjectDisposedException">The engine was disposed before or during enumeration.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled before or during enumeration.</exception>
+    /// <exception cref="DatabaseException">A database open failed for a reason other than absence.</exception>
+    /// <remarks>
+    /// The engine combines open and stored names, ignoring case when removing duplicates. It skips
+    /// a name only when the open throws <see cref="DatabaseNotFoundException"/>, as after a drop
+    /// or an unfinished creation. Other failures propagate. Opening every stored database runs
+    /// recovery and may wait for another open. Use <see cref="OpenDatabases"/> for a snapshot of
+    /// open instances without recovery or I/O.
+    /// </remarks>
     public IAsyncEnumerable<DatabaseInstance> GetDatabasesAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
@@ -696,7 +706,7 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Attempts to retrieve an open database by name without throwing when it is not open.
+    /// Looks up a database only among those already open. This method never opens a stored database.
     /// </summary>
     /// <param name="name">The name of the database.</param>
     /// <param name="database">When this method returns true, the database.</param>
@@ -1827,14 +1837,9 @@ public abstract class DatabaseEngine : IAsyncDisposable, IDisposable
     private static string? GetStructuredFailureCode(Exception error)
     {
         if (error is DatabaseCorruptionException corruption) { return corruption.Code; }
-        if (error is DatabaseOfflineException offline) { return offline.Code; }
         if (error is StorageFormatException) { return StorageFormatException.ErrorCode; }
         if (error is StorageOfflineException) { return StorageOfflineException.ErrorCode; }
-        if (error is DatabaseException databaseError)
-        {
-            for (int index = 0; index < databaseError.Diagnostics.Count; index++)
-            { if (databaseError.Diagnostics[index].Code is { } code) { return code; } }
-        }
+        if (error is DatabaseException databaseError) { return databaseError.Diagnostics[0].Code; }
         return error is StorageTempException storageError ? storageError.Code : null;
     }
 

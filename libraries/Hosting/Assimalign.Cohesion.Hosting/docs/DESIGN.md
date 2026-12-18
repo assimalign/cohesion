@@ -3,10 +3,7 @@
 ## Design intent
 
 The Hosting package coordinates a host lifetime. Applications compose their own policies as
-host services. The App kernel agent supplies the platform runtime contract through
-`HostContext.ProgramRuntime`; hosting builders and service factories can read it during composition.
-The common startup path invokes the agent's managed connection seam before starting hosted services.
-See [Hosting.Agent design](../../Assimalign.Cohesion.Hosting.Agent/docs/DESIGN.md).
+host services.
 
 ## Lifecycle coordinator
 
@@ -190,7 +187,7 @@ Both base classes signal their work token and join the real work. Cooperative ca
 clean stop; other faults surface to the host. A timed-out join retains run state so a later stop can
 join the same work.
 
-Hosting depends on Core and Hosting.Agent and ships in the base `Assimalign.Cohesion.App` framework.
+Hosting depends on Core and ships in the base `Assimalign.Cohesion.App` framework.
 
 ## Non-goals
 
@@ -207,6 +204,89 @@ Host environment predicates use ordinal case-insensitive matching. `IsLocal()` i
 developer-machine environment; `IsDevelopment()` identifies an ordinary deployable environment
 and grants no developer-only fallback. Names come from `AppEnvironment.Keys`; plain-host and
 Core unset defaults remain Production.
+
+## Development files
+
+In `Local`, each participating host can publish files for developer tools. Build configuration
+does not affect this decision. The host reads `Cohesion:DevelopmentFiles` once at build time.
+Only Boolean `false` opts out. A missing user profile or an empty collection produces no folder.
+
+The [DevelopmentFiles module](../shared/DevelopmentFiles) supplies the publisher, manifest,
+directory reader and common JSON rules as shared source. Each host owns its file formats
+and links them with its IDE tool. The generic host has no publication policy or resource
+dependencies. Each runtime owns its sequence counter, per-host lock, messages and event source.
+
+A host reserves `<pid>-<application>.<host>[.<sequence>]` under `~/.cohesion/run/`. For this
+name the publisher takes the first 64 characters of the entry assembly name and replaces
+characters outside `[A-Za-z0-9._-]` with underscores. The manifest keeps the full name.
+The first publisher of each kind omits the sequence. Independent counters let hosts in the
+same process start and stop separately, as in this example.
+
+```
+~/.cohesion/run/
+  48213-BookStore.web/
+    web.json
+    manifest.json
+  48213-BookStore.database/
+    database.json
+    manifest.json
+  48213-BookStore.database.1/
+    database.json
+    manifest.json
+```
+
+The [manifest](../../../../assets/schemas/development.manifest.schema.json) identifies the
+process by PID and UTC start time and records the application, host, optional environment
+and Cohesion version, and up to 16 distinct file names in publication order. Names contain
+1–64 lowercase ASCII letters, digits, dots or hyphens. A leading dot and `manifest.json`
+are reserved. The manifest is limited to 64 KiB and each listed file to 1 MiB. Invalid
+names or an oversized set fail the whole publication. Each JSON document carries its own
+`"schema": 1`. Readers reject malformed UTF-8, duplicate properties, unsupported versions
+and known strings over 512 characters. They ignore unknown properties.
+
+The manifest determines when a folder becomes visible to readers.
+
+```mermaid
+sequenceDiagram
+    participant Host as Local host
+    participant Folder as Host folder
+    participant Tool as IDE tool
+    Host->>Folder: Flush and move each named file
+    alt Publisher commits first
+        Host->>Folder: Move manifest.json into place
+        Tool->>Folder: Read manifest and check process
+        Tool->>Folder: Read a listed file
+        Host->>Folder: Delete manifest.json on stop
+    else Stop begins first
+        Host->>Folder: Discard temporary manifest
+    end
+    Host->>Folder: Delete named files and folder
+```
+
+After startup the publisher validates the set, prepares the root, sweeps stale folders and
+prepares its own folder. It refuses linked directories. Unix directories use `0700` and
+files `0600`. For each file it creates a unique temporary file in the destination folder,
+flushes to disk and moves it atomically. The final move of `manifest.json` takes the same
+lock as stop. If stop won, the publisher cleans up without exposing a manifest. Otherwise
+stop removes the manifest first, the files the host published next, then the folder. A
+missing folder is harmless. File-system failures produce host diagnostics and leave the
+application running.
+
+The sweep considers only unlinked directories beginning with a positive PID and a hyphen.
+A dead PID suffices even if the writer crashed before committing. For a live PID, the
+manifest must name the same PID and its UTC start time must differ by more than two
+seconds. The tolerance accounts for differences in observed boot time on Linux. Uncertain
+ownership leaves the folder in place. Cleanup deletes every entry directly inside the folder
+that is neither a directory nor a link, then tries to remove the empty folder. Unlinking a
+FIFO or a socket never opens it, so no native file-type check is needed. Cleanup skips links,
+nested directories and files in the root, and a folder that still holds one stays.
+
+IDE tools read a bounded, privately writable manifest, check liveness and read only a listed
+file. Both reads reject links and group or other write access on Unix. A concurrent shutdown
+can remove a file between reads, so the tool skips incomplete folders and retries on a later scan.
+See [Web.Hosting](../../../../resources/Web/Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#development-files)
+and [Database.Hosting](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#development-files)
+for the host-specific snapshots.
 
 ## Startup-hook rejection (Phase 29)
 

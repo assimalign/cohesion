@@ -137,13 +137,15 @@ rows are checked for visibility and the complete WHERE condition is applied.
 
 For SELECT, subqueries and join inputs, a unique B-tree seek wins when
 WHERE binds every key by equality to a literal or parameter. Otherwise,
-if WHERE narrows the chosen B-tree, the spatial index wins only when its
-posting count bound is smaller than the B-tree range count. Ties keep the
+if WHERE narrows the chosen B-tree, SQL compares its range count with the
+spatial posting count bound. An incomplete B-tree count is extended once
+before it can beat the spatial index. The smaller count wins, using the
+planner's estimate if the extension hits a resource limit. Ties keep the
 B-tree. An eligible spatial index wins over a scan or an unbounded index.
 
 EXPLAIN shows SpatialIndexScan or explains why the spatial index was
-unused. When it loses to a B-tree, EXPLAIN identifies the unique seek or
-shows both counts. A spatial count marked >= stopped early.
+unused. It identifies a unique seek or shows both counts when comparing
+indexes. A count marked `>=` is a lower bound.
 EXPLAIN ANALYZE also reports overflow_candidates. The exact plan handles
 mismatched SRIDs (checked again for each parameter binding), NULL, empty or
 invalid inputs, a negative or nonfinite distance, an invalid spheroid option,
@@ -3677,7 +3679,7 @@ NOT NULL, CHECK, domain or identity failures on SET NULL/DEFAULT rows, following
 executor/nodeModifyTable.c:2371-2383 and utils/adt/ri_triggers.c:887,923-955. A retained failure
 performs no further parent-row locking, so a stale matched parent cannot mask the statement error.
 CS04064 identifies actual target-version conflicts. Cascade snapshot crosschecks and matched-parent
-version checks retain plain DML's uncoded transaction-abort contract, as do host-ended transactions
+version checks retain plain DML's CS04005 transaction-abort diagnostic, as do host-ended transactions
 and abandoned lock owners. The
 [review regression corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeReviewRegressionTests.cs)
 pins these conditions and unchanged tables on refusal.
@@ -8120,8 +8122,8 @@ without a separate wire field. Results are returned only after the complete stat
 ### Probe costs and SELECT analysis (#1522, D3)
 
 No persisted statistics or standalone ANALYZE maintenance exists. Candidate index ranges are
-counted under the statement snapshot with limits of 512 physical entries and 32 page visits;
-invisible entries and the stopping key consume physical work. An unfinished count is a lower
+counted under the statement snapshot with initial limits of 512 physical entries and 32 page visits.
+Invisible entries and the stopping key consume physical work. An unfinished count is a lower
 bound, explicitly labelled in EXPLAIN. A selected index range of at most 16 candidates needs
 no base-table count. Join estimates are collected only for hash or competing index choices;
 complete unique probes need none. Counting uses the tree read latch and validates catalog

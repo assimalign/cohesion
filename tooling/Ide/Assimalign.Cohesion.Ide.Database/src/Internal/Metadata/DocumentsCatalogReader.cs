@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Client;
 using Assimalign.Cohesion.Database.Language;
-using Assimalign.Cohesion.Database.Protocol;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
@@ -35,20 +34,8 @@ internal static class DocumentsCatalogReader
     internal static async ValueTask<DocumentsCatalog> ReadAsync(DocumentConnection connection,
         CancellationToken cancellationToken = default)
     {
-        DocumentResultSet rows;
-        try
-        {
-            rows = await connection.QueryAsync("SELECT * FROM COHESION_SCHEMA.COLLECTIONS", cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (DocumentClientException error) when (error.Code == ProtocolErrorCode.ExecutionFailure
-            && error.Diagnostics is [{ Code: "CD01002" }])
-        {
-            // COLLECTIONS is the statement's only source. CD01002 means the server could not resolve it.
-            var names = await connection.GetCollectionsAsync(cancellationToken).ConfigureAwait(false);
-            return new([.. names.Select(name => new DocumentCollectionMetadata(name))], HasMetadata: false);
-        }
-
+        var rows = await connection.QueryAsync("SELECT * FROM COHESION_SCHEMA.COLLECTIONS", cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
         var indexes = await connection.QueryAsync("SELECT * FROM COHESION_SCHEMA.INDEXES", cancellationToken: cancellationToken)
             .ConfigureAwait(false);
         var byCollection = indexes.Documents.ToLookup(row => Text(row, "COLLECTION_NAME"), StringComparer.Ordinal);
@@ -57,10 +44,22 @@ internal static class DocumentsCatalogReader
             string name = Text(row, "COLLECTION_NAME");
             return new DocumentCollectionMetadata(name, Text(row, "COLLECTION_CATALOG"), Text(row, "OWNER"),
                 row.GetProperty("OWNING_SCHEMA").GetString(), row.GetProperty("INDEX_COUNT").GetInt32(),
-                [.. byCollection[name].Select(index => new DocumentIndexMetadata(Text(index, "INDEX_NAME"),
-                    string.Join(", ", index.GetProperty("PATHS").EnumerateArray().Select(path => path.GetString())),
-                    index.GetProperty("IS_UNIQUE").GetBoolean(), index.GetProperty("INCLUDE_MISSING").GetBoolean()))]);
-        })], HasMetadata: true);
+                [.. byCollection[name].Select(ReadIndex)]);
+        })]);
+    }
+
+    private static DocumentIndexMetadata ReadIndex(JsonElement index) => new(
+        Text(index, "INDEX_NAME"), Text(index, "INDEX_KIND"),
+        string.Join(", ", index.GetProperty("PATHS").EnumerateArray().Select(path => path.GetString())),
+        index.GetProperty("IS_UNIQUE").GetBoolean(), index.GetProperty("INCLUDE_MISSING").GetBoolean(),
+        Optional(index, "ANALYZER")?.GetString(), Optional(index, "DIMENSION")?.GetInt32(),
+        Optional(index, "SIMILARITY")?.GetString(), Optional(index, "MIN")?.GetDouble(),
+        Optional(index, "MAX")?.GetDouble(), Optional(index, "BITS")?.GetInt32());
+
+    private static JsonElement? Optional(JsonElement row, string property)
+    {
+        var value = row.GetProperty(property);
+        return value.ValueKind == JsonValueKind.Null ? null : value;
     }
 
     internal static async ValueTask<DocumentFieldSample> ReadFieldsAsync(DocumentConnection connection, string collection,

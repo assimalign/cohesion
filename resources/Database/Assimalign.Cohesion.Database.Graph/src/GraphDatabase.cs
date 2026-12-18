@@ -90,6 +90,15 @@ public sealed partial class GraphDatabase : DatabaseInstance
         var recovery = recover ? Coordinator.AnalyzeAndScrub() : null;
         Catalog = GraphCatalog.Open(storage, Coordinator);
         Store = GraphStore.Open(storage, Coordinator);
+        Store.AnalyzeText = AnalyzeText;
+        Store.ReadPointKey = (name, snapshot, record) =>
+            Catalog.FindIndex(name, snapshot) is { Kind: GraphIndexKind.Point } index
+                ? GraphPointCells.Member(index, record)
+                : throw DatabaseException.CreateGraphFailure("CG06006", ErrorMessages.TextIndexKindInvalid);
+        Store.ReadVector = (name, snapshot, record) =>
+            Catalog.FindIndex(name, snapshot) is { Kind: GraphIndexKind.Vector } index
+                ? GraphVectors.Member(index, record)
+                : throw DatabaseException.CreateGraphFailure("CG06006", ErrorMessages.VectorIndexUnavailable);
         Store.IndexBuildStarted = owner => GraphDatabaseEventSource.Log.IndexBuildBegan(storage, owner);
         Store.IndexBuildStopped = (owner, succeeded) => GraphDatabaseEventSource.Log.IndexBuildEnded(storage, owner, succeeded);
         Store.IndexPagesReclaimed = (owner, pages) => GraphDatabaseEventSource.Log.PagesReclaimed(storage, owner, pages);
@@ -142,7 +151,11 @@ public sealed partial class GraphDatabase : DatabaseInstance
                 throw new DatabaseException(message, [new Diagnostic
                 { Code = formatCode, Message = message, Severity = DiagnosticSeverity.Error }], exception);
             }
-            throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenRefused, name, exception.Message), exception);
+            string code = exception is Indexing.IndexFormatException
+                ? Indexing.IndexFormatException.ErrorCode
+                : Assimalign.Cohesion.Database.Storage.StorageCorruptionException.ErrorCode;
+            throw DatabaseException.CreateEngineFailure(code,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DatabaseOpenRefused, name, exception.Message), exception);
         }
 
     }
@@ -347,7 +360,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         {
             await LockWriterAsync(operation, cancellationToken).ConfigureAwait(false);
             bool found = Store.FindNode(id.Value, operation.Context.Snapshot) is not null;
-            if (Store.HasTextIndexes)
+            if (Store.HasBudgetedIndexes)
             {
                 var budget = operation.EnsureQueryBudget();
                 using var memory = new GraphMemoryOwner(budget.Memory);
@@ -411,7 +424,13 @@ public sealed partial class GraphDatabase : DatabaseInstance
         {
             await LockWriterAsync(operation, cancellationToken).ConfigureAwait(false);
             bool found = Store.FindRelationship(id.Value, operation.Context.Snapshot) is not null;
-            await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken).ConfigureAwait(false);
+            if (Store.HasSearchIndexes)
+            {
+                var budget = operation.EnsureQueryBudget();
+                using var memory = new GraphMemoryOwner(budget.Memory);
+                await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken, budget.Consume, memory.Add).ConfigureAwait(false);
+            }
+            else { await Store.DeleteRelationshipAsync(id.Value, operation.Context, cancellationToken).ConfigureAwait(false); }
             return found;
         }, cancellationToken);
 
@@ -443,7 +462,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         RequireOwnSession(session);
         if (traversal.MaxDepth < 0 || !Enum.IsDefined(traversal.Direction))
         {
-            throw new DatabaseException(ErrorMessages.GraphDatabaseTraverseAsyncDatabase);
+            throw DatabaseException.CreateEngineFailure("CG05001", ErrorMessages.GraphDatabaseTraverseAsyncDatabase);
         }
         // Materialize in one statement snapshot, then release the transaction.
         // Each node is visited once; the start is seeded as visited and never emitted.
@@ -517,7 +536,7 @@ public sealed partial class GraphDatabase : DatabaseInstance
         ArgumentNullException.ThrowIfNull(session);
         if (!ReferenceEquals(session.Database, this))
         {
-            throw new DatabaseException(ErrorMessages.DatabaseRequireOwnSessionDatabase);
+            throw DatabaseException.CreateEngineFailure("CG07005", ErrorMessages.DatabaseRequireOwnSessionDatabase);
         }
         session.ThrowIfNotOpen();
         return session;
@@ -536,10 +555,11 @@ public sealed partial class GraphDatabase : DatabaseInstance
             ValidateClosedNodeWrite(operation, labels, properties, false, token);
         }
         else { await ValidateOpenNodeAsync(operation, labels, properties, token).ConfigureAwait(false); }
-        if (Store.HasTextIndexes)
+        if (Store.HasBudgetedIndexes)
         {
             var budget = operation.EnsureQueryBudget();
             using var memory = new GraphMemoryOwner(budget.Memory);
+            if (Store.HasVectorIndexes) { memory.Add(GraphStore.VectorWorkspace); }
             return Materialize(await Store.CreateNodeAsync(new StoredGraphNode((ulong)DataStorage.ReserveTransactionSequence(), labels, properties ?? new Dictionary<string, object?>()),
                 NodeLabelIds(labels, operation), operation.Context, token, budget.Consume, memory.Add).ConfigureAwait(false));
         }
@@ -626,6 +646,15 @@ public sealed partial class GraphDatabase : DatabaseInstance
             typeId = await ValidateOpenRelationshipAsync(operation, type, properties, token, edgeType).ConfigureAwait(false);
         }
         Action<StoredGraphNode, StoredGraphNode>? validate = edgeType is null ? null : EdgeEndpointValidator(edgeType, properties);
+        if (Store.HasSearchIndexes)
+        {
+            var budget = operation.EnsureQueryBudget();
+            using var memory = new GraphMemoryOwner(budget.Memory);
+            if (Store.HasVectorIndexes) { memory.Add(GraphStore.VectorWorkspace); }
+            return Materialize(await Store.CreateRelationshipAsync(new StoredGraphRelationship((ulong)DataStorage.ReserveTransactionSequence(),
+                from.Value, to.Value, type, properties ?? new Dictionary<string, object?>()), typeId, operation.Context, token, validate,
+                budget.Consume, memory.Add).ConfigureAwait(false));
+        }
         return Materialize(await Store.CreateRelationshipAsync(new StoredGraphRelationship((ulong)DataStorage.ReserveTransactionSequence(), from.Value, to.Value, type, properties ?? new Dictionary<string, object?>()), typeId, operation.Context, token, validate).ConfigureAwait(false));
     }
 
@@ -742,8 +771,9 @@ public sealed partial class GraphDatabase : DatabaseInstance
         byte or short => DatabaseType.Int16, ushort or int => DatabaseType.Int32, uint or long => DatabaseType.Int64,
         float => DatabaseType.Float32, double => DatabaseType.Float64, decimal or ulong => DatabaseType.Decimal,
         string => DatabaseType.String,
-        DatabaseVector or DatabaseGeometry or DatabaseGeography or Array => throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.VectorUnsupported),
-        _ => throw new DatabaseException(ErrorMessages.GraphDatabaseTypeOfDatabase),
+        DatabaseVector => DatabaseType.Vector, GraphPoint => DatabaseType.Geometry,
+        DatabaseGeometry or DatabaseGeography or Array => throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.PropertyKindUnsupported),
+        _ => throw DatabaseException.CreateEngineFailure("CG03003", ErrorMessages.GraphDatabaseTypeOfDatabase),
     };
 
     internal static bool SupportsPropertyType(DatabaseType type) => GraphPropertyType.Supports(type);

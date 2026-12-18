@@ -383,6 +383,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         // Assert: the coded refusal, carried through the engine's own format error
         // with the index manager's as its cause.
         refusal.ShouldBeOfType<SqlDataStorageFormatException>();
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06101");
         refusal.Message.ShouldStartWith($"Database '{testDatabase}' uses data-storage format 50, but one of its index trees does not: ", Case.Sensitive);
         refusal.Message.ShouldContain(IndexFormatException.ErrorCode + ": Index '", Case.Sensitive);
         refusal.Message.ShouldContain("uses B-tree page format 1, but this engine supports only format 3", Case.Sensitive);
@@ -421,6 +422,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
 
         // Assert
         refusal.ShouldBeOfType<SqlDataStorageFormatException>();
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CK06001");
         refusal.Message.ShouldStartWith(
             $"Database '{testDatabase}' cannot be opened: its {role} file set '{storageName}' was refused. {StorageFormatException.ErrorCode}: ",
             Case.Sensitive);
@@ -766,6 +768,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
         public override void DropStorage(string databaseName) => _inner.DropStorage(databaseName);
 
         public override bool StorageExists(string databaseName, bool catalog) => _inner.StorageExists(databaseName, catalog);
+        internal override IEnumerable<DatabaseName> GetDatabaseNames() => _inner.GetDatabaseNames();
     }
 
     private static async Task<int[]> IdsAsync(SqlDatabaseSession session, string sql, object parameter)
