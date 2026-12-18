@@ -3,11 +3,12 @@
 ## Direction and scope
 
 The package implements design item 39 and replaces the retired `extensions/dotnet` scaffold.
-It owns eight short names. These are `cohesion-app`, `cohesion-web`, `cohesion-spa`, `cohesion-database`,
-`cohesion-secretstore`, `cohesion-configurationstore`, `cohesion-identityhub` and `cohesion-rezolvr`.
+It owns ten short names. These are `cohesion-app`, `cohesion-library`, `cohesion-console`,
+`cohesion-web`, `cohesion-spa`, `cohesion-database`, `cohesion-secretstore`,
+`cohesion-configurationstore`, `cohesion-identityhub` and `cohesion-rezolvr`.
 
 There is no runtime API or assembly reference surface for this package.
-The package is L1 tooling; its output consumes the corresponding resource-area SDKs and frameworks.
+The package is L1 tooling. Its output consumes the base SDK or a resource-area SDK.
 The CLI wrapper belongs to item 40, and further resource-area templates are deferred until their
 SDKs mature.
 
@@ -20,8 +21,8 @@ SDKs mature.
 Each identity is unique and each template supports `-n`. The only framework choice is `net11.0`.
 The package project disables default item discovery, so embedded executable programs never compile
 into the packaging assembly. NuGet's default exclusions are disabled to retain `.gitignore`.
-The package contains nine content project files, two for `cohesion-app` and one per other
-template. Each includes `Properties/launchSettings.json` with one profile named after the
+The package contains eleven content project files, two for `cohesion-app` and one per other
+template. Each executable includes `Properties/launchSettings.json` with one profile named after the
 project, `commandName: Project` and `COHESION_ENVIRONMENT: Local`. Template name substitution
 updates the profile name together with the csproj filename.
 
@@ -36,9 +37,27 @@ Project filenames and C# namespaces use the original `-n` casing.
 ## SDK ownership
 
 The base SDK owns `OutputType`, `TargetFramework`, `LangVersion`, `EnablePreviewFeatures`,
-`ImplicitUsings`, `Nullable` and `IsAotCompatible`. None is emitted in projects or root props, and
-root `Directory.Build.props` carries only `VersionPrefix`. The template package and test harness
-inherit repository configuration and remain AOT-compatible.
+`ImplicitUsings`, `Nullable` and `IsAotCompatible`. The only override is `OutputType` in
+`cohesion-console`. Root `Directory.Build.props` carries only `VersionPrefix`. The template
+package and test harness inherit repository configuration and remain AOT-compatible.
+
+## Base SDK templates
+
+`cohesion-library` and `cohesion-console` use `Assimalign.Cohesion.Sdk` directly. It registers
+the Cohesion frameworks for resolution and adds no Cohesion framework or assembly reference.
+Both projects compile against `Microsoft.NETCore.App` alone by default.
+
+With `--libraries`, the template engine writes one `FrameworkReference` to
+`Assimalign.Cohesion.App`. This hosting kernel includes Hosting, Configuration, Logging,
+DependencyInjection, Connections and their transitive dependencies. The flag adds no
+resource-area framework or library outside that closure. The starter code stays the same.
+
+The base SDK defaults to library output. The library has no entry point, so it has no launch
+profile. The console sets `OutputType` to `Exe`. It is framework-dependent unless the user
+selects `--libraries`. App ships as NuGet packs and its runtime is never installed under the
+dotnet root. A framework-dependent console that references App would fail at startup, so the
+same conditional sets `SelfContained` to `true` and defaults `RuntimeIdentifier` to the host
+RID when the user has not supplied one.
 
 ## Standalone SPA routing (#1092)
 
@@ -77,17 +96,19 @@ under `_out/verify-39/w` to stay within the repository and limit Windows path de
 `Directory.Build.targets` at the workspace boundary prevents repository targets leaking into consumer
 builds; it sets no project defaults. Logs and generated projects remain available for inspection.
 
-Feed-free assertions cover every installed template, complete inventory pins, authored programs,
-source hygiene, root files and every source launch profile. They reject MSBuild elements and generated
-members no SDK defines.
+Feed-free assertions cover every installed template, complete inventory pins, starter sources,
+root files and launch profiles. They check both values of `--libraries` and reject template
+directives left in generated files. They reject MSBuild elements and generated members no SDK defines.
 
 Feed-backed tests first repeat those assertions, then substitute only the SDK pin values and the
 isolated feed config, build the generated tree, and check that no manifest or generated resource
-source appears. Package requirements are derived per template from the content SDKs,
-the App framework packs for the host RID, and each `CohesionPackageReference` in the content together with its repository project’s
-`CohesionProjectReference` closure. The .NET SDK's `ProcessFrameworkReferences` also downloads
-targeting packs for every registered Cohesion framework; discovery reads the base SDK's actual
-registrations for this closure.
+source appears. Both base SDK templates build with and without `--libraries`, so discovery
+requires the base SDK, the App targeting pack and the App runtime pack for the host RID.
+The console test runs both apphosts and checks the greeting on standard output.
+
+Resource templates also require their area SDKs and runtime packs. Discovery checks the
+targeting packs in the base SDK's framework registrations and each `CohesionPackageReference`
+in the content together with its repository project's `CohesionProjectReference` closure.
 
 A discovery-time Fact subclass reports two permitted skips: absent exact-version packages and a base
 SDK package lacking `Targets/Assimalign.Cohesion.Sdk.Defaults.props`. This keeps feed-free release
@@ -98,7 +119,7 @@ validation useful. A complete feed turns consumer build errors into failures, ne
 `tooling-templates.yml` uses the shared build action to pack canonical SDK/framework packages for
 the runner’s RID and build/test this package. Publication stays in the repository release workflow.
 
-The shared release module lists this package and exact-path exclusions for all nine template content
+The shared release module lists this package and exact-path exclusions for all eleven template content
 projects.
 
 ## Database composition

@@ -24,7 +24,7 @@ internal static partial class TemplateRepository
 
     internal static readonly string[] Roster =
     [
-        "cohesion-app",
+        "cohesion-app", "cohesion-library", "cohesion-console",
         "cohesion-web", "cohesion-spa", "cohesion-database", "cohesion-secretstore",
         "cohesion-configurationstore", "cohesion-identityhub", "cohesion-rezolvr"
     ];
@@ -46,8 +46,9 @@ internal static partial class TemplateRepository
 
     internal static IEnumerable<string> RequiredPackages(string template)
     {
+        const string areaSdkPrefix = "Assimalign.Cohesion.Sdk.";
         var required = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Assimalign.Cohesion.Sdk" };
-        var families = new HashSet<string>(StringComparer.Ordinal);
+        var areaFamilies = new HashSet<string>(StringComparer.Ordinal);
         foreach (string project in Directory.EnumerateFiles(Path.Combine(ContentRoot, template), "*.csproj", SearchOption.AllDirectories))
         {
             XDocument document = XDocument.Load(project);
@@ -60,25 +61,28 @@ internal static partial class TemplateRepository
                 AddPackageClosure(reference.Attribute("Include")!.Value, required);
             }
 
-            string area = sdk["Assimalign.Cohesion.Sdk.".Length..];
-            families.Add("Assimalign.Cohesion.App");
-            families.Add("Assimalign.Cohesion.App." + area);
+            if (sdk.StartsWith(areaSdkPrefix, StringComparison.Ordinal))
+            {
+                areaFamilies.Add("Assimalign.Cohesion.App." + sdk[areaSdkPrefix.Length..]);
+            }
         }
 
-        foreach (string family in families)
+        // Both base SDK templates also build with --libraries, which references App alone.
+        foreach (string family in areaFamilies.Prepend("Assimalign.Cohesion.App"))
         {
             required.Add(family + ".Ref");
             required.Add(family + ".Runtime." + RuntimeInformation.RuntimeIdentifier);
         }
 
-        // ProcessFrameworkReferences also downloads registered targeting packs to allow
-        // transitive framework references. Keep this aligned with the shipped
-        // registrations instead of treating an incomplete feed as a template failure.
-        XDocument registrations = XDocument.Load(Path.Combine(Root, "sdks", "Assimalign.Cohesion.Sdk",
-            "Targets", "Assimalign.Cohesion.Sdk.FrameworkReference.props"));
-        foreach (XElement framework in registrations.Descendants("KnownFrameworkReference"))
+        // Resource templates also check the registered targeting packs for transitive references.
+        if (areaFamilies.Count > 0)
         {
-            required.Add(framework.Attribute("TargetingPackName")!.Value);
+            XDocument registrations = XDocument.Load(Path.Combine(Root, "sdks", "Assimalign.Cohesion.Sdk",
+                "Targets", "Assimalign.Cohesion.Sdk.FrameworkReference.props"));
+            foreach (XElement framework in registrations.Descendants("KnownFrameworkReference"))
+            {
+                required.Add(framework.Attribute("TargetingPackName")!.Value);
+            }
         }
 
         return required.Order(StringComparer.Ordinal);

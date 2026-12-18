@@ -1,0 +1,16 @@
+<Project Sdk="Assimalign.Cohesion.Sdk">
+  <PropertyGroup>
+    <!-- The base SDK defaults to Library, so the console must request executable output. -->
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <!--#if (libraries) -->
+  <PropertyGroup>
+    <!-- App ships only in runtime packs, so the executable must carry it. -->
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Assimalign.Cohesion.App" />
+  </ItemGroup>
+  <!--#endif -->
+</Project>
