@@ -53,6 +53,6 @@ public sealed partial class SqlDatabaseEventSourceTests
         var readFailure = read.Failure.ShouldBeOfType<SqlEvaluationException>();
         readFailure.Code.ShouldBe("CS05004");
         readFailure.InnerException.ShouldBeOfType<InsufficientExecutionStackException>();
-        NewEvent(recorder, 11, "StatementTooComplex", "database", "depth").Payload.ShouldBe(["db", -1]);
+        NewEvent(recorder, 11, "StatementTooComplex", "database", "depth", "suppressedCount").Payload.ShouldBe(["db", -1, 0]);
     }
 }

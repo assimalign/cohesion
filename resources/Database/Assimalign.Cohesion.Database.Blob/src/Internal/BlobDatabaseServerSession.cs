@@ -560,6 +560,10 @@ internal sealed class BlobDatabaseServerSession : DatabaseServerSession
                     // synchronous helper, so the exchange's state machine gains no field.
                     ReportTransferFailed(frame, code, exception);
                 }
+                else
+                {
+                    BlobDatabaseEventSource.Log.TransferFailedUnreported();
+                }
             }
 
             await AbortHostTransactionAsync(exception).ConfigureAwait(false);

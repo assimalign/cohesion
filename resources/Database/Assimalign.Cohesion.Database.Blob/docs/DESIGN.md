@@ -1486,19 +1486,26 @@ four servers.
 | --- | --- | --- | --- | --- |
 | 15 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
-| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions` |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created) |
+| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
-| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters) |
+| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
 | 8 | `SessionCleanupFailed` | Warning | — | `sessionId`, `exceptionType`, `exceptionMessage` |
 | 9 | `SessionsAborted` | Warning | — | `engineName`, `sessions`, `drainTimeoutMilliseconds` |
-| 10 | `DatabaseRefused` | Warning | — | `sessionId`, `database` (cut to 256 characters), `phase` (`Handshake` or `Exchange`), `detail` (the refusal, led by `CB06003`; cut to 1024 characters) |
-| 11 | `EngineRefused` | Warning | — | `engineName`, `phase` (`Accept`, `Handshake` or `Exchange`), `state` (the `EngineState` name) |
+| 10 | `DatabaseRefused` | Warning | — | `sessionId`, `database` (cut to 256 characters), `phase` (`Handshake` or `Exchange`), `detail` (the refusal, led by `CB06003`; cut to 1024 characters), `suppressedCount` (int) |
+| 11 | `EngineRefused` | Warning | — | `engineName`, `phase` (`Accept`, `Handshake` or `Exchange`), `state` (the `EngineState` name), `suppressedCount` (int) |
 | 12 | `HostTransactionAbortFailed` | Warning | — | `sessionId`, `exceptionType`, `exceptionMessage` |
-| 13 | `TransferFailed` | Error | — | `sessionId`, `container` (cut to 256 characters), `code` (the error frame's `ProtocolErrorCode`: `ExecutionFailure`, or `Unavailable` for an offline database; empty for the guarded stream, which sends none), `exceptionType` |
+| 13 | `TransferFailed` | Error | — | `sessionId`, `container` (cut to 256 characters), `code` (the error frame's `ProtocolErrorCode`: `ExecutionFailure`, or `Unavailable` for an offline database; empty for the guarded stream, which sends none), `exceptionType`, `suppressedCount` (int) |
 | 14 | `StatementCleanupFailed` | Warning | — | `database`, `exceptionType`; snapshot cleanup failed after a successful automatic commit |
+
+The source reports `SessionRejected` (2), `HandshakeRefused` (3), `HandshakeTimedOut` (4),
+`SessionProtocolViolation` (6), `DatabaseRefused` (10), `EngineRefused` (11) and
+`TransferFailed` (13) at most once per second per event, with the suppressed count on the next report.
+Each event has its own `DatabaseEventThrottle` across all sessions. The final
+`suppressedCount` field saturates at `int.MaxValue`. The totals count every occurrence,
+including suppressed reports and failures while nobody listens.
 
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
@@ -1509,9 +1516,9 @@ which the pump does not catch). The handshake refuses with `ProtocolViolation` a
 is not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an engine that refuses
 every database, a database a failing worker refuses (owner decision 42) and an offline database
-(#1243). A refusal of the engine or of one database writes its own event beside the common one:
-`EngineRefused` beside `SessionRejected` at the accept and beside `HandshakeRefused` at the
-handshake, `DatabaseRefused` beside `HandshakeRefused`.
+(#1243). An engine refusal counts alongside `SessionRejected` at accept or `HandshakeRefused`
+at handshake. A database refusal at handshake counts alongside `HandshakeRefused`.
+Each refusal event shares one interval across its phases.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
@@ -1531,12 +1538,14 @@ failure other than `OutOfMemoryException` and attempts the remaining releases. I
 notifies the server. Only a successful removal frees the slot and records `SessionClosed`,
 so the session is counted out once even when disposal throws.
 
-`TransferFailed` is written once for each exchange the server ends over a failure, with the
-container its request named (the server reads it back from the request frame only while the
-event is on), and by the guarded stream when it swallows its completion's failure after a read
-already failed; the stream serves in-process readers too and knows neither, so it writes an
-empty `sessionId` and `container`, and a failed wire read writes both. An exchange the
-transport ends (the pump's rule: a peer that hung up or reset the connection, or the shutdown's
+`TransferFailed` reports failed exchanges, including a read of a missing blob. The pump
+counts each failed exchange once. When the event is enabled the pump reads the container
+from the request frame and calls `TransferFailed`, which increments the total before
+throttling. Otherwise it calls `TransferFailedUnreported` to increment the total without
+decoding the frame. The guarded stream also calls `TransferFailed` for a completion
+failure after a failed read. Its `sessionId` and `container` are empty.
+
+An exchange the transport ends (the pump's rule: a peer that hung up or reset the connection, or the shutdown's
 abort, which `SessionsAborted` reports) writes no `TransferFailed`; `SessionClosed` carries
 `ConnectionAborted` or `TransportFailed` instead (#1343 D9). A bare `IOException` is still
 reported: inside an exchange it can be the storage device's, not the peer's. It is an Error, as
@@ -1549,10 +1558,13 @@ engine's message unchanged. `HostTransactionAbortFailed` and `SessionCleanupFail
 failures the session swallows; `SessionFaulted` is the catch-all that used to leave only an
 internal-error frame.
 
-Counters, maintained whether or not anyone listens and updated on accept, rejection and close
-only, never per frame or chunk: `current-server-sessions` (gauge: up when the accept loop
-registers a session, down when the session's completion removes it), `total-server-sessions`,
-`total-rejected-sessions` (session-limit and engine refusals at the accept).
+**Counters.** `current-server-sessions` rises on registration and falls on removal.
+`total-server-sessions` counts accepted sessions. Events 2, 3, 4 and 6 increment
+`total-rejected-sessions`, `total-refused-handshakes`, `total-handshake-timeouts` and
+`total-protocol-violations`, respectively. Events 10, 11 and 13 increment
+`total-database-refusals`, `total-engine-refusals` and `total-failed-transfers`.
+`total-rejected-sessions` covers the session limit and engine refusals at accept.
+The source also publishes `total-terminal-drain-timeouts`.
 
 Every write sits behind `IsEnabled(level, keywords)`, and a session reads its start timestamp
 only while `SessionClosed` is on. A string a peer sent can reach a payload before

@@ -1,12 +1,14 @@
 using System.Diagnostics;
 using System.Threading;
 
-namespace Assimalign.Cohesion.Database.KeyValuePair.Internal;
+// Deviates from namespace-matches-assembly: the Database root and each consuming
+// model compile this helper into their own assembly and keep its instances local.
+namespace Assimalign.Cohesion.Database.Internal;
 
-/// <summary>Limits parse-failure reports across every session of the process-wide event source.</summary>
-[global::System.Diagnostics.DebuggerDisplay("KeyValueParseFailureThrottle")]
-[global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.Internal.KeyValueParseFailureThrottle.DebugView))]
-internal sealed class KeyValueParseFailureThrottle
+/// <summary>
+/// Limits reports of one event across all sessions of its source.
+/// </summary>
+internal sealed class DatabaseEventThrottle
 {
     private readonly Lock _gate = new();
     private bool _hasReported;
@@ -14,8 +16,8 @@ internal sealed class KeyValueParseFailureThrottle
     private int _suppressed;
 
     // TcpAcceptBackoff.TryReport uses the same timestamp boundary and saturating payload count.
-    // The source separately maintains an exact Interlocked total, including disabled writes.
-    public bool TryReport(long timestamp, out int suppressedCount)
+    // The source counts occurrences independently of whether the throttle allows a report.
+    internal bool TryReport(long timestamp, out int suppressedCount)
     {
         lock (_gate)
         {
@@ -34,11 +36,13 @@ internal sealed class KeyValueParseFailureThrottle
         }
     }
 
-    private sealed class DebugView
+    // Isolate independent observations of a process-wide source in serial tests.
+    internal void ResetForTest()
     {
-        public DebugView(global::Assimalign.Cohesion.Database.KeyValuePair.Internal.KeyValueParseFailureThrottle value)
+        lock (_gate)
         {
-            _ = value;
+            _hasReported = false;
+            _suppressed = 0;
         }
     }
 }

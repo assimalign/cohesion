@@ -42,8 +42,13 @@ namespace Assimalign.Cohesion.Database.Internal;
 /// listens (rule 12); the open, asynchronous untraced too, is one pooled wrapper.
 /// Timestamps are taken only inside such a check. A failure is captured by an exception filter
 /// (<see cref="CaptureFailure"/>) and written from the <c>finally</c> that follows, once the core's
-/// own <c>finally</c> blocks released the locks they held. The one counter, <c>current-sessions</c>,
-/// is maintained whether or not anyone listens.
+/// own <c>finally</c> blocks released the locks they held.
+/// <c>current-sessions</c> and <c>total-failed-commits</c> count with or without a listener.
+/// <c>total-failed-statements</c> counts every failed statement that completes while the source
+/// is enabled at Error or a more verbose level, even if event 28 is suppressed. While the source
+/// is disabled, it neither observes nor counts statement failures. Only a failure incurs an
+/// interlocked increment. Statement and commit failures are reported at most once per second
+/// per event, with the suppressed count on the next report.
 /// </para>
 /// <para>
 /// <b>Arguments.</b> <c>SlowStatementThresholdMs</c> sets how long a statement runs before
@@ -105,8 +110,26 @@ internal sealed class DatabaseEventSource : EventSource
     private long _currentSessions;
     private double _slowStatementThresholdMilliseconds = DefaultSlowStatementThresholdMilliseconds;
 
+    private readonly DatabaseEventThrottle _statementFailureThrottle = new();
+    private readonly DatabaseEventThrottle _commitFailureThrottle = new();
+
+    private PollingCounter? _failedStatementsCounter;
+    private PollingCounter? _failedCommitsCounter;
+    private long _failedStatements;
+    private long _failedCommits;
+
+    internal long TotalFailedStatements => Volatile.Read(ref _failedStatements);
+    internal long TotalFailedCommits => Volatile.Read(ref _failedCommits);
+
     private DatabaseEventSource()
     {
+    }
+
+    [NonEvent]
+    internal void ResetThrottlesForTest()
+    {
+        _statementFailureThrottle.ResetForTest();
+        _commitFailureThrottle.ResetForTest();
     }
 
     /// <summary>
@@ -595,27 +618,7 @@ internal sealed class DatabaseEventSource : EventSource
     /// <param name="startTimestamp">When the statement started.</param>
     [NonEvent]
     public void StatementCompleted(DatabaseSession session, DatabaseRequest? request, DatabaseResult? result, bool startWritten, long startTimestamp)
-    {
-        // A null result is the leaf's contract violation; its caller receives it as it is, and the
-        // trace reads it as a success with no count.
-        var status = result?.Status ?? DatabaseResultStatus.Success;
-        double duration = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
-        if (status == DatabaseResultStatus.Error && IsEnabled(EventLevel.Error, EventKeywords.None))
-        {
-            // The code only: a diagnostic's message can quote the statement (owner question Q3). A
-            // returned result threw nothing, so its exception type is empty.
-            var diagnostic = FindFailureDiagnostic(result!.Diagnostics);
-            StatementFailed(
-                session.Database.Name.ToString(),
-                session.SessionNumber,
-                GetRequestKind(request),
-                diagnostic?.Code ?? string.Empty,
-                string.Empty,
-                duration);
-        }
-
-        WriteStatementEnd(session, request, status, result?.AffectedCount ?? -1, duration, startWritten);
-    }
+        => StatementCompleted(session, request, result, null, startWritten, startTimestamp, timestamp: null);
 
     /// <summary>
     /// Writes the end of a statement whose core threw: <c>StatementFailed</c> unless it was
@@ -629,27 +632,46 @@ internal sealed class DatabaseEventSource : EventSource
     /// <param name="startTimestamp">When the statement started.</param>
     [NonEvent]
     public void StatementThrew(DatabaseSession session, DatabaseRequest? request, Exception exception, bool startWritten, long startTimestamp)
+        => StatementCompleted(session, request, null, exception, startWritten, startTimestamp, timestamp: null);
+
+    [NonEvent]
+    internal void StatementCompleted(DatabaseSession session, DatabaseRequest? request, DatabaseResult? result,
+        Exception? exception, bool startWritten, long startTimestamp, long? timestamp)
     {
-        double duration = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
-        var status = DatabaseResultStatus.Cancelled;
-        if (exception is not OperationCanceledException)
+        if (!IsEnabled(EventLevel.Error, EventKeywords.None))
         {
-            status = DatabaseResultStatus.Error;
-            if (IsEnabled(EventLevel.Error, EventKeywords.None))
-            {
-                // The code and the type only: a parse error quotes the token it stopped at (owner
-                // question Q3).
-                StatementFailed(
-                    session.Database.Name.ToString(),
-                    session.SessionNumber,
-                    GetRequestKind(request),
-                    GetFailureCode(exception),
-                    GetTypeName(exception),
-                    duration);
-            }
+            return;
         }
 
-        WriteStatementEnd(session, request, status, -1, duration, startWritten);
+        // Both failure paths share one total and one reporting interval. A null result from
+        // a core that returned still reads as a success with no count.
+        var status = exception switch
+        {
+            null => result?.Status ?? DatabaseResultStatus.Success,
+            OperationCanceledException => DatabaseResultStatus.Cancelled,
+            _ => DatabaseResultStatus.Error,
+        };
+        if (status == DatabaseResultStatus.Error)
+        {
+            Interlocked.Increment(ref _failedStatements);
+        }
+
+        long now = timestamp ?? Stopwatch.GetTimestamp();
+        double duration = Stopwatch.GetElapsedTime(startTimestamp, now).TotalMilliseconds;
+        if (status == DatabaseResultStatus.Error && _statementFailureThrottle.TryReport(now, out int suppressedCount))
+        {
+            // Both diagnostic and exception messages can quote the statement.
+            StatementFailed(
+                session.Database.Name.ToString(),
+                session.SessionNumber,
+                GetRequestKind(request),
+                exception is null ? FindFailureDiagnostic(result!.Diagnostics)?.Code ?? string.Empty : GetFailureCode(exception),
+                exception is null ? string.Empty : GetTypeName(exception),
+                duration,
+                suppressedCount);
+        }
+
+        WriteStatementEnd(session, request, status, result?.AffectedCount ?? -1, duration, startWritten);
     }
 
     /// <summary>
@@ -726,10 +748,16 @@ internal sealed class DatabaseEventSource : EventSource
     /// <param name="exception">The failure.</param>
     [NonEvent]
     public void TransactionCommitFailed(DatabaseTransaction transaction, Exception exception)
+        => TransactionCommitFailed(transaction, exception, timestamp: null);
+
+    [NonEvent]
+    internal void TransactionCommitFailed(DatabaseTransaction transaction, Exception exception, long? timestamp)
     {
-        if (IsEnabled(EventLevel.Error, EventKeywords.None))
+        Interlocked.Increment(ref _failedCommits);
+        if (IsEnabled(EventLevel.Error, EventKeywords.None) &&
+            _commitFailureThrottle.TryReport(timestamp ?? Stopwatch.GetTimestamp(), out int suppressedCount))
         {
-            TransactionCommitFailed(transaction.Id.ToString(), GetTypeName(exception));
+            TransactionCommitFailed(transaction.Id.ToString(), GetTypeName(exception), suppressedCount);
         }
     }
 
@@ -841,9 +869,9 @@ internal sealed class DatabaseEventSource : EventSource
     private void SlowStatement(string engineName, string model, string database, long sessionNumber, string requestKind, string status, double durationMilliseconds, double thresholdMilliseconds)
         => WriteEvent(27, engineName, model, database, sessionNumber, requestKind, status, durationMilliseconds, thresholdMilliseconds);
 
-    [Event(28, Level = EventLevel.Error, Message = "A {2} statement of session {1} on database '{0}' failed after {5} ms: code '{3}', exception '{4}'.")]
-    private void StatementFailed(string database, long sessionNumber, string requestKind, string code, string exceptionType, double durationMilliseconds)
-        => WriteEvent(28, database, sessionNumber, requestKind, code, exceptionType, durationMilliseconds);
+    [Event(28, Level = EventLevel.Error, Message = "A {2} statement of session {1} on database '{0}' failed after {5} ms: code '{3}', exception '{4}'; {6} repeat(s) suppressed.")]
+    private void StatementFailed(string database, long sessionNumber, string requestKind, string code, string exceptionType, double durationMilliseconds, int suppressedCount)
+        => WriteEvent(28, database, sessionNumber, requestKind, code, exceptionType, durationMilliseconds, suppressedCount);
 
     [Event(29, Level = EventLevel.Verbose, Keywords = Keywords.Transactions, Message = "Session {1} on database '{0}' began transaction {2} at {3}.")]
     private void TransactionBegun(string database, long sessionNumber, string transactionId, string isolationLevel)
@@ -861,9 +889,9 @@ internal sealed class DatabaseEventSource : EventSource
     private void TransactionAborted(string transactionId, string exceptionType)
         => WriteEvent(32, transactionId, exceptionType);
 
-    [Event(33, Level = EventLevel.Error, Message = "Transaction {0} failed to commit: {1}.")]
-    private void TransactionCommitFailed(string transactionId, string exceptionType)
-        => WriteEvent(33, transactionId, exceptionType);
+    [Event(33, Level = EventLevel.Error, Message = "Transaction {0} failed to commit: {1}; {2} repeat(s) suppressed.")]
+    private void TransactionCommitFailed(string transactionId, string exceptionType, int suppressedCount)
+        => WriteEvent(33, transactionId, exceptionType, suppressedCount);
 
     [Event(34, Level = EventLevel.Error, Message = "Database engine {0} ({1}) disposed with {2} component(s) that failed to close; the first failure was {3}: {4}")]
     private void EngineDisposeFailed(string engineName, string model, int failureCount, string exceptionType, string exceptionMessage)
@@ -926,8 +954,15 @@ internal sealed class DatabaseEventSource : EventSource
         Volatile.Write(ref _slowStatementThresholdMilliseconds, threshold);
 
         // Created on the first enable command, as the runtime's own sources do, and kept for the
-        // source's lifetime. The backing field is maintained whether or not anyone listens, so a tool
-        // that attaches late still reads the exact value.
+        // source's lifetime.
+        _failedStatementsCounter ??= new PollingCounter("total-failed-statements", this, () => TotalFailedStatements)
+        {
+            DisplayName = "Total Failed Statements",
+        };
+        _failedCommitsCounter ??= new PollingCounter("total-failed-commits", this, () => TotalFailedCommits)
+        {
+            DisplayName = "Total Failed Commits",
+        };
         _currentSessionsCounter ??= new PollingCounter("current-sessions", this, () => Interlocked.Read(ref _currentSessions))
         {
             DisplayName = "Current Sessions",
