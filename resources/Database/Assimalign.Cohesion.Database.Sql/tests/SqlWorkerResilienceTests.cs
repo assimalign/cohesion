@@ -359,6 +359,70 @@ public sealed class SqlWorkerResilienceTests
         (await CountAsync(failing)).ShouldBe(20);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Persistent page write errors take only the failing database offline")]
+    public async Task PageWriteBackWorker_PersistentStreamFailure_ShouldReportOnlyItsDatabaseOffline()
+    {
+        // Arrange
+        using var guard = new CancellationTokenSource(_timeout);
+        var clock = new ManualTimeProvider();
+        var storage = new CrashCaptureSqlStorageStrategy();
+        var options = new SqlDatabaseEngineOptions
+        {
+            StorageStrategy = storage,
+            CheckpointInterval = TimeSpan.FromHours(1),
+            CheckpointJournalSize = 0,
+            PageWriteBackInterval = TimeSpan.FromMilliseconds(20),
+            TimeProvider = clock,
+            WorkerFailureMinimumPasses = 2
+        };
+        await using var engine = SqlDatabaseEngine.Create("sql-engine", options);
+        var failing = await CreateAsync(engine, failingDatabaseName);
+        var healthy = await CreateAsync(engine, healthyDatabaseName);
+        var worker = WorkerOf(engine, DatabaseEngineWorkerKind.PageWriteBack);
+        string lane = worker.Name + " lane";
+        var fault = new IOException();
+        int failures = 0;
+        // The lane can drain the journal before writing a page. Only the data
+        // stream should fail, since a journal failure fences storage immediately.
+        storage.ObserveDataWrites(failingDatabaseName, () =>
+        {
+            if (Thread.CurrentThread.Name != lane) { return; }
+            Interlocked.Increment(ref failures);
+            throw fault;
+        });
+        try
+        {
+            // Act
+            await InsertAsync(failing, 0, 1);
+            while (worker.Fault is null) { await Task.Delay(10, guard.Token); }
+            var reported = worker.Fault;
+            bool online = !failing.IsOffline;
+            clock.Advance(options.WorkerFailureWindow);
+            while (!failing.IsOffline) { await Task.Delay(10, guard.Token); }
+            var refusal = await Should.ThrowAsync<DatabaseOfflineException>(async () => await failing.CreateSessionAsync(guard.Token));
+            long writes = storage.PageWrites(healthyDatabaseName, catalog: false);
+            await InsertAsync(healthy, 0, 1);
+            while (storage.PageWrites(healthyDatabaseName, catalog: false) == writes || worker.Fault is not null)
+            { await Task.Delay(10, guard.Token); }
+
+            // Assert
+            online.ShouldBeTrue();
+            reported.ShouldBeSameAs(fault);
+            failures.ShouldBeGreaterThanOrEqualTo(options.WorkerFailureMinimumPasses);
+            var error = engine.GetOfflineError(failingDatabaseName).ShouldNotBeNull();
+            error.Cause.ShouldBe(StorageOfflineCause.PageWriteBackFailures);
+            error.GetBaseException().ShouldBeSameAs(fault);
+            StorageOfflineException.Find(refusal).ShouldBeSameAs(error);
+            engine.OfflineDatabases.ShouldBe([(DatabaseName)failingDatabaseName]);
+            engine.State.ShouldBe(EngineState.Running);
+            (await CountAsync(healthy)).ShouldBe(1);
+        }
+        finally
+        {
+            storage.ObserveDataWrites(failingDatabaseName, null);
+        }
+    }
+
     /// <summary>
     /// The flush worker's group flush fails in either of its two steps: the drain of the journal's
     /// append buffer (#1252) or the fsync after it (#1243). Either takes only its database offline

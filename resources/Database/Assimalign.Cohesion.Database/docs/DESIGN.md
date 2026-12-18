@@ -689,6 +689,15 @@ ordinary storage transaction contention is retried as busy.
   lane remain owed and wake the pump promptly after collection. Collected WAL flushes recheck
   later registrations in that pass, including provisional file sets, before the group window.
   Disposal waits for active and parked runners before storage close.
+- **Storage errors and memory exhaustion on worker threads.** A page write that throws
+  leaves its page dirty. The write-back lane returns the exception to the pump, which
+  reports it against that database and applies the failure window. The worker keeps
+  serving its other databases. A storage safety failure such as a failed durable flush
+  still takes the affected storage offline immediately.
+  An `OutOfMemoryException` that reaches the pump or a dedicated maintenance lane
+  deliberately escapes the thread and terminates the process. The runtime
+  may be unable to allocate even the failure record or queue the offline transition,
+  and memory exhaustion cannot safely be attributed to one database's device.
 - **Lane-worker pass observations (#1284, #1279).**
   The opt-in internal record describes visits, after lane cleanup and before the root's
   `SettlePass` failure settlement. `PassThrew` means non-cancellation pass work threw; a database

@@ -11508,6 +11508,16 @@ narrow rewrite, kept-owner fallback, wide-copy and reclamation-backlog tests. J 
 job's copy-owned WAL through publication; it does not bound post-publication reclamation or
 unrelated writers. Reclamation after publication uses the ordinary engine checkpoint budget
 and reserve E below; its later sampled peak is diagnostic only.
+
+The crash-capture strategy used to observe these peaks keeps write-through data in
+fixed-size chunks. A journal that requires a flush retains the original contents of
+overwritten or truncated chunks until flush. Only an explicit crash snapshot copies
+the entire file. Growth and flush therefore avoid a file-sized allocation at each
+checkpoint. A deferred preparation failure can report CS03402 even with ample volume
+space. Event 20 (`DeferredStepFailed`) names the underlying exception type. An
+`OutOfMemoryException` indicates managed allocation failure. A space refusal gives
+the needed and available bytes in the migration exception.
+
 Engine-disabled narrow keyless and keyed rewrites, including one keyed run with an injected
 checkpoint above 8 MiB, assert H plus the largest observed bracket. The injected run requires
 one observed truncation and further forced checkpoints, binding the retained journal length.
