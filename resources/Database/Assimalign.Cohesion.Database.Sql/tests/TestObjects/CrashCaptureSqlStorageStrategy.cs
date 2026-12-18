@@ -1,8 +1,8 @@
-using System.Threading;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
@@ -82,6 +82,11 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
     internal void ObserveDataReads(string databaseName, Action<long, int>? observer)
     {
         lock (_sync) { _live[Key(databaseName, false)].Data.ReadStarting = observer; }
+    }
+
+    internal void ObserveDataWrites(string databaseName, Action? observer)
+    {
+        lock (_sync) { _live[Key(databaseName, false)].Data.WriteStarting = observer; }
     }
 
     internal int JournalFlushes(string databaseName)
@@ -417,120 +422,196 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
         => DatabaseFileNames.GetStorageName(databaseName) + "/" + GetFileSet(catalog);
 
     /// <summary>
-    /// An in-memory stream with crash semantics: the live buffer accepts every
-    /// write; the durable image advances on flush (or on every write when
-    /// write-through). The durable image survives disposal, which is how a
-    /// "crashed process" leaves its files behind.
+    /// Write-through files have a single image. For a flush-gated journal retain
+    /// the old bytes of overwritten or truncated chunks until the next flush.
+    /// Appends beyond the durable length need no second copy. Only an explicit
+    /// crash capture materializes a contiguous file.
     /// </summary>
-    private sealed class GatedStream : Stream
+    internal sealed class GatedStream : Stream
     {
-        private readonly MemoryStream _liveBuffer;
+        private const int chunkSize = 8192;
+        private readonly List<byte[]> _chunks = [];
+        private readonly Dictionary<int, byte[]> _beforeFlush = [];
         private readonly bool _writeThrough;
         private readonly Action _onDurableChange;
         private readonly Action _onWriteStarting;
         private readonly Action<long> _onGrowing;
-        private byte[] _durable;
-        private int _durableLength;
         private readonly Func<bool> _sparse;
+        private int _position;
+        private int _length;
+        private int _durableLength;
         private long _writtenHighWater;
-        internal long ChargedBytes => _sparse() ? _writtenHighWater : Length;
-
-        internal int FlushCount { get; private set; }
         private long _pageWrites;
+
+        internal long ChargedBytes => _sparse() ? _writtenHighWater : Length;
+        internal int FlushCount { get; private set; }
         internal long PageWrites => Interlocked.Read(ref _pageWrites);
+        internal Action<long, int>? ReadStarting { get; set; }
+        internal Action? WriteStarting { get; set; }
 
         internal GatedStream(bool writeThrough, Action onDurableChange, Action onWriteStarting, Action<long> onGrowing, Func<bool> sparse)
+            : this([], writeThrough, onDurableChange, onWriteStarting, onGrowing, sparse)
         {
-            _liveBuffer = new MemoryStream();
-            _durable = Array.Empty<byte>();
-            _writeThrough = writeThrough;
-            _onDurableChange = onDurableChange;
-            _onWriteStarting = onWriteStarting;
-            _onGrowing = onGrowing;
-            _sparse = sparse;
         }
 
         internal GatedStream(byte[] content, bool writeThrough, Action onDurableChange, Action onWriteStarting, Action<long> onGrowing, Func<bool> sparse)
         {
-            // Copy into an expandable stream: MemoryStream(byte[]) cannot grow.
-            _liveBuffer = new MemoryStream();
-            _liveBuffer.Write(content, 0, content.Length);
-            _liveBuffer.Position = 0;
-            _durable = (byte[])content.Clone();
-            _durableLength = content.Length;
-            _writtenHighWater = content.Length;
             _writeThrough = writeThrough;
             _onDurableChange = onDurableChange;
             _onWriteStarting = onWriteStarting;
             _onGrowing = onGrowing;
             _sparse = sparse;
+            WriteCore(content);
+            _position = 0;
+            _durableLength = content.Length;
+            _writtenHighWater = content.Length;
         }
 
-        internal byte[] CaptureDurable() => _durable.AsSpan(0, _durableLength).ToArray();
-
-        private void SetDurableLength(int length)
+        // The file handle serializes stream operations. A crash capture can
+        // arrive through another handle, so it shares the chunk lock with edits.
+        internal byte[] CaptureDurable()
         {
-            if (_durable.Length < length) { Array.Resize(ref _durable, Math.Max(length, Math.Max(256, _durable.Length * 2))); }
-            if (length > _durableLength) { _durable.AsSpan(_durableLength, length - _durableLength).Clear(); }
-            _durableLength = length;
+            lock (_chunks)
+            {
+                var image = new byte[_durableLength];
+                for (int offset = 0; offset < image.Length;)
+                {
+                    int index = offset / chunkSize;
+                    var chunk = _beforeFlush.TryGetValue(index, out var saved) ? saved : _chunks[index];
+                    int count = Math.Min(chunkSize, image.Length - offset);
+                    chunk.AsSpan(0, count).CopyTo(image.AsSpan(offset));
+                    offset += count;
+                }
+                return image;
+            }
         }
 
         public override bool CanRead => true;
         public override bool CanSeek => true;
         public override bool CanWrite => true;
-        public override long Length => _liveBuffer.Length;
+        public override long Length => _length;
 
         public override long Position
         {
-            get => _liveBuffer.Position;
-            set => _liveBuffer.Position = value;
+            get => _position;
+            set
+            {
+                ArgumentOutOfRangeException.ThrowIfNegative(value);
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(value, int.MaxValue);
+                _position = (int)value;
+            }
         }
 
         public override void Flush()
         {
-            FlushCount++;
-            _durable = _liveBuffer.ToArray();
-            _durableLength = _durable.Length;
+            lock (_chunks)
+            {
+                FlushCount++;
+                _durableLength = _length;
+                _beforeFlush.Clear();
+            }
             _onDurableChange();
         }
 
-        internal Action<long, int>? ReadStarting { get; set; }
-
         public override int Read(byte[] buffer, int offset, int count)
         {
-            ReadStarting?.Invoke(_liveBuffer.Position, count);
-            return _liveBuffer.Read(buffer, offset, count);
+            ReadStarting?.Invoke(Position, count);
+            int available = Math.Min(count, Math.Max(0, _length - _position));
+            var target = buffer.AsSpan(offset, available);
+            while (!target.IsEmpty)
+            {
+                int start = _position % chunkSize;
+                int take = Math.Min(chunkSize - start, target.Length);
+                _chunks[_position / chunkSize].AsSpan(start, take).CopyTo(target);
+                _position += take;
+                target = target[take..];
+            }
+            return available;
         }
 
-        public override long Seek(long offset, SeekOrigin origin) => _liveBuffer.Seek(offset, origin);
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            long start = origin switch
+            {
+                SeekOrigin.Begin => 0,
+                SeekOrigin.Current => Position,
+                SeekOrigin.End => Length,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin))
+            };
+            Position = checked(start + offset);
+            return Position;
+        }
 
         public override void SetLength(long value)
         {
-            if (!_sparse()) { _onGrowing(Math.Max(0, value - _liveBuffer.Length)); }
+            ArgumentOutOfRangeException.ThrowIfNegative(value);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(value, int.MaxValue);
+            if (!_sparse()) { _onGrowing(Math.Max(0, value - Length)); }
             _writtenHighWater = Math.Min(_writtenHighWater, value);
-            _liveBuffer.SetLength(value);
-
-            if (_writeThrough)
+            lock (_chunks)
             {
-                SetDurableLength(checked((int)value));
-                _onDurableChange();
+                Resize((int)value);
+                _position = Math.Min(_position, _length);
             }
+            if (_writeThrough) { _onDurableChange(); }
+        }
+
+        private void Resize(int length)
+        {
+            int count = length == 0 ? 0 : 1 + (length - 1) / chunkSize;
+            while (_chunks.Count < count) { _chunks.Add(new byte[chunkSize]); }
+            while (_chunks.Count > count)
+            {
+                int last = _chunks.Count - 1;
+                // A removed chunk can itself serve as the pre-image.
+                if (!_writeThrough && last * chunkSize < _durableLength)
+                {
+                    _beforeFlush.TryAdd(last, _chunks[last]);
+                }
+                _chunks.RemoveAt(last);
+            }
+            if (length < _length && length % chunkSize != 0)
+            {
+                // Regrowth must expose zeroes even before the next flush.
+                WritableChunk(length).Clear();
+            }
+            _length = length;
+            if (_writeThrough) { _durableLength = length; }
+        }
+
+        private Span<byte> WritableChunk(int position)
+        {
+            int index = position / chunkSize;
+            var chunk = _chunks[index];
+            if (!_writeThrough && position < _durableLength && !_beforeFlush.ContainsKey(index))
+            {
+                _beforeFlush.Add(index, (byte[])chunk.Clone());
+            }
+            return chunk.AsSpan(position % chunkSize);
         }
 
         public override void Write(byte[] buffer, int offset, int count)
         {
             _onWriteStarting();
+            WriteStarting?.Invoke();
             Interlocked.Add(ref _pageWrites, count / 8192);
-            _onGrowing(Math.Max(0, _liveBuffer.Position + count - ChargedBytes));
-            _writtenHighWater = Math.Max(_writtenHighWater, _liveBuffer.Position + count);
-            int position = checked((int)_liveBuffer.Position);
-            _liveBuffer.Write(buffer, offset, count);
+            _onGrowing(Math.Max(0, Position + count - ChargedBytes));
+            _writtenHighWater = Math.Max(_writtenHighWater, Position + count);
+            lock (_chunks) { WriteCore(buffer.AsSpan(offset, count)); }
+            if (_writeThrough) { _onDurableChange(); }
+        }
 
-            if (_writeThrough)
+        private void WriteCore(ReadOnlySpan<byte> data)
+        {
+            int end = checked(_position + data.Length);
+            if (end > _length) { Resize(end); }
+            while (!data.IsEmpty)
             {
-                SetDurableLength(checked((int)_liveBuffer.Length));
-                buffer.AsSpan(offset, count).CopyTo(_durable.AsSpan(position, count));
-                _onDurableChange();
+                var target = WritableChunk(_position);
+                int take = Math.Min(target.Length, data.Length);
+                data[..take].CopyTo(target);
+                _position += take;
+                data = data[take..];
             }
         }
     }
