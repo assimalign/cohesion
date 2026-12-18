@@ -72,6 +72,7 @@ public sealed class SqlSpatialDifferentialTests
     private static async Task SetupAsync(SqlDatabaseSession session)
     {
         await BothAsync(session, "CREATE TABLE {0}(id int,g geometry(geometry,0),e geography,loose geometry)");
+        await BothAsync(session, "CREATE INDEX by_id ON {0}(id)");
         await ExecuteAsync(session, "CREATE INDEX planar ON keyed USING SPATIAL(g) WITH (xmin=-10,ymin=-10,xmax=10,ymax=10)");
         await ExecuteAsync(session, "CREATE INDEX earth ON keyed USING SPATIAL(e)");
     }
@@ -182,21 +183,28 @@ public sealed class SqlSpatialDifferentialTests
     private static async Task CompareAsync(SqlDatabaseSession session, string predicate,
         Dictionary<string, object?>? parameters = null, string? expectedIndex = null, string? expectedCode = null)
     {
-        var exact = await ReadAsync("plain");
-        var indexed = await ReadAsync("keyed");
+        var exact = await ReadAsync("plain", predicate);
+        var indexed = await ReadAsync("keyed", predicate);
         indexed.ShouldBe(exact, predicate);
         if (expectedCode is not null) { exact.ShouldBe(expectedCode, predicate); }
         if (expectedIndex is not null)
         {
             indexed.StartsWith("rows", StringComparison.Ordinal).ShouldBeTrue(predicate + " " + indexed);
             session.LastStatementMetrics!.AccessPath.ShouldBe("spatial:" + expectedIndex, predicate);
+
+            // Compete with the same bounded B-tree on both twins. Either access
+            // path must preserve the ordered result across updates and rollbacks.
+            string mixed = $"id >= 3 AND id <= 9 AND {predicate}";
+            var baseline = await ReadAsync("plain", mixed);
+            baseline.StartsWith("rows", StringComparison.Ordinal).ShouldBeTrue(mixed + " " + baseline);
+            (await ReadAsync("keyed", mixed)).ShouldBe(baseline, mixed);
         }
 
-        async Task<string> ReadAsync(string table)
+        async Task<string> ReadAsync(string table, string filter)
         {
             try
             {
-                string sql = $"SELECT id FROM {table} WHERE {predicate} ORDER BY id";
+                string sql = $"SELECT id FROM {table} WHERE {filter} ORDER BY id";
                 await using var result = (DatabaseResultSet)await session.ExecuteAsync(sql, parameters, CancellationToken.None);
                 var ids = new List<int>();
                 await foreach (var row in result.GetRowsAsync(CancellationToken.None)) { ids.Add((int)row.GetValue(0)!); }

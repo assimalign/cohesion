@@ -19,35 +19,89 @@ internal sealed partial class SqlPlanExecutor
         SqlBoundCall { Function: SqlBuiltinScalarFunction { Name: "ST_INTERSECTS" or "ST_CONTAINS" or "ST_WITHIN" or "ST_COVERS" or "ST_DWITHIN" } }
         or SqlBoundBinary { Operator: SqlBinaryOperator.DoubleAmpersand };
 
-    private static bool MayUseSpatial(SqlBoundExpression? where)
+    internal static bool MayUseSpatial(SqlBoundExpression? where, int offset = 0, int width = int.MaxValue)
     {
         if (where is SqlBoundLogical { IsOr: false } logical)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
-            foreach (var part in logical.Operands) { if (MayUseSpatial(part)) { return true; } }
+            foreach (var part in logical.Operands) { if (MayUseSpatial(part, offset, width)) { return true; } }
             return false;
         }
-        return where is not null && SpatialTerm(where);
+        if (where is null || !SpatialTerm(where)) { return false; }
+        if (width == int.MaxValue) { return true; }
+        var column = where is SqlBoundCall call
+            ? call.Arguments[0] as SqlBoundColumn ?? call.Arguments[1] as SqlBoundColumn
+            : ((SqlBoundBinary)where).Left as SqlBoundColumn ?? ((SqlBoundBinary)where).Right as SqlBoundColumn;
+        return column is not null && (uint)(column.Ordinal - offset) < (uint)width;
     }
 
-    private SqlAccessPath? SpatialAccess(SqlSelectPlan select, SqlStatementContext statement, CancellationToken token)
+    // A complete unique equality needs neither a range probe nor a spatial
+    // argument evaluation. Check alternatives too, before costing an ordered scan.
+    private static SqlIndexSeekPath? UniqueEquality(SqlAccessPath access)
     {
-        if (!MayUseSpatial(select.Where)) { return null; }
-        var table = select.Table;
+        if (access is not SqlIndexSeekPath seek) { return null; }
+        if (seek.IsUniqueEquality) { return seek; }
+        if (seek.Cost?.Alternatives is { } choices)
+        {
+            for (int i = 0; i < choices.Count; i++)
+            {
+                if (choices[i].IsUniqueEquality) { return choices[i]; }
+            }
+        }
+        return null;
+    }
+
+    // Null leaves the ordinary access path in place. A seek without evidence
+    // still needs Choose/ChooseOrdered, or its tree changed during the probe.
+    private SqlAccessPath? ChooseSpatialAccess(SqlCatalogTable table, SqlBoundExpression? where,
+        SqlAccessPath access, SqlStatementContext statement, CancellationToken token,
+        int offset = 0, IReadOnlyList<SqlCatalogColumn>? columns = null)
+    {
+        if (!MayUseSpatial(where, offset, columns is null ? int.MaxValue : table.Columns.Count)) { return null; }
+        if (UniqueEquality(access) is { } unique) { return unique; }
+        if (access is SqlIndexSeekPath raw && raw.Cost?.Estimate is null) { return null; }
+
+        var candidate = SpatialAccess(table, where!, access, statement, token, offset, columns ?? table.Columns);
+        if (candidate is not SqlSpatialPath spatial || access is not SqlIndexSeekPath seek ||
+            seek.EqualityValues.Count == 0 && seek.Lower is null && seek.Upper is null)
+        { return candidate; }
+
+        var estimate = seek.Cost!.Estimate!.Value;
+        long count = 0;
+        // Physical versions include unpruned entries. Duplicate references across
+        // cells only increase this bound. No posting cursor is opened for costing.
+        foreach (var term in SpatialTerms(spatial, token))
+        {
+            long postings = spatial.Posting.GetCounters(term).PostingCount;
+            count = postings > long.MaxValue - count ? long.MaxValue : count + postings;
+            if (count > estimate.Count) { break; }
+        }
+        if (count < estimate.Count) { return spatial; }
+        return seek with { Cost = new SqlSpatialComparisonCost(estimate, count) };
+    }
+
+    private static bool HasSpatialIndex(IReadOnlyList<SqlCatalogIndex> indexes)
+    {
+        for (int i = 0; i < indexes.Count; i++)
+        { if (indexes[i].Spatial is not null) { return true; } }
+        return false;
+    }
+
+    private SqlAccessPath? SpatialAccess(SqlCatalogTable table, SqlBoundExpression where, SqlAccessPath access,
+        SqlStatementContext statement, CancellationToken token, int offset, IReadOnlyList<SqlCatalogColumn> columns)
+    {
         var indexes = _catalog.GetPlanningIndexes(table.ObjectId);
-        int i = 0;
-        while (i < indexes.Count && indexes[i].Spatial is null) { i++; }
-        if (i == indexes.Count) { return null; }
+        if (!HasSpatialIndex(indexes)) { return null; }
         if (!_catalog.TryGetTable(table.Schema, table.Name, out var current) || !ReferenceEquals(current, table))
         { return Exact("table definition changed"); }
 
         SqlSpatialPath? selected = null;
-        foreach (var term in SqlPredicateImplication.Conjuncts(select.Where!))
+        foreach (var term in SqlPredicateImplication.Conjuncts(where))
         {
             // A skipped row must not hide an error in another conjunct.
             if (!SpatialTerm(term))
             {
-                if (SafeResidual(term, table)) { continue; }
+                if (SafeResidual(term, columns)) { continue; }
                 return Exact("another conjunct requires row evaluation");
             }
             var call = term as SqlBoundCall;
@@ -55,9 +109,9 @@ internal sealed partial class SqlPlanExecutor
             var left = call?.Arguments[0] ?? binary!.Left;
             var right = call?.Arguments[1] ?? binary!.Right;
             var input = left as SqlBoundColumn ?? right as SqlBoundColumn;
-            if (input is null || (uint)input.Ordinal >= (uint)table.Columns.Count)
+            if (input is null || (uint)(input.Ordinal - offset) >= (uint)table.Columns.Count)
             { return Exact("no direct column operand"); }
-            var column = table.Columns[input.Ordinal];
+            var column = table.Columns[input.Ordinal - offset];
             var index = indexes.FirstOrDefault(candidate => candidate.Spatial is not null &&
                 candidate.ColumnNames[0].Equals(column.Name, StringComparison.OrdinalIgnoreCase));
             if (index?.Spatial is not { } spatial) { return Exact("column has no spatial index"); }
@@ -122,13 +176,39 @@ internal sealed partial class SqlPlanExecutor
         return selected;
 
         // Keep an existing non-spatial access path and its original evaluation order.
-        SqlScanPath? Exact(string reason) => select.Access is SqlScanPath ? new() { SpatialReason = reason } : null;
+        SqlScanPath? Exact(string reason) => access is SqlScanPath ? new() { SpatialReason = reason } : null;
 
         static object? Argument(SqlBoundCall call, int index, SqlExpressionEvaluator evaluator)
         {
             var value = SqlValue.FromArgument(evaluator.Evaluate(call.Arguments[index], []), call.Function, index);
             if (value.IsNull) { return null; }
             return SqlFunctionResolver.Coerce(value, call.Function.ParameterAt(index).Storage.Type, call.Function, index).ToObject();
+        }
+    }
+
+    private void ChooseSpatialJoinInputs(SqlJoinPlan join, SqlJoinInput[] inputs, SqlJoinStep[] steps,
+        int first, SqlStatementContext statement, CancellationToken token)
+    {
+        for (int i = 0; i < inputs.Length; i++)
+        {
+            var binding = join.Bindings[i];
+            if (binding.Source.Table is not { } table || !MayUseSpatial(join.Where, binding.Offset, table.Columns.Count))
+            { continue; }
+            if (i != first && steps[i == 0 ? 0 : i - 1].Access is not null) { continue; }
+            // The spatial predicate stays at its written level. Do not skip a
+            // potentially throwing ON evaluation or cross a null-extension boundary.
+            if (UniqueEquality(inputs[i].Access) is null)
+            {
+                foreach (var step in steps)
+                {
+                    if (step.Kind is not (SqlJoinType.Cross or SqlJoinType.Inner) ||
+                        step.Condition is { } on && !SqlPlanner.JoinRestrictionColumns(on, new HashSet<int>(), join.Columns))
+                    { return; }
+                }
+            }
+            var access = ChooseSpatialAccess(table, join.Where, inputs[i].Access, statement, token, binding.Offset, join.Columns);
+            if (access is not null && !ReferenceEquals(access, inputs[i].Access))
+            { inputs[i] = inputs[i] with { Access = access }; }
         }
     }
 
@@ -147,18 +227,43 @@ internal sealed partial class SqlPlanExecutor
         };
     }
 
-    private static bool SafeResidual(SqlBoundExpression term, SqlCatalogTable table)
+    private static bool SafeResidual(SqlBoundExpression term, IReadOnlyList<SqlCatalogColumn> columns)
     {
         if (term is SqlBoundIsNull { Operand: SqlBoundColumn } or SqlBoundConstant { Value: bool or null }) { return true; }
-        if (term is SqlBoundColumn flag) { return table.Columns[flag.Ordinal].Type.Type == DatabaseType.Boolean; }
+        if (term is SqlBoundColumn flag) { return columns[flag.Ordinal].Type.Type == DatabaseType.Boolean; }
+        if (term is SqlBoundBetween { IsNegated: false, LowOperand: SqlBoundColumn low, HighOperand: SqlBoundColumn high } between &&
+            low.Ordinal == high.Ordinal)
+        {
+            var type = columns[low.Ordinal].Type.Type;
+            return MatchesType(between.Low, type) && MatchesType(between.High, type);
+        }
         if (term is not SqlBoundBinary { Operator: SqlBinaryOperator.Equal or SqlBinaryOperator.NotEqual or
             SqlBinaryOperator.GreaterThan or SqlBinaryOperator.GreaterOrEqual or SqlBinaryOperator.LessThan or SqlBinaryOperator.LessOrEqual } comparison)
         { return false; }
         var column = comparison.Left as SqlBoundColumn ?? comparison.Right as SqlBoundColumn;
         if (column is null) { return false; }
         var other = ReferenceEquals(column, comparison.Left) ? comparison.Right : comparison.Left;
-        var value = other switch { SqlBoundConstant c => c.Value, SqlBoundParameter p => p.Value, _ => null };
-        return value is not null && SqlValue.FromObject(value).Type == table.Columns[column.Ordinal].Type.Type;
+        return MatchesType(other, columns[column.Ordinal].Type.Type);
+
+        static bool MatchesType(SqlBoundExpression bound, DatabaseType type)
+        {
+            var value = bound switch { SqlBoundConstant c => c.Value, SqlBoundParameter p => p.Value, _ => null };
+            return value is not null && SqlValue.FromObject(value).Type == type;
+        }
+    }
+
+    private static IEnumerable<IndexKey> SpatialTerms(SqlSpatialPath path, CancellationToken token)
+    {
+        foreach (var range in path.Ranges)
+        {
+            var interval = new IndexKeyRange(IndexKey.FromUInt64(range.Start), IndexKey.FromUInt64(range.End), true, true);
+            foreach (var key in path.Posting.EnumerateTerms(interval, token)) { yield return key; }
+        }
+        if (path.Overflow)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return SqlSpatialIndex.Overflow;
+        }
     }
 
     private IEnumerable<((PageId PageId, int SlotIndex) Location, object?[] Values)> SpatialRows(
@@ -185,15 +290,11 @@ internal sealed partial class SqlPlanExecutor
 
         bool Collect(SortedSet<ulong> seen, SqlDmlMemory memory)
         {
-            foreach (var range in path.Ranges)
+            foreach (var key in SpatialTerms(path, token))
             {
-                var interval = new IndexKeyRange(IndexKey.FromUInt64(range.Start), IndexKey.FromUInt64(range.End), true, true);
-                foreach (var key in path.Posting.EnumerateTerms(interval, token))
-                {
-                    if (!Read(key, false, seen, memory)) { return false; }
-                }
+                if (!Read(key, key.Equals(SqlSpatialIndex.Overflow), seen, memory)) { return false; }
             }
-            return !path.Overflow || Read(SqlSpatialIndex.Overflow, true, seen, memory);
+            return true;
         }
 
         bool Read(IndexKey key, bool overflow, SortedSet<ulong> seen, SqlDmlMemory memory)

@@ -421,7 +421,7 @@ structured-carrier messages remain unprefixed.
 | CS05111 | SPATIAL requires a stored geometry or geography column of the indexed family (42804) |
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
-| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 49. The marker check precedes any file write |
+| CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 50. The marker check precedes any file write |
 | CS06058 | Storage/durability |
 
 [The SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md) lists the SQLSTATE for each condition.

@@ -85,7 +85,8 @@ per cell, with no payload. NULL and empty values have no postings. Changing
 the constant or the shared covering changes stored keys and requires a
 SQL format bump and an index rebuild.
 
-A measurement used 1,024 rectangular polygons and 1,024 sloped line segments
+The covering limit of 10 was measured on planar data only. The measurement
+used 1,024 rectangular polygons and 1,024 sloped line segments
 in [0,1024]². Each set received 1,024 point probes on a 32 by 32 lattice
 with a four-unit buffer. The table counts stored keys and distinct candidate
 rows summed over probes, before exact evaluation.
@@ -122,6 +123,19 @@ unconditional overflow read. The WGS84 buffer also bounds a spherical
 distance query because its conservative scale of 6,300,000 metres is below
 the PostGIS sphere radius. The shared angular guard includes intersection
 tolerance.
+
+A unique B-tree seek wins when WHERE binds every key by equality, including
+parameters. It needs no spatial probe or posting read. Otherwise SQL first
+costs the ordinary paths. If WHERE bounds the chosen B-tree, SQL compares
+its range count with the sum of physical posting counts for the query cells
+and any required overflow term. Duplicate and unpruned versions make this
+sum an upper bound. Counting stops as soon as the sum exceeds the B-tree
+count. The smaller count wins and ties keep the B-tree. An eligible spatial
+path replaces a scan or an unbounded index path.
+
+EXPLAIN reports a unique seek or both counts when the B-tree wins.
+A spatial count marked >= is the sum at the early stop. A lower-bound
+B-tree probe retains its existing label.
 
 Statement costing evaluates independent arguments after binding and checks
 the live descriptor and builder snapshot. Ranges supplies inclusive

@@ -28,11 +28,17 @@ internal sealed partial class SqlPlanExecutor
         if (plan is SqlSelectPlan { Access: SqlFullTextPath }) { return plan; }
         if (plan is SqlSelectPlan select)
         {
-            if (SpatialAccess(select, statement, cancellationToken) is { } spatial)
-            { return select with { Access = spatial }; }
+            // Scans and complete unique lookups are ready here. Other seeks
+            // compete only after CostSelect has obtained the normal B-tree count.
+            if (ChooseSpatialAccess(select.Table, select.Where, select.Access, statement, cancellationToken) is { } choice)
+            { return ReferenceEquals(choice, select.Access) ? select : select with { Access = choice }; }
             if (FindCoveredAccess(select, cancellationToken) is { } covered)
             {
-                return select with { Access = forceHeapForCoveredReads ? covered with { FetchHeap = true } : covered };
+                plan = select with { Access = forceHeapForCoveredReads ? covered with { FetchHeap = true } : covered };
+                // An included shape can supply both operands of && at the leaf.
+                // Cost that range too when it competes with a spatial index.
+                if (!MayUseSpatial(select.Where) || !HasSpatialIndex(_catalog.GetPlanningIndexes(select.Table.ObjectId)))
+                { return plan; }
             }
         }
         return plan.ContainsRecursion || plan is SqlSelectPlan { Access: SqlScanPath } ||
@@ -49,8 +55,8 @@ internal sealed partial class SqlPlanExecutor
         bool definitionChanged = false;
         var costed = plan switch
         {
-            SqlDistinctOnPlan p => p.Input is SqlSelectPlan { Access: SqlOrderedIndexPath ordered } scan
-                ? p with { Input = scan with { Access = ChooseOrdered(scan, ordered, p) } }
+            SqlDistinctOnPlan p => p.Input is SqlSelectPlan { Access: SqlOrderedIndexPath } scan
+                ? p with { Input = CostSelect(scan, p) }
                 : p with { Input = (SqlRelationPlan)Rewrite(p.Input) },
             SqlSelectPlan p => CostSelect(p),
             SqlUpdatePlan p => p with { Access = Choose(p.Table, p.Access), Source = RewriteDmlSource(p.Source) },
@@ -91,10 +97,18 @@ internal sealed partial class SqlPlanExecutor
         SqlDmlSource? RewriteDmlSource(SqlDmlSource? source)
             => source is null ? null : source with { Associations = CostJoin(source.Associations, pinFirst: true) };
 
-        SqlPlan CostSelect(SqlSelectPlan select)
+        SqlSelectPlan CostSelect(SqlSelectPlan select, SqlDistinctOnPlan? distinctOn = null)
         {
-            if (SpatialAccess(select, statement, cancellationToken) is { } spatial) { return select with { Access = spatial }; }
-            var chosen = select.Access is SqlOrderedIndexPath ordered ? ChooseOrdered(select, ordered) : Choose(select.Table, select.Access);
+            var chosen = MayUseSpatial(select.Where) && UniqueEquality(select.Access) is { } unique ? unique :
+                select.Access switch
+                {
+                    SqlCoveredIndexPath leaf => leaf.Seek with { Cost = new([]) { Estimate = Probe(select.Table, leaf.Seek) } },
+                    SqlOrderedIndexPath ordered => ChooseOrdered(select, ordered, distinctOn),
+                    _ => Choose(select.Table, select.Access),
+                };
+            chosen = ChooseSpatialAccess(select.Table, select.Where, chosen, statement, cancellationToken) ?? chosen;
+            if (select.Access is SqlCoveredIndexPath covered && chosen is SqlIndexSeekPath seek)
+            { chosen = covered with { Seek = seek }; }
             return ReferenceEquals(chosen, select.Access) ? select : select with { Access = chosen };
         }
 
@@ -332,7 +346,8 @@ internal sealed partial class SqlPlanExecutor
                 return join with { Tree = root.ReplaceSteps(normalized) };
             }
             var inputs = join.Inputs.Select((input, i) => join.InputEstimates is null && join.Bindings[i].Source.Table is { } table
-                ? input with { Access = Choose(table, input.Access) } : input).ToArray();
+                ? input with { Access = MayUseSpatial(join.Where, join.Bindings[i].Offset, table.Columns.Count) &&
+                    UniqueEquality(input.Access) is { } unique ? unique : Choose(table, input.Access) } : input).ToArray();
             BTreeRangeCount?[]? estimates = null;
             bool[]? estimated = null;
             var steps = join.Steps.ToArray();
@@ -383,6 +398,12 @@ internal sealed partial class SqlPlanExecutor
                     keys = HashKeys(step.Condition, join, inner)!;
                 }
                 steps[i] = step with { Access = null, Hash = keys };
+            }
+            // Only independent input reads use WHERE bounds. A per-outer-row
+            // join probe still gets its key from the outer tuple.
+            if (!pinFirst && MayUseSpatial(join.Where))
+            {
+                ChooseSpatialJoinInputs(join, inputs, steps, first, statement, cancellationToken);
             }
             return join with { Inputs = inputs, Steps = steps, FirstBinding = first, InputEstimates = join.InputEstimates ?? estimates };
 

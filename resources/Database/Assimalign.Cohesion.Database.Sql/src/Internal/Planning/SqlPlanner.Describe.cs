@@ -287,7 +287,7 @@ internal sealed partial class SqlPlanner
                     Visit(recursive.Recursive.Query, id);
                     break;
                 case SqlSelectPlan select:
-                    Access(select.Table, select.Access, id, actual: metrics?.ActualCandidates(select));
+                    Access(select.Table, select.Access, id, actual: metrics?.ActualCandidates(select), where: select.Where);
                     break;
                 case SqlJoinPlan join:
                     if (join.Tree is { } root)
@@ -360,7 +360,10 @@ internal sealed partial class SqlPlanner
                     {
                         var source = join.Bindings[binding].Source;
                         if (source.Table is { } table && join.Inputs.Count > 0)
-                        { Access(table, join.Inputs[binding].Access, parentId, join.InputEstimates?[binding], metrics?.ActualCandidates(join.Bindings[binding])); }
+                        {
+                            Access(table, join.Inputs[binding].Access, parentId, join.InputEstimates?[binding],
+                                metrics?.ActualCandidates(join.Bindings[binding]), join.Where, join.Bindings[binding].Offset);
+                        }
                         else { RelationScan(join.Bindings[binding], parentId); }
                     }
                 case SqlGroupPlan group:
@@ -450,7 +453,8 @@ internal sealed partial class SqlPlanner
             else { Add(source.View is not null ? "SystemView" : "TableScan", parent, Target(source)); }
         }
 
-        void Access(SqlCatalogTable table, SqlAccessPath access, int parent, BTreeRangeCount? estimate = null, long? actual = null)
+        void Access(SqlCatalogTable table, SqlAccessPath access, int parent, BTreeRangeCount? estimate = null,
+            long? actual = null, SqlBoundExpression? where = null, int offset = 0)
         {
             var leaf = access as SqlCoveredIndexPath;
             if (leaf is not null) { access = leaf.Seek; }
@@ -471,7 +475,15 @@ internal sealed partial class SqlPlanner
             }
             if (catalog?.GetPlanningIndexes(table.ObjectId).Any(index => index.Spatial is not null) == true)
             {
-                var reason = (access as SqlScanPath)?.SpatialReason ?? "no eligible spatial filter on this scan (distance ordering uses an exact sort)";
+                string reason = access switch
+                {
+                    SqlIndexSeekPath { IsUniqueEquality: true } when SqlPlanExecutor.MayUseSpatial(where, offset, table.Columns.Count)
+                        => "unique seek",
+                    SqlIndexSeekPath { Cost: SqlSpatialComparisonCost comparison }
+                        => $"btree_count={comparison.Estimate!.Value.Count}; spatial_count{(comparison.StoppedEarly ? ">=" : "=")}{comparison.SpatialCount}",
+                    SqlScanPath { SpatialReason: { } why } => why,
+                    _ => "no eligible spatial filter on this scan (distance ordering uses an exact sort)",
+                };
                 probe = (probe is null ? "" : probe + "; ") + "SPATIAL unused: " + reason;
             }
             if (access is SqlFullTextPath text)

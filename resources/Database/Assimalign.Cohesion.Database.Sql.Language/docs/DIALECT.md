@@ -129,13 +129,21 @@ PostGIS uses `USING GIST` and supports operator classes. Here only
 SQL Server requires a geometry bounding box and takes none for geography.
 Cohesion allows the planar 4326 default and uses the four WITH options above.
 
-For a single-table SELECT, a top-level AND term can put the indexed column
+A top-level AND term in WHERE can put the indexed column
 on either side of `ST_Intersects`, `ST_Contains`, `ST_Within`, `ST_Covers`,
 `ST_DWithin` or planar `&&`. Supply a literal or parameter for the other
 shape. Geography distance accepts both values of `use_spheroid`. Candidate
 rows are checked for visibility and the complete WHERE condition is applied.
 
-EXPLAIN shows SpatialIndexScan or gives the reason for an exact scan.
+For SELECT, subqueries and join inputs, a unique B-tree seek wins when
+WHERE binds every key by equality to a literal or parameter. Otherwise,
+if WHERE narrows the chosen B-tree, the spatial index wins only when its
+posting count bound is smaller than the B-tree range count. Ties keep the
+B-tree. An eligible spatial index wins over a scan or an unbounded index.
+
+EXPLAIN shows SpatialIndexScan or explains why the spatial index was
+unused. When it loses to a B-tree, EXPLAIN identifies the unique seek or
+shows both counts. A spatial count marked >= stopped early.
 EXPLAIN ANALYZE also reports overflow_candidates. The exact plan handles
 mismatched SRIDs (checked again for each parameter binding), NULL, empty or
 invalid inputs, a negative or nonfinite distance, an invalid spheroid option,

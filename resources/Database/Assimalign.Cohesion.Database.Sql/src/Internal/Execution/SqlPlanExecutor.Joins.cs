@@ -380,7 +380,9 @@ internal sealed partial class SqlPlanExecutor
             }
             var rows = inputIndexes[binding] is { } tree && plan.Inputs[binding].Access is SqlIndexSeekPath seek
                 ? SeekRows(source.Table!, seek, tree, statement, cancellationToken).Select(row => row.Values)
-                : ReadRelation(source, statement, cancellationToken, derivedRows);
+                : plan.Inputs[binding].Access is SqlSpatialPath spatial
+                    ? SpatialRows(source.Table!, spatial, statement, cancellationToken).Select(row => row.Values)
+                    : ReadRelation(source, statement, cancellationToken, derivedRows);
             return FilterInput(rows, binding);
         }
 
