@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +14,7 @@ using Assimalign.Cohesion.Database.Graph.Client;
 using Assimalign.Cohesion.Database.KeyValuePair.Client;
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
@@ -141,17 +145,31 @@ internal sealed class WireSession : IAsyncDisposable
 
     public static string Describe(Exception exception) => exception switch
     {
-        SqlClientException sql => Describe(sql.Kind.ToString(), sql.Code.ToString(), sql.Message),
-        DocumentClientException document => $"{document.Code}: {document.Message}",
-        GraphClientException graph => $"{graph.Code}: {graph.Message}",
-        KeyValueClientException key => Describe(key.Kind.ToString(), key.Code.ToString(), key.Message),
-        BlobClientException blob => $"{blob.Code}: {blob.Message}",
-        DatabaseClientException client => $"{client.Code}: {client.Message}",
+        SqlClientException sql => Describe(sql.Code, sql.Message, sql.Diagnostics, sql.Kind.ToString()),
+        DocumentClientException document => Describe(document.Code, document.Message, document.Diagnostics),
+        GraphClientException graph => Describe(graph.Code, graph.Message, graph.Diagnostics),
+        KeyValueClientException key => Describe(key.Code, key.Message, key.Diagnostics, key.Kind.ToString()),
+        BlobClientException blob => Describe(blob.Code, blob.Message, blob.Diagnostics),
+        DatabaseClientException client => Describe(client.Code, client.Message, client.Diagnostics),
         _ => exception.Message,
     };
 
-    private static string Describe(string kind, string code, string message)
-        => kind == code ? $"{kind}: {message}" : $"{kind}/{code}: {message}";
+    private static string Describe(ProtocolErrorCode code, string message, IReadOnlyList<Diagnostic> diagnostics,
+        string? kind = null)
+    {
+        var first = diagnostics.FirstOrDefault(static diagnostic => !string.IsNullOrEmpty(diagnostic.Code));
+        if (first is null)
+        {
+            return kind is not null && kind != code.ToString()
+                ? string.Format(CultureInfo.CurrentCulture, Resources.ClientErrorWithKind, kind, code, message)
+                : string.Format(CultureInfo.CurrentCulture, Resources.ClientError, code, message);
+        }
+
+        string detail = string.IsNullOrEmpty(first.Message) ? message : first.Message;
+        return diagnostics.Count == 1
+            ? string.Format(CultureInfo.CurrentCulture, Resources.ClientError, first.Code, detail)
+            : string.Format(CultureInfo.CurrentCulture, Resources.ClientErrorWithMore, first.Code, detail, diagnostics.Count - 1);
+    }
 
     private IAsyncDisposable CreateClient()
     {
