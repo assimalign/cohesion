@@ -902,7 +902,10 @@ and a transient failure under the window does not (the window starts again once 
 finishes). The suite's other engines set the minimum of passes and the journal cap out of
 reach, since they keep a database failing on purpose.
 
-GetDatabasesAsync enumerates open instances; health uses the lock-free OpenDatabases snapshot instead.
+GetDatabasesAsync combines open and stored names, removing duplicates and sorting in ordinal
+order with case ignored. It calls OpenDatabaseAsync for each name, so every stored database goes
+through recovery and reports its original spelling. It skips a name only when the open throws
+DatabaseNotFoundException. Health uses the lock-free OpenDatabases snapshot of open instances.
 Health never opens, reopens or waits for a database and takes no engine lock. A stored database
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens. Successful open/create/drop, absence or
@@ -919,10 +922,10 @@ its entries too: `InMemoryKeyValueStorageStrategy` keeps both file sets' streams
 engine's disposal releases them (`DatabaseMemoryFiles`, `InMemoryKeyValueStorageStrategy.Release`),
 and the open copies the closed streams' bytes and runs the same
 recovery over them without the open's checkpoint (#1272); before #1272 an in-memory reopen got
-empty storage. While the close runs, an open waits for it (the root
-`DatabaseEngine.OpenDatabaseAsync`), `TryGetDatabase` and `GetDatabasesAsync` do not report the
-database, a create of its name is refused as existing, and a drop or the engine's disposal waits
-for the close, so nothing reuses the files under it. Before decision 33 `OpenDatabaseAsync`,
+empty storage. While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
+and `GetDatabasesAsync` wait for the close and reopen the database. A create of its name is refused
+as existing, and a drop or the engine's disposal waits for the close, so nothing reuses the files
+under it. Before decision 33 `OpenDatabaseAsync`,
 `TryGetDatabase` and `GetDatabasesAsync` returned the closed instance, which refused a new session
 with `ObjectDisposedException`, until the database was dropped or the engine recreated. The
 forget reads the engine's lock-free instance snapshot and takes the engine's lock only through a

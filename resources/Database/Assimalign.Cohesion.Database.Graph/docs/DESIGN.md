@@ -3464,7 +3464,8 @@ transaction's undo deferred behind a bracket that holds every page, and asserts 
 checkpointer's failure ends and the engine runs again (before the checkpointer's skip it stayed
 `Faulted` for the test's 30 seconds).
 
-GetDatabasesAsync opens stored databases through recovery; health uses OpenDatabases instead.
+GetDatabasesAsync opens stored databases through recovery, skipping only names whose open throws
+DatabaseNotFoundException, while health reads the OpenDatabases snapshot without recovery.
 Health never opens, reopens or waits for a database and takes no engine lock. A stored database
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens, including when GetDatabasesAsync attempted

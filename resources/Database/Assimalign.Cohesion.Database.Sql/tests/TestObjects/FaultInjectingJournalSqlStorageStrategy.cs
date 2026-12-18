@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -249,6 +250,17 @@ internal sealed class FaultInjectingJournalSqlStorageStrategy : SqlStorageStrate
         lock (_sync)
         {
             return _storages.ContainsKey(Key(databaseName, catalog));
+        }
+    }
+
+    internal override IEnumerable<DatabaseName> GetDatabaseNames()
+    {
+        const string suffix = "/" + DataFileSet;
+        lock (_sync)
+        {
+            return _storages.Keys
+                .Where(key => key.EndsWith(suffix, StringComparison.Ordinal))
+                .Select(key => new DatabaseName(key[..^suffix.Length])).ToArray();
         }
     }
 

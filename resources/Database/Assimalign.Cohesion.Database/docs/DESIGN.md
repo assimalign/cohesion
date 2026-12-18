@@ -7,8 +7,10 @@ abstract core. Every model supplies its existing published GetInstanceSnapshot. 
 it to a new read-only list, excludes closing instances as TryGetDatabase does, retains offline
 open instances, and returns empty after disposal. It takes no engine lock, does no I/O and never
 opens, reopens or waits for a database. OfflineDatabases still names offline open instances.
-GetDatabasesAsync retains model enumeration semantics: Documents, Graph and Blob open stored
-databases through recovery; SQL and KeyValue enumerate open instances. Health reads OpenDatabases,
+GetDatabasesAsync has one rule in every model (#1091): it opens every stored database through
+recovery, skips only a name whose open throws DatabaseNotFoundException, and returns each database
+once in ordinal name order ignoring case. Any other open failure propagates and is recorded in
+FailedOpens. Health reads OpenDatabases,
 pending reopens and FailedOpens in every model. A stored database never attempted by this process
 is absent; a failed open of stored data remains Unhealthy until successful open/create/drop,
 DatabaseNotFoundException or engine disposal clears its record (#1790).

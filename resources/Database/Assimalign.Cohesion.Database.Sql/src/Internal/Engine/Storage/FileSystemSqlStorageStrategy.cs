@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -162,6 +163,19 @@ internal sealed class FileSystemSqlStorageStrategy : SqlStorageStrategy
     /// <inheritdoc />
     public override bool StorageExists(string databaseName, bool catalog)
         => File.Exists(DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), GetFileSet(catalog)).Data);
+
+    internal override IEnumerable<DatabaseName> GetDatabaseNames()
+    {
+        foreach (string directory in Directory.EnumerateDirectories(_rootPath))
+        {
+            string name = Path.GetFileName(directory);
+            if (DatabaseFileNames.IsStorageName(name) && File.Exists(DatabaseFileNames.GetFiles(directory, DataFileSet).Data))
+            {
+                yield return name;
+            }
+        }
+    }
+
     internal override SqlStorageProbe? ProbeStorage(string databaseName, bool catalog)
     {
         var files = DatabaseFileNames.GetFiles(DatabaseFileNames.GetDirectory(_rootPath, databaseName), GetFileSet(catalog));

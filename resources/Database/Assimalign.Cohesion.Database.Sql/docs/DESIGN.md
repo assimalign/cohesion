@@ -7958,10 +7958,10 @@ file sets' streams for the engine's lifetime (`DatabaseMemoryFiles`), and the op
 closed streams' bytes and runs the same recovery over them (#1272); before #1272 an in-memory
 reopen got empty storage and silently lost every row. The engine's disposal releases the bytes
 (`InMemorySqlStorageStrategy.Release`), so a disposed engine still referenced holds none of its
-databases. While the close runs, an open waits for it
-(the root `DatabaseEngine.OpenDatabaseAsync`, which honors its token), `TryGetDatabase` and the
-enumeration do not report the database, a create of its name is refused as existing, and a drop
-or the engine's disposal waits for the close, so nothing reuses the files under it. A drop and an
+databases. While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
+and `GetDatabasesAsync` wait for the close and reopen the database, honoring the caller's token.
+A create of its name is refused as existing, and a drop or the engine's disposal waits for the
+close, so nothing reuses the files under it. A drop and an
 offline reopen wait while holding the engine's lock, as the drop's own close always did, so a
 holder's close that stalls (a data fsync that does not answer) stalls every create, open, drop,
 lookup, enumeration and handshake of the engine until it ends, and the drop's token is not
@@ -7979,7 +7979,10 @@ them), and the window: with the close held in its shutdown checkpoint by a data 
 not answer, every worker's pass succeeds and skips the database, the lookup misses it, a create
 is refused, an open waits and then reopens it, and a drop waits and then drops it.
 
-GetDatabasesAsync enumerates open instances; health uses the lock-free OpenDatabases snapshot instead.
+GetDatabasesAsync combines open and stored names, removing duplicates and sorting in ordinal
+order with case ignored. It calls OpenDatabaseAsync for each name, so every stored database goes
+through recovery and reports its original spelling. It skips a name only when the open throws
+DatabaseNotFoundException. Health uses the lock-free OpenDatabases snapshot of open instances.
 Health never opens, reopens or waits for a database and takes no engine lock. A stored database
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens. Successful open/create/drop, absence or

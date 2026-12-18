@@ -151,6 +151,7 @@ public sealed class KeyValueStorageDurabilityPolicyTests : IDisposable
         }
 
         public override bool StorageExists(string databaseName, bool catalog) => _exists;
+        internal override IEnumerable<DatabaseName> GetDatabaseNames() => _exists ? ["unsupported-store"] : [];
 
         public override void DropStorage(string databaseName) { }
     }
