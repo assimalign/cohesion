@@ -18,7 +18,6 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
     private readonly DatabaseApplicationOwnership _ownership;
     private readonly ConnectionFilePublisher? _connectionFile;
     private readonly object _disposeGate = new();
-    private Task? _disposeTask;
     private bool _startAttempted;
     private long _startingTimestamp;
     private long _stoppingTimestamp;
@@ -65,7 +64,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
     /// <inheritdoc />
     protected override Task OnStartingAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposeTask is not null)
+        if (_context.DisposeTask is not null)
         {
             throw new ObjectDisposedException(nameof(DatabaseApplication));
         }
@@ -121,8 +120,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
 
         lock (_disposeGate)
         {
-            _disposeTask ??= DisposeCoreAsync();
-            return new ValueTask(_disposeTask);
+            return new ValueTask(_context.DisposeTask ??= DisposeCoreAsync());
         }
     }
 

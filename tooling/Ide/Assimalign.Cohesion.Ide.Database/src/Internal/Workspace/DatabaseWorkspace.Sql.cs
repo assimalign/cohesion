@@ -142,6 +142,7 @@ internal sealed partial class DatabaseWorkspace
     {
         string dataType = column.DataType switch
         {
+            "ARRAY" when column.ElementType is { } element => $"{element}[]",
             "CHARACTER VARYING" => "varchar",
             "CHARACTER" => "char",
             "BINARY VARYING" => "varbinary",

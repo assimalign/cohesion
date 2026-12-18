@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Threading;
 using Assimalign.Cohesion.Database.Sql.Storage;
 
@@ -99,6 +100,13 @@ internal abstract class SqlStorageStrategy
     /// <param name="catalog">True for the catalog set; false for the data set.</param>
     /// <returns><c>true</c> if the file set exists; otherwise <c>false</c>.</returns>
     public abstract bool StorageExists(string databaseName, bool catalog);
+
+    /// <summary>
+    /// Enumerates the names with a data file set.
+    /// </summary>
+    /// <returns>The stored database names.</returns>
+    internal abstract IEnumerable<DatabaseName> GetDatabaseNames();
+
     // A strategy without a read-only probe cannot prove an incomplete create safe to adopt.
     internal virtual SqlStorageProbe? ProbeStorage(string databaseName, bool catalog) => null;
 

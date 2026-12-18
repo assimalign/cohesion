@@ -72,7 +72,7 @@ internal static class QueryRunner
 
                 succeeded = true;
             }
-            catch (Exception exception) when (WireSession.IsFailure(exception)
+            catch (Exception exception) when (session.IsFailure(exception)
                 || exception is ArgumentException or InvalidOperationException or FormatException
                 || exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -612,14 +613,18 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
         => (SqlDatabase)await base.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
 
     /// <summary>
-    /// Enumerates a snapshot of the SQL databases already published by the engine, without waiting
-    /// for another database to finish opening or recovery. The engine state and token are checked
-    /// when the call is made; cancellation is also observed during enumeration.
+    /// Enumerates the SQL databases the engine manages, opening each one found in storage. The
+    /// engine state and the token are checked when the call is made, not when the enumeration
+    /// starts.
     /// </summary>
     /// <param name="cancellationToken">Cancels the enumeration.</param>
-    /// <returns>An async sequence of the databases.</returns>
-    /// <exception cref="ObjectDisposedException">The engine has been disposed when the call is made.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled when the call is made.</exception>
+    /// <returns>An async sequence of the databases, in ordinal name order, ignoring case.</returns>
+    /// <exception cref="ObjectDisposedException">
+    /// The engine has been disposed when the call is made, when the enumeration starts, or while it
+    /// opens a database.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled when the call is made, or while the enumeration opens a database.</exception>
+    /// <exception cref="DatabaseException">Raised while the enumeration opens a database whose file set or data-storage format is refused.</exception>
     public new IAsyncEnumerable<SqlDatabase> GetDatabasesAsync(CancellationToken cancellationToken = default)
         => (IAsyncEnumerable<SqlDatabase>)base.GetDatabasesAsync(cancellationToken);
 
@@ -1300,21 +1305,30 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
     // cast: the sequence is covariant, so it is the base's sequence too.
     private async IAsyncEnumerable<SqlDatabase> EnumerateDatabasesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        // GetDatabasesAsync enumerates the published instances without taking the recovery
-        // monitor. Health reads the separate synchronous OpenDatabases snapshot.
         cancellationToken.ThrowIfCancellationRequested();
-        foreach (var database in GetInstanceSnapshot())
+        string[] names;
+        lock (_syncRoot)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // A database its holder is closing is about to be forgotten: not one of the engine's.
-            if (!database.IsClosed)
-            {
-                yield return database;
-            }
+            ThrowIfDisposed();
+            names = _databases.Keys.Concat(_strategy.GetDatabaseNames().Select(name => name.ToString()))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
-        await Task.CompletedTask.ConfigureAwait(false);
+        foreach (string name in names)
+        {
+            SqlDatabase database;
+            try
+            {
+                database = await OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
+            }
+            catch (DatabaseNotFoundException)
+            {
+                // The name may have been dropped or its creation may never have finished.
+                continue;
+            }
+
+            yield return database;
+        }
     }
 
     private sealed class DebugView

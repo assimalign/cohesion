@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -409,13 +410,18 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
         => (KeyValueDatabase)await base.OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
 
     /// <summary>
-    /// Enumerates the key-value databases the engine manages. The engine state and the token are
-    /// checked when the call is made, not when the enumeration starts.
+    /// Enumerates the key-value databases the engine manages, opening each one found in storage. The
+    /// engine state and the token are checked when the call is made, not when the enumeration
+    /// starts.
     /// </summary>
     /// <param name="cancellationToken">Cancels the enumeration.</param>
-    /// <returns>An async sequence of the databases.</returns>
-    /// <exception cref="ObjectDisposedException">The engine has been disposed when the call is made.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled when the call is made.</exception>
+    /// <returns>An async sequence of the databases, in ordinal name order, ignoring case.</returns>
+    /// <exception cref="ObjectDisposedException">
+    /// The engine has been disposed when the call is made, when the enumeration starts, or while it
+    /// opens a database.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled when the call is made, or while the enumeration opens a database.</exception>
+    /// <exception cref="DatabaseException">Raised while the enumeration opens a database whose file set or entry-space format is refused.</exception>
     public new IAsyncEnumerable<KeyValueDatabase> GetDatabasesAsync(CancellationToken cancellationToken = default)
         => (IAsyncEnumerable<KeyValueDatabase>)base.GetDatabasesAsync(cancellationToken);
 
@@ -908,24 +914,30 @@ public sealed class KeyValueDatabaseEngine : DatabaseEngine
     // cast: the sequence is covariant, so it is the base's sequence too.
     private async IAsyncEnumerable<KeyValueDatabase> EnumerateDatabasesAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        KeyValueDatabase[] snapshot;
+        cancellationToken.ThrowIfCancellationRequested();
+        string[] names;
         lock (_syncRoot)
         {
-            snapshot = [.. _databases.Values];
+            ThrowIfDisposed();
+            names = _databases.Keys.Concat(_strategy.GetDatabaseNames().Select(name => name.ToString()))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
-        foreach (var database in snapshot)
+        foreach (string name in names)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // A database its holder is closing is about to be forgotten: not one of the engine's.
-            if (!database.IsClosed)
+            KeyValueDatabase database;
+            try
             {
-                yield return database;
+                database = await OpenDatabaseAsync(name, cancellationToken).ConfigureAwait(false);
             }
-        }
+            catch (DatabaseNotFoundException)
+            {
+                // The name may have been dropped or its creation may never have finished.
+                continue;
+            }
 
-        await Task.CompletedTask.ConfigureAwait(false);
+            yield return database;
+        }
     }
 
     private sealed class DebugView

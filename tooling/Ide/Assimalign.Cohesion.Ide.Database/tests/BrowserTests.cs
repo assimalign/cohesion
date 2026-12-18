@@ -112,7 +112,7 @@ public sealed class BrowserTests
 
         await using var ide = new DatabaseIde(token);
         var database = await ide.ConnectAsync("Blob", await program.StartAsync(engine, token), token);
-        var container = (await ide.ChildrenAsync(database, token)).ShouldHaveSingleItem();
+        var container = (await ide.ChildrenAsync(database, token)).Single(node => node.Context == "container");
         container.Label.ShouldBe("wire");
         var browser = await ide.OpenAsync(container, "Browse blobs", token);
         var list = browser.Views.OfType<FormView>().Single(form => form.CommandId.ToString() == "database.blob.list");

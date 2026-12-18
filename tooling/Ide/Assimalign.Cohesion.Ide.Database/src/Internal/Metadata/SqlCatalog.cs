@@ -25,7 +25,7 @@ internal sealed record SqlTableDetails(IReadOnlyList<SqlColumnMetadata> Columns,
 
 internal sealed record SqlColumnMetadata(string Name, long Position, string DataType, long? Length,
     long? Precision, long? Scale, long? DateTimePrecision, bool? Nullable, string? Default,
-    SqlIdentityMetadata? Identity);
+    SqlIdentityMetadata? Identity, string? ElementType = null);
 
 internal sealed record SqlIdentityMetadata(string? Generation, string? Start, string? Increment, string? Minimum,
     string? Maximum, bool? Cycle);

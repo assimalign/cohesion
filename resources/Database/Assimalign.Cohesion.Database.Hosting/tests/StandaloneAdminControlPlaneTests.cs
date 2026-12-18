@@ -68,6 +68,10 @@ public sealed class StandaloneAdminControlPlaneTests
             exchange.Response.StatusCode.ShouldBe(probe == "livez" ? HttpStatusCode.Ok : HttpStatusCode.ServiceUnavailable);
             using JsonDocument report = JsonDocument.Parse(((MemoryStream)exchange.Response.Body).ToArray());
             report.RootElement.TryGetProperty("entries", out _).ShouldBeTrue();
+            var entries = report.RootElement.GetProperty("entries");
+            entries.TryGetProperty("database", out _).ShouldBe(probe != "livez");
+            entries.TryGetProperty("database.accepting", out _).ShouldBe(probe != "livez");
+            entries.TryGetProperty("database.process", out _).ShouldBe(probe != "readyz");
         }
     }
 
@@ -150,7 +154,8 @@ public sealed class StandaloneAdminControlPlaneTests
             var accepting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions());
             await using var engine = new RecordingEngine();
-            engine.AddServer(owner => new ControlledStartServer(owner, bindStarted, accepting));
+            var server = new ControlledStartServer(engine, bindStarted, accepting);
+            engine.AddServer(_ => server);
             builder.AddEngine(engine);
             builder.AddHealthEndpoint(endpoint);
             await using DatabaseApplication application = builder.Build();
@@ -165,16 +170,35 @@ public sealed class StandaloneAdminControlPlaneTests
             using System.Net.Http.HttpResponseMessage starting = await client.GetAsync("/readyz", cancellation.Token);
             HostState whileStarting = application.Context.State;
 
-            accepting.TrySetResult(true);
-            await start;
+            try
+            {
+                await TestHealthEndpoint.AssertLivenessAsync(client, "Healthy", cancellation.Token);
+            }
+            finally
+            {
+                accepting.TrySetResult(true);
+                await start;
+            }
             using System.Net.Http.HttpResponseMessage started = await client.GetAsync("/readyz", cancellation.Token);
+            await TestHealthEndpoint.AssertLivenessAsync(client, "Healthy", cancellation.Token);
 
             // Assert
             starting.StatusCode.ShouldBe(System.Net.HttpStatusCode.ServiceUnavailable);
+            JsonElement.Parse(await starting.Content.ReadAsStringAsync(cancellation.Token))
+                .GetProperty("status").GetString().ShouldBe("Unhealthy");
             whileStarting.ShouldBe(HostState.Starting);
             started.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK);
+            JsonElement.Parse(await started.Content.ReadAsStringAsync(cancellation.Token))
+                .GetProperty("status").GetString().ShouldBe("Healthy");
 
+            HostState? whileDraining = null;
+            server.OnStop = token =>
+            {
+                whileDraining = application.Context.State;
+                return TestHealthEndpoint.AssertLivenessAsync(client, "Healthy", token);
+            };
             await ((IHost)application).StopAsync(cancellation.Token);
+            whileDraining.ShouldBe(HostState.Stopping);
             return;
         }
     }
@@ -207,12 +231,15 @@ public sealed class StandaloneAdminControlPlaneTests
 
         public override IReadOnlyCollection<DatabaseServerSession> Sessions => [];
 
+        internal Func<CancellationToken, Task>? OnStop { get; set; }
+
         protected override Task StartCoreAsync(CancellationToken cancellationToken)
         {
             _bindStarted.TrySetResult(true);
             return _accepting.Task.WaitAsync(cancellationToken);
         }
 
-        protected override Task StopCoreAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        protected override Task StopCoreAsync(CancellationToken cancellationToken)
+            => OnStop?.Invoke(cancellationToken) ?? Task.CompletedTask;
     }
 }
