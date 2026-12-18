@@ -334,7 +334,7 @@ public sealed class MaintenanceCapacityTests
         int servedBySecondPass = 0;
         try
         {
-            // Act: repeat Review 1's 16-pass probe; every finite batch returns capacity.
+            // Act: repeat the 16-pass probe; every finite batch returns capacity.
             for (int pass = 0; pass < 16; pass++)
             {
                 finite.Reset();
