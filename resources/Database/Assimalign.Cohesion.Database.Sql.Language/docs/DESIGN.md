@@ -1805,8 +1805,8 @@ instance fields, runtime operations, error identities, data formats and protocol
 not change. SDK and Studio source are outside this rule's scope.
 
 The concrete SqlQueryExpression base supplies the inherited view for its derived query
-expressions. Its projection uses nonvirtual CommandType; Text is omitted because an application
-subclass can override that getter. Scalar-expression views expose existing syntax data without
+expressions. The view shows only CommandType. Text and Location are non-virtual getters
+inherited from QueryExpression. Scalar-expression views expose existing syntax data without
 walking depth or diagnostics enumerations. Parser inspection does not advance lexers or initialize
 a language profile through its protected getter.
 
