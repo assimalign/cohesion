@@ -147,7 +147,8 @@ in the workspace.
 
 ## Tree and execution
 
-Local and manual databases share the same workspace actions and catalog queries. SQL reads
+Local and manual databases share the same workspace actions and catalog queries. The catalog
+readers bind columns and JSON fields by name. SQL reads
 `INFORMATION_SCHEMA.SCHEMATA` in name order and lists user schemas in the main tree.
 Each schema has **Tables**, **Views** and **Sequences**. Database-level **Functions**, **Types**
 and **Domains** appear when their SQL-defined rows exist. The Types folder filters for
@@ -157,8 +158,7 @@ children.
 Expanding a table loads its columns, keys, checks and indexes in one series of queries
 filtered to the table. The reader resolves referenced keys through the constraint and key
 column views. When a constraint name identifies multiple tables in the catalog, it shows
-details only where those rows agree. Indexes use `COHESION_SCHEMA.INDEXES` and its key and
-included column ordinals. Column details show length for character and binary types,
+details only where those rows agree. Column details show length for character and binary types,
 precision and scale for NUMERIC and DECIMAL, and datetime precision for time and timestamp
 types when the catalog supplies those values. The column query left joins
 `INFORMATION_SCHEMA.COLUMNS` to `INFORMATION_SCHEMA.ELEMENT_TYPES` on catalog, schema,
@@ -189,6 +189,53 @@ diagnostics, `(+N more)` counts all other entries. Without a coded diagnostic, t
 summary shows the protocol code and exception message. SQL and Key-Value include
 the client error kind as `Kind/Code` when it differs from the protocol code.
 
+### SQL indexes and types
+
+`SqlCatalogReader` reads `COHESION_SCHEMA.INDEXES` once per table, filtered by `TABLE_SCHEMA`
+and `TABLE_NAME`. It groups by `INDEX_NAME` in `ORDINAL_POSITION` order and binds `COLUMN_NAME`,
+`IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION` and `NULL_PLACEMENT`. Each leaf shows
+**Kind** and the ownership reported by `COHESION_SCHEMA.OBJECT_OWNERSHIP`.
+
+- For `b-tree`, a null direction means ascending and `DESC` means descending. Details
+  supply the default null placement (first for ascending, last for descending). The summary
+  omits defaults. `INCLUDE` rows go into **Included columns**. An unfamiliar direction
+  stays verbatim in both key displays, with no inferred order or null placement.
+- [DIALECT.md, Full-text search](../../../../resources/Database/Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
+  specifies `FULLTEXT (<analyzer>)` in `DIRECTION` and a null `NULL_PLACEMENT` for every
+  key of an index created with `USING FULLTEXT`. The reader takes the text inside the
+  parentheses as **Analyzer**. The leaf shows `full-text` and lists just the key names,
+  with a summary such as `(title, body), full-text (english)`. Index leaves have no script action.
+
+Both type queries bind `TYPE_NAME`, `BASE_TYPE` and `ALIASES` from `COHESION_SCHEMA.TYPES`.
+For SQL-defined non-domain types, the reader also binds `OWNER` and `OWNING_SCHEMA`.
+It reads `DOMAIN_NAME`, `BASE_TYPE` and the same ownership columns from
+`COHESION_SCHEMA.DOMAINS`. Types and domains use the same owner properties as tables and views.
+
+If any type has `BASE_TYPE = 'ENUM'`, one query reads `TYPE_NAME` and `LABEL` from
+`COHESION_SCHEMA.ENUM_LABELS`, ordered by `TYPE_NAME, POSITION`. Both views return the
+stored identifier with SQL quoting already removed. The lookup uses ordinal case-insensitive
+type names and preserves label case and whitespace. **Labels** lists SQL string literals
+in position order, doubling embedded single quotes. Each enum stays a leaf with a summary
+such as `enum (3 labels)`, including a count of zero for an empty enum.
+
+### Graph indexes
+
+`GraphCatalogReader` binds `DATABASE_NAME`, `LABEL_ID`, `LABEL_NAME`, `INDEX_NAME`,
+`PROPERTY_KEY`, `IS_UNIQUE`, `INDEX_KIND`, `ELEMENT_KIND`, `ANALYZER`, `DIMENSION` and
+`SIMILARITY` from `SHOW INDEXES`. The engine emits one row per owner and property key.
+Index names are unique within the database under ordinal comparison. Grouping by that name
+produces one record and one leaf at `{database}/indexes/{escaped index name}`. Distinct
+owners and keys retain first-seen order, and **Owner IDs** follows the owner names in order.
+For `NODE`, the label columns supply **Labels**. For `RELATIONSHIP`, those same columns
+identify **Relationship types**. GQL completion and coloring use the definitions and
+`SHOW PROPERTY KEYS` independently of these groups.
+
+**Kind** displays `exact`, `text`, `full-text`, `vector` or `point`. **Element** displays
+`node` or `relationship`. The summary keeps `Person (name)` for an exact index and
+appends the kind otherwise, as in `Movie, Person (title, body), full-text`. Details
+show an analyzer for full-text or text indexes when reported, and dimension and similarity
+when present.
+
 ### System catalog
 
 All five models append one **System** folder after the database's ordinary children.
@@ -208,6 +255,8 @@ preview statement and shows its results.
 SQL also lists **Built-in functions** and **Built-in types**. Expansion reads the function rows
 whose `IS_BUILT_IN` is `YES`, and the type rows whose `IS_SQL_DEFINED` and `IS_DOMAIN` are both
 `NO`. The type filter selects the native types and excludes engine-registered domains.
+A non-null `ALIASES` value appears in the summary and **Aliases** property. Only the outer
+whitespace is trimmed, preserving the engine's list and spelling, for example `INT, INT4`.
 Function details use the returned signature, volatility and null behavior where supplied.
 
 The Documents branch lists **COHESION_SCHEMA.COLLECTIONS**, **COHESION_SCHEMA.FIELDS**,
@@ -292,8 +341,19 @@ array can have overlapping counts for different kinds, and a capped path list ca
 omit kinds. When the rows cannot yield an exact path total, the **Documents** property
 reports each returned kind's count.
 
-The **Indexes** folder lists the ordered key paths and shows the unique and include
-missing flags. An empty **Indexes** folder has no children.
+For **Indexes**, `DocumentsCatalogReader` groups by `COLLECTION_NAME` and binds `INDEX_NAME`,
+`PATHS`, `IS_UNIQUE`, `INCLUDE_MISSING` and `INDEX_KIND`. The summary lists paths in key order in parentheses,
+then the kind unless it is `BTREE`, then `unique` when set, as in `(title, body), full-text`. Details always show **Kind** and
+both flags. A JSON null omits the corresponding setting. Numeric fields use invariant formatting.
+An empty **Indexes** folder has no children.
+
+| `INDEX_KIND` | Display | Additional fields |
+| --- | --- | --- |
+| `BTREE` | `b-tree` | None |
+| `FTS` | `full-text` | `ANALYZER` |
+| `VECTOR` | `vector` | `DIMENSION` (integer), `SIMILARITY` |
+| `PLANAR` | `planar` | `MIN` and `MAX` (doubles), `BITS` (integer) |
+| `GEO` | `geo` | None |
 
 The workspace shares a cached catalog and per-collection samples between the tree
 and OQL completion. Opening a database branch anew and successful collection or

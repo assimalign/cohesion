@@ -12,7 +12,9 @@ internal sealed record GraphDefinitionMetadata(string Database, Guid Id, string 
 
 internal sealed record GraphPropertyMetadata(string Name, string? DataType, bool Required);
 
-internal sealed record GraphIndexMetadata(string Database, Guid LabelId, string Label, string Name, string Property, bool Unique);
+internal sealed record GraphIndexMetadata(string Database, string Name, string Kind, string ElementKind,
+    IReadOnlyList<(Guid Id, string Name)> Owners, IReadOnlyList<string> PropertyKeys, bool Unique,
+    string? Analyzer, int? Dimension, string? Similarity);
 
 internal sealed record GraphConstraintMetadata(string Database, string DefinitionType, Guid DefinitionId,
     string DefinitionName, string Name, string Property, string? DataType, bool Required);

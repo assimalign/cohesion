@@ -88,6 +88,12 @@ public sealed class SystemCatalogTests
         functions.Single(node => node.Label == "COALESCE").Properties.ShouldBe([new ToolProperty("Kind", "SPECIAL FORM")]);
         var types = await ide.ChildrenAsync(folders[3], token);
         types.Select(node => node.Label).ShouldBe(engine.Types.Where(type => !type.IsDomain).Select(type => type.Name).Order(StringComparer.Ordinal));
+        var integer = types.Single(node => node.Label == "INTEGER");
+        integer.Description.ShouldBe("INT, INT4");
+        integer.Properties.ShouldNotBeNull().ShouldBe([new ToolProperty("Base type", "INTEGER"), new("Aliases", "INT, INT4")]);
+        var date = types.Single(node => node.Label == "DATE");
+        date.Description.ShouldBeNull();
+        date.Properties.ShouldNotBeNull().ShouldBe([new ToolProperty("Base type", "DATE")]);
         var userFunctions = await ide.ChildrenAsync(children[1], token);
         userFunctions.ShouldHaveSingleItem().Label.ShouldBe("billable");
     }

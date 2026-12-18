@@ -13,6 +13,8 @@ using Xunit;
 using Assimalign.Cohesion.Database.Documents;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Sql;
+using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Ide.Database.Internal;
 
 namespace Assimalign.Cohesion.Ide.Database.Tests;
 
@@ -165,8 +167,9 @@ public sealed class MetadataTests
         var index = indexes.Single(node => node.Label == "ix_orders_amount");
         index.Description.ShouldBe("unique (tenant, amount desc nulls first) include (email) where amount > 0");
         index.Properties.ShouldNotBeNull().ShouldBe(
-            [new ToolProperty("Key columns", "tenant asc nulls first, amount desc nulls first"), new("Included columns", "email"),
-                new("Unique", "Yes"), new("Primary key", "No"), new("Predicate", "amount > 0"), new("Owner", "Adhoc")]);
+            [new ToolProperty("Kind", "b-tree"), new("Key columns", "tenant asc nulls first, amount desc nulls first"),
+                new("Included columns", "email"), new("Unique", "Yes"), new("Primary key", "No"),
+                new("Predicate", "amount > 0"), new("Owner", "Adhoc")]);
         var primaryIndex = indexes.Single(node => node.Label == "pk_orders");
         primaryIndex.Description.ShouldBe("primary key (id, tenant)");
         Property(primaryIndex, "Primary key").ShouldBe("Yes");
@@ -200,6 +203,7 @@ public sealed class MetadataTests
         Property(function, "Null behavior").ShouldBe("RETURNS NULL ON NULL INPUT");
         domain.Label.ShouldBe("positive");
         Property(domain, "Base type").ShouldBe("INTEGER");
+        Property(domain, "Owner").ShouldBe("Adhoc");
 
         var customers = (await ide.ChildrenAsync(sales[0], token)).ShouldHaveSingleItem();
         var customerFolders = await ide.ChildrenAsync(customers, token);
@@ -228,6 +232,133 @@ public sealed class MetadataTests
         var reloadedColumns = (await ide.ChildrenAsync(refreshedTable, token))[0];
         reloadedColumns.Description.ShouldBe("7");
         (await ide.ChildrenAsync(reloadedColumns, token)).Last().Label.ShouldBe("tracking_code");
+    }
+
+    /// <summary>
+    /// Full-text keys have no ordering. B-tree keys retain their order and included columns.
+    /// </summary>
+    /// <returns>The SQL index checks.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Catalog: Should distinguish SQL full-text keys from ordered and included columns")]
+    public async Task GetChildren_SqlIndexes_ShouldShowAnalyzerWithoutKeyOrderingAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = SqlDatabaseEngine.CreateBuilder("ide-sql-indexes");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Sql", await program.StartAsync(engine, token), token);
+        const string setup = """
+            CREATE TABLE articles (id INT, rating INT, title TEXT, body TEXT);
+            CREATE INDEX words ON articles USING FULLTEXT (title, body) WITH (config = 'english');
+            CREATE INDEX by_id ON articles (id DESC NULLS FIRST);
+            CREATE INDEX by_rating ON articles (rating DESC) INCLUDE (id);
+            """;
+        ShouldSucceed(await ide.ExecuteAsync(new("sql", setup, database.Id), token));
+
+        // Act
+        var schema = (await ide.ChildrenAsync(database, token)).Single(node => node.Label == "dbo");
+        var tables = (await ide.ChildrenAsync(schema, token)).Single(node => node.Label == "Tables");
+        var table = (await ide.ChildrenAsync(tables, token)).ShouldHaveSingleItem();
+        var folder = (await ide.ChildrenAsync(table, token)).Single(node => node.Label == "Indexes");
+        var indexes = await ide.ChildrenAsync(folder, token);
+
+        // Assert
+        var words = indexes.Single(node => node.Label == "words");
+        words.Description.ShouldBe("(title, body), full-text (english)");
+        words.Properties.ShouldNotBeNull().ShouldBe(
+            [new ToolProperty("Kind", "full-text"), new("Analyzer", "english"), new("Key columns", "title, body"),
+                new("Unique", "No"), new("Primary key", "No"), new("Owner", "Adhoc")]);
+        var ordered = indexes.Single(node => node.Label == "by_id");
+        ordered.Description.ShouldBe("(id desc nulls first)");
+        Property(ordered, "Kind").ShouldBe("b-tree");
+        Property(ordered, "Key columns").ShouldBe("id desc nulls first");
+        var covering = indexes.Single(node => node.Label == "by_rating");
+        covering.Description.ShouldBe("(rating desc) include (id)");
+        Property(covering, "Key columns").ShouldBe("rating desc nulls last");
+        Property(covering, "Included columns").ShouldBe("id");
+    }
+
+    /// <summary>
+    /// An unfamiliar direction survives the wire read and never gets an implied sort order.
+    /// </summary>
+    /// <returns>The SQL key display checks.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Catalog: Should preserve an unknown SQL index direction verbatim")]
+    public async Task ReadIndex_UnknownDirection_ShouldKeepOriginalKeyTextAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = SqlDatabaseEngine.CreateBuilder("ide-sql-direction");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        string endpoint = await program.StartAsync(engine, token);
+        await using var session = new WireSession(WireSession.ParseLocalEndPoint($"cohesion-db://{endpoint}").ShouldNotBeNull(),
+            DatabaseModel.Sql, "smoke");
+        var client = await session.ConnectAsync<SqlConnection>(token);
+        await client.ExecuteAsync("CREATE TABLE articles (id INT);", cancellationToken: token);
+        await client.ExecuteAsync("CREATE INDEX by_id ON articles (id);", cancellationToken: token);
+        // Project an unrecognized direction over a real catalog row, with the columns in a different order.
+        var rows = await client.QueryAsync("""
+            SELECT 'Other (MixedCase)' AS DIRECTION, NULL_PLACEMENT, COLUMN_NAME, INDEX_NAME, IS_PRIMARY_KEY, IS_UNIQUE, PREDICATE
+            FROM COHESION_SCHEMA.INDEXES WHERE INDEX_NAME = 'by_id';
+            """, cancellationToken: token);
+
+        // Act
+        var index = SqlCatalogReader.ReadIndex(rows.GroupBy(row => row.GetString("INDEX_NAME")).Single(), null);
+        var node = DatabaseWorkspace.IndexNode("indexes", index);
+
+        // Assert
+        node.Description.ShouldBe("(id Other (MixedCase))");
+        Property(node, "Key columns").ShouldBe("id Other (MixedCase)");
+    }
+
+    /// <summary>
+    /// A quoted enum retains label order, SQL literal escaping and the schema that owns it.
+    /// </summary>
+    /// <returns>The SQL type and domain checks.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Catalog: Should list SQL enum labels in order and show type and domain owners")]
+    public async Task GetChildren_SqlTypes_ShouldShowOrderedEnumLabelsAndOwnershipAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = SqlDatabaseEngine.CreateBuilder("ide-sql-types");
+        builder.Options.RootPath = program.RootPath;
+        const string declarations = """"
+            CREATE TYPE "Review ""State""" AS ENUM ('zulu', 'can''t', 'a,b');
+            CREATE DOMAIN positive AS INT CHECK (VALUE > 0);
+            """";
+        await using var engine = await builder.AddDatabase("smoke", db => db.Script("types", declarations))
+            .AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Sql", await program.StartAsync(engine, token), token);
+        ShouldSucceed(await ide.ExecuteAsync(new("sql", "CREATE TYPE mood AS ENUM ('quiet'); CREATE TYPE empty_type AS ENUM ();",
+            database.Id), token));
+
+        // Act
+        var root = await ide.ChildrenAsync(database, token);
+        var types = await ide.ChildrenAsync(root.Single(node => node.Label == "Types"), token);
+        var domains = await ide.ChildrenAsync(root.Single(node => node.Label == "Domains"), token);
+
+        // Assert
+        types.ShouldAllBe(node => !node.HasChildren);
+        var state = types.Single(node => node.Label == "Review \"State\"");
+        state.Description.ShouldBe("enum (3 labels)");
+        state.Properties.ShouldNotBeNull().ShouldBe(
+            [new ToolProperty("Base type", "ENUM"), new("Labels", "'zulu', 'can''t', 'a,b'"),
+                new("Owner", "Schema"), new("Owning schema", "smoke")]);
+        var mood = types.Single(node => node.Label == "mood");
+        mood.Description.ShouldBe("enum (1 label)");
+        Property(mood, "Labels").ShouldBe("'quiet'");
+        Property(mood, "Owner").ShouldBe("Adhoc");
+        types.Single(node => node.Label == "empty_type").Description.ShouldBe("enum (0 labels)");
+        domains.ShouldHaveSingleItem().Properties.ShouldNotBeNull().ShouldBe(
+            [new ToolProperty("Base type", "INTEGER"), new("Owner", "Schema"), new("Owning schema", "smoke")]);
     }
 
     /// <summary>
@@ -365,9 +496,11 @@ public sealed class MetadataTests
         relationshipProperty.Description.ShouldBe("int64");
         Property(relationshipProperty, "Required").ShouldBe("No");
         index.Label.ShouldBe("person_name");
-        Property(index, "Label name").ShouldBe(labels[0].Label);
-        Property(index, "Label ID").ShouldBe(Property(labels[0], "ID"));
-        Property(index, "Property key").ShouldBe("name");
+        index.Description.ShouldBe("Person \"VIP\" (name)");
+        Property(index, "Kind").ShouldBe("exact");
+        Property(index, "Labels").ShouldBe(labels[0].Label);
+        Property(index, "Owner IDs").ShouldBe(Property(labels[0], "ID"));
+        Property(index, "Property keys").ShouldBe("name");
         Property(index, "Unique").ShouldBe("No");
         constraint.Label.ShouldBe("person_name_required");
         Property(constraint, "Definition type").ShouldBe("LABEL");
@@ -386,6 +519,72 @@ public sealed class MetadataTests
         var refreshedType = (await ide.ChildrenAsync(database, token))[0];
         refreshedType.Id.ShouldBe(graphType.Id);
         Property(refreshedType, "Mode").ShouldBe("OPEN");
+    }
+
+    /// <summary>
+    /// A shared full-text index yields one leaf alongside the other Graph index kinds.
+    /// </summary>
+    /// <returns>The Graph index checks.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Catalog: Should group Graph index owners and keys and show each index kind")]
+    public async Task GetChildren_GraphIndexes_ShouldGroupOwnersAndKeysByIndexNameAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = GraphDatabaseEngine.CreateBuilder("ide-graph-indexes");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Graph", await program.StartAsync(engine, token), token);
+        const string setup = """
+            CREATE FULLTEXT INDEX articles FOR (n:Person|Movie) ON EACH [n.title,n.body] OPTIONS {analyzer:'english'};
+            CREATE TEXT INDEX Articles FOR (n:Movie) ON (n.title);
+            CREATE VECTOR INDEX related FOR ()-[r:RELATED]-() ON r.embedding OPTIONS {dimension:3,similarity:'euclidean'};
+            CREATE POINT INDEX places FOR (n:Person) ON (n.location);
+            """;
+        ShouldSucceed(await ide.ExecuteAsync(new("gql", setup, database.Id), token));
+
+        // Act
+        var result = await ide.ExecuteAsync(new("gql", "SHOW INDEXES", database.Id), token);
+        var folders = await ide.ChildrenAsync(database, token);
+        var folder = folders.Single(node => node.Label == "Indexes");
+        var indexes = await ide.ChildrenAsync(folder, token);
+        var labels = await ide.ChildrenAsync(folders.Single(node => node.Label == "Labels"), token);
+        var relationships = folders.Single(node => node.Label == "Relationship types");
+        var relationship = (await ide.ChildrenAsync(relationships, token)).ShouldHaveSingleItem();
+
+        // Assert
+        ShouldSucceed(result);
+        var table = result.Views.OfType<TableView>().ShouldHaveSingleItem();
+        var columns = table.Columns.Select(column => column.Name).ToList();
+        int name = columns.IndexOf("INDEX_NAME");
+        int owner = columns.IndexOf("LABEL_NAME");
+        int key = columns.IndexOf("PROPERTY_KEY");
+        table.Rows.Where(row => row[name] == "articles").Select(row => (row[owner], row[key])).ShouldBe(
+            [("Movie", "title"), ("Movie", "body"), ("Person", "title"), ("Person", "body")]);
+
+        folder.Description.ShouldBe("4");
+        indexes.ShouldAllBe(node => !node.HasChildren);
+        indexes.Select(node => node.Id).Distinct().Count().ShouldBe(indexes.Count);
+        var articles = indexes.Where(node => node.Label == "articles").ShouldHaveSingleItem();
+        articles.Id.Value.ShouldBe($"{folder.Id}/articles");
+        articles.Description.ShouldBe("Movie, Person (title, body), full-text");
+        articles.Properties.ShouldNotBeNull().ShouldBe(
+            [new ToolProperty("Database name", "smoke"), new("Index name", "articles"), new("Kind", "full-text"),
+                new("Element", "node"), new("Labels", "Movie, Person"),
+                new("Owner IDs", string.Join(", ", labels.Select(label => Property(label, "ID")))),
+                new("Property keys", "title, body"), new("Unique", "No"), new("Analyzer", "english")]);
+        var related = indexes.Single(node => node.Label == "related");
+        related.Description.ShouldBe("RELATED (embedding), vector");
+        Property(related, "Kind").ShouldBe("vector");
+        Property(related, "Element").ShouldBe("relationship");
+        Property(related, "Relationship types").ShouldBe("RELATED");
+        Property(related, "Owner IDs").ShouldBe(Property(relationship, "ID"));
+        Property(related, "Dimension").ShouldBe("3");
+        Property(related, "Similarity").ShouldBe("euclidean");
+        Property(indexes.Single(node => node.Label == "places"), "Kind").ShouldBe("point");
+        Property(indexes.Single(node => node.Label == "Articles"), "Kind").ShouldBe("text");
     }
 
     /// <summary>Checks lazy Documents sampling, nested paths and distinct DML and DDL invalidation.</summary>
@@ -459,8 +658,8 @@ public sealed class MetadataTests
         folders[1].Description.ShouldBe("2");
         folders[1].HasChildren.ShouldBeTrue();
         indexes.ShouldAllBe(node => node.Icon == "index" && !node.HasChildren);
-        indexes.Select(node => node.Description).ShouldBe(["shipping.city INCLUDE MISSING, orderNumber", "orderNumber, unique"]);
-        indexes[0].Properties.ShouldNotBeNull().ShouldBe([new ToolProperty("Index name", "by_city"),
+        indexes.Select(node => node.Description).ShouldBe(["(shipping.city INCLUDE MISSING, orderNumber)", "(orderNumber), unique"]);
+        indexes[0].Properties.ShouldNotBeNull().ShouldBe([new ToolProperty("Index name", "by_city"), new("Kind", "b-tree"),
             new("Paths", "shipping.city INCLUDE MISSING, orderNumber"), new("Unique", "No"), new("Include missing", "Yes")]);
         Property(indexes[1], "Unique").ShouldBe("Yes");
         Property(indexes[1], "Include missing").ShouldBe("No");
@@ -515,6 +714,54 @@ public sealed class MetadataTests
         var refreshedFolders = await ide.ChildrenAsync(refreshed, token);
         refreshedFolders.Select(node => node.Label).ShouldBe(["Fields", "Indexes"]);
         (await ide.ChildrenAsync(refreshedFolders[1], token)).ShouldContain(node => node.Label == "by_status");
+    }
+
+    /// <summary>
+    /// Each Documents index shows only the settings its access method uses.
+    /// </summary>
+    /// <returns>The Documents index checks.</returns>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Catalog: Should show kind-specific Documents index settings")]
+    public async Task GetChildren_DocumentIndexes_ShouldShowOnlyApplicableSettingsAsync()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        using var program = new DatabaseProgram();
+        var builder = DocumentDatabaseEngine.CreateBuilder("ide-document-indexes");
+        builder.Options.RootPath = program.RootPath;
+        await using var engine = await builder.AddDatabase("smoke").AddServer(program.Configure).BuildAsync(token);
+        await using var ide = new DatabaseIde(token);
+        var database = await ide.ConnectAsync("Documents", await program.StartAsync(engine, token), token);
+        const string setup = """
+            CREATE COLLECTION items;
+            CREATE INDEX by_name ON items(name);
+            CREATE INDEX words ON items(title, body) USING FTS WITH {"analyzer":"english"};
+            CREATE VECTOR INDEX nearest ON items(v VECTOR) WITH {"dimension":2,"similarity":"euclidean"};
+            CREATE INDEX flat ON items(xy) USING PLANAR WITH {"min":-1.25,"max":1.25,"bits":12};
+            CREATE INDEX globe ON items(p) USING GEO;
+            """;
+        ShouldSucceed(await ide.ExecuteAsync(new("oql", setup, database.Id), token));
+
+        // Act
+        var items = (await ide.ChildrenAsync(database, token)).Single(node => node.Label == "items");
+        var folder = (await ide.ChildrenAsync(items, token)).Single(node => node.Label == "Indexes");
+        var indexes = await ide.ChildrenAsync(folder, token);
+
+        // Assert
+        indexes.Count.ShouldBe(5);
+        CheckIndex("by_name", "name", "b-tree", "(name)");
+        CheckIndex("words", "title, body", "full-text", "(title, body), full-text", new ToolProperty("Analyzer", "english"));
+        CheckIndex("nearest", "v", "vector", "(v), vector", new("Dimension", "2"), new("Similarity", "L2"));
+        CheckIndex("flat", "xy", "planar", "(xy), planar", new("Min", "-1.25"), new("Max", "1.25"), new("Bits", "12"));
+        CheckIndex("globe", "p", "geo", "(p), geo");
+
+        void CheckIndex(string name, string paths, string kind, string summary, params ToolProperty[] settings)
+        {
+            var index = indexes.Single(node => node.Label == name);
+            index.Description.ShouldBe(summary);
+            index.Properties.ShouldNotBeNull().ShouldBe([new ToolProperty("Index name", name), new("Kind", kind),
+                new("Paths", paths), new("Unique", "No"), new("Include missing", "No"), .. settings]);
+        }
     }
 
     /// <summary>Reports the sample limit and formats presence within that sample.</summary>

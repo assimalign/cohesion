@@ -9,7 +9,8 @@ internal sealed record DocumentsCatalog(ImmutableArray<DocumentCollectionMetadat
 internal sealed record DocumentCollectionMetadata(string Name, string Catalog, string Owner,
     string? OwningSchema, int IndexCount, ImmutableArray<DocumentIndexMetadata> Indexes);
 
-internal sealed record DocumentIndexMetadata(string Name, string Paths, bool Unique, bool IncludeMissing);
+internal sealed record DocumentIndexMetadata(string Name, string Kind, string Paths, bool Unique, bool IncludeMissing,
+    string? Analyzer, int? Dimension, string? Similarity, double? Min, double? Max, int? Bits);
 
 internal sealed record DocumentFieldSample(int? SampledDocuments, bool? SampleComplete, bool? PathListComplete,
     FrozenDictionary<string, ImmutableArray<DocumentFieldMetadata>> Children)
