@@ -51,17 +51,17 @@ internal static class BTreeSplitScenario
     {
         // Storage releases a refused reservation. Cancellation lets the current
         // allocation finish, then stops the next reservation or publication.
-        await VerifyFailureAsync(output, replacement, Fault.LeafSibling, 13, attempts: 1, retained: 0);
-        await VerifyFailureAsync(output, replacement, Fault.InternalSibling, 73, attempts: 2, retained: 1);
-        await VerifyFailureAsync(output, replacement, Fault.NewRoot, 7, attempts: 2, retained: 1);
-        await VerifyFailureAsync(output, replacement, Fault.NewRoot, 49, attempts: 3, retained: 2);
-        await VerifyFailureAsync(output, replacement, Fault.BufferPool, 49, attempts: 2, retained: 1);
-        await VerifyFailureAsync(output, replacement, Fault.Cancellation, 49, attempts: 2, retained: 2);
-        await VerifyFailureAsync(output, replacement, Fault.Cancellation, 49, attempts: 3, retained: 3);
+        await VerifyFailureAsync(output, replacement, Fault.LeafSibling, 13, attempts: 1, reserved: 0);
+        await VerifyFailureAsync(output, replacement, Fault.InternalSibling, 73, attempts: 2, reserved: 1);
+        await VerifyFailureAsync(output, replacement, Fault.NewRoot, 7, attempts: 2, reserved: 1);
+        await VerifyFailureAsync(output, replacement, Fault.NewRoot, 49, attempts: 3, reserved: 2);
+        await VerifyFailureAsync(output, replacement, Fault.BufferPool, 49, attempts: 2, reserved: 1);
+        await VerifyFailureAsync(output, replacement, Fault.Cancellation, 49, attempts: 2, reserved: 2);
+        await VerifyFailureAsync(output, replacement, Fault.Cancellation, 49, attempts: 3, reserved: 3);
     }
 
     private static async Task VerifyFailureAsync(ITestOutputHelper output, bool replacement, Fault fault, int count,
-        int attempts = 0, int retained = 0)
+        int attempts = 0, int reserved = 0)
     {
         // Seven long keys fill a leaf. Sequential splits leave six on the left.
         // At 49 entries the internal root is full. At 73 the rightmost parent
@@ -135,14 +135,14 @@ internal static class BTreeSplitScenario
         await harness.RollbackAsync(reader);
         await VerifyAsync(index, writer, model, output);
         CheckBodies(storage, bodies);
-        CheckFailureCounters(before, failed, retained, shape.Height);
+        CheckFailureCounters(before, failed, reserved, shape.Height);
         reservations.ShouldBe(attempts);
 
         await harness.RollbackAsync(writer);
         blocker.Rollback();
         var rolledBack = Counters(storage);
         output.WriteLine($"Allocated, free, owned before {before}, failed {failed}, rolled back {rolledBack}.");
-        CheckFailureCounters(before, rolledBack, retained, shape.Height);
+        rolledBack.ShouldBe(before);
         var after = BTreeShape.Read(storage, index.RootPageId);
         after.Height.ShouldBe(shape.Height);
         after.PageCount.ShouldBe(shape.PageCount);
@@ -162,8 +162,7 @@ internal static class BTreeSplitScenario
             await harness.CommitAsync(retry);
             var split = BTreeShape.Read(storage, index.RootPageId);
             split.LeafCounts.Count.ShouldBe(shape.LeafCounts.Count + 1);
-            // The next split cannot reuse the pages still owned under #2143.
-            Counters(storage).Owned.ShouldBe(split.PageCount + retained);
+            Counters(storage).Owned.ShouldBe(split.PageCount);
             output.WriteLine($"Follow-up split grew from {shape.PageCount} to {split.PageCount} reachable pages.");
             var committed = await harness.BeginAsync();
             await VerifyAsync(index, committed, model, output);
@@ -203,20 +202,14 @@ internal static class BTreeSplitScenario
         => (storage.PageManager.PageCount - storage.PageManager.FreePageCount,
             storage.PageManager.FreePageCount, storage.GetOwnerIndexPageCount(1));
 
+    // Only completed reservations count while the failed bracket is still open.
     private static void CheckFailureCounters((long Allocated, long Free, int Owned) before,
-        (long Allocated, long Free, int Owned) after, int retained, int height)
+        (long Allocated, long Free, int Owned) after, int reserved, int height)
     {
-        if (retained == 0)
-        {
-            after.ShouldBe(before);
-            return;
-        }
-
-        // Storage does not undo completed allocations on rollback (#2143).
-        (after.Owned - before.Owned).ShouldBe(retained);
+        after.Owned.ShouldBe(before.Owned + reserved);
         (after.Owned - before.Owned).ShouldBeLessThanOrEqualTo(height + 1);
-        after.Allocated.ShouldBe(before.Allocated + retained);
-        after.Free.ShouldBe(before.Free - retained);
+        after.Allocated.ShouldBe(before.Allocated + reserved);
+        after.Free.ShouldBe(before.Free - reserved);
     }
 
     private static Dictionary<PageId, byte[]> Capture(Storage.Storage storage)
@@ -245,7 +238,7 @@ internal static class BTreeSplitScenario
         var index = await SeedAsync(harness, model, 73, physical: false);
         SeedFreePages(storage, 3 * iterations);
         var before = Counters(storage);
-        int failed = 0, retained = 0;
+        int failed = 0;
         for (int round = 0; round < iterations; round++)
         {
             int first = model.Keys.Last() + 2;
@@ -297,8 +290,7 @@ internal static class BTreeSplitScenario
                 int height = BTreeShape.Read(storage, index.RootPageId).Height;
                 CheckFailureCounters(start, Counters(storage), refuse - 1, height);
                 await harness.RollbackAsync(writer);
-                CheckFailureCounters(start, Counters(storage), refuse - 1, height);
-                retained += refuse - 1;
+                Counters(storage).ShouldBe(start);
                 failed++;
             }
             else
@@ -328,7 +320,7 @@ internal static class BTreeSplitScenario
         var final = await harness.BeginAsync();
         await VerifyAsync(index, final, model, output);
         await harness.RollbackAsync(final);
-        CheckGrowth(storage, index, before, retained);
+        CheckGrowth(storage, index, before);
         output.WriteLine($"{iterations - failed} committed splits, {failed} refused, {iterations} rival conflicts. Pages {before} to {Counters(storage)}.");
     }
 
@@ -391,7 +383,7 @@ internal static class BTreeSplitScenario
                 await harness.RollbackAsync(other);
                 await VerifyAsync(index, writer, model, output);
                 await harness.RollbackAsync(writer);
-                CheckFailureCounters(pages, Counters(storage), refuse - 1, height);
+                Counters(storage).ShouldBe(pages);
                 BTreeShape.Read(storage, index.RootPageId).LeafCounts.Sum().ShouldBe(model.Count);
                 var restored = await harness.BeginAsync();
                 await VerifyAsync(index, restored, model, output);
@@ -413,15 +405,14 @@ internal static class BTreeSplitScenario
         var reader = await harness.BeginAsync();
         await VerifyAsync(index, reader, model, output);
         await harness.RollbackAsync(reader);
-        CheckGrowth(storage, index, before, late);
+        CheckGrowth(storage, index, before);
         output.WriteLine($"Committed {inserted} inserts and {grown} replacements. Refused {refusedInserts} inserts and {refusedGrowth} replacements, {late} at the second allocation.");
     }
 
-    private static void CheckGrowth(Storage.Storage storage, BTreeIndex index, (long Allocated, long Free, int Owned) before, int retained)
+    private static void CheckGrowth(Storage.Storage storage, BTreeIndex index, (long Allocated, long Free, int Owned) before)
     {
         var after = Counters(storage);
-        // Each completed allocation before a refusal remains owned but unreachable (#2143).
-        after.Owned.ShouldBe(BTreeShape.Read(storage, index.RootPageId).PageCount + retained);
+        after.Owned.ShouldBe(BTreeShape.Read(storage, index.RootPageId).PageCount);
         long growth = after.Owned - before.Owned;
         (after.Allocated - before.Allocated).ShouldBe(growth);
         (before.Free - after.Free).ShouldBe(growth);

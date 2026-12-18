@@ -1026,7 +1026,8 @@ object ids, so a table scan stops decoding the whole database.
   `Page.Size - Page.HeaderSize - (SlotCount + 1) * sizeof(PageSlot) - liveRecordBytes`.
   Insert subtracts payload plus entry size, delete/purge adds the deleted length,
   and update adds old length minus new length. Compaction does not change aggregate
-  capacity. Whole-page releases remove the hint; rollback restores an unmeasured hint.
+  capacity. Rollback restores an unmeasured hint for an existing page.
+  Whole-page releases, including rolled-back allocations, remove the hint.
   Updating a measured node reorders it without allocating a replacement node. The
   current target remains the fast preference; a heap supplies a fitting older target
   without copying or walking the owner directory. Among older pages it prefers the
@@ -1089,45 +1090,46 @@ object ids, so a table scan stops decoding the whole database.
   the standalone measurements and proposed upstream fix. This changes only the test
   host configuration, keeps runner parallelism uncapped and keeps the zero-byte bound.
   Model-engine suites exercise the storage under their own GC configuration.
-- **Owner tags are WAL-covered like all page bytes.** A fresh chain page is tagged
-  *before* its first-touch pre-image (and full page image) is captured, so a rolled-back allocation
-  restores an empty page still belonging to the chain — a safe leak the owner's
-  next insert reuses.
-- **A failed allocating touch releases its reservation.** If first-touch registration
-  throws before recording a pre-image, cleanup removes the data/index directory entry,
-  stamps a reclaimed page and returns its id under transaction then owner then map locks,
-  in the same transaction-lock hold that drops the failed touch's write lock. No rival
-  can claim or commit the reservation before cleanup.
-  Cleanup performs no device I/O, preserving the original registration error. If another
-  bracket already holds the allocation through the publication window tracked by #1365,
-  that bracket retains it: cleanup must never recycle a write-locked page. Closing that
-  publication window remains separate from generation validation.
+- **Owner tags belong to the allocating bracket.** First touch captures a cleared
+  `Reclaimed` page with its id. Storage then sets the type, owner and any slot header,
+  registers the page in the appropriate directory and publishes the reservation.
+  The bracket's pre-image entry keeps the allocation owner, including owner zero,
+  even if the image spills or a later delete clears the tag.
+- **A failed allocating touch releases its reservation.** If registration fails before
+  the bracket records the pre-image, the reserved page still has its reclaimed header
+  and has no directory entry. `ReleaseFailedAllocation` drops the pin and returns the id
+  without device I/O, under the transaction lock that just released the write lock,
+  then the owner and map locks.
 - **Chain release (`FreeOwnerPages`) is transactional with commit-deferred
-  reuse.** Each page is retyped `Reclaimed` under the transaction (a rollback restores the chain
-  bytes from the pre-image, and recovery redoes the release only once it committed), but the pages
-  re-enter the free-space map and leave the directory only when the transaction
-  **commits**. Freeing eagerly would let the allocator hand a page to a new owner
-  while the release could still roll back — the rollback's pre-image would then
-  resurrect old content over live data. Deferral makes that impossible.
+  reuse.** Each page is retyped `Reclaimed` under the transaction. Commit removes
+  it from its directory and returns it to the free-space map. Rollback restores
+  pre-existing pages and releases only pages allocated by this bracket, so even
+  a page both allocated and freed by the bracket is released once. Returning
+  an id before restoring its page could let rollback overwrite the next owner's data.
 - **Bounded owner reclamation (#1443).** `FreeOwnerPages(transaction, ownerId, maximumPages)`
   snapshots only the positive batch bound, from the record directory followed by a separate
   index-page owner directory. It never copies the whole owner's page set for a bounded call.
-  `AllocatePageForWrite` can stamp an index owner before first touch; B-tree roots and every
-  split allocation pass their object id. Index pages do not enter row iteration or empty-table
-  probes. `GetOwnerIndexPages(ownerId)` exposes a sorted snapshot of this directory so SQL
+  B-tree roots and split pages pass their object id to `AllocatePageForWrite`.
+  Index pages do not enter row iteration or empty-table probes.
+  `GetOwnerIndexPages(ownerId)` exposes a sorted snapshot of this directory so SQL
   retirement admission can measure stranded-tree WAL in O(the retiring owners' index pages).
-  Open rebuilds this second directory from existing header owner fields. Allocation
-  rollback retains that tag on its empty safe-leak page, so retiring the owner also reclaims
-  abandoned trees. Each batch's free headers, directory removals and FSM updates use the existing
+  Open rebuilds this second directory from the recovered header tags. A tree whose
+  build committed before its registration failed still belongs to its owner.
+  Each batch's free headers, directory removals and FSM updates use the existing
   commit protocol; interrupted frees undo, durable frees are skipped on reopen. Neither the
   storage format nor the B-tree node layout changes. SQL format 11 gates its required index tags
   and catalog kind-14 intent. The SQL worker supplies the reader horizon and immutable retired
   identity; storage supplies bounded physical reclamation, without a database apply gate.
-- **A page on the free list is never write-locked.** Commit releases the bracket's
-  page write locks and then returns its freed pages to the free-space map, in one hold
-  of the transaction lock that every page lock is taken under. Another transaction may
-  allocate a freed page the instant it is on the list; its first touch waits for that
-  lock and finds the page unlocked. The frees used to run first, under the owner lock
+- **A page on the free list is never write-locked.** Both commit and rollback
+  release the bracket's write locks and mark it inactive under the transaction lock.
+  In the same hold, Storage takes the owner lock, removes each released page's
+  free-byte hint, record and index directory entries and matching current write page,
+  then takes the map lock to return the id and advance its free generation.
+  Commit uses pending frees. Rollback uses the allocations recorded at first touch.
+  A failed restore leaves the bracket active and every id reserved for retry.
+  Another transaction can take an id as soon as it is free. Its first touch waits
+  for the transaction lock and finds the page unlocked.
+  The frees used to run first, under the owner lock
   only, and an allocation that took a page between them failed with "Page N is
   write-locked by transaction T" (the concurrency suite on CI runners). A page
   one transaction releases twice (its last record deleted, then its chain released) is
@@ -1135,7 +1137,7 @@ object ids, so a table scan stops decoding the whole database.
   it, and hand it to a second owner. A writer captures the page's free generation
   when it learns the id (#1273): current-write-page lookup and bounded owner-release
   snapshots capture both under `_ownerLock`, in owner-lock then free-map-lock order,
-  matching committed frees. The generation travels through pinning to registration,
+  matching both release paths. The generation travels through pinning to registration,
   which rechecks it under the transaction lock before granting a write lock; a page
   already write-locked by this bracket needs no recheck. The page manager combines
   allocation checking and generation capture in one map hold before the pin. A free
@@ -1199,12 +1201,13 @@ A free/reuse rewrite cannot publish torn geometry or a partly overwritten payloa
 reclamation still returns false and stable corruption still throws. This extends #1371's
 rollback-only confirmation to every in-place writer (D1).
 
-A scan meets the same reclamation without a reference. `StorageUnitIterator` pins a page and
-holds the pin across `MoveNext` calls, but not a latch, so the version purge deletes slots, a
-failed statement's rollback reverts the page to fewer slots, and an emptied page is freed while
-the scan stands on it or between its allocation check and its pin. The iterator pins through
-`TryGetPage` and reads each slot through `TryReadSlot`, so it skips what was reclaimed and still
-fails on a page it cannot read; a read any in-place write overlapped is read again (D1).
+A scan meets the same reclamation without a reference. `StorageUnitIterator`
+can retain an owner snapshot or a pin across `MoveNext` calls. Rollback can
+remove slots from an existing page or reclaim a newly allocated page in that
+snapshot. The iterator checks the map, pins through `TryGetPage` and confirms
+the page type, owner and slot under the frame sequence. It skips reclaimed
+pages and pages reassigned to another owner. A read that overlaps an in-place
+write is retried. A read failure still reaches the caller.
 Until #1342 it read the slot count, the slot's length and the
 slot as three separate reads, and a SQL `UPDATE` or `DELETE` that scanned its target table beside
 the purge failed with "Cannot read a deleted slot", an out-of-range slot index, or "Page N is not
@@ -1353,8 +1356,17 @@ recorded as a follow-up for the FileSystem library rather than a journal-only sp
 Until storage format 3 every page a transaction touched journaled two full 8 KiB images: a
 before-image at its first touch and an after-image at commit. A one-row SQL `INSERT` (its heap
 page and one index leaf, in a statement bracket) wrote 33,072 bytes. Format 3 (#1253) journals
-a page's full image once per checkpoint interval and, at commit, only the bytes that changed.
-Every rule below is stated for a storage transaction (a *bracket*):
+a page's full image on first change since the checkpoint and, at commit, only the bytes that changed.
+
+These rules apply to a **physical storage bracket** such as Statement, Undo, SqlCatalog
+or IndexPrune. A failed or cancelled statement, a write conflict or an I/O failure can
+roll back the bracket itself. There is no savepoint inside it. A crash can also leave
+the bracket without a commit record. Both paths release its allocations.
+
+A user `ROLLBACK` after successful statements is different. The coordinator committed
+a separate Statement bracket for each of them. Logical undo runs in an Undo bracket
+that commits. The earlier allocations stay linked into their structures, including
+ordinary B-tree space created by splits. User rollback does not shrink the index.
 
 1. **Rule F: a full page image on the first change since the checkpoint.** A bracket's first
    touch of a page whose LSN is at or below the *redo point* — the LSN of the checkpoint the
@@ -1366,6 +1378,7 @@ Every rule below is stated for a storage transaction (a *bracket*):
    RedoRecPtr)` (`XLogRecordAssemble`, `src/backend/access/transam/xloginsert.c:684-699`). Its
    image is taken after the change and carries it; here the image is the page *before* the
    bracket's change, so it is committed content whatever becomes of the bracket.
+   For an allocation this image is the unowned `Reclaimed` page, before initialization.
 2. **Every first touch keeps a pre-image in memory.** The page as the bracket found it, encoded
    as its non-zero byte runs, with the LSN of the page's last record (its *base LSN*). Rollback
    restores it, and commit diffs against it ("The memory bound of pre-images" bounds them).
@@ -1387,18 +1400,19 @@ Every rule below is stated for a storage transaction (a *bracket*):
    which drains the append buffer and flushes durably; under `CommitDurability.None` the commit
    is acknowledged once the drain wrote the record (#1252). Data pages are *not* forced —
    recovery redoes them (no-force).
-5. **Rollback restores in memory.** Each pre-image is decoded back into its pooled page, with
-   its base LSN, so rollback is complete without I/O (a spilled pre-image is read back from its
-   full page image, "The memory bound of pre-images"); a rollback record marks the outcome. A
-   page whose image the rolled-back bracket journaled keeps that image's LSN: the image is
-   committed content, so the next bracket chains its delta onto it instead of imaging again.
-6. **Invariant A: allocation zeroes the page LSN.** `AllocatePage` clears every byte of the page
-   it hands out, the LSN included, before the caller initializes it (type, owner tag, slotted or
-   B-tree header) and touches it. Zero is at or below the redo point, so the allocating bracket's
-   touch images the page, initialization included. Without it, a page freed and reallocated in one
-   checkpoint interval would keep the LSN of its free, its next delta would chain onto the freed
-   page, and the initialization made before the touch would be in no record — recovery would
-   rebuild a page that never existed (`StorageRedoTests`, "freed and reallocated").
+5. **Rollback restores in memory.** Storage restores each pre-image and base LSN,
+   reading spilled images from the journal. Existing pages keep their earlier content
+   and can accept later deltas at that base. New pages revert to `Reclaimed`.
+   Only after every restore succeeds does Storage unlock the pages and return the
+   allocations to the map under the lock order above. The advisory rollback record
+   follows latch release. Checkpoints remain excluded through that append, even if it fails.
+6. **Invariant A. Allocation zeroes the page LSN.** `AllocatePage` clears the whole
+   buffer, sets the id and supplies type `Reclaimed` for a bracket. Zero is at or below
+   the redo point, so even a page freed and reallocated in the same checkpoint interval
+   gets a fresh full image. First touch journals it and stamps its LSN before the
+   requested type, owner tag, slot or tree header and payload are written. A delta
+   or committed image carries all those changes together (`StorageRedoTests`,
+   "freed and reallocated"). Reuse starts a new chain regardless of the prior owner.
 7. **Storage-qualified transaction ownership (#1286).** Every record or page mutation
    validates the bracket's owning Storage by reference before enlisting a latch or taking a pin, lock,
    pre-image or journal record. A foreign bracket throws `StorageTransactionException`
@@ -1409,7 +1423,7 @@ Every rule below is stated for a storage transaction (a *bracket*):
    first touch is an already-held structure latch and pin, then the transaction monitor;
    the pool monitor is released before that monitor is taken. Completion takes the owner
    directory and free-map locks inside the transaction monitor, and releases page locks
-   before publishing pending frees. These bracket paths acquire no structure latch under
+   before returning any ids. These bracket paths acquire no structure latch under
    the transaction monitor. An idle checkpoint instead takes transaction monitor, header,
    pool flush gate, pool monitor and journal, as documented at `Checkpoint`.
 
@@ -1500,7 +1514,7 @@ pool's size; a `CREATE INDEX` runs in one durable bracket and held a copy of eve
 Two measures bound it now:
 
 - **Compact pre-images.** A pre-image is kept as its full image encoding, the page's non-zero
-  byte runs. A page the bracket allocated is a freshly initialized page, a dozen bytes or so, and
+  byte runs. An allocation's pre-image contains just its id and reclaimed type, and
   a page with a large free gap costs only its used bytes. An index build — almost every page it
   touches is one it allocated — therefore holds a few dozen bytes per page with the bookkeeping
   (`StoragePreImageTests`: a bracket allocating ten times a 128-page pool and filling each page
@@ -1671,10 +1685,12 @@ page write lock passes its latch to `OpenPageForWrite(transaction, page, latch)`
 `AllocatePageForWrite(transaction, type, latch)`. The storage refuses the write unless the calling
 thread holds the latch exclusively, enlists the latch with the transaction (once per latch) and
 marks the page as latched. `RollbackTransaction` restores every other page first, with no latch
-held, then takes every enlisted latch exclusively, restores the latched pages, and releases the
-latches before the rollback record is appended; a latch the rolling-back thread already holds
-exclusively is left as it is. A cursor therefore sees the tree as the failed statement left it or
-as it was before.
+held, then takes every enlisted latch exclusively in creation order. It restores
+existing latched pages first, removing parents' links before restoring newly allocated
+pages to `Reclaimed`. It releases write locks and returns the ids under the latches,
+then drops the latches before appending the rollback record. A latch the rolling-back
+thread already holds exclusively stays held. A cursor therefore sees the tree
+as the failed statement left it or as it was before.
 
 - **Record pages first, outside the latches (#1371 review).** The first version of the fix held
   every enlisted latch for the whole restore, record pages and the journal reads of their spilled
@@ -2045,7 +2061,12 @@ Recovery is ordered, redo-only replay from the checkpoint the journal starts at
 (`StorageRecovery`, storage format 5):
 
 - **A full page image is restored unconditionally**, whatever became of the bracket that
-  journaled it: it is the page before that bracket changed it, committed content.
+  journaled it. For an allocation the image overwrites even an initialized page stolen
+  to disk. Without a commit, the open-time header scan finds `Reclaimed` and adds
+  the id to the free map without listing it in either owner directory. This holds
+  before, during and after rollback. If the file extension never reached disk,
+  the uncommitted image alone does not extend it. A later allocation of the same id
+  supplies its own image.
 - **A delta or committed image applies only with its bracket's commit record**, and only to a
   page rebuilt at exactly the base LSN it names. A delta of a bracket without a commit record is
   ignored (a crash between a bracket's last delta and its commit record leaves such deltas).
@@ -2802,18 +2823,16 @@ Page 0 (the file header) carries its identity, recomputable bookkeeping, and the
 sequence floors and checkpoint anchor, which are not recomputable but need no journal: every
 checkpoint writes them into a new header generation and makes it durable before it
 truncates the journal ("Checkpoints"), and the alternating slots keep a torn write from
-destroying the previous generation. Page 0 and the anchor's overflow pages are flushed but
-never journaled; the overflow pages still follow the write-ahead rule, because they can reuse
-a page whose free is in the journal ("Checkpoints"). Page allocation is likewise
-not undone on rollback — a page allocated by an aborted transaction is restored to
-its empty initialized image and leaks safely until reused.
+destroying the previous generation. Page 0 and later rewrites of checkpoint
+anchors follow the header protocol above. Bracket allocations use the ordinary
+full image and commit records.
 
 ## Empty pages and streaming journal recovery
 
-Deleting the last live record in a data page retypes it as `Free` inside the
+Deleting the last live record in a data page retypes it as `Reclaimed` inside the
 physical bracket and registers a pending free, exactly as an owner-chain release
-does. The allocator and owner directory change only after commit. Rollback restores
-the original page image and keeps its owner membership. Inserts check page type
+does. Rollback restores an existing page and its owner membership or returns a
+new allocation to the map. Inserts check page type
 and owner before reusing a current-write-page hint, including a hint to a page
 pending release in the same bracket. Iterators release a pin before skipping a
 page that was freed during a scan.

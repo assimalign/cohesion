@@ -24,7 +24,7 @@ public sealed class StoragePreImageTests
 
     /// <summary>
     /// An index build in one bracket allocates and fills page after page: ten times the pool here.
-    /// Each pre-image is a freshly initialized page, so the bracket holds a few dozen bytes per page
+    /// Each pre-image is a cleared, reclaimed page, so the bracket holds a few dozen bytes per page
     /// where it used to hold 8 KiB, and spills nothing.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Storage] - Pre-images: a bracket that allocates ten times the pool keeps compact pre-images and spills none")]
