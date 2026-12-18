@@ -553,6 +553,9 @@ public sealed partial class DocumentCatalog
             var key = DocumentIndexKeys.EncodePrefix(equalityPrefix, upper);
             end = includeUpper ? DocumentIndexKeys.Successor(key) : key;
         }
+        // A direct catalog search can name a spatial tree with no upper
+        // bound. Keep that range below the two nearest-only prefixes too.
+        if (end is null && definition.Spatial is not null) { end = DocumentSpatialKeys.MissingRange.Start; }
         return new IndexKeyRange(start, end, true, false);
     }
 
@@ -645,7 +648,14 @@ public sealed partial class DocumentCatalog
     {
         if (document is not { } entry) { return []; }
         using var extraction = memory.Reserve();
-        return KeysFor(entry, metadata, out _, token, extraction.Charge);
+        var keys = KeysFor(entry, metadata, out _, token, extraction.Charge);
+        // The fixed per-cell allowance covers eight-byte keys. Keep the
+        // variable identity suffix and its undo copy admitted after extraction.
+        foreach (var key in keys)
+        {
+            if (key.Length > sizeof(ulong)) { memory.Charge(2L * (key.Length - sizeof(ulong))); }
+        }
+        return keys;
     }
 
     private HashSet<IndexKey> KeysFor(DocumentCatalogEntry document, DocumentIndexMetadata metadata, out bool distinct,
@@ -658,7 +668,7 @@ public sealed partial class DocumentCatalog
         try
         {
             return DocumentIndexKeys.Read(reserve is null ? _storage.ReadContent(reference) : _storage.ReadContentForTraversal(reference),
-                metadata, out distinct, cancellationToken, reserve, cellAt: PlanarCellAt, geoKeys: GeoKeys);
+                metadata, out distinct, cancellationToken, reserve, cellAt: PlanarCellAt, geoKeys: GeoKeys, documentId: document.Id);
         }
         catch (Exception error) when (error is System.Text.Json.JsonException or FormatException)
         {

@@ -1704,7 +1704,7 @@ per row, so key swaps may fail. A failed explicit transaction requires RollbackA
 The wire uses ExecutionFailure (6) without a protocol change and keeps the connection usable.
 The path-count cap reports CD00009 at the 33rd key (CD03022 for a directly constructed AST). Duplicate/empty keys, expressions, wildcards, ASC/DESC, partial
 WHERE receive CD00002. ALL array keys get one CK00001 at ALL.
-The catalog uses v7 index records and refuses v1/v2/v3/v4/v5/v6 indexes before recovery writes.
+The catalog uses v8 index records and refuses v1/v2/v3/v4/v5/v6/v7 indexes before recovery writes.
 There is no upgrade path or legacy reader. Composite seeks support a leading equality prefix
 and one range on the next path. Bounded snapshot-visible probes rank candidate cost first;
 ties use prefix length, range, UNIQUE, then ordinal name. Comparable complete inputs may

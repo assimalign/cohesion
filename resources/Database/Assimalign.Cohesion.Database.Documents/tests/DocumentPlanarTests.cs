@@ -35,6 +35,8 @@ public sealed class DocumentPlanarTests
         var items = await session.CreateCollectionAsync("items");
         await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('a',{p:[-180,179.99999999999997]})," +
             "('b',{p:[-180.00000000000003,0]}),('c',{p:[180,0,1]}),('d',{p:{x:181,y:0}})");
+        // Both pairs have a numeric distance. Only the index imposes the extent.
+        (await IdsAsync(session, select + " WHERE PLANAR_DISTANCE(d.p,[0,0]) IS NOT NULL")).ShouldBe(["a", "b"]);
         await RefuseAsync(session, Create, "CD02032");
         (await DocumentSubqueryTests.RowsAsync(session, "SELECT * FROM COHESION_SCHEMA.INDEXES")).ShouldBeEmpty();
         database.DataStorage.GetIndexOwners(0).ShouldBeEmpty();
