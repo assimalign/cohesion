@@ -2729,7 +2729,11 @@ at publication, including a delayed observer; elapsed times are diagnostic. Defe
 require a recorded undo-only worker completion, a positive-work DeferredUndoCompleted event and a
 released writer with 30-second hang guards,
 independently of the hour-long full-maintenance interval.
-Checkpoint due evidence remains optional checkpoint-specific data. Resilience tests hold the actual
+Checkpoint due evidence remains optional checkpoint-specific data. A pass that collects a
+successful checkpoint can report `Completed` with both data and catalog due flags clear.
+Those flags tell the pump whether either file set needs another checkpoint.
+
+Resilience tests hold the actual
 page-write/fsync faults (purge/index use the internal dispatch hook), require K = 4 healthy
 positive-work completions while exactly one runner remains held, and assert lane-wait counters.
 Page-write setup holds dispatch while preparing the dirty page, then releases it into the device gate.
