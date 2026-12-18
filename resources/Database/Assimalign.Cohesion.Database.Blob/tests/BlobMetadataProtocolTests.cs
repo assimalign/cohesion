@@ -18,7 +18,7 @@ public sealed class BlobMetadataProtocolTests
         "FEDCBA9876543210" + // opaque unsigned entity tag
         "0000000000000000" + // created UTC ticks
         "0000000000000001" + // modified UTC ticks
-        "DEADBEEF"; // CRC-32
+        "E3069283"; // CRC-32C of ASCII 123456789
 
     [Fact(DisplayName = "Cohesion Test [Blob] - Metadata wire: Independent request and completion vectors")]
     public void Requests_IndependentVectors_ShouldPreserveWireContract()
@@ -48,7 +48,7 @@ public sealed class BlobMetadataProtocolTests
     public void Properties_IndependentVector_ShouldPreserveEveryField()
     {
         var expected = new BlobProperties("b", 9, null, 0xFEDCBA9876543210,
-            DateTimeOffset.MinValue, DateTimeOffset.MinValue.AddTicks(1), 0xDEADBEEF);
+            DateTimeOffset.MinValue, DateTimeOffset.MinValue.AddTicks(1), 0xE3069283);
         byte[] payload = Convert.FromHexString(propertiesVector);
         new BlobPropertiesMessage(expected).Encode().ShouldBe(payload);
         BlobPropertiesMessage.Decode(payload).Properties.ShouldBe(expected);

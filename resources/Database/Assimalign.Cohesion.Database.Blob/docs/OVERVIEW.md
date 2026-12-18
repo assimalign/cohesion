@@ -191,7 +191,7 @@ this file set and logical transaction. Metadata uses owner-zero pages, so catalo
 listing does not scan blob content.
 
 `OpenWrite` returns a forward-only stream holding one chunk buffer. Its completion
-callback receives the chain head, length, and IEEE CRC-32 for atomic metadata
+callback receives the chain head, length, and CRC-32C for atomic metadata
 publication. `OpenRead` follows that reference one chunk at a time. An optional
 disposal callback keeps the caller's snapshot pinned until the download closes.
 Cancellation and failed uploads invoke the abort callback with the failure and cannot publish.
