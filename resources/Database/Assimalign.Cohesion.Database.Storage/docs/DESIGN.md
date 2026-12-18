@@ -583,8 +583,8 @@ reflected polynomial `0x82F63B78`, initial value and final XOR `0xFFFFFFFF`) thr
 `System.Numerics.BitOperations.Crc32C`, eight bytes per step: the CRC32C instruction on x64
 (SSE4.2) and ARM64 (the CRC32 extension), a software table elsewhere, all NativeAOT- and
 trimming-safe with no package. Each word is read little-endian, so a checksum is the same on
-every host. The byte-at-a-time IEEE table it replaced spent 27–30 µs on an 8 KiB page, most of
-a page touch's CPU cost (#1236); PostgreSQL uses CRC-32C for its WAL records
+every host. On Windows ARM64 the byte-at-a-time IEEE table spent 27–30 µs on an 8 KiB page,
+most of a page touch's CPU cost (#1236). PostgreSQL uses CRC-32C for its WAL records
 (`xl_crc`, `src/include/access/xlogrecord.h:49`) and its control file
 (`src/include/catalog/pg_control.h:281`), with SSE4.2 and ARMv8 paths
 (`src/include/port/pg_crc32c.h:44, 117`). A page checksum folds the page's own four checksum
@@ -598,6 +598,11 @@ starts with the incoming state and the others with zero. Before the final XOR, a
 block advances the incoming CRC through 512 zeros and XORs in the zero-seeded block CRC.
 Four byte lookups implement that advance. The ordinary loop consumes the remainder. This
 hides instruction latency on page images while preserving the checksum and format.
+
+Blob and Documents use the shared `Crc32C` for complete content in chain order. Their
+catalogs store the CRC directly, so an empty blob has checksum zero. The
+[x64 Linux measurements](#content-checksum-measurements) cover page checksums, content
+throughput and verified engine reads.
 
 ## File handles, positional I/O, and durability
 
@@ -3050,6 +3055,30 @@ read as reclamation, `StorageCorruptionException` included; #1342 closed that wi
 Overflow pages themselves remain unimplemented. Their reserved body length is checked
 by both span accessors and the pool (#1162, "The page model"); caller memory follows the
 same throw-on-invalid-geometry rule. Multi-page overflow remains separate work.
+
+## Content checksum measurements
+
+The .NET 11 Release probe used `Crc32C.Compute` on an 8,192-byte page and compared the
+byte-at-a-time IEEE table with the shared `Crc32C` on content buffers. The process reported
+`Sse42.X64.IsSupported` as true. The JIT emitted `crc32` with a 64-bit operand for each
+eight-byte step in `Crc32C.Append`. Each cell gives the median and range (minimum–maximum)
+of 19 samples after two warm-ups. Throughput is in MiB/s.
+
+| Platform | 8 KiB page (ns, CRC-32C) | Algorithm for content | 1 KiB | 64 KiB | 4 MiB |
+| --- | ---: | --- | ---: | ---: | ---: |
+| x64, SSE4.2, Linux | 1,056.36 (1,050.61–1,073.46) | CRC-32C | 8,625.69 (8,469.98–8,665.16) | 7,298.60 (6,937.29–7,338.10) | 4,951.41 (4,554.90–5,341.17) |
+| x64, SSE4.2, Linux | — | IEEE CRC-32 | 461.84 (459.53–462.93) | 455.86 (448.42–456.69) | 453.32 (450.40–454.86) |
+
+The engine measurements used fresh in-memory databases, autocommit, one session and
+byte-for-byte checks on complete reads. Each build ran in five alternating processes,
+each with one warm-up and three measured repetitions. Tiered compilation was disabled
+for both the checksum and engine measurements. Times below are medians and ranges in
+milliseconds for the combined write and read, excluding setup and disposal of the engine.
+
+| Workload | IEEE wall | CRC-32C wall | IEEE process CPU | CRC-32C process CPU |
+| --- | ---: | ---: | ---: | ---: |
+| One 64 MiB blob | 815.86 (765.46–893.34) | 550.84 (510.51–606.57) | 827.56 (778.22–896.64) | 557.65 (516.10–611.98) |
+| 20,000 documents of 2 KiB each | 1,128.20 (1,043.88–1,204.60) | 925.73 (866.77–1,032.33) | 1,143.48 (1,055.30–1,217.44) | 934.59 (881.57–1,033.65) |
 
 ## Measurements (#1251, 2026-10-04)
 

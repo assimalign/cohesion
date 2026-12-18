@@ -2,11 +2,10 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Assimalign.Cohesion.Database.Storage;
 
 using Assimalign.Cohesion.Database.Documents.Storage;
-
-using Assimalign.Cohesion.Database.Documents.Protocol;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Internal;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
 
@@ -20,7 +19,7 @@ internal sealed class DocumentReadStream : Stream
     private ReadOnlyMemory<byte> _buffer;
     private ulong _next;
     private long _position;
-    private uint _checksum = uint.MaxValue;
+    private uint _checksum = Crc32C.Begin();
     private bool _disposed;
 
     internal DocumentReadStream(DocumentStorage storage, DocumentContentReference content, Func<ValueTask>? onDispose)
@@ -60,13 +59,13 @@ internal sealed class DocumentReadStream : Stream
             int count = Math.Min(_buffer.Length, buffer.Length);
             var bytes = _buffer.Span[..count];
             bytes.CopyTo(buffer);
-            _checksum = DocumentContentChecksum.Append(_checksum, bytes);
+            _checksum = Crc32C.Append(_checksum, bytes);
             _buffer = _buffer[count..];
             buffer = buffer[count..];
             _position += count;
             total += count;
         }
-        if (_position == _content.Length && ~_checksum != _content.Checksum)
+        if (_position == _content.Length && Crc32C.Finalize(_checksum) != _content.Checksum)
         {
             throw new StorageCorruptionException(ErrorMessages.DocumentReadStreamReadFailure);
         }

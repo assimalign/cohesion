@@ -3591,16 +3591,17 @@ The fields below appear consecutively beginning at offset 18. No trailing fields
 
 | Kind | Owner pages | Payload fields, in order |
 | --- | --- | --- |
-| 1 collection | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
-| 2 document | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 IEEE CRC-32 |
+| 1 collection (v2) | 0 | GUID collection identity; string name; byte owner; nullable string owning schema |
+| 2 document (v2) | 0 | GUID collection identity; string document identity; UInt64 version; UInt64 head; Int64 byte length; UInt32 CRC-32C |
 | 4 index definition (v8) | 0 | GUID collection identity; string index name; Int32 key count (1..32); ordered key descriptors; byte flags (0–3 for B-trees with bit 0 UNIQUE and bit 1 INCLUDE MISSING, 4 for simple FTS, 8 for english FTS, 16 for a vector followed by UInt16 dimension and byte similarity, 32 for a planar path followed by binary64 minimum, binary64 maximum and byte bits, 64 for GEO with no option bytes), UInt64 physical generation identity |
 | 5 physical registration (v8) | 1 | UInt64 physical generation identity; Int64 root page; string index name; byte kind (0 nonunique B-tree, 1 unique B-tree, 2 posting index, 3 HNSW) |
 
-Kinds 1 and 2 remain v1. Every index uses v8, including scalar-only definitions and physical
-registrations. V1 through v7 index records are refused at the pre-recovery fence with CD06105,
-found/supported versions and a recreate remedy. There is no upgrade path or legacy reader.
-Earlier readers refuse v8 at their fences. The shared storage and B-tree page formats
-are unchanged. Engines predating the fence must never open these files.
+Collections and documents use v2. Every index uses v8, including scalar-only definitions
+and physical registrations. Before recovery writes, `DocumentCatalog.EnsureIndexFormat`
+checks each header through `DocumentCatalogCodec.EnsureVersion`. The engine refuses unsupported
+versions, v1 through v7 for index records, with `CD06105`, reports the found and supported
+versions and advises recreation. There is no upgrade path or legacy reader. The shared storage
+and B-tree page formats are unchanged.
 
 FTS uses only scalar path descriptors. Its flag fixes analyzer version 1 with accent folding disabled.
 The posting registration names the shared posting root. Flag 16 requires a single scalar
@@ -3996,7 +3997,7 @@ and allocation are specified by Database.Storage. The writer/deleter prefix foll
 | 0 | 8 | Logical writer sequence, UInt64 |
 | 8 | 8 | Logical deleter sequence, UInt64; zero means not tombstoned |
 | 16 | 1 | Record kind: 1 collection, 2 document metadata, 3 content chunk, 4 index definition, 5 physical tree registration |
-| 17 | 1 | Record-format version, currently 1 |
+| 17 | 1 | Record-format version by kind, 2 for collections and documents, 1 for chunks, 7 for index definitions and registrations |
 
 Collection, document, and index-definition metadata use owner-zero pages and the formats in
 [Documents.Catalog](DESIGN.md#catalog-component).
@@ -4032,16 +4033,21 @@ writer and deleter stamps, and every chunk bracket runs under the coordinator's 
 holds chunks of many transactions, so it returns to the free-space map only when the last of them
 is undone or purged. A full 8,064-byte chunk still takes a page alone, and the partly filled page it
 passes over is not revisited until the kernel tracks partial free space (Database.Storage
-DESIGN.md, "Per-owner record chains"). A file written with per-writer owners needs no migration:
-owner tags only group pages, so its chunks stay readable and its pages simply take no new chunks.
+DESIGN.md, "Per-owner record chains").
 
-The catalog stores the first location, total byte length, and IEEE CRC-32 over all content bytes.
-CRC-32 uses polynomial `0xedb88320`, initial state `0xffffffff`, and final bitwise complement.
+The catalog stores the first location, total byte length, and CRC-32C of the complete original
+UTF-8 content. Both streams use the shared `Crc32C` implementation (Castagnoli, reflected
+polynomial `0x82F63B78`, initial value `0xFFFFFFFF` and final XOR `0xFFFFFFFF`).
+Index builds and field sampling verify the same checksum through the content reference.
 Every chunk payload must fit the advertised remaining length. Only the chunk exhausting that
 length may have a zero next pointer; a truncated chain, unexpected continuation, or checksum
 disagreement is corruption. A valid JSON document is nonempty, so its reference always has a
 nonzero head and positive length, at most `Int32.MaxValue`. Streaming primitives can represent an
 empty byte chain, but catalog publication rejects it as a document.
+
+On x64 Linux with SSE4.2, inserting and reading 20,000 2 KiB JSON documents in memory took
+1,128.20 ms with IEEE CRC-32 and 925.73 ms with CRC-32C (process CPU 1,143.48 and 934.59 ms
+respectively, medians of 15 [Release measurements](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#content-checksum-measurements)).
 
 A write buffers one chunk, inserts it in a shared physical statement bracket, and links the
 previous tail in that same bracket. All chunks and the later metadata version carry the same
