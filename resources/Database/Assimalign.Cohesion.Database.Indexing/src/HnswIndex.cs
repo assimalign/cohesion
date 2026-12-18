@@ -23,9 +23,12 @@ public sealed partial class HnswIndex
     private readonly BTreeIndexManagerOptions _options;
     private readonly HnswGraph _graph;
 
+    internal HnswUndoBinding UndoBinding { get; }
+
     internal HnswIndex(BTreeIndexManagerOptions options, HnswPages pages)
     {
         _options = options;
+        UndoBinding = new HnswUndoBinding(this);
         Pages = pages;
         _graph = new HnswGraph(pages);
     }

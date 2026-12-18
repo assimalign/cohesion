@@ -343,6 +343,9 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
     /// <returns>A task that completes once the transaction is aborted, or at once.</returns>
     internal async ValueTask AbortTransactionAsync(Exception cause)
     {
+        // The operation already restored this statement. A surrounding protocol
+        // failure handler must preserve the repaired transaction too.
+        if (cause is DocumentPlanningException { IsUndoLedgerLimit: true }) { return; }
         if (CurrentTransaction is not { } transaction ||
             (!transaction.AcceptsStatements && !Assimalign.Cohesion.Database.Internal.DatabaseFailure.IsCorruption(cause)))
         {

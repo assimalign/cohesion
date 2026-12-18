@@ -214,6 +214,7 @@ public sealed class DocumentEngineDeclarationTests : IDisposable
             PageWriteBackBatchSize = 33,
             MaintenanceInterval = TimeSpan.FromMinutes(4),
             DeferredUndoRetryDelay = TimeSpan.FromMilliseconds(250),
+            UndoLedgerLimit = 512 * 1024,
             TimeProvider = clock,
         };
 
@@ -238,6 +239,7 @@ public sealed class DocumentEngineDeclarationTests : IDisposable
         copy.PageWriteBackBatchSize.ShouldBe(options.PageWriteBackBatchSize);
         copy.MaintenanceInterval.ShouldBe(options.MaintenanceInterval);
         copy.DeferredUndoRetryDelay.ShouldBe(options.DeferredUndoRetryDelay);
+        copy.UndoLedgerLimit.ShouldBe(options.UndoLedgerLimit);
         copy.TimeProvider.ShouldBeSameAs(clock);
         copy.RootPath.ShouldNotBeNull();
         copy.RootPath.ShouldBe(options.RootPath);
@@ -248,7 +250,7 @@ public sealed class DocumentEngineDeclarationTests : IDisposable
         typeof(DocumentDatabaseEngineOptions).GetProperties().Length.ShouldBe(14);
         typeof(DocumentDatabaseEngineOptions)
             .GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Length.ShouldBe(17);
+            .Length.ShouldBe(18);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Documents] - Declarations: a name that breaks the database-name rule is refused at the declaration")]

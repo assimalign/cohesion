@@ -89,7 +89,10 @@ public sealed class KeyValueDatabase : DatabaseInstance
         _catalog = catalog ?? KeyValueCatalog.Open(catalogStorage);
         var records = new KeyValueTransactionRecordSpace(storage, (bracket, page, slot, record, direction) =>
             KeyValueStatisticsRecord.Adjust(storage, bracket, page, slot, record, direction));
-        _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, records, PruneIndexesAsync);
+        _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, records,
+            PruneIndexesAsync, (engine.EngineOptions.UndoLedgerLimit, static bytes =>
+                DatabaseException.CreateKeyValuePairFailure("CV05004",
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, bytes))));
 
         // A wait for a lock of the database ends when it goes offline (#1268 review): an offline
         // database undoes nothing, so a writer that holds a lock keeps it until the reopen, and a

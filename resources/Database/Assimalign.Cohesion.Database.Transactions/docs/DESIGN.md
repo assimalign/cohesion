@@ -102,6 +102,122 @@ move neither the transaction gauge nor the rates.
 
 One transaction substrate for five engines. ACID is the platform's defining requirement (area `DESIGN.md` R1), so the machinery that provides it — MVCC snapshots, commit ordering, locking, WAL binding — lives in a kernel project no model owns. Engines *use* the manager; sessions *expose* the resulting `DatabaseTransaction` from the contract root.
 
+## Transaction undo ledger
+
+A writer can retain up to 64 MiB of undo across all its statements. A statement
+grant still covers its own working set. The coordinator accepts a model refusal
+factory and an optional byte limit so tests can exercise both sides of the boundary.
+The factory receives the number of bytes held before the rejected append. Ordinary
+model opens use the single limit in `Internal/UndoLedger.cs`.
+
+### Record stream
+
+The stream concatenates records without padding. Every integer is little-endian.
+A 32-bit total byte length precedes the one-byte kind and repeats at the end so
+rollback can walk backwards without an offset per effect. The lengths include
+both copies. A marker holds the exclusive byte offset after the last kept record.
+
+| Kind | Payload between kind and trailing length | Bytes including framing |
+|---|---|---:|
+| Created or Tombstoned | Opaque 64-bit packed row location | 17 |
+| IndexEntryCreated or IndexEntryTombstoned | 64-bit entry reference, one-byte adapter id, owned key bytes | 18 + key |
+| Index with a side slot | 64-bit entry reference, id 255, 32-bit side slot, owned key bytes | 22 + key |
+| Memory | 32-bit side slot | 13 |
+
+Each transaction has a small table of logical adapters. Ids 0 through 254
+identify adapters by reference or equality. Comparing a handful of stable
+identities avoids hashing inside statement apply. A binding for a posting or
+HNSW index decodes its particular receipt from the key at undo. Graph B-tree
+postings use ordinary encoded keys. Keys can cross chunk boundaries.
+
+The side list holds state that requires an object. This includes SQL row links,
+Graph directory changes, key-value statistics before-images and coordinator
+memory undo. Empty-key, zero-reference callbacks use side slots unless the
+adapter recurs. Additional identities beyond the table also use side slots.
+A future spill can write the byte stream unchanged. It must keep the adapter
+table and side objects resident since model closures cannot be serialized.
+
+### Admission and release
+
+`UndoLedger.Append` reserves pooled 16 KiB chunks, charging each array's
+actual capacity plus 256 bytes per side slot. The fixed estimate includes the
+reference and captured state. The count is a budget for retained undo, not a
+measurement of all live objects or storage pages. A refusal publishes no partial
+record and returns any new rentals. Successful statement completion and releasing
+a marker leave the charge unchanged.
+
+Physical statement failure restores its bracket and runs the suffix callbacks.
+Savepoint rollback truncates each successfully undone suffix in reverse order.
+Truncation drops side objects and adapter identities introduced in that suffix,
+returns whole unused chunks and retains the full charge for a shared last chunk.
+Writer commit extracts prune candidates, then clears and returns every chunk.
+Full rollback returns them after successful undo. Failed undo retains its stream
+for retry. Coordinator disposal releases any remaining rentals. Crash recovery
+scans stamped records and indexes independently of this volatile stream. There
+is no change to storage, journal or checkpoint formats.
+
+### Retained memory across statements
+
+Each measurement used one explicit transaction, 1,000 statements of 100 inserts
+and a single user index. Each 100-character lowercase ASCII word had 98 distinct
+trigrams. Graph indexes those trigrams individually. SQL and Documents index one
+term per word and store a private document marker. Posting counts below exclude
+markers and Graph's label index. Key-value has an exact primary index and no
+text index. Its command accepts one key, so each interval covers 100 individual
+puts with four-byte keys.
+
+Heap deltas use a blocking, compacting generation 2 collection, a finalizer drain
+and a second such collection, relative to the start of the transaction. They
+include storage, indexes, caches and other live objects. The statement column
+uses Graph retained memory, Documents statement memory and SQL's
+`PeakHashMemoryBytes` counter, which stays zero for these VALUES statements.
+Key-value exposes no statement peak. The lifted limit uses the same coordinator
+parameter as the default, with the test override set to `int.MaxValue`.
+
+#### Before packing
+
+| Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings |
+|---|---:|---:|---:|---:|
+| SQL exact | 0 | 20,483,000 | 159,448,240 | 100,000 |
+| SQL text | 0 | 22,942,408 | 212,148,344 | 100,000 |
+| Key-value exact | — | 25,871,048 | 238,952,088 | 100,000 |
+| Documents exact | 34,400 | 49,731,736 | 595,765,152 | 100,000 |
+| Documents text | 34,400 | 44,518,352 | 364,951,208 | 100,000 |
+| Graph exact | 147,382 | 42,043,632 | 515,932,216 | 100,000 |
+| Graph text | 2,668,982 | 252,634,928 | 2,726,299,560 | 9,800,000 |
+
+#### Packed with the limit lifted
+
+| Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings | Ledger peak (B) |
+|---|---:|---:|---:|---:|---:|
+| SQL exact | 0 | 19,548,232 | 152,182,944 | 100,000 | 13,910,016 |
+| SQL text | 0 | 18,678,624 | 185,017,616 | 100,000 | 19,496,960 |
+| Key-value exact | — | 25,372,456 | 227,180,960 | 100,000 | 31,711,232 |
+| Documents exact | 34,400 | 46,202,696 | 553,159,376 | 100,000 | 35,602,432 |
+| Documents text | 34,400 | 39,836,784 | 330,735,880 | 100,000 | 21,200,896 |
+| Graph exact | 147,382 | 45,814,648 | 547,036,712 | 100,000 | 66,609,152 |
+| Graph text | 2,668,982 | 173,997,280 | 1,794,804,656 | 9,800,000 | 376,709,120 |
+
+#### Packed with the default limit
+
+| Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings | Ledger peak (B) | Refused statement |
+|---|---:|---:|---:|---:|---:|---:|
+| SQL exact | 0 | 19,556,528 | 152,174,792 | 100,000 | 13,910,016 | — |
+| SQL text | 0 | 18,678,624 | 185,017,616 | 100,000 | 19,496,960 | — |
+| Key-value exact | — | 25,372,480 | 227,174,032 | 100,000 | 31,711,232 | — |
+| Documents exact | 34,400 | 42,523,976 | 546,789,792 | 100,000 | 35,602,432 | — |
+| Documents text | 34,400 | 42,048,824 | 337,107,368 | 100,000 | 21,200,896 | — |
+| Graph exact | 147,382 | 46,149,408 | 547,371,520 | 100,000 | 66,609,152 | — |
+| Graph text | 2,668,982 | 174,065,216 | — | 1,744,400 | 67,097,344 | 179 |
+
+Graph text refused statement 179 at 67,097,344 charged bytes. The next rental
+would have exceeded 67,108,864 bytes. Undo restored the prefix of 17,800 nodes,
+which committed with 1,744,400 trigrams. Graph exact retained 100,000 directory
+before-images for the private statement savepoints and used more heap than before
+packing. Graph text retained the same number with the limit lifted. Key-value
+retained 100,000 statistics before-images. The SQL and Documents inserts used no
+side slots. None of these inserts needed coordinator memory undo or SQL row links.
+
 ## In-memory undo markers (#1726, XT-2)
 
 The coordinator's internal `CreateUndoMarkerAsync`, `ReleaseUndoMarkerAsync` and
@@ -1199,8 +1315,8 @@ The seam follows the executable differences between the original implementations
 `RecordSpaceVersionStore` is a ledger over actual records, not a second payload
 store. Logical rollback deletes created versions and clears tombstones only
 when their current stamps match the recorded writer. A failed physical statement
-can leave stale ledger entries; they stay harmless because the store reads a
-ledger location with `Storage.TryReadRecord`, which reports a reclaimed location
+discards its suffix. A retry can still see a location reclaimed during a prior
+undo bracket. The store reads it with `Storage.TryReadRecord`, which reports a reclaimed location
 (a deleted or reverted slot, a freed page, a page reallocated as a non-data page)
 as nothing to do, and the stamp rechecks reject a location another writer reused.
 Committed tombstones enter the prunable set. Only committed writers enter it, so a
@@ -1642,7 +1758,7 @@ batch commits before the next begins. Stamp checks
 make retries idempotent even when earlier batches committed before a later batch
 failed: the full ledger is requeued, already-undone versions are skipped, and the
 remaining work completes. Recovery scrub keeps at most 64 replacement payloads in
-memory. The ledger and prune candidates still scale with record count.
+memory. The transaction limit bounds the volatile ledger. Prune candidates still scale with record count.
 
 Transaction recovery consumes `StorageJournal.ReadSequential`. Since #1257 every
 journal it reads is a `StorageJournal` (the `IStorageJournal` interface, and with it the

@@ -296,4 +296,5 @@
   <data name="SearchPhrase" xml:space="preserve"><value>Expected a closing double quote.</value></data>
   <data name="SearchOperator" xml:space="preserve"><value>Unsupported query operator or malformed field restriction.</value></data>
   <data name="SearchLimit" xml:space="preserve"><value>The search exceeds a text query or prefix expansion limit.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
 </root>

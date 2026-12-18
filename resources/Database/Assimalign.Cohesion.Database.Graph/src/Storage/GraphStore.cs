@@ -609,7 +609,8 @@ public sealed partial class GraphStore
         lock (_sync)
         {
             bool marked = ledger is not null;
-            var undo = marked ? CaptureDirectoryUndo(record) : null;
+            // Refusal must precede any directory mutation.
+            if (marked) { ledger!.RecordIndexEntryCreated(writer, CaptureDirectoryUndo(record), ReadOnlyMemory<byte>.Empty, 0); }
             RememberLabels(record);
             RememberRelationshipType(record);
             var next = new Reference(page, slot, writer, record.Revision);
@@ -624,7 +625,6 @@ public sealed partial class GraphStore
             versions.RelationshipType = record.Relationship?.Type;
             _records[(record.Kind, record.Id)] = versions;
             if (record.Kind == 3) { _definitionIds.Add(record.Id); }
-            if (undo is not null) { ledger!.RecordIndexEntryCreated(writer, undo, ReadOnlyMemory<byte>.Empty, 0); }
         }
     }
 

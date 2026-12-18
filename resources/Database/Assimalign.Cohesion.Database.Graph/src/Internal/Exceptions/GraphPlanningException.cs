@@ -121,6 +121,8 @@ internal sealed class GraphPlanningException : DatabaseException
     {
     }
 
+    internal bool IsUndoLedgerLimit { get; init; }
+
     internal GraphPlanningException At(Location? location) => Diagnostics[0].Start is not null || location is null
-        ? this : new(Diagnostics[0].Code!, Message, location, InnerException);
+        ? this : new(Diagnostics[0].Code!, Message, location, InnerException) { IsUndoLedgerLimit = IsUndoLedgerLimit };
 }

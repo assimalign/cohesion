@@ -178,7 +178,9 @@ public sealed partial class SqlDatabase : DatabaseInstance
         }
 
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, new SqlTransactionRecordSpace(storage),
-            PruneIndexesAsync)
+            PruneIndexesAsync, (engine.EngineOptions.UndoLedgerLimit, static bytes =>
+                new SqlExecutionException(SqlExecutionException.StatementMemoryBudgetCode,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, bytes))))
         {
             // A deferred undo is retried on its own backoff, from about 100 ms up to the
             // maintenance interval, and the purge worker wakes for it (#1226).

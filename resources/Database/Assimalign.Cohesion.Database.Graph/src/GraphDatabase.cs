@@ -62,7 +62,9 @@ public sealed partial class GraphDatabase : DatabaseInstance
         _engine = engine;
         DataStorage = storage;
         Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records,
-            PruneIndexesAsync);
+            PruneIndexesAsync, (engine.EngineOptions.UndoLedgerLimit, static bytes =>
+                new GraphPlanningException("CG05020",
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, bytes)) { IsUndoLedgerLimit = true }));
 
         // A wait for the database writer lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the

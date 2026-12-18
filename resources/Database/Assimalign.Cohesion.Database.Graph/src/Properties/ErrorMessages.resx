@@ -369,4 +369,5 @@
   </data>
   <data name="EntityDeletedInStatement" xml:space="preserve"><value>The entity was deleted earlier in this statement.</value></data>
   <data name="VectorUnsupported" xml:space="preserve"><value>The graph model does not accept SQL arrays, vectors or spatial values as scalar values or property types.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
 </root>
