@@ -134,6 +134,26 @@ public sealed class GraphSchemaDdlTests
         (await schema.GetConstraintsAsync(CancellationToken.None)).ShouldBeEmpty();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Graph] - Schema DDL: unnamed exact and text indexes on one property keep their generated names")]
+    public async Task Execute_UnnamedExactAndTextIndexes_ShouldKeepGeneratedNamesAsync()
+    {
+        // Arrange
+        await using var engine = GraphDatabaseEngine.Create("ddl", new());
+        var database = await engine.CreateDatabaseAsync("graph", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        var schema = GraphSchema.Open(database, session);
+
+        // Act
+        await session.ExecuteAsync("CREATE INDEX FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE TEXT INDEX FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None);
+        var indexes = await schema.GetIndexesAsync(CancellationToken.None);
+
+        // Assert
+        indexes.Count.ShouldBe(2);
+        indexes.Single(index => index.Kind == GraphIndexKind.Exact).Name.ShouldBe("index_465466d1ba72be0210c784a60c26457b0f9f2067a91e231c2e412c0f42e3c6df");
+        indexes.Single(index => index.Kind == GraphIndexKind.Text).Name.ShouldBe("index_08ce4a9a932d926ac8fe93e742e367bf5a47ac9f9cb7238b3e67f4e115a7378e");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Graph] - Schema DDL: generated names are stable across variables and IF NOT EXISTS checks equivalent rules")]
     public async Task Execute_UnnamedRules_ShouldUseStableSemanticNamesAsync()
     {

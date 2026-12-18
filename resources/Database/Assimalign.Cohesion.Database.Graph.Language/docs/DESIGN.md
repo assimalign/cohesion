@@ -139,7 +139,7 @@ uses of the identifiers keep their token classes, including the constructor
 `point(…)`, the field `point.distance` and chained point member access.
 The functions produce ordinary scalar calls in expressions.
 
-`GqlSchemaCommand.IsPoint` selects the single-owner, single-property grammar
+The `Point` method selects the single-owner, single-property grammar
 shared with vector indexes. Nullable coordinate pairs `CartesianMin` and
 `CartesianMax` retain explicit options. Canonical text uses invariant round-trip
 numbers, minimum first, an undirected edge and a parenthesized property.
@@ -149,11 +149,10 @@ lists refusals and access paths. No reserved word or SEARCH variant is added.
 
 ## Text index grammar (#1644)
 
-CREATE TEXT INDEX uses a contextual TEXT modifier and the existing standalone schema AST,
-with GqlSchemaCommand.IsText retained by semantic rendering. TEXT is recognized only after
-CREATE; DROP TEXT INDEX keeps its own unsupported DROP diagnostic. Programmatic IsText
-commands are admitted only for a CREATE INDEX, never constraints or drops. It shares the CREATE INDEX
-node-only, single-property grammar, name and conditional rules; unsupported composite and
+CREATE TEXT INDEX uses a contextual TEXT modifier. The parser records `GqlIndexMethod.Text`
+and the renderer writes TEXT from that method. TEXT is recognized only after CREATE.
+DROP TEXT INDEX keeps its own unsupported DROP diagnostic. Text indexes share the CREATE INDEX
+node-only, single-property grammar, name and conditional rules. Unsupported composite and
 relationship forms keep CK00001. CreateTextIndex is advertised beside CreateIndex and has
 parser, profile execution, Unicode differential and InMemory/TCP conformance cases. No
 ordinary query-expression layout, lexer keyword or wire encoding changes. Graph DESIGN owns
@@ -204,8 +203,14 @@ also covers unlabeled entities and undeclared keys on schema-owned definitions, 
 of their declared property metadata; writing statements suppress analysis in nested reads too.
 
 Standalone CREATE/DROP INDEX and CONSTRAINT plus Cohesion LABEL/RELATIONSHIP TYPE definition
-commands use GqlSchemaCommand, GqlSchemaObjectKind and GqlSchemaPropertyType. The FOR variable
-must match its property reference (CG01022). The dedicated parser branch skips ordinary-query
+commands use GqlSchemaCommand, GqlSchemaObjectKind and GqlSchemaPropertyType.
+`GqlSchemaCommand.Method` identifies the requested index method directly. Plain CREATE INDEX
+selects `Exact`. The TEXT, FULLTEXT, VECTOR and POINT modifiers select `Text`, `FullText`,
+`Vector` and `Point` respectively. This keeps method selection independent of which options
+are present. DROP INDEX supplies only a name, so its method is null. Constraints, labels,
+relationship types and graph-type commands also leave it null.
+
+The FOR variable must match its property reference (CG01022). The parser skips ordinary-query
 unsupported-function discovery, preserving one CK00001 for T3 forms and removing ON noise.
 SchemaCommand.ToString renders semantic fields with escaped double-quoted identifiers and
 canonical scalar names; it never depends on retained source text. The command is an optional

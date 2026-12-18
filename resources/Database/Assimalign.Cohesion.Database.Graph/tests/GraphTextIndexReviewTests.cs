@@ -259,7 +259,7 @@ public sealed class GraphTextIndexReviewTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         var command = new GqlSchemaCommand
         {
-            Kind = drop ? GqlSchemaObjectKind.Index : GqlSchemaObjectKind.Constraint, Drop = drop, IsText = true, Name = "t",
+            Kind = drop ? GqlSchemaObjectKind.Index : GqlSchemaObjectKind.Constraint, Drop = drop, Method = GqlIndexMethod.Text, Name = "t",
             Definition = drop ? null : "N", Variable = drop ? null : "n", Property = drop ? null : "p",
         };
         var expression = new GqlQueryExpression(Array.Empty<GqlStage>()) { SchemaCommand = command };
