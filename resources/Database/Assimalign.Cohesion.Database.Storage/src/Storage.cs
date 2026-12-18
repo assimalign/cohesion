@@ -1158,12 +1158,15 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         // committed changes after it, which also overwrites the stolen writes of transactions that
         // never committed (#1253).
         AttachJournal();
-        _journal!.EnsureInitialized(cancellationToken);
+        using var staged = _recoveredView is null ? new StorageRecoveryBuffer(_bufferPool.Capacity) : null;
+        bool covered = false;
+        _journal!.EnsureInitialized(cancellationToken, headerReadFailure is null ? null
+            : first => covered = JournalCoversHeader(first, header, anchor), staged);
         if (headerReadFailure is not null)
         {
             // An unreadable slot may be a durable, newer checkpoint that already discarded
             // the readable generation's journal. Refuse before replay writes any data (#1270).
-            if (!JournalCoversHeader(header, anchor))
+            if (!covered)
             {
                 ExceptionDispatchInfo.Capture(headerReadFailure).Throw();
             }
@@ -1185,7 +1188,7 @@ public abstract class Storage : IAsyncDisposable, IDisposable
         try
         {
             var recovery = _recoveredView is null
-                ? StorageRecovery.Run(Data, _journal, RequiresDurableFlush, protectedPages, _bufferPool.Capacity, cancellationToken)
+                ? StorageRecovery.Run(Data, _journal, RequiresDurableFlush, protectedPages, _bufferPool.Capacity, cancellationToken, staged)
                 : _recoveredView.Initialize(_journal, protectedPages, cancellationToken);
 
             // Sequence assignment resumes above both the journal's highest observed
@@ -4120,17 +4123,10 @@ public abstract class Storage : IAsyncDisposable, IDisposable
     /// A checkpoint's record immediately follows the LSN floor its header persisted; its anchor
     /// must match too. An empty or torn prefix proves nothing. Called before replay or appends.
     /// </summary>
-    private bool JournalCoversHeader(StorageHeaderSlot header, ReadOnlySpan<long> anchor)
+    private static bool JournalCoversHeader(JournalRecord first, StorageHeaderSlot header, ReadOnlySpan<long> anchor)
     {
         // Checkpoints discard their entire prefix, so the first verified record is either
         // at/below the floor, or must be this generation's checkpoint at floor + 1.
-        using var records = _journal!.ReadSequentialBorrowed().GetEnumerator();
-        if (!records.MoveNext())
-        {
-            return false;
-        }
-
-        var first = records.Current;
         if (first.Lsn > 0 && first.Lsn <= header.LsnFloor)
         {
             return true;
