@@ -12,7 +12,7 @@ documents, expand the application to browse the live operations by tag.
    Expand the program and a folder. If there are several documents, choose one first.
 3. Open a route or operation with its default action. For a blank starting point,
    choose **New request** on the application. Both open an HTTP request file
-   (`.chttp`) tied to the application and its run-file sequence.
+   (`.chttp`) tied to the application and its host sequence.
 4. Fill in any empty variables and choose **Run Query**. The request at the caret runs.
    Select across several requests to send each one in order.
 
@@ -32,12 +32,12 @@ Content-Type: application/json
 
 **Cohesion Results** shows the method, URL, HTTP status, elapsed time, byte count,
 headers and body for each response. JSON is indented. Errors link to the request.
-A request can reach only a loopback listener in this program's run file. After
+A request can reach only a loopback listener listed in the program's `web.json`. After
 restarting the application, run the same document again. Relative paths follow
 the new port automatically. Update any absolute URLs that use the old port.
 
 The tool uses the [IDE contract](../../Assimalign.Cohesion.Ide/docs/OVERVIEW.md),
-Hosting's shared run-file reader, OpenAPI serialization and the BCL HTTP client.
+the shared manifest and Web file readers, OpenAPI serialization and the BCL HTTP client.
 See [Design](DESIGN.md) for the request grammar, limits and certificate policy.
 
 Run the tests from the repository root. They build and start the fixture automatically.

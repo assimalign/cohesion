@@ -8,7 +8,6 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using Shouldly;
@@ -17,13 +16,14 @@ using Xunit;
 using Assimalign.Cohesion.Configuration.CommandLine;
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.Connections.Tcp;
+using Assimalign.Cohesion.Database.Hosting.Internal;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.JsonSchema;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
-public sealed class ConnectionFilePublisherTests
+public sealed class DatabaseDevelopmentFilePublisherTests
 {
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Start: Local publishes the bound SQL endpoint and open databases until stop")]
     public async Task Start_LocalApplication_ShouldPublishBoundServerUntilStop()
@@ -41,11 +41,12 @@ public sealed class ConnectionFilePublisherTests
         var endpoint = application.Context.Servers.ShouldHaveSingleItem().ShouldBeOfType<SqlDatabaseServer>()
             .EndPoint.ShouldBeOfType<IPEndPoint>();
         endpoint.Port.ShouldBeGreaterThan(0);
-        string path = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
-        byte[] data = File.ReadAllBytes(path);
-        ConnectionFile.TryParse(data, out var parsed).ShouldBeTrue();
-        ConnectionFile file = parsed.ShouldNotBeNull();
-        ConnectionFile.TryGetProcessId(Path.GetFileName(path), out int owner).ShouldBeTrue();
+        string folder = Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem();
+        DevelopmentDirectory.TryReadFile(folder, DatabaseDevelopmentFile.FileName, out var parsed, out var bytes).ShouldBeTrue();
+        DevelopmentManifest file = parsed.ShouldNotBeNull();
+        file.Host.ShouldBe("database");
+        file.Files.ShouldBe(["database.json"]);
+        DevelopmentDirectory.TryGetProcessId(Path.GetFileName(folder), out int owner).ShouldBeTrue();
         owner.ShouldBe(file.ProcessId);
         file.ProcessId.ShouldBe(process.Id);
         file.ProcessStartTime.ShouldBe(process.StartTime.ToUniversalTime(), TimeSpan.FromSeconds(2));
@@ -53,37 +54,37 @@ public sealed class ConnectionFilePublisherTests
         file.Environment.ShouldBe("Local");
         file.CohesionVersion.ShouldBe(typeof(DatabaseApplication).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', 2)[0]);
-        var resource = file.Resources.ShouldHaveSingleItem().ShouldBeOfType<DatabaseResource>();
-        resource.Kind.ShouldBe("database");
+        DatabaseDevelopmentFile.TryParse(bytes, out var database).ShouldBeTrue();
+        var resource = database.ShouldNotBeNull().Engines.ShouldHaveSingleItem();
         resource.Model.ShouldBe("Sql");
-        resource.Engine.ShouldBe("orders");
+        resource.Name.ShouldBe("orders");
         resource.Endpoints.ShouldBe([$"cohesion-db://127.0.0.1:{endpoint.Port}"]);
         resource.Databases.ShouldBe(["store"]);
 
-        using var document = JsonDocument.Parse(data);
-        document.RootElement.TryGetProperty("projectPath", out _).ShouldBeFalse();
-        document.RootElement.GetProperty("resources")[0].TryGetProperty("authentication", out _).ShouldBeFalse();
-        var schema = JsonSchemaDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cohesion.run.json")));
+        using var document = JsonDocument.Parse(bytes);
+        document.RootElement.GetProperty("engines")[0].TryGetProperty("authentication", out _).ShouldBeFalse();
         var options = new JsonSchemaEvaluationOptions { FormatAssertion = true };
+        var schema = JsonSchemaDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "development.database.schema.json")));
         schema.IsValid(document.RootElement, options).ShouldBeTrue();
-        var mixed = JsonNode.Parse(data)!;
-        JsonNode other = new JsonObject { ["kind"] = "other" };
-        mixed["resources"]!.AsArray().Add(other);
-        schema.IsValid(JsonElement.Parse(mixed.ToJsonString()), options).ShouldBeTrue();
-
-        var examples = schema.Source.GetProperty("examples");
-        foreach (JsonElement example in examples.EnumerateArray())
+        foreach (JsonElement example in schema.Source.GetProperty("examples").EnumerateArray())
         {
             schema.IsValid(example, options).ShouldBeTrue();
-            ConnectionFile.TryParse(Encoding.UTF8.GetBytes(example.GetRawText()), out _).ShouldBeTrue();
+            DatabaseDevelopmentFile.TryParse(Encoding.UTF8.GetBytes(example.GetRawText()), out _).ShouldBeTrue();
+        }
+        var manifest = JsonSchemaDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "development.manifest.schema.json")));
+        manifest.IsValid(JsonElement.Parse(File.ReadAllBytes(Path.Combine(folder, DevelopmentManifest.FileName))), options).ShouldBeTrue();
+        foreach (JsonElement example in manifest.Source.GetProperty("examples").EnumerateArray())
+        {
+            manifest.IsValid(example, options).ShouldBeTrue();
+            DevelopmentManifest.TryParse(Encoding.UTF8.GetBytes(example.GetRawText()), out _).ShouldBeTrue();
         }
 
         await application.StopAsync(TestTimeout.Token());
-        Directory.GetFiles(program.RunDirectory).ShouldBeEmpty();
+        Directory.GetFileSystemEntries(program.RunDirectory).ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Local connection files identify the key-value model using the version 1 schema")]
-    public async Task Start_KeyValuePair_ShouldPublishVersionOneModelName()
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Start: database.json uses the engine model name")]
+    public async Task Start_KeyValuePair_ShouldPublishEnumName()
     {
         // Arrange
         using var program = new LocalDatabaseProgram();
@@ -100,40 +101,39 @@ public sealed class ConnectionFilePublisherTests
         await application.StartAsync(TestTimeout.Token());
 
         // Assert
-        string path = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
-        ConnectionFile.TryRead(path, out var parsed).ShouldBeTrue();
-        parsed.ShouldNotBeNull().Resources.OfType<DatabaseResource>().Single(resource => resource.Engine == "keys").Model.ShouldBe("KeyValueStore");
+        string folder = Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem();
+        ReadDatabaseFile(folder).Engines.Single(engine => engine.Name == "keys").Model.ShouldBe("KeyValuePair");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Stop: applications in one process remove only their own connection files")]
-    public async Task Stop_TwoLocalApplications_ShouldLeaveTheOtherFile()
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Stop: applications in one process remove only their own folders")]
+    public async Task Stop_TwoLocalApplications_ShouldLeaveTheOtherFolder()
     {
         // Arrange
         using var program = new LocalDatabaseProgram();
         await using IDatabaseApplication first = program.CreateBuilder().Build();
         await using IDatabaseApplication second = program.CreateBuilder().Build();
         await first.StartAsync(TestTimeout.Token());
-        string firstPath = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
+        string firstPath = Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem();
 
         // Act
         await second.StartAsync(TestTimeout.Token());
-        string[] paths = Directory.GetFiles(program.RunDirectory);
+        string[] paths = Directory.GetDirectories(program.RunDirectory);
         await first.StopAsync(TestTimeout.Token());
 
         // Assert
         paths.Length.ShouldBe(2);
         string secondPath = paths.Where(path => path != firstPath).ShouldHaveSingleItem();
-        Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem().ShouldBe(secondPath);
-        ConnectionFile.TryRead(secondPath, out var parsed).ShouldBeTrue();
-        var file = parsed.ShouldNotBeNull();
-        string prefix = Path.GetFileNameWithoutExtension(file.FileName) + ".";
-        string stem = Path.GetFileNameWithoutExtension(secondPath);
+        Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem().ShouldBe(secondPath);
+        var file = ReadDatabaseFile(secondPath);
+        DevelopmentManifest.TryRead(secondPath, out var manifest).ShouldBeTrue();
+        string prefix = DevelopmentDirectory.GetFolderName(Environment.ProcessId, manifest.ShouldNotBeNull().Application, "database", 0) + ".";
+        string stem = Path.GetFileName(secondPath);
         stem.ShouldStartWith(prefix, Case.Sensitive);
         long.TryParse(stem.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out long sequence).ShouldBeTrue();
         sequence.ShouldBeGreaterThan(0L);
-        file.Resources.ShouldHaveSingleItem().Endpoints.ShouldBe([$"cohesion-db://{second.Context.Servers.Single().EndPoint}"]);
+        file.Engines.ShouldHaveSingleItem().Endpoints.ShouldBe([$"cohesion-db://{second.Context.Servers.Single().EndPoint}"]);
         await second.StopAsync(TestTimeout.Token());
-        Directory.GetFiles(program.RunDirectory).ShouldBeEmpty();
+        Directory.GetFileSystemEntries(program.RunDirectory).ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Dispose: wildcard listeners advertise loopback and disposal removes the file")]
@@ -151,13 +151,12 @@ public sealed class ConnectionFilePublisherTests
         {
             await application.StartAsync(TestTimeout.Token());
             var endpoint = application.Context.Servers.ShouldHaveSingleItem().EndPoint.ShouldBeOfType<IPEndPoint>();
-            string path = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
-            ConnectionFile.TryRead(path, out var file).ShouldBeTrue();
-            file.ShouldNotBeNull().Resources.ShouldHaveSingleItem().Endpoints.ShouldBe([$"cohesion-db://{host}:{endpoint.Port}"]);
+            string path = Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem();
+            ReadDatabaseFile(path).Engines.ShouldHaveSingleItem().Endpoints.ShouldBe([$"cohesion-db://{host}:{endpoint.Port}"]);
         }
 
         // Assert
-        Directory.GetFiles(program.RunDirectory).ShouldBeEmpty();
+        Directory.GetFileSystemEntries(program.RunDirectory).ShouldBeEmpty();
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Build: only Local publishes and only false opts out at build time")]
@@ -165,32 +164,32 @@ public sealed class ConnectionFilePublisherTests
     [InlineData("Development", "true", false)]
     [InlineData("Local", "FaLsE", false)]
     [InlineData("local", "other", true)]
-    public async Task Build_ConnectionFileSetting_ShouldDecideOnce(string environment, string setting, bool published)
+    public async Task Build_DevelopmentFilesSetting_ShouldDecideOnce(string environment, string setting, bool published)
     {
         // Arrange
         using var program = new LocalDatabaseProgram();
         var builder = program.CreateBuilder(environment);
-        builder.Configuration.AddCommandLine([$"--Cohesion:ConnectionFile={setting}"]);
+        builder.Configuration.AddCommandLine([$"--Cohesion:DevelopmentFiles={setting}"]);
         await using IDatabaseApplication application = builder.Build();
-        builder.Configuration["Cohesion:ConnectionFile"] = (!published).ToString();
-        builder.Configuration["Cohesion:ConnectionFile"].ShouldBe((!published).ToString());
+        builder.Configuration["Cohesion:DevelopmentFiles"] = (!published).ToString();
+        builder.Configuration["Cohesion:DevelopmentFiles"].ShouldBe((!published).ToString());
 
         // Act
         await application.StartAsync(TestTimeout.Token());
 
         // Assert
         Directory.Exists(program.RunDirectory).ShouldBe(published);
-        if (published) { Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem(); }
+        if (published) { Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem(); }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Start: an in-memory listener has no connection file")]
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Start: an in-memory listener publishes no development files")]
     public async Task Start_NoIpEndpoint_ShouldSkipPublication()
     {
         // Arrange
         using var program = new LocalDatabaseProgram();
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions { Environment = "Local" })
         {
-            ConnectionFileDirectory = program.RunDirectory,
+            DevelopmentFilesDirectory = program.RunDirectory,
         };
         builder.AddSql("memory", sql => sql.AddServer(options => options.Listener = new InMemoryConnectionListener()));
         await using IDatabaseApplication application = builder.Build();
@@ -222,9 +221,8 @@ public sealed class ConnectionFilePublisherTests
         await application.StartAsync(TestTimeout.Token());
 
         // Assert
-        ConnectionFile.TryRead(Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem(), out var file).ShouldBeTrue();
-        var resources = file.ShouldNotBeNull().Resources.Cast<DatabaseResource>().ToArray();
-        resources.Select(resource => resource.Engine).ShouldBe(["orders", "archive"]);
+        var resources = ReadDatabaseFile(Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem()).Engines;
+        resources.Select(resource => resource.Name).ShouldBe(["orders", "archive"]);
         var archive = application.Context.GetEngine("archive");
         resources[1].Endpoints.ShouldBe([$"cohesion-db://{archive.Servers[0].EndPoint}", $"cohesion-db://{archive.Servers[2].EndPoint}"]);
         resources[1].Databases.ShouldBe(archive.OpenDatabases.Select(database => database.Name.ToString()));
@@ -247,11 +245,14 @@ public sealed class ConnectionFilePublisherTests
 
         // Assert
         File.GetUnixFileMode(program.RunDirectory).ShouldBe(directoryMode);
-        File.GetUnixFileMode(Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem()).ShouldBe(fileMode);
+        string folder = Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem();
+        File.GetUnixFileMode(folder).ShouldBe(directoryMode);
+        File.GetUnixFileMode(Path.Combine(folder, DevelopmentManifest.FileName)).ShouldBe(fileMode);
+        File.GetUnixFileMode(Path.Combine(folder, DatabaseDevelopmentFile.FileName)).ShouldBe(fileMode);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Start: sweep removes stale connection files and keeps live or unrelated files")]
-    public async Task Start_StaleFiles_ShouldSweepOnlyRecognizedDeadFiles()
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Start: sweep removes only dead and reused host folders")]
+    public async Task Start_StaleFolders_ShouldKeepLiveAndUncertainOwners()
     {
         // Arrange
         using var program = new LocalDatabaseProgram();
@@ -266,16 +267,26 @@ public sealed class ConnectionFilePublisherTests
             await child.WaitForExitAsync(TestTimeout.Token());
         }
         Directory.CreateDirectory(program.RunDirectory);
-        var live = new ConnectionFile(process.Id, process.StartTime.ToUniversalTime(), "live", []);
-        var dead = live with { ProcessId = deadId, Application = "dead" };
-        var previous = live with { Application = "previous", ProcessStartTime = live.ProcessStartTime.AddHours(-1) };
-        File.WriteAllBytes(Path.Combine(program.RunDirectory, live.FileName), live.Serialize());
-        File.WriteAllBytes(Path.Combine(program.RunDirectory, dead.FileName), dead.Serialize());
-        File.WriteAllBytes(Path.Combine(program.RunDirectory, previous.FileName), previous.Serialize());
-        string[] keep = [$"{process.Id}-invalid.json", $"{process.Id}-live.tmp", $"{deadId}.json", "unrelated.tmp", $"{deadId}-other.txt"];
-        string[] remove = [$"{deadId}-invalid.json", $"{deadId}-dead.web.1.json", $"{deadId}.tmp", $"{deadId}-dead.json.abcd.tmp"];
+        var live = new DevelopmentManifest(process.Id, process.StartTime.ToUniversalTime(), "live", "database", ["database.json"]);
+        string CreateFolder(int pid, string app, DevelopmentManifest? manifest)
+        {
+            string name = DevelopmentDirectory.GetFolderName(pid, app, "database", 0);
+            string folder = Directory.CreateDirectory(Path.Combine(program.RunDirectory, name)).FullName;
+            File.WriteAllText(Path.Combine(folder, "database.json"), "{}");
+            File.WriteAllText(Path.Combine(folder, "pending.tmp"), "{");
+            if (manifest is not null) { File.WriteAllBytes(Path.Combine(folder, DevelopmentManifest.FileName), manifest.Serialize()); }
+            return folder;
+        }
+        string current = CreateFolder(process.Id, "live", live);
+        string dead = CreateFolder(deadId, "dead", null);
+        string reused = CreateFolder(process.Id, "previous", live with { Application = "previous", ProcessStartTime = live.ProcessStartTime.AddHours(-1) });
+        string missing = CreateFolder(process.Id, "incomplete", null);
+        string invalid = CreateFolder(process.Id, "invalid", null);
+        File.WriteAllText(Path.Combine(invalid, DevelopmentManifest.FileName), "{");
+        string mismatch = CreateFolder(process.Id, "mismatch", live with { ProcessId = deadId, ProcessStartTime = live.ProcessStartTime.AddHours(-1) });
+        string unrelated = Directory.CreateDirectory(Path.Combine(program.RunDirectory, "unrelated")).FullName;
+        string[] keep = [$"{deadId}-dead.json", $"{deadId}-dead.web.1.json", $"{deadId}.tmp", $"{deadId}-dead.json.abcd.tmp"];
         foreach (string name in keep) { File.WriteAllText(Path.Combine(program.RunDirectory, name), "{"); }
-        foreach (string name in remove) { File.WriteAllText(Path.Combine(program.RunDirectory, name), "{"); }
         await using IDatabaseApplication application = program.CreateBuilder().Build();
 
         // Act
@@ -283,10 +294,20 @@ public sealed class ConnectionFilePublisherTests
         await application.StopAsync(TestTimeout.Token());
 
         // Assert
-        File.ReadAllBytes(Path.Combine(program.RunDirectory, live.FileName)).ShouldBe(live.Serialize());
-        File.Exists(Path.Combine(program.RunDirectory, dead.FileName)).ShouldBeFalse();
-        File.Exists(Path.Combine(program.RunDirectory, previous.FileName)).ShouldBeFalse();
+        Directory.Exists(dead).ShouldBeFalse();
+        Directory.Exists(reused).ShouldBeFalse();
+        foreach (string folder in new[] { current, missing, invalid, mismatch })
+        {
+            File.Exists(Path.Combine(folder, "database.json")).ShouldBeTrue();
+        }
+        Directory.Exists(unrelated).ShouldBeTrue();
         foreach (string name in keep) { File.Exists(Path.Combine(program.RunDirectory, name)).ShouldBeTrue(); }
-        foreach (string name in remove) { File.Exists(Path.Combine(program.RunDirectory, name)).ShouldBeFalse(); }
+    }
+
+    private static DatabaseDevelopmentFile ReadDatabaseFile(string folder)
+    {
+        DevelopmentDirectory.TryReadFile(folder, DatabaseDevelopmentFile.FileName, out _, out var bytes).ShouldBeTrue();
+        DatabaseDevelopmentFile.TryParse(bytes, out var file).ShouldBeTrue();
+        return file.ShouldNotBeNull();
     }
 }

@@ -69,7 +69,7 @@ internal sealed class LocalHttp : IDisposable
             return null;
         }
 
-        // Run files contain IP literals. Pin localhost to the matching listener instead
+        // Web development files contain IP literals. Pin localhost to the matching listener instead
         // of relying on a name lookup or letting a relative reference change authority.
         foreach (string address in endpoints.OrderByDescending(s => s.StartsWith("http://", StringComparison.Ordinal)))
         {

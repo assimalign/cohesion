@@ -331,7 +331,7 @@ public static class WebHostingExtensions
                 EnsureApplicationProtocols(quicOptions.ServerAuthenticationOptions, SslApplicationProtocol.Http3);
                 EnsureTls13(quicOptions.ServerAuthenticationOptions);
 
-                return RunFileListeners.Record(options, new QuicConnectionListener(quicOptions));
+                return WebDevelopmentListeners.Record(options, new QuicConnectionListener(quicOptions));
             });
         }
 
@@ -417,7 +417,7 @@ public static class WebHostingExtensions
                         ? tlsOptions.HandshakeTimeout
                         : Timeout.InfiniteTimeSpan;
 
-                    return RunFileListeners.Record(options, new QuicConnectionListener(quicOptions));
+                    return WebDevelopmentListeners.Record(options, new QuicConnectionListener(quicOptions));
                 },
                 configureHttp ?? (static _ => { }));
         }
@@ -429,7 +429,7 @@ public static class WebHostingExtensions
         TlsServerOptions? tlsOptions = null)
     {
         var tcp = TcpConnectionListener.Create(configure);
-        return RunFileListeners.Record(options, tlsOptions is null ? tcp : tcp.UseTls(tlsOptions));
+        return WebDevelopmentListeners.Record(options, tlsOptions is null ? tcp : tcp.UseTls(tlsOptions));
     }
 
     /// <summary>

@@ -58,38 +58,38 @@ and closes the local workspaces. Construction, configuration and change subscrip
 start no scans. **Refresh** (`database.local.refresh`) scans immediately and returns
 `local` in `changedNodes`.
 
-Each [Local Database program](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file)
-publishes a [version 1 connection file](../../../../assets/schemas/cohesion.run.json)
-in `~/.cohesion/run/`. The tool links Hosting's internal
-[RunFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/shared/RunFiles)
-to share the format and process checks without loading the hosting assembly.
-The snapshot lists databases open when the program started.
+Each [Local Database program](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#development-files)
+publishes a [manifest](../../../../assets/schemas/development.manifest.schema.json) and
+[database.json](../../../../assets/schemas/development.database.schema.json) in its own
+folder under `~/.cohesion/run/`. The tool links Hosting's
+[DevelopmentFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/shared/DevelopmentFiles)
+and Database.Hosting's [DatabaseDevelopmentFiles module](../../../../resources/Database/Assimalign.Cohesion.Database.Hosting/shared/DatabaseDevelopmentFiles)
+to share the reader and process checks without loading either hosting assembly.
 
-Each scan reads `*.json` files up to 1 MiB. It skips symbolic links and, on Unix,
-files writable by the group or others. All resource kinds count toward the limit of 64.
-The tool selects only `database` resources. It skips `web` and unknown kinds, even
-in a mixed file, and ignores unknown properties. Each `database` resource
-can have up to 16 endpoints and 256 databases. Strings are limited to 512 characters.
-Application, engine and database names must contain a non-whitespace character.
-Malformed files and other schema versions stay on disk.
-Only a parsed file whose process is gone or whose UTC start time differs by more than
-two seconds is deleted, on a best-effort basis. If access to the start time is denied,
-the program counts as live. A missing directory yields an empty list.
+A scan reads each manifest (up to 64 KiB), checks the PID and UTC start time with a
+two-second tolerance and reads `database.json` (up to 1 MiB) only if listed and live.
+An inaccessible start time counts as live. The reader skips links and files writable by
+the group or others on Unix. Stale, malformed, missing or unsupported files yield no
+nodes. The publisher owns cleanup. Unknown properties and formatting changes do not
+trigger a redraw. A snapshot contains up to 64 engines with at most 16 endpoints
+and 256 databases each. Strings are limited to 512 characters. Application, engine
+and database names must contain a non-whitespace character.
 
-Only files with at least one `database` resource appear in the tree. Each program appears
+Only snapshots with at least one engine appear in the tree. Each program appears
 by application name with its PID. Expand it to see engines by name
 and model, then their open databases. The first usable `cohesion-db://` endpoint must have
 an IP literal or `localhost` and an explicit port. An engine without one is skipped.
 Local sessions use the `anonymous` principal. The tool maps `Document` to `Documents`
-and `KeyValueStore` to `KeyValue`. `Sql`, `Graph` and `Blob` keep their names.
+and `KeyValuePair` to `KeyValue`. `Sql`, `Graph` and `Blob` keep their names.
 New models can appear in version 1 files. The tool keeps each nonempty model name and
 shows unsupported engines as **Custom engine (not supported)** or, for example,
 **TimeSeries engine (not supported)**. An engine with an empty database list shows
 **No open databases**.
 
-The program id is `local:<URI-escaped file stem>:<UTC start ticks>`. The stem omits
-the final `.json` and keeps any sequence suffix, so two applications sharing a process
-have distinct ids. The engine and database each append a colon and a URI-escaped name.
+The program id is `local:<URI-escaped stem>:<UTC start ticks>`. The stem is the folder
+name without the `.database` host marker. It retains the PID, sanitized application name
+and any sequence suffix, so two applications sharing a process have distinct ids.
+The engine and database each append a colon and a URI-escaped name.
 Manual ids start with `connection:`, even if a connection
 is named after a local node. A rescan preserves a running database's id and reuses its
 workspace while the model and endpoint match. Restarting the program changes its id,

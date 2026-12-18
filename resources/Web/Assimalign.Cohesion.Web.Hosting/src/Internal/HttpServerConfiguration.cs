@@ -94,11 +94,11 @@ internal static class HttpServerConfiguration
     public const string DefaultSectionKey = "Http";
 
     /// <summary>
-    /// Only an explicit Boolean false disables the Local run file. An unrecognized value leaves
+    /// Only an explicit Boolean false disables Local development files. An unrecognized value leaves
     /// discovery enabled, just as it does for Database programs.
     /// </summary>
-    internal static bool IsConnectionFileEnabled(IConfiguration configuration)
-        => !bool.TryParse(configuration["Cohesion:ConnectionFile"], out bool enabled) || enabled;
+    internal static bool IsDevelopmentFilesEnabled(IConfiguration configuration)
+        => !bool.TryParse(configuration["Cohesion:DevelopmentFiles"], out bool enabled) || enabled;
 
     /// <summary>
     /// The endpoint an entry-point application (<c>WebApplication.CreateBuilder(args)</c>) binds

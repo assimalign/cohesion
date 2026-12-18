@@ -93,7 +93,9 @@
 	<Folder Name="/cohesion/assets/schemas/">
 		<File Path="assets/schemas/README.md" />
 		<File Path="assets/schemas/appconfig.web.schema.json" />
-		<File Path="assets/schemas/cohesion.run.json" />
+		<File Path="assets/schemas/development.database.schema.json" />
+		<File Path="assets/schemas/development.manifest.schema.json" />
+		<File Path="assets/schemas/development.web.schema.json" />
 	</Folder>
 	<Folder Name="/cohesion/build/" />
 	<Folder Name="/cohesion/fixtures/IntegrationCheck/">

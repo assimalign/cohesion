@@ -6,8 +6,10 @@ The JSON schemas in this folder describe files that Cohesion applications and to
 
 | Schema | Describes | Published at |
 | --- | --- | --- |
-| `appconfig.web.schema.json` | `appconfig.json` and `appconfig.{Environment}.json` of an `Assimalign.Cohesion.Sdk.Web` application: the `Http` section and `Cohesion:ConnectionFile` | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json` |
-| `cohesion.run.json` | The run file a [Database](../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file) or [Web](../../resources/Web/Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#local-run-file) program writes to `~/.cohesion/run/` in the `Local` environment. The IDE Database tool reads only database resources. | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/cohesion.run.json` |
+| `appconfig.web.schema.json` | `appconfig.json` and `appconfig.{Environment}.json` of an `Assimalign.Cohesion.Sdk.Web` application: the `Http` section and `Cohesion:DevelopmentFiles` | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json` |
+| `development.database.schema.json` | The engines and open databases in [database.json](../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#development-files). | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/development.database.schema.json` |
+| `development.manifest.schema.json` | The process, host and files listed in [manifest.json](../../libraries/Hosting/Assimalign.Cohesion.Hosting/docs/DESIGN.md#development-files) in each Local host folder under `~/.cohesion/run/`. | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/development.manifest.schema.json` |
+| `development.web.schema.json` | The listeners, routes and OpenAPI document locations in [web.json](../../resources/Web/Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#development-files). | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/development.web.schema.json` |
 
 ## Using a schema
 

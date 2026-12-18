@@ -9,7 +9,7 @@ using Assimalign.Cohesion.Hosting.Internal;
 namespace Assimalign.Cohesion.Database.Hosting.Internal;
 
 /// <summary>
-/// Reports the application lifecycle, local connection files, the admin endpoint, health
+/// Reports the application lifecycle, local development files, the admin endpoint, health
 /// transitions and each attempt to reopen a database its engine reports offline.
 /// </summary>
 /// <remarks>
@@ -222,30 +222,30 @@ internal sealed class DatabaseHostingEventSource : EventSource
     }
 
     [NonEvent]
-    public void ConnectionFilePublished(FileInfo file, int resourceCount)
+    public void DevelopmentFilesPublished(DirectoryInfo folder, int fileCount)
     {
         if (IsEnabled(EventLevel.Informational, EventKeywords.None))
         {
-            ConnectionFilePublished(file.Name, resourceCount);
+            DevelopmentFilesPublished(folder.Name, fileCount);
         }
     }
 
     [NonEvent]
-    public void ConnectionFileRemoved(FileInfo file)
+    public void DevelopmentFilesRemoved(DirectoryInfo folder)
     {
         if (IsEnabled(EventLevel.Informational, EventKeywords.None))
         {
-            ConnectionFileRemoved(file.Name);
+            DevelopmentFilesRemoved(folder.Name);
         }
     }
 
     [NonEvent]
-    public void ConnectionFileFailed(string operation, Exception exception, string directory)
+    public void DevelopmentFilesFailed(string operation, Exception exception, string directory)
     {
         if (IsEnabled(EventLevel.Warning, EventKeywords.None))
         {
-            ConnectionFileFailed(operation, exception.GetType().FullName ?? exception.GetType().Name,
-                ConnectionFile.GetFailureMessage(exception, directory));
+            DevelopmentFilesFailed(operation, exception.GetType().FullName ?? exception.GetType().Name,
+                DevelopmentDirectory.GetFailureMessage(exception, directory));
         }
     }
 
@@ -309,16 +309,16 @@ internal sealed class DatabaseHostingEventSource : EventSource
     private void HealthRestored(string hostId, string engineName, string database, string reason, string cause, string operation, string objectName, int position, int stepCount, long rowsProcessed, long totalRows, string failureCode, string detail)
         => WriteEvent(15, hostId, engineName, database, reason, cause, operation, objectName, position, stepCount, rowsProcessed, totalRows, failureCode, detail);
 
-    [Event(16, Level = EventLevel.Informational, Message = "Published local connection file {0} with {1} resource(s).")]
-    private void ConnectionFilePublished(string fileName, int resourceCount)
-        => WriteEvent(16, fileName, resourceCount);
+    [Event(16, Level = EventLevel.Informational, Message = "Published development folder {0} with {1} file(s).")]
+    private void DevelopmentFilesPublished(string folderName, int fileCount)
+        => WriteEvent(16, folderName, fileCount);
 
-    [Event(17, Level = EventLevel.Informational, Message = "Removed local connection file {0}.")]
-    private void ConnectionFileRemoved(string fileName)
-        => WriteEvent(17, fileName);
+    [Event(17, Level = EventLevel.Informational, Message = "Removed development folder {0}.")]
+    private void DevelopmentFilesRemoved(string folderName)
+        => WriteEvent(17, folderName);
 
-    [Event(18, Level = EventLevel.Warning, Message = "Local connection file operation {0} failed: {1}: {2}")]
-    private void ConnectionFileFailed(string operation, string exceptionType, string exceptionMessage)
+    [Event(18, Level = EventLevel.Warning, Message = "Development files operation {0} failed: {1}: {2}")]
+    private void DevelopmentFilesFailed(string operation, string exceptionType, string exceptionMessage)
         => WriteEvent(18, operation, exceptionType, exceptionMessage);
 
     private static double Elapsed(long started) => started == 0 ? 0 : Stopwatch.GetElapsedTime(started).TotalMilliseconds;

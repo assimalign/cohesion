@@ -12,10 +12,10 @@
     "Cohesion": {
       "type": "object",
       "properties": {
-        "ConnectionFile": {
+        "DevelopmentFiles": {
           "type": "boolean",
           "default": true,
-          "description": "Set to false to disable the Local run file for a WebApplication.CreateBuilder(args) entry point."
+          "description": "Set to false to disable development files in Local for a WebApplication.CreateBuilder(args) entry point."
         }
       }
     },
@@ -27,7 +27,7 @@
   "additionalProperties": true,
   "examples": [
     {
-      "Cohesion": { "ConnectionFile": false },
+      "Cohesion": { "DevelopmentFiles": false },
       "Http": {
         "Endpoints": {
           "Public": {

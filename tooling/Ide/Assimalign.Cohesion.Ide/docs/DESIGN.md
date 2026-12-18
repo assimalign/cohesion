@@ -210,7 +210,7 @@ Observe the supplied cancellation tokens and dispose session resources in
 describes request ordering and shutdown.
 
 The Database tool uses the same contract for **Running locally** and manual **Connections**.
-Changes to [local connection files](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+Changes to [local development files](../../Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
 refresh the `local` node. The Visual Studio shell reads tool settings at initialization.
 Interactive connections last until shutdown. Credential storage remains outside this contract.
 Additional wire listing verbs remain deferred.

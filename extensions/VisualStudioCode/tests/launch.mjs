@@ -81,16 +81,17 @@ async function ready() {
             }
             const run = join(windows ? process.env.USERPROFILE : home, ".cohesion", "run");
             for (let attempt = 0; attempt < 100; attempt++) {
-                const files = await readdir(run).catch(error => {
+                const folders = await readdir(run, { withFileTypes: true }).catch(error => {
                     if (error.code !== "ENOENT") throw error;
                     return [];
                 });
-                if (files.some(file => file.startsWith(sample.child.pid + "-") && file.endsWith(".json"))) {
+                if (folders.some(folder => folder.isDirectory() && folder.name.startsWith(sample.child.pid + "-") &&
+                    existsSync(join(run, folder.name, "manifest.json")) && existsSync(join(run, folder.name, "database.json")))) {
                     return;
                 }
                 await delay(100);
             }
-            throw new Error("Missing SampleHost connection file.");
+            throw new Error("Missing SampleHost development files.");
         }
     }
     throw new Error("SampleHost exited before READY.");

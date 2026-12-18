@@ -9,6 +9,7 @@ using System.Net.Quic;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -37,7 +38,7 @@ namespace Assimalign.Cohesion.Web.Hosting.Tests;
 /// Exercises the Local entry point with real ephemeral listeners and the built router.
 /// </summary>
 [Collection(nameof(TelemetryCollection))]
-public sealed class ConnectionFilePublisherTests
+public sealed class WebDevelopmentFilePublisherTests
 {
     /// <summary>
     /// The file is visible between the last server's start and the first server's stop.
@@ -77,21 +78,27 @@ public sealed class ConnectionFilePublisherTests
 
         // Assert
         observer.VisibleOnStart.ShouldBe(false);
-        string path = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
+        string folder = Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem();
+        string manifestPath = Path.Combine(folder, DevelopmentManifest.FileName);
         if (!OperatingSystem.IsWindows())
         {
             const UnixFileMode fileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             File.GetUnixFileMode(program.RunDirectory).ShouldBe(fileMode | UnixFileMode.UserExecute);
-            File.GetUnixFileMode(path).ShouldBe(fileMode);
+            File.GetUnixFileMode(folder).ShouldBe(fileMode | UnixFileMode.UserExecute);
+            File.GetUnixFileMode(manifestPath).ShouldBe(fileMode);
+            File.GetUnixFileMode(Path.Combine(folder, WebDevelopmentFile.FileName)).ShouldBe(fileMode);
         }
-        ConnectionFile.TryRead(path, out var parsed, requirePrivateWrite: true).ShouldBeTrue();
+        DevelopmentDirectory.TryReadFile(folder, WebDevelopmentFile.FileName, out var parsed, out var bytes).ShouldBeTrue();
         var file = parsed.ShouldNotBeNull();
+        file.Host.ShouldBe("web");
+        file.Files.ShouldBe(["web.json"]);
         file.ProcessId.ShouldBe(Environment.ProcessId);
         file.Application.ShouldBe(Assembly.GetEntryAssembly()?.GetName().Name ?? "web");
         file.Environment.ShouldBe("Local");
         file.CohesionVersion.ShouldBe(typeof(WebApplication).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+', 2)[0]);
-        var web = file.Resources.ShouldHaveSingleItem().ShouldBeOfType<WebResource>();
+        WebDevelopmentFile.TryParse(bytes, out var snapshot).ShouldBeTrue();
+        var web = snapshot.ShouldNotBeNull();
         web.Endpoints.Length.ShouldBe(2);
         AssertBoundUrl(web.Endpoints[0], "http://127.0.0.1");
         AssertBoundUrl(web.Endpoints[1], "https://127.0.0.1");
@@ -113,17 +120,25 @@ public sealed class ConnectionFilePublisherTests
         web.Routes[1].Pattern.ShouldBe("status");
         web.Routes[1].Name.ShouldBeNull();
         web.OpenApi.ShouldBe([new OpenApiRoute("/openapi/v1.json", "json"), new OpenApiRoute("/custom/Orders.YML", "yaml")]);
-        using var json = JsonDocument.Parse(File.ReadAllBytes(path));
-        var resource = json.RootElement.GetProperty("resources")[0];
-        resource.GetProperty("kind").GetString().ShouldBe("web");
+        using var json = JsonDocument.Parse(bytes);
+        var resource = json.RootElement;
+        resource.GetProperty("schema").GetInt32().ShouldBe(1);
         resource.TryGetProperty("routesTruncated", out _).ShouldBeFalse();
         resource.GetProperty("routes")[1].TryGetProperty("name", out _).ShouldBeFalse();
-        var schema = JsonSchemaDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cohesion.run.json")));
-        schema.IsValid(json.RootElement, new JsonSchemaEvaluationOptions { FormatAssertion = true }).ShouldBeTrue();
+        var options = new JsonSchemaEvaluationOptions { FormatAssertion = true };
+        var schema = JsonSchemaDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "development.web.schema.json")));
+        schema.IsValid(resource, options).ShouldBeTrue();
+        foreach (JsonElement example in schema.Source.GetProperty("examples").EnumerateArray())
+        {
+            schema.IsValid(example, options).ShouldBeTrue();
+            WebDevelopmentFile.TryParse(Encoding.UTF8.GetBytes(example.GetRawText()), out _).ShouldBeTrue();
+        }
+        var manifestSchema = JsonSchemaDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "development.manifest.schema.json")));
+        manifestSchema.IsValid(JsonElement.Parse(File.ReadAllBytes(manifestPath)), options).ShouldBeTrue();
 
         await ((IHost)app).StopAsync(timeout.Token);
         observer.VisibleOnStop.ShouldBe(false);
-        Directory.GetFiles(program.RunDirectory).ShouldBeEmpty();
+        Directory.GetFileSystemEntries(program.RunDirectory).ShouldBeEmpty();
     }
 
     /// <summary>
@@ -131,7 +146,7 @@ public sealed class ConnectionFilePublisherTests
     /// </summary>
     /// <param name="environment">The environment of this program.</param>
     /// <param name="setting">The configuration value at build time.</param>
-    /// <param name="expected">Whether a run file is expected.</param>
+    /// <param name="expected">Whether development files are expected.</param>
     /// <returns>The configuration check.</returns>
     [Theory(DisplayName = "Cohesion Test [Web.Hosting] - Build: only Local publishes and only Boolean false opts out")]
     [InlineData("Production", "true", false)]
@@ -142,16 +157,16 @@ public sealed class ConnectionFilePublisherTests
     {
         // Arrange
         using var program = new LocalWebProgram(environment);
-        var builder = program.CreateBuilder($"--Cohesion:ConnectionFile={setting}");
+        var builder = program.CreateBuilder($"--Cohesion:DevelopmentFiles={setting}");
         await using IHost app = builder.Build();
-        builder.Configuration["Cohesion:ConnectionFile"] = (!expected).ToString();
+        builder.Configuration["Cohesion:DevelopmentFiles"] = (!expected).ToString();
 
         // Act
         await app.StartAsync(CancellationToken.None);
 
         // Assert
         Directory.Exists(program.RunDirectory).ShouldBe(expected);
-        if (expected) { Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem(); }
+        if (expected) { Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem(); }
     }
 
     /// <summary>
@@ -164,7 +179,7 @@ public sealed class ConnectionFilePublisherTests
         // Arrange
         using var program = new LocalWebProgram();
         var builder = WebApplication.CreateBuilder();
-        builder.ConnectionFileDirectory = program.RunDirectory;
+        builder.DevelopmentFilesDirectory = program.RunDirectory;
         builder.Server.UseServer(options => options.UseHttp1(tcp => tcp.EndPoint = new IPEndPoint(IPAddress.Loopback, 0)));
         await using IHost app = builder.Build();
 
@@ -203,7 +218,7 @@ public sealed class ConnectionFilePublisherTests
     }
 
     /// <summary>
-    /// Raw transports bind as usual but supply no URLs for the run file.
+    /// Raw transports bind as usual but supply no URLs for web.json.
     /// </summary>
     /// <returns>The raw transport check.</returns>
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Start: raw listener instances and factories are skipped")]
@@ -251,7 +266,7 @@ public sealed class ConnectionFilePublisherTests
 
         // Assert
         app.Context.Servers.Count().ShouldBe(2);
-        var web = ReadWebResource(program);
+        var web = ReadWebFile(program);
         web.Endpoints.Length.ShouldBe(2);
         AssertBoundUrl(web.Endpoints[0], "https://127.0.0.1");
         AssertBoundUrl(web.Endpoints[1], "http://127.0.0.1");
@@ -277,7 +292,7 @@ public sealed class ConnectionFilePublisherTests
         var urls = new List<string>();
 
         // Act
-        var listeners = RunFileListeners.Begin(options);
+        var listeners = WebDevelopmentListeners.Begin(options);
         try
         {
             await using var listener = new HttpConnectionListener(options);
@@ -285,7 +300,7 @@ public sealed class ConnectionFilePublisherTests
         }
         finally
         {
-            RunFileListeners.End(options);
+            WebDevelopmentListeners.End(options);
         }
 
         // Assert
@@ -324,7 +339,7 @@ public sealed class ConnectionFilePublisherTests
         await app.StartAsync(CancellationToken.None);
 
         // Assert
-        var web = ReadWebResource(program);
+        var web = ReadWebFile(program);
         web.Endpoints.Length.ShouldBe(2);
         AssertBoundUrl(web.Endpoints[0], "http://127.0.0.1");
         AssertBoundUrl(web.Endpoints[1], "https://127.0.0.1");
@@ -348,7 +363,7 @@ public sealed class ConnectionFilePublisherTests
         await app.StartAsync(CancellationToken.None);
 
         // Assert
-        var web = ReadWebResource(program);
+        var web = ReadWebFile(program);
         AssertBoundUrl(web.Endpoints.ShouldHaveSingleItem(), "http://127.0.0.1");
         web.Routes.ShouldBeEmpty();
     }
@@ -357,42 +372,44 @@ public sealed class ConnectionFilePublisherTests
     /// Two Local Web programs leave the live Database file in the same process alone.
     /// </summary>
     /// <returns>The naming, sweep and disposal check.</returns>
-    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Dispose: Web and Database programs in one process have independent run files")]
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Dispose: Web and Database programs in one process have independent folders")]
     public async Task DisposeAsync_SharedProcess_ShouldRemoveOnlyItsOwnFileAsync()
     {
         // Arrange
         using var program = new LocalWebProgram();
         using var process = Process.GetCurrentProcess();
         string application = Assembly.GetEntryAssembly()?.GetName().Name ?? "web";
-        var database = new ConnectionFile(process.Id, process.StartTime.ToUniversalTime(), application,
-            [new DatabaseResource("orders", "Sql", ["cohesion-db://127.0.0.1:5740"], ["store"])]);
-        Directory.CreateDirectory(program.RunDirectory);
-        string original = Path.Combine(program.RunDirectory, database.FileName);
-        File.WriteAllBytes(original, database.Serialize());
+        var database = new DevelopmentManifest(process.Id, process.StartTime.ToUniversalTime(), application,
+            "database", ["database.json"]);
+        string original = Directory.CreateDirectory(Path.Combine(program.RunDirectory,
+            DevelopmentDirectory.GetFolderName(process.Id, application, "database", 0))).FullName;
+        string manifest = Path.Combine(original, DevelopmentManifest.FileName);
+        File.WriteAllText(Path.Combine(original, "database.json"), """{"schema":1,"engines":[]}""");
+        File.WriteAllBytes(manifest, database.Serialize());
         await using IHost first = program.CreateBuilder().Build();
         await first.StartAsync(CancellationToken.None);
-        string firstPath = Directory.GetFiles(program.RunDirectory).Single(path => path != original);
+        string firstPath = Directory.GetDirectories(program.RunDirectory).Single(path => path != original);
 
         // Act
         await using (IHost second = program.CreateBuilder().Build())
         {
             await second.StartAsync(CancellationToken.None);
-            var paths = Directory.GetFiles(program.RunDirectory);
+            var paths = Directory.GetDirectories(program.RunDirectory);
             paths.Length.ShouldBe(3);
             string secondPath = paths.Single(path => path != original && path != firstPath);
-            string stem = Path.GetFileNameWithoutExtension(original);
-            Path.GetFileName(firstPath).ShouldStartWith(stem + ".web.", Case.Sensitive);
-            Path.GetFileName(secondPath).ShouldStartWith(stem + ".web.", Case.Sensitive);
-            ConnectionFile.TryGetProcessId(Path.GetFileName(secondPath), out int id).ShouldBeTrue();
+            string stem = DevelopmentDirectory.GetFolderName(process.Id, application, "web", 0);
+            Path.GetFileName(firstPath).ShouldStartWith(stem, Case.Sensitive);
+            Path.GetFileName(secondPath).ShouldStartWith(stem + ".", Case.Sensitive);
+            DevelopmentDirectory.TryGetProcessId(Path.GetFileName(secondPath), out int id).ShouldBeTrue();
             id.ShouldBe(process.Id);
             await first.StopAsync(CancellationToken.None);
-            File.Exists(firstPath).ShouldBeFalse();
-            File.Exists(secondPath).ShouldBeTrue();
+            Directory.Exists(firstPath).ShouldBeFalse();
+            Directory.Exists(secondPath).ShouldBeTrue();
         }
 
         // Assert
-        Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem().ShouldBe(original);
-        File.ReadAllBytes(original).ShouldBe(database.Serialize());
+        Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem().ShouldBe(original);
+        File.ReadAllBytes(manifest).ShouldBe(database.Serialize());
     }
 
     /// <summary>
@@ -405,7 +422,7 @@ public sealed class ConnectionFilePublisherTests
         var endpoint = new IPEndPoint(IPAddress.IPv6Any, 5001);
 
         // Act
-        string url = ConnectionFile.FormatEndpoint("https", endpoint);
+        string url = DevelopmentFileFormat.FormatEndpoint("https", endpoint);
 
         // Assert
         url.ShouldBe("https://[::1]:5001");
@@ -429,7 +446,7 @@ public sealed class ConnectionFilePublisherTests
         await ((IHost)app).StartAsync(CancellationToken.None);
 
         // Assert
-        var web = ReadWebResource(program);
+        var web = ReadWebFile(program);
         AssertBoundUrl(web.Endpoints.ShouldHaveSingleItem(), "http://[::1]");
         web.Routes.ShouldBeEmpty();
         web.OpenApi.ShouldBeEmpty();
@@ -443,12 +460,12 @@ public sealed class ConnectionFilePublisherTests
     {
         // Arrange
         var routes = Enumerable.Repeat(new WebRoute([], "/"), 4097).ToArray();
-        var web = new WebResource(["http://127.0.0.1:5000"], routes, []);
-        byte[] data = new ConnectionFile(42, DateTime.UtcNow, "Shop", [web]).Serialize();
-        var schema = JsonSchemaDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cohesion.run.json")));
+        var web = new WebDevelopmentFile(["http://127.0.0.1:5000"], routes, []);
+        byte[] data = web.Serialize();
+        var schema = JsonSchemaDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "development.web.schema.json")));
 
         // Act
-        bool accepted = ConnectionFile.TryParse(data, out _);
+        bool accepted = WebDevelopmentFile.TryParse(data, out _);
         bool valid = schema.IsValid(JsonElement.Parse(data), new JsonSchemaEvaluationOptions { FormatAssertion = true });
 
         // Assert
@@ -486,19 +503,39 @@ public sealed class ConnectionFilePublisherTests
         await ((IHost)app).StartAsync(CancellationToken.None);
 
         // Assert
-        string path = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
-        new FileInfo(path).Length.ShouldBeGreaterThan(64L * 1024);
-        ConnectionFile.TryRead(path, out var file).ShouldBeTrue();
-        var web = file.ShouldNotBeNull().Resources.Single().ShouldBeOfType<WebResource>();
+        string folder = Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem();
+        new FileInfo(Path.Combine(folder, WebDevelopmentFile.FileName)).Length.ShouldBeGreaterThan(64L * 1024);
+        var web = ReadWebFile(program);
         web.Routes.Select(route => route.Pattern).ShouldBe(Enumerable.Range(0, 4096).Select(index => $"/items/{index}"));
         web.RoutesTruncated.ShouldBe(truncated);
         web.OpenApi.ShouldBe([new OpenApiRoute("/openapi/v1.json", "json"), new OpenApiRoute("/late.yaml", "yaml")]);
     }
 
-    private static WebResource ReadWebResource(LocalWebProgram program)
+    /// <summary>
+    /// A Web snapshot must be independently readable.
+    /// </summary>
+    /// <param name="invalid">A malformed Web file.</param>
+    [Theory(DisplayName = "Cohesion Test [Web.Hosting] - TryParse: reject an invalid Web snapshot")]
+    [InlineData("""{"endpoints":[],"routes":[]}""")]
+    [InlineData("""{"schema":2,"endpoints":[],"routes":[]}""")]
+    [InlineData("""{"schema":1,"endpoints":[]}""")]
+    [InlineData("""{"schema":1,"endpoints":["https://user@127.0.0.1:5001"],"routes":[]}""")]
+    [InlineData("""{"schema":1,"endpoints":[],"routes":[{"pattern":"/","methods":["get"]}]}""")]
+    [InlineData("""{"schema":1,"endpoints":[],"routes":[{"pattern":42,"methods":[]}]}""")]
+    [InlineData("""{"schema":1,"endpoints":[],"routes":[{"pattern":"/","methods":[],"name":""}]}""")]
+    [InlineData("""{"schema":1,"endpoints":[],"routes":[],"routesTruncated":"true"}""")]
+    [InlineData("""{"schema":1,"endpoints":[],"routes":[],"openApi":[{"document":"/api","format":"xml"}]}""")]
+    public void TryParse_InvalidWebFields_ShouldRejectFile(string invalid)
     {
-        ConnectionFile.TryRead(Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem(), out var file).ShouldBeTrue();
-        return file.ShouldNotBeNull().Resources.ShouldHaveSingleItem().ShouldBeOfType<WebResource>();
+        WebDevelopmentFile.TryParse(Encoding.UTF8.GetBytes(invalid), out _).ShouldBeFalse();
+    }
+
+    private static WebDevelopmentFile ReadWebFile(LocalWebProgram program)
+    {
+        string folder = Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem();
+        DevelopmentDirectory.TryReadFile(folder, WebDevelopmentFile.FileName, out _, out var bytes).ShouldBeTrue();
+        WebDevelopmentFile.TryParse(bytes, out var file).ShouldBeTrue();
+        return file.ShouldNotBeNull();
     }
 
     private static void AssertBoundUrl(string url, string origin)

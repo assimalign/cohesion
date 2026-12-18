@@ -29,7 +29,7 @@ public sealed class DatabaseTool : ILanguageTool
     /// <summary>
     /// Creates a tool that starts looking for local programs on the first tree request.
     /// </summary>
-    public DatabaseTool() : this(ConnectionFile.DefaultDirectory, TimeSpan.FromSeconds(2))
+    public DatabaseTool() : this(DevelopmentDirectory.DefaultRoot, TimeSpan.FromSeconds(2))
     {
     }
 

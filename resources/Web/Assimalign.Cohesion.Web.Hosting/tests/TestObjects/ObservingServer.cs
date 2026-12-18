@@ -3,6 +3,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Hosting.Internal;
+
 namespace Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
 
 // Registered last to observe the boundaries of the server phase in both directions.
@@ -30,5 +32,6 @@ internal sealed class ObservingServer : IWebApplicationServer
         return Task.CompletedTask;
     }
 
-    private bool IsPublished() => Directory.Exists(_directory) && Directory.EnumerateFiles(_directory, "*.json").Any();
+    private bool IsPublished() => DevelopmentDirectory.EnumerateFolders(_directory)
+        .Any(folder => File.Exists(Path.Combine(folder, DevelopmentManifest.FileName)));
 }

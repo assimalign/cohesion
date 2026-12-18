@@ -15,7 +15,7 @@ namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
 public sealed partial class DatabaseHostingEventSourceTests
 {
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Connection file: publish and removal report just the file name once")]
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Development files: publish and removal report the folder name once")]
     public async Task Application_LocalLifecycle_ShouldReportPublicationAndRemovalOnce()
     {
         // Arrange
@@ -25,25 +25,25 @@ public sealed partial class DatabaseHostingEventSourceTests
 
         // Act
         await application.StartAsync(TestTimeout.Token());
-        string name = Path.GetFileName(Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem());
+        string name = Path.GetFileName(Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem());
         await application.StopAsync(TestTimeout.Token());
         await application.StopAsync(TestTimeout.Token());
 
         // Assert
         recorder.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 18);
         var published = recorder.Events.Where(entry => entry.EventId == 16).ShouldHaveSingleItem();
-        published.EventName.ShouldBe("ConnectionFilePublished");
+        published.EventName.ShouldBe("DevelopmentFilesPublished");
         published.Level.ShouldBe(EventLevel.Informational);
-        published.PayloadNames.ShouldBe(["fileName", "resourceCount"]);
+        published.PayloadNames.ShouldBe(["folderName", "fileCount"]);
         published.Payload.ShouldBe([name, 1]);
         var removed = recorder.Events.Where(entry => entry.EventId == 17).ShouldHaveSingleItem();
-        removed.EventName.ShouldBe("ConnectionFileRemoved");
+        removed.EventName.ShouldBe("DevelopmentFilesRemoved");
         removed.Level.ShouldBe(EventLevel.Informational);
-        removed.PayloadNames.ShouldBe(["fileName"]);
+        removed.PayloadNames.ShouldBe(["folderName"]);
         removed.Payload.ShouldBe([name]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Connection file: an unavailable directory warns without preventing startup")]
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Development files: an unavailable directory warns without preventing startup")]
     public async Task Start_RegularFileAsDirectory_ShouldReportFailureAndKeepRunning()
     {
         // Arrange
@@ -60,7 +60,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         File.ReadAllText(program.RunDirectory).ShouldBe("existing");
         recorder.Events.ShouldNotContain(entry => entry.EventId == 0 || entry.EventId == 16 || entry.EventId == 17);
         var failed = recorder.Events.Where(entry => entry.EventId == 18).ShouldHaveSingleItem();
-        failed.EventName.ShouldBe("ConnectionFileFailed");
+        failed.EventName.ShouldBe("DevelopmentFilesFailed");
         failed.Level.ShouldBe(EventLevel.Warning);
         failed.PayloadNames.ShouldBe(["operation", "exceptionType", "exceptionMessage"]);
         failed.Payload![0].ShouldBe("publish");
@@ -70,7 +70,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         message.ShouldNotContain(Path.GetDirectoryName(program.RunDirectory)!, Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Connection file: a symbolic link is refused before chmod or publication")]
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Development files: a symbolic link is refused before chmod or publication")]
     public async Task Start_LinkedDirectory_ShouldWarnAndLeaveTargetUntouched()
     {
         // Arrange
@@ -88,12 +88,12 @@ public sealed partial class DatabaseHostingEventSourceTests
 
         // Assert
         application.Context.State.ShouldBe(HostState.Started);
-        Directory.GetFiles(target).ShouldBeEmpty();
+        Directory.GetFileSystemEntries(target).ShouldBeEmpty();
         File.GetUnixFileMode(target).HasFlag(UnixFileMode.GroupRead).ShouldBeTrue();
         recorder.Events.ShouldHaveSingleItem().EventId.ShouldBe(18);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Connection file: removal failure warns and the host still drains")]
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Development files: removal failure warns and the host still drains")]
     public async Task Stop_DirectoryInPlaceOfFile_ShouldReportFailureAndDrain()
     {
         // Arrange
@@ -101,7 +101,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         using var recorder = new EventSourceRecorder(DatabaseHostingEventSource.Log, EventLevel.Warning);
         await using IHost application = program.CreateBuilder().Build();
         await application.StartAsync(TestTimeout.Token());
-        string path = Directory.GetFiles(program.RunDirectory).ShouldHaveSingleItem();
+        string path = Path.Combine(Directory.GetDirectories(program.RunDirectory).ShouldHaveSingleItem(), DatabaseDevelopmentFile.FileName);
         File.Delete(path);
         Directory.CreateDirectory(path);
 
@@ -116,14 +116,15 @@ public sealed partial class DatabaseHostingEventSourceTests
         failed.Payload[2].ShouldBeOfType<string>().ShouldNotContain(program.RunDirectory, Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Connection file: failed replacement cleans up the temporary file")]
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Development files: failed replacement cleans up the temporary file")]
     public async Task Start_FailedReplacement_ShouldLeaveNoTemporaryFile()
     {
         // Arrange
         using var program = new LocalDatabaseProgram();
         var composition = program.CreateBuilder().BuildComposition();
         await using IHost application = new DatabaseApplication(composition);
-        Directory.CreateDirectory(Path.Combine(program.RunDirectory, composition.ConnectionFile.ShouldNotBeNull().FileName));
+        string folder = Path.Combine(program.RunDirectory, composition.DevelopmentFiles.ShouldNotBeNull().FolderName);
+        Directory.CreateDirectory(Path.Combine(folder, DatabaseDevelopmentFile.FileName));
         using var recorder = new EventSourceRecorder(DatabaseHostingEventSource.Log, EventLevel.Warning);
 
         // Act
@@ -131,7 +132,7 @@ public sealed partial class DatabaseHostingEventSourceTests
 
         // Assert
         application.Context.State.ShouldBe(HostState.Started);
-        Directory.GetFiles(program.RunDirectory).ShouldBeEmpty();
+        Directory.GetFiles(folder).ShouldBeEmpty();
         recorder.Events.ShouldHaveSingleItem().EventId.ShouldBe(18);
     }
 }
