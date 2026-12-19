@@ -127,7 +127,7 @@ public sealed class ServiceProviderEnumerableTests
 
     private static ServiceProvider Build(Action<ServiceProviderBuilder> configure)
     {
-        using var builder = new ServiceProviderBuilder();
+        var builder = new ServiceProviderBuilder();
         configure(builder);
         return (ServiceProvider)((IServiceProviderBuilder)builder).Build();
     }

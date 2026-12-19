@@ -8,6 +8,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Client;
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
@@ -55,7 +56,7 @@ public class DatabaseApplicationTests
             serverStarted,
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)));
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions());
-        builder.AddService(new ControlledStartService(serviceStarted, releaseService));
+        builder.Services.AddSingleton<IHostService>(new ControlledStartService(serviceStarted, releaseService));
         builder.AddEngine(engine);
         var application = builder.Build();
         builder.Options.StartServicesConcurrently = true;
@@ -142,7 +143,7 @@ public class DatabaseApplicationTests
         sql.AddServer(owner => new RecordingServer(log, "sql-server", owner));
         documents.AddServer(owner => new RecordingServer(log, "docs-server", owner));
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions());
-        builder.AddService(new RecordingService(log, "provisioner"));
+        builder.Services.AddSingleton<IHostService>(new RecordingService(log, "provisioner"));
         builder.AddEngine(sql);
         builder.AddEngine(documents);
 
@@ -210,7 +211,9 @@ public class DatabaseApplicationTests
         private readonly TaskCompletionSource<bool> _bindStarted;
         private readonly TaskCompletionSource<bool> _accepting;
 
-        /// <summary>Initializes a new instance of the <see cref="ControlledStartServer"/> class.</summary>
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ControlledStartServer"/> class.
+        /// </summary>
         /// <param name="engine">The engine the server fronts, which attaches it.</param>
         /// <param name="bindStarted">Completed when the host begins starting the server.</param>
         /// <param name="accepting">Completes the server start once it is set, signalling the server is accepting.</param>
@@ -242,7 +245,9 @@ public class DatabaseApplicationTests
         private readonly TaskCompletionSource<bool> _started;
         private readonly TaskCompletionSource<bool> _release;
 
-        /// <summary>Initializes a new instance of the <see cref="ControlledStartService"/> class.</summary>
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ControlledStartService"/> class.
+        /// </summary>
         /// <param name="started">Completed when the host begins starting the service.</param>
         /// <param name="release">Completes the service start once it is set.</param>
         public ControlledStartService(

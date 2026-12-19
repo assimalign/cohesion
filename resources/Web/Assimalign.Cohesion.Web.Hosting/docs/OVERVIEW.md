@@ -17,11 +17,16 @@ the root `IWebApplicationBuilder` members, `AddFeature` among them, are explicit
 registrations (`IHttpFeature`, `IWebApplicationServer`). Every `IHttpFeature` registration must be a
 singleton typed as `IHttpFeature`, and no feature may be disposable: `Build()` rejects the rest,
 naming the registration, except a disposable feature a factory produces, which the pipeline build
-rejects when the factory first runs (decision 35). Background work is registered through the
-concrete `WebApplicationBuilder.AddService` instance or context-factory overload, which
-registers an `IHostService`. `Build()` closes registration and runs each service factory
-once; services start in registration order before servers and stop in reverse order after
-every server drains. The default server drains lame-duck style: it accepts nothing new, tells
+rejects when the factory first runs (decision 35).
+
+Register background work with `builder.Services.AddSingleton<IHostService>(...)`. A factory
+can resolve `IWebApplicationContext` from the provider. `Build()` runs each lifecycle
+factory once and closes service and configuration provider registration, logging, server
+configuration, pipeline replacement and event forwarding settings. The application exposes
+`Environment`, `Services`, `Logging` and `Configuration`.
+
+Services start in registration order before servers and stop in reverse order after
+every server drains. The default server accepts nothing new, tells
 every peer the connection is closing (`Connection: close` or `GOAWAY`), lets the requests in
 flight finish within the host's shutdown budget, and cancels only what outlives it. Each exchange
 sees the drain begin through `IWebServerDrainFeature` (a `Web.Server` contract), so a long-lived one, such as a WebSocket,

@@ -220,7 +220,7 @@ the `ProblemDetails` type.
 | --- | --- |
 | `Assimalign.Cohesion.Web` | The root: pipeline and composition abstractions (`IWebApplication*`, `WebApplicationMiddleware`) and the composition verbs `Use`, `UseWhen` and `Run` every library builds against; no `IHttpFeature` contract (#1379) |
 | `Assimalign.Cohesion.Web.Server` | Public `WebApplicationServer` engine and `WebApplicationServerOptions`, plus the seven per-exchange feature contracts it installs. Owns dispatch, drain, response callbacks, client-fault reports, request identity, spans, metrics and operator diagnostics under `Assimalign.Cohesion.Web.Server`. References Web.Routing for `http.route`; requires no hosting module or connection driver. |
-| `Assimalign.Cohesion.Web.Hosting` | The runtime module: host, server lifecycle through `UseServer`/`AddServer` and an internal, non-owning wrapper, concrete-builder `AddService`, builder-time DI/config/logging composition, HTTP policy defaults and TCP/QUIC helpers. Constructs the Web.Server engine. References Web.Routing and Web.Server; carries no health or resource integration. |
+| `Assimalign.Cohesion.Web.Hosting` | Hosts lifecycle services registered through `builder.Services` and servers registered through `UseServer`/`AddServer` with an internal, non-owning wrapper. Composes DI, configuration, logging, HTTP policy defaults and TCP/QUIC helpers. Constructs the Web.Server engine. References Web.Routing and Web.Server and carries no health or resource integration. |
 | `Assimalign.Cohesion.Web.Routing` | Router, route patterns/constraints, endpoint metadata bag, link generation; `UseRouting` selects the endpoint and the pipeline terminal runs it (#1054), so policy middleware registered after `UseRouting` reads the matched endpoint. Owns the endpoint contract (`IRouterEndpointFeature`), the standard terminal (`WebApplicationTerminal`) and the branches that end in it (`Map(path)`, `MapWhen`, `IRouterPathBaseFeature`), moved from the root (#1379) |
 | `Assimalign.Cohesion.Web.Api` | Endpoint mapping over the router: plain `Map`/`MapGet` terminal middleware plus source-generated typed-delegate binding (`(int id, IHttpContext) => ...` — route/query/header/body/form + uploaded files + injections, 400/413/415 outcomes), returned values written with content negotiation (`string` as `text/plain`, `null` as 204), `COHWEB` compile errors for handlers it cannot bind, and neutral endpoint-description metadata (`EndpointParameterMetadata`, `EndpointResponseMetadata`, plus the `WithTags`/`WithSummary`/`WithDescription`/`ExcludeFromDescription` verbs) for documentation adapters; the interceptor generator lives in `analyzers/Assimalign.Cohesion.SourceGeneration.Web` |
 | `Assimalign.Cohesion.Web.Serialization` | The content-serialization registry: media-type-keyed request-reader/response-writer halves, `AddJsonSerialization` over a source-generated resolver (AOT), and the `ReadContentAsync`/`WriteContentAsync` call sites |
@@ -256,8 +256,8 @@ the `ProblemDetails` type.
 
 Layering: L3 platform. Everything here builds on the L1 protocol stack (`libraries/Http`,
 `libraries/Connections`, `libraries/Security`). The root and feature libraries reference
-no `Assimalign.Cohesion.Hosting*` library. Background work uses the concrete
-`WebApplicationBuilder.AddService` verb in `Web.Hosting`. The broader L2 runtime/composition libraries
+no `Assimalign.Cohesion.Hosting*` library. Background work uses
+`builder.Services.AddSingleton<IHostService>(...)` in `Web.Hosting`. The broader L2 runtime/composition libraries
 (`libraries/DependencyInjection`, `libraries/Configuration`, `libraries/Logging`) are consumed
 by the hosting module and by the `Web.Testing` harness (which drives the runtime and starts the
 default server from its context) — never by feature libraries. Inside the hosting module the

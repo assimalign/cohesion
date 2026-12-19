@@ -201,7 +201,7 @@ Each implemented remote client references its model Protocol and shared Client/P
 | `Assimalign.Cohesion.Database.Protocol` | Child root — framing, handshake, lifecycle, errors, version negotiation, and immutable model-family binding |
 | `Assimalign.Cohesion.Database.Client` | Shared client core: connection settings, pooling, handshake, framing, and model-exchange lifetime; model clients materialize results |
 | `Assimalign.Cohesion.Database.Security` | Child root — the authentication contract (`DatabaseAuthenticator`, an abstract base the application implements, and its `AllowAll`) |
-| `Assimalign.Cohesion.Database.Hosting` | Host composition (`Host<TContext>`), the area's runtime DI seam; implements `DatabaseApplication.CreateBuilder(args)`. Engine Build opens and provisions declared databases before servers accept. AddService and container lifecycle services start before the reopen service and servers; servers drain first. The internal admin service privately hosts Web health routes. |
+| `Assimalign.Cohesion.Database.Hosting` | Composes `Host<TContext>` through `DatabaseApplication.CreateBuilder(args)`. Engine Build opens and provisions declared databases before servers accept. Lifecycle services registered through `builder.Services` start before the optional health listener, reopen service and servers. Servers drain first. The internal admin service privately hosts Web health routes. |
 | `Assimalign.Cohesion.Database.Testing` | The area's sole hosting-isolation exemption holder; `DatabaseApplicationTestFactory.FromProgram<Program>()` runs the resource's real entry point |
 | `resources/Database/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost` | Non-packable `Sdk.Database` executable with build-time schema compilation; composes a SQL table/index schema and the TCP server in `Program.cs` and provisions that compiled schema before accept |
 | `Assimalign.Cohesion.Database.Embedded` | In-process consumption facade — how other platform resources embed their data layer |
@@ -209,9 +209,9 @@ Each implemented remote client references its model Protocol and shared Client/P
 ## Dependencies on other areas
 
 - `libraries/Core` — foundational primitives (everywhere)
-- `libraries/Hosting/Assimalign.Cohesion.Hosting` — host lifecycle and the per-service execution
-  menu exposed by the concrete `DatabaseApplicationBuilder.AddService` verb in
-  `Database.Hosting`. The Database root and feature libraries reference no hosting library (O34).
+- `libraries/Hosting/Assimalign.Cohesion.Hosting` — host lifecycle and background work registered
+  through `builder.Services.AddSingleton<IHostService>(...)` in `Database.Hosting`.
+  The Database root and feature libraries reference no hosting library (O34).
 - `libraries/Connections` — transport drivers for the per-model servers (`Database.Sql`'s `SqlDatabaseServer`, and every future model's server)
 - `resources/Web` — private implementation details: the root's existing Web dependency plus
   `Web.Hosting`/`Web.Health` in `Database.Hosting` for HTTP health. The coordinated
