@@ -3,12 +3,17 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Configuration;
 using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
+using Assimalign.Cohesion.Logging;
 
 namespace Assimalign.Cohesion.Database.Hosting;
 
-/// <summary>A complete database composition with ordered hosting and explicit product ownership.</summary>
+/// <summary>
+/// A complete database composition with ordered hosting and explicit product ownership.
+/// </summary>
 /// <remarks>Services start before servers. Disposal stops the host, disposes owned services and engines, then infrastructure.</remarks>
 [global::System.Diagnostics.DebuggerDisplay("DatabaseApplication")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Hosting.DatabaseApplication.DebugView))]
@@ -36,8 +41,36 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
         _context.SetHostedServices(services.AsReadOnly());
     }
 
-    /// <summary>Gets final infrastructure and the fixed runtime engine/server registry.</summary>
+    /// <summary>
+    /// Gets the application context with the host infrastructure and the fixed engine and server registries.
+    /// </summary>
     public override DatabaseApplicationContext Context => _context;
+
+    /// <summary>
+    /// Gets the application's host environment, the same instance as <see cref="DatabaseApplicationBuilder.Environment"/>.
+    /// </summary>
+    public IHostEnvironment Environment => _context.Environment;
+
+    /// <summary>
+    /// Gets the service provider created by <see cref="DatabaseApplicationBuilder.Build"/>.
+    /// </summary>
+    /// <remarks>The application owns the provider and disposes it when the application is disposed.</remarks>
+    public IServiceProvider Services => _context.Services;
+
+    /// <summary>
+    /// Gets the logger factory created by <see cref="DatabaseApplicationBuilder.Build"/> and registered as
+    /// <see cref="ILoggerFactory"/>.
+    /// </summary>
+    public ILoggerFactory Logging => Services.GetRequiredService<ILoggerFactory>();
+
+    /// <summary>
+    /// Gets the configuration manager from <see cref="DatabaseApplicationBuilder.Configuration"/>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="DatabaseApplicationBuilder.Build"/> closes provider registration before engine
+    /// factories run. Configuration values remain readable.
+    /// </remarks>
+    public IConfiguration Configuration => _context.Configuration;
 
     /// <summary>
     /// Creates a builder with default settings, an empty configuration and no command-line

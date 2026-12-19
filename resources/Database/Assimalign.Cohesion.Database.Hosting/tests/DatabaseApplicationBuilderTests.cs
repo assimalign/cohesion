@@ -5,9 +5,10 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
-using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Database.Sql;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.DependencyInjection;
+using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
@@ -42,8 +43,8 @@ public class DatabaseApplicationBuilderTests
         engine.State.ShouldBe(EngineState.Running);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - AddService: an instance registered through the concrete builder runs before the server")]
-    public async Task AddService_WithInstance_RegistersThroughConcreteBuilderAndRunsBeforeServer()
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - AddSingleton: A lifecycle service instance starts before the server")]
+    public async Task AddSingleton_WithLifecycleServiceInstance_ShouldStartBeforeServer()
     {
         // Arrange
         var log = new List<string>();
@@ -53,19 +54,19 @@ public class DatabaseApplicationBuilderTests
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
 
         // Act
-        DatabaseApplicationBuilder returnedBuilder = builder.AddService(service);
+        IServiceProviderBuilder returnedBuilder = builder.Services.AddSingleton<IHostService>(service);
         builder.AddEngine(engine);
         await using IDatabaseApplication application = builder.Build();
         await application.StartAsync(DatabaseHostTestHarness.Timeout());
         await application.StopAsync(DatabaseHostTestHarness.Timeout());
 
         // Assert
-        returnedBuilder.ShouldBeSameAs(builder);
+        returnedBuilder.ShouldBeSameAs(builder.Services);
         log.ShouldBe(["service:start", "server:start", "server:stop", "service:stop"]);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - AddService: a context factory resolves once and preserves service lifecycle order")]
-    public async Task AddService_WithContextFactory_ReceivesFinalContextOnceAndPreservesRegistrationOrder()
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - AddSingleton: A lifecycle factory resolves the final context once and preserves service order")]
+    public async Task AddSingleton_WithLifecycleFactory_ShouldResolveFinalContextOnceAndPreserveRegistrationOrder()
     {
         // Arrange: register the server first to prove service/server grouping is
         // independent of fluent call order, while service order remains faithful.
@@ -78,11 +79,11 @@ public class DatabaseApplicationBuilderTests
         int factoryCalls = 0;
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
         engine.AddServer(_ => server);
-        builder.AddService(firstService);
-        builder.AddService(context =>
+        builder.Services.AddSingleton<IHostService>(firstService);
+        builder.Services.AddSingleton<IHostService>(services =>
         {
             factoryCalls++;
-            observedContext = context;
+            observedContext = services.GetRequiredService<DatabaseApplicationContext>();
             return secondService;
         });
         builder.AddEngine(engine);

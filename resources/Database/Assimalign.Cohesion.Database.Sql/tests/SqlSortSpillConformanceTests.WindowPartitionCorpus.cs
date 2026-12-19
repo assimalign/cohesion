@@ -110,7 +110,7 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(17)]
     public async Task ExecuteAsync_WindowPartitionScratchTransition_ShouldPreserveArchivedWork(int shape)
     {
-        // Arrange: both partitions fit in the batch 6 row lists at 393216 bytes.
+        // Arrange: both partitions fit in the archived row lists at 393216 bytes.
         // The archived evaluator ran out of scratch 240 visits into the first one.
         foreach (var (grant, quota) in new[] { (393216L, partitionTempQuota), (884736L, 425983L), (884736L, 425984L) })
         {

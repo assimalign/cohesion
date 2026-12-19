@@ -4,20 +4,20 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Shouldly;
+using Xunit;
+
+using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Testing;
-
-using Shouldly;
-
-using Xunit;
 
 namespace Assimalign.Cohesion.Web.Hosting.Tests;
 
 public class WebApplicationServiceLifecycleTests
 {
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Application services: Should start before Web servers in registration order")]
-    public async Task AddService_WithInterleavedInstanceAndFactory_ShouldRunBeforeServersInRegistrationOrder()
+    public async Task AddSingleton_WithInterleavedInstanceAndFactory_ShouldRunBeforeServersInRegistrationOrder()
     {
         // Arrange
         List<string> events = new();
@@ -28,12 +28,12 @@ public class WebApplicationServiceLifecycleTests
         IWebApplicationContext? factoryContext = null;
         int factoryCount = 0;
 
-        builder.AddService(firstService);
+        builder.Services.AddSingleton<IHostService>(firstService);
         ((IWebApplicationBuilder)builder).AddServer(server);
-        builder.AddService(context =>
+        builder.Services.AddSingleton<IHostService>(services =>
         {
             factoryCount++;
-            factoryContext = context;
+            factoryContext = services.GetRequiredService<IWebApplicationContext>();
             return secondService;
         });
 
@@ -60,25 +60,30 @@ public class WebApplicationServiceLifecycleTests
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Application services: Null registrations should fail explicitly")]
-    public void AddService_WithNullRegistration_ShouldRejectRegistration()
+    public void AddSingleton_WithNullRegistration_ShouldRejectRegistration()
     {
+        // Arrange
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
 
-        Should.Throw<ArgumentNullException>(() => builder.AddService((IHostService)null!));
-        Should.Throw<ArgumentNullException>(() => builder.AddService(
-            (Func<WebApplicationContext, IHostService>)null!));
+        // Act and assert
+        Should.Throw<ArgumentNullException>(() => builder.Services.AddSingleton<IHostService>((IHostService)null!));
+        Should.Throw<ArgumentNullException>(() => builder.Services.AddSingleton<IHostService>(
+            (Func<IServiceProvider, IHostService>)null!));
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Application services: Null factory result should fail at build")]
     public void Build_WithNullServiceFactoryResult_ShouldRejectService()
     {
+        // Arrange
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
-        builder.AddService(_ => null!);
+        builder.Services.AddSingleton<IHostService>(_ => null!);
 
+        // Act
         InvalidOperationException exception = Should.Throw<InvalidOperationException>(
             () => builder.Build());
 
-        exception.Message.ShouldContain("service factory returned null", Case.Insensitive);
+        // Assert
+        exception.Message.ShouldBe(ErrorMessages.ApplicationServiceFactoryResultNull);
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Startup: A pipeline composition failure fails the start before any service starts")]
@@ -88,7 +93,7 @@ public class WebApplicationServiceLifecycleTests
         // builds its route table (#1051); the in-memory default server resolves that pipeline.
         List<string> events = new();
         await using WebApplicationTestFactory factory = new();
-        factory.Builder.AddService(new RecordingHostService("service", events));
+        factory.Builder.Services.AddSingleton<IHostService>(new RecordingHostService("service", events));
         WebApplication application = factory.Application;
         ((IWebApplicationPipelineBuilder)application).Use(
             (WebApplicationMiddleware next) => throw new InvalidOperationException("composition failed"));

@@ -1707,17 +1707,18 @@ A failure leaves every row unchanged.
 
 ## INSERT ... ON CONFLICT (#1118)
 
-`INSERT ... ON CONFLICT [(column [, ...]) | ON CONSTRAINT name] DO NOTHING`
+`INSERT ... ON CONFLICT [(column [, ...]) [WHERE predicate] | ON CONSTRAINT name] DO NOTHING`
 and `... DO UPDATE SET column = expression [, ...] [WHERE predicate]` execute for
 VALUES, DEFAULT VALUES and materialized query sources. RETURNING follows the conflict
 clause and returns inserted and post-update rows only. Skipped rows and false or UNKNOWN
 DO UPDATE filters contribute neither a returned row nor an affected count. The affected
 count is inserted plus updated rows.
 
-A column target infers **every unique index whose column set equals the target set**;
-column order does not matter, and duplicate inference names collapse to that set. No matching
+A column target infers every unconditional unique index with the same column set.
+Column order and duplicate names do not affect the set. A target WHERE can also infer
+[partial indexes](#partial-indexes-1630-sq-p1sq-p2). No matching
 unique index reports CS03035 naming the target and table. ON CONSTRAINT accepts any
-unique index name on this table, including a user constraint name, a generated primary-key
+unconditional unique index name on this table, including a user constraint name, a generated primary-key
 name read from INFORMATION_SCHEMA.TABLE_CONSTRAINTS, and a standalone CREATE UNIQUE INDEX
 name. The catalog reports all of them as constraints. Unknown names, CHECK and FOREIGN KEY
 names report CS03035. A database catalog with primary-key columns requires an enforcing
@@ -1730,8 +1731,8 @@ transaction aborts retryably. A fresh execution binds the current indexes; an ex
 whose index was dropped then reports CS03035.
 
 Arbiter keys use the index's collation and temporal normalization, so case_insensitive
-'ADA' conflicts with 'Ada'. **NULL conflicts with NULL** in a unique key, including a
-component of a composite key. This is Cohesion's existing UNIQUE rule and differs from
+'ADA' conflicts with 'Ada'. **NULL conflicts with NULL** in an unconditional unique index,
+including in a composite key. This differs from
 PostgreSQL's default NULL-distinct behavior.
 
 DO UPDATE expressions see the original target row (qualified by its alias, or table name
@@ -1975,7 +1976,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | Statement | Status | Notes |
 |---|---|---|
 | `DISCARD ALL` | Supported, measured | Clear sequence state and restore the timeout values set before the session's first statement, outside an explicit transaction; pool return uses the existing Execute exchange. |
-| `SELECT` | Supported subset, measured | Stored tables, persisted read-only views, virtual system relations, aliased derived queries, table functions and parenthesized VALUES lists, with written-order N-way INNER/LEFT/RIGHT/FULL/CROSS joins and comma items over these source kinds. SELECT supports `DISTINCT`, `DISTINCT ON`, projections and aliases, scalar expressions, `WHERE`, grouping, multi-expression `ORDER BY ASC/DESC` with per-key `NULLS FIRST`/`NULLS LAST`, nonnegative integer `LIMIT`/`OFFSET`, ISO `FETCH FIRST`/`NEXT`, and the SQL Server `TOP` lexical alias. `COUNT(*)`, `COUNT(expr)`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`, and `LISTAGG` execute in grouped and ungrouped queries, with DISTINCT/ALL and ordered inputs. See the aggregate contract below. `SELECT` without `FROM` uses one implicit row, including in CTE bodies. |
+| `SELECT` | Supported subset, measured | Stored tables, persisted read-only views, virtual system relations, aliased derived queries, table functions and parenthesized VALUES lists, with N-way INNER/LEFT/RIGHT/FULL/CROSS joins and comma items over these source kinds. SELECT supports `DISTINCT`, `DISTINCT ON`, projections and aliases, scalar expressions, `WHERE`, grouping, multi-expression `ORDER BY ASC/DESC` with per-key `NULLS FIRST`/`NULLS LAST`, nonnegative integer `LIMIT`/`OFFSET`, ISO `FETCH FIRST`/`NEXT`, and the SQL Server `TOP` lexical alias. `COUNT(*)`, `COUNT(expr)`, `SUM`, `AVG`, `MIN`, `MAX`, `STRING_AGG`, and `LISTAGG` execute in grouped and ungrouped queries, with DISTINCT/ALL and ordered inputs. See the aggregate contract below. `SELECT` without `FROM` uses one implicit row, including in CTE bodies. |
 | CREATE / ALTER / DROP SEQUENCE | Supported, measured | Standalone integer sequences, guarded DDL, all documented options, restart and list drops; see the sequence contract above. |
 | NEXT VALUE FOR | Supported, measured | Per-row sequence value sharing in SELECT, VALUES and SET; refused in RETURNING with CS03076, following Microsoft's OUTPUT exclusion. nextval/currval/setval/lastval remain volatile BIGINT functions. |
 | `EXPLAIN` | Supported extension, measured | SELECT, INSERT (including query sources), UPDATE, DELETE or MERGE returns the chosen plan as ordinary rows without executing it. Plain EXPLAIN remains nonexecuting. SELECT-only `EXPLAIN ANALYZE` executes the query and reports actual candidate work (#1522); data changes, including WITH data changes, normally fail `CS05057` (0A000), retaining the earlier `CS04021` read-only catalog refusal where applicable. Sequence DDL is also describable (#1717); other DDL, transaction control and nested EXPLAIN report `CK00001`. Standalone ANALYZE remains unsupported. |
@@ -2002,11 +2003,11 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. A bare name looks up the expanded output first. Inside expressions only explicit aliases take precedence over source columns. Qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
 | `IS [NOT] JSON` | Supported predicate (+0 clauses) | VALUE, ARRAY, OBJECT and SCALAR accept WITH or WITHOUT UNIQUE KEYS. JSONB input already has unique keys. |
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported, measured (+3 clauses) | Lax and strict paths, predicates, PASSING, RETURNING, wrappers, quotes, behavior clauses and statement budgets. |
-| `CAST` | Supported subset, measured | Built-in conversions across all 19 shared types according to the [conversion matrix](#explicit-conversion-cast-1022-e3), plus application-registered casts (E3's cast registry), in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT. CHECK restricts casts to [array expressions](#persisting-arrays). |
+| `CAST` | Supported subset, measured | Built-in conversions in the [conversion matrix](#explicit-conversion-cast-1022-e3) and application-registered casts, in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT. CHECK restricts casts to [array expressions](#persisting-arrays). |
 | Scalar regular-expression calls | Supported subset, measured | Five ordinary function names use the admitted ARE grammar. See [scalar regular-expression functions](#scalar-regular-expression-functions). |
 | `[NOT] SIMILAR TO` | Supported subset, measured | Whole-string match with an optional scalar ESCAPE expression. See [regular expressions](#regular-expressions). |
 | `COLLATE` | Supported subset, measured | Column and expression overrides support `binary`, `case_insensitive` and `case_accent_insensitive`. Effective collation governs comparisons, `LIKE`, ordering, grouping, `DISTINCT` and unique keys. See the collation contract below. |
-| `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over all SELECT sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING. CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery, a LATERAL VALUES list or a table function can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
+| `JOIN` / `USING` / `LATERAL` | Supported subset, measured | N-way INNER (or bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], CROSS and comma joins over all SELECT sources, with parenthesized join groups. INNER/LEFT/RIGHT/FULL require ON or USING unless NATURAL supplies the join keys. CROSS accepts neither. FULL requires hash-compatible conditions (CS05070 otherwise). NATURAL and qualified SELECT wildcards execute. A LATERAL subquery, a LATERAL VALUES list or a table function can read preceding FROM items through comma, INNER, LEFT and CROSS joins. See the precise contract below. |
 | `GROUP BY` / `HAVING` | Supported subset, measured | One or more grouping expressions; `WHERE` filters input rows and `HAVING` filters groups after aggregation. Composes with supported N-way joins, `ORDER BY`, `LIMIT`, and `OFFSET`, including server/client execution. Ungrouped, unaggregated projected columns are errors. `DISTINCT`/`ALL` and aggregate input `ORDER BY` execute; STRING_AGG and LISTAGG concatenate text. GROUPING SETS, ROLLUP, CUBE, empty sets and GROUPING masks execute; aggregate windows execute; other ordered-set aggregates report `CK00001`. |
 | Subqueries / `INSERT ... SELECT` | Supported subset, measured | Correlated and uncorrelated scalar, `IN`/`NOT IN`, `EXISTS`/`NOT EXISTS`, and scalar `op ANY`, `op SOME` or `op ALL` queries in supported SELECT expressions and UPDATE/DELETE WHERE predicates, plus aliased derived tables and transactional insert-source queries. Each body may be a set operation (#1114). All use the outer statement snapshot; nesting is limited to 32 subquery levels, within the statement's expression nesting limit (256 levels by default, `CS00006`). Scalar subqueries execute in UPDATE SET, INSERT VALUES and LIMIT/OFFSET/FETCH/TOP counts. CHECK and DEFAULT permanently refuse subqueries with `CS01075` and `CS01076` respectively. See the subquery contract below. |
 | `TOP` / `FETCH` | Supported subset, measured | Row counts, including uncorrelated scalar queries, normalize to LIMIT/Offset plan fields; see [Pagination](#pagination-1107). PERCENT, WITH TIES and DML TOP retain CK00001. |
@@ -2130,7 +2131,8 @@ rather than the first duplicate in storage order. A safe scalar offending value,
 comes from that key. PostgreSQL likewise checks equality in sorted unique builds before the
 row-reference tiebreaker (`src/backend/utils/sort/tuplesortvariants.c:1655-1698`); dead tuples
 are excluded from its uniqueness check (`src/backend/access/nbtree/nbtsort.c:440-443`).
-The existing rule that NULL components compare equal in UNIQUE keys is unchanged.
+NULL components compare equal in unconditional unique indexes. [Partial indexes](#partial-indexes-1630-sq-p1sq-p2)
+use their own NULL rules.
 
 ## Persisted read-only views (#1124)
 
@@ -3133,6 +3135,7 @@ SELECT name FROM people WHERE name = 'Alice' COLLATE binary;
 `case_insensitive` applies invariant Unicode simple case folding, then compares
 UTF-8 bytes. `case_accent_insensitive` canonically decomposes Unicode text,
 removes combining marks, applies the same fold, then compares UTF-8 bytes.
+The folding and decomposition tables use pinned Unicode 17.0 data.
 These transforms are culture-independent and do not use `CompareInfo`.
 Collation changes comparison rules, never the stored or returned spelling.
 
@@ -3143,7 +3146,7 @@ folds to an existing key; its enforcing index uses the same transform. A seek
 is eligible only when the predicate and index use matching, index-backed
 collations. An explicit override that differs from the index uses a scan.
 
-Unknown names, culture-aware collations, user-defined `CREATE COLLATION`,
+Unknown names (including `invariant`), culture-aware collations, user-defined `CREATE COLLATION`,
 session overrides, and collation-aware full-text indexes report `CK00001` or
 an explicit execution error. Full linguistic collation is deferred to #1026.
 SQL defaults do not apply to Documents, Graph, Key-Value, or Blob comparisons.
@@ -3267,9 +3270,9 @@ name or a `ValuesScan` with source `VALUES`.
 FROM is a comma-separated list of join trees. Each item starts with a stored table,
 registered INFORMATION_SCHEMA/COHESION_SCHEMA relation, view, aliased derived query,
 table function, VALUES source or parenthesized join group, followed by any number of INNER
-(including bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], or CROSS joins. INNER, LEFT, RIGHT and FULL require exactly one
-ON predicate or USING (column [, column ...]); CROSS accepts neither. Missing ON/USING
-retains CK00001; malformed joins and CROSS with a condition fail
+(including bare JOIN), LEFT [OUTER], RIGHT [OUTER], FULL [OUTER], or CROSS joins. Unless NATURAL supplies the keys,
+INNER, LEFT, RIGHT and FULL require exactly one ON predicate or USING (column [, column ...]).
+CROSS accepts neither. A missing required ON or USING reports CK00001. Malformed joins and CROSS with a condition fail
 with an error and never execute as a product. Derived comma inputs execute.
 
 `LATERAL (query) [AS] alias [(column, ...)]` can start a SELECT's FROM list,
@@ -3623,7 +3626,7 @@ performs no further parent-row locking, so a stale matched parent cannot mask th
 CS04064 identifies actual target-version conflicts. Cascade snapshot crosschecks and matched-parent
 version checks retain plain DML's CS04005 transaction-abort diagnostic, as do host-ended transactions
 and abandoned lock owners. The
-[review regression corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeReviewRegressionTests.cs)
+[referential action regression corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeReferentialActionTests.cs)
 pins these conditions and unchanged tables on refusal.
 The [engine recheck corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeConcurrencyTests.cs),
 [final-state corpus](../../Assimalign.Cohesion.Database.Sql/tests/SqlMergeConstraintTests.cs),
@@ -3727,8 +3730,7 @@ index seek bounds: physical index ordering places NaN last and distinguishes
 signed zeros. They are evaluated on scanned rows or as residuals of another
 safe index predicate.
 Nonzero floating equality may still seek; joins retain their conservative
-approximate-numeric scan policy. Mapper restrictions and key exclusions remain
-deferred with #1007/#1008.
+approximate-numeric scan policy.
 
 ## Timestamp normalization (#1110)
 
@@ -3801,10 +3803,6 @@ Format 29 added owned-sequence metadata to format 28's shared sequence records a
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 The catalog stores one kind-8 record for the SQL format marker.
-
-This closes the key-identity gap behind the mapper's `COHMAP003` key exclusion;
-the mapper's own review stays with #1008. No external conformance suite applies;
-the rule is the declared dialect contract above.
 
 ## Arithmetic and numeric faults (#1069)
 
@@ -4192,7 +4190,8 @@ scope, as do aggregates in scalar children of UPDATE SET.
 
 An ungrouped aggregate has one implicit group, so an empty input produces one
 row containing the zero/NULL results above, subject to `HAVING` and pagination.
-An explicit `GROUP BY` over empty input produces no groups and no result rows.
+A nonempty grouping key produces no groups over empty input. For `GROUP BY ()` and
+subtotals, see [grouping sets](#grouping-sets-and-subtotal-masks-1720-sq-h2).
 NULL grouping keys compare equal for grouping. String grouping equality and
 hashing use the same effective collation. Binary groups keep `Alice` and `alice`
 distinct; case-insensitive groups combine them while preserving a member's
@@ -4917,9 +4916,8 @@ Every child query and INSERT source shares that image; no outer-AST prediction i
 Snapshot transactions supply their BEGIN-time image; ReadCommitted and automatic statements
 capture on first system-relation binding. A stored-only statement needs no catalog capture.
 A transactional `CREATE OR REPLACE FUNCTION` appears in that transaction's catalog image.
-Derived tables, CTE bodies and UPDATE/DELETE subqueries use this capture; future set operands and view bodies inherit
-this binding rule when their syntax becomes executable. Their current admission boundaries
-remain as stated above.
+Derived tables, CTE bodies, UPDATE/DELETE subqueries, set operands and view bodies
+use the same catalog image.
 
 The every-relation conformance theory seeds a domain and an enum. Its self-join
 key is the first column of each relation except FUNCTIONS, TYPES and DOMAINS,
