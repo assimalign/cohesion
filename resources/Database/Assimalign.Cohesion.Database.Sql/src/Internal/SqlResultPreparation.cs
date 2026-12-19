@@ -89,7 +89,9 @@ internal sealed class SqlResultPreparation
             columns.Add((column.Name, (byte)column.Type, column.MaxLength, (byte?)column.ElementType));
         }
         CheckFrameSize(size, ErrorMessages.ResultHeaderTooLarge);
-        return new ProtocolResultHeaderMessage(columns).Encode();
+        // The encoder validates our own metadata before any header bytes reach the peer.
+        try { return new ProtocolResultHeaderMessage(columns).Encode(); }
+        catch (ProtocolException exception) { throw TranslateFailure(exception); }
     }
 
     internal byte[] EncodeRow(DatabaseRow row, CancellationToken cancellationToken, IReadOnlyList<DatabaseColumn>? columns = null)

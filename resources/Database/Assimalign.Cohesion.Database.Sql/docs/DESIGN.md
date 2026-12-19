@@ -290,6 +290,17 @@ comparison and hashing rules for each element.
 
 ## Collecting arrays and scanning their elements
 
+The planner resolves the scalar element and its declared length before it
+projects an array. For `MIN` and `MAX`, the `ANYELEMENT` argument supplies
+both, including when the aggregate runs over a window. `FIRST_VALUE`,
+`LAST_VALUE` and `NTH_VALUE` use their value argument. `LAG` and `LEAD`
+apply their common-type rule to the elements of the value and default.
+An untyped literal takes the other argument's array type. The planner
+binds any widening casts before execution so both branches match the
+header. The same lookup handles a CASE or COALESCE whose alternatives
+retain an element type but lose a length modifier. Empty inputs and NULL
+results therefore carry the same array metadata as populated results.
+
 The reference is PostgreSQL [REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15/src/backend).
 The transition and final functions in `utils/adt/array_userfuncs.c` retain
 NULL inputs and distinguish a missing transition state from an empty array.
@@ -2807,6 +2818,9 @@ src/backend/access/common/printtup.c:360).
 Ordinary SELECT, plain EXPLAIN, system views and SHOW encode one frame at a time during delivery,
 after materialization and statement admission have ended. A late encoding, enumeration or
 disposal failure ends the exchange with ExecutionFailure, even after partial result frames.
+If the header encoder rejects the server's own array descriptor, no header has
+been sent. This is a result delivery failure (CS05045). The session sends
+ExecutionFailure and Ready, and a pending write rolls back inside its statement.
 The client discards partial columns and rows; the connection and any explicit transaction stay
 usable because the statement wrote nothing. Uncoded result failures use CS05045; already-coded
 failures retain their diagnostics. Transport failures during delivery remain terminal on both
@@ -9912,7 +9926,8 @@ byte `Q + 4`, a nonnegative signed 32-bit big-endian encoded-value length `V` at
 `Q + 8 + N`. `ResultHeader` (65) starts with a nonnegative signed 32-bit big-endian column count at bytes 0–3; each
 repeated column has the same four-byte name length and UTF-8 name, then one unsigned
 `DatabaseType` byte, then a signed 32-bit big-endian `MaxLength` (-1 when unbounded; 0 and
-values below -1 are refused). `ResultRow` (66) concatenates one
+values below -1 are refused). An array column (type 21) adds one scalar element
+type byte (1 through 19). Its `MaxLength` describes the element. `ResultRow` (66) concatenates one
 self-describing scalar component per result field from byte 0 through the payload end, with
 no count prefix. SQL
 transaction commands travel as statement text in `Execute`.
