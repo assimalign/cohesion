@@ -195,8 +195,7 @@ public sealed class SqlBoundExpressionTests
     /// <summary>
     /// A DEFAULT that does not convert to its column, which DDL never stores but a damaged catalog
     /// can hold, binds as a failure: the table still binds and serves every statement that does not
-    /// need the default, and each statement that does fails the way it did when the default's text
-    /// was converted per use.
+    /// need the default, and each use raises a fresh diagnostic with the conversion error and repair.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Bound expressions: a DEFAULT that does not convert fails only the statements that use it")]
     public async Task ExecuteAsync_UnconvertibleDefault_ShouldFailOnlyWhenUsed()
@@ -220,7 +219,9 @@ public sealed class SqlBoundExpressionTests
 
         // Assert
         database.Definitions.Get(table).DefaultValues[1].ShouldBeOfType<SqlBoundFailure>();
-        first.Message.ShouldStartWith("Column 'n': DEFAULT value cannot be stored as Int32.", Case.Sensitive);
+        first.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
+        first.Message.ShouldContain("Column 'n': DEFAULT value cannot be stored as Int32.", Case.Sensitive);
+        first.Message.ShouldContain("DROP DEFAULT", Case.Sensitive);
         second.Message.ShouldBe(first.Message);
         second.ShouldNotBeSameAs(first);
         rows.ShouldHaveSingleItem().ShouldBe([1, 2]);

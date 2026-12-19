@@ -152,10 +152,9 @@ internal sealed class SqlBoundTable
     internal bool DefaultsUseJsonPath { get; }
 
     /// <summary>
-    /// Gets each column's DEFAULT by ordinal, bound once
-    /// (<see cref="SqlPlanExecutor.BindDefault"/>): a <see cref="SqlBoundConstant"/> holding the
-    /// literal already converted to the column's type, or a <see cref="SqlBoundFailure"/> raising the
-    /// conversion's failure each time the default is used; null where the column declares none.
+    /// Gets the insert default by column ordinal. <see cref="SqlPlanExecutor.BindStoredDefault"/>
+    /// binds a converted literal, an expression or a deferred failure once per table version.
+    /// An entry is null when the column declares no default.
     /// </summary>
     internal IReadOnlyList<SqlBoundExpression?> DefaultValues { get; }
 

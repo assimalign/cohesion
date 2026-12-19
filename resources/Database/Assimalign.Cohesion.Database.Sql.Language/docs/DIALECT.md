@@ -2583,16 +2583,19 @@ cached predicate; no statement parses catalog text. A dropped, re-created or
 altered table is a new version, so no write is ever checked against a stale
 definition.
 
-**Fails at open.** Because canonical text always reloads, a persisted definition
-that does not parse, is more than one expression, or no longer binds to its table
-means the catalog is damaged or came from an incompatible engine build. Opening
-the database then fails with `Database '<name>' cannot be opened.`, naming the
-table and the constraint or column (`CHECK constraint 'ck_qty' on table
-'dbo.orders' cannot be loaded: ...`). It never surfaces later as a failure of
-every write to that table. A CHECK whose call names an application function the
-opening engine no longer registers is not damage and does not fail the open: its
-writes fail with `CS01009` instead (see Builtin functions, "A stored CHECK whose
-function is gone"). Canonical storage is part of data-storage format 4;
+**Opening and repairing definitions.** A CHECK or column DEFAULT that does not
+parse as one expression stops the open with `CS06058` and the damaged-catalog hint.
+A CHECK that no longer binds to the table can also stop the open. An unavailable
+function or incompatible registered result leaves the definition unresolved
+(`CS01009` on use, see [Builtin functions](#builtin-functions)).
+
+Every other binding failure of a parseable column DEFAULT raises `CS01111` only
+when a statement needs that default. Reads and writes that supply a value still
+work. Use `ALTER TABLE t ALTER COLUMN c SET DEFAULT ...` or
+`ALTER TABLE t ALTER COLUMN c DROP DEFAULT` to repair the definition before
+changing the column type.
+
+Canonical storage is part of data-storage format 4;
 text from earlier formats is not migrated, and a database on an earlier format
 whose catalog holds a CHECK or DEFAULT fails the open with a format error that
 says so.
@@ -7484,7 +7487,7 @@ and an update to any existing refusal test for that spelling.
 | `CS01006` | Error | Function call whose arguments no overload of its function accepts: a count outside every overload's (`ABS(1, 2)`, `UPPER()`, `COALESCE()`, `COUNT(a, b)`, `SUM()`), `*` for a function other than a parameterless aggregate such as `COUNT`, or argument types no overload takes (`SUM(name)` over text). Raised while planning, in every expression position, `CHECK` and `DEFAULT` included; by the evaluator for a call that reaches it unplanned; and by opening a database whose catalog stores a CHECK holding `COALESCE` with no operand (ISO SQLSTATE class 42; PostgreSQL's 42883, undefined function, #1189) |
 | `CS05007` | Error | A function threw while the statement ran: anything but a `DatabaseException`, cancellation of the statement itself or an exhausted stack or memory, which is the inner exception; or a `CAST`'s registered cast threw anything but those and a value's fault (`FormatException`, `OverflowException`, `InvalidCastException`), a cancellation the statement did not ask for included (`Cast TEXT AS cents failed: ...`, E3); or a function returned a value of another type than it declares (one that widens to the declared type is converted), or NULL when it declares it never returns NULL. The message names the function (ISO SQLSTATE 38000, external routine exception; E2) |
 | `CS01008` | Error | A function call that more than one overload accepts equally well, such as an overloaded function over a NULL literal. Raised while planning; a `CAST` on an argument chooses (ISO SQLSTATE 42725, ambiguous function; E2) |
-| `CS01009` | Error | A write would evaluate a stored CHECK that calls a function the engine does not register, registers as an aggregate, registers with no overload, or more than one, that accepts the stored call, or registers with a result that no longer fits where the CHECK uses it. The database opens and its reads proceed; the message names the constraint, the table and the call. An engine build that declares the database fails with it (ISO SQLSTATE 42883, undefined function, as PostgreSQL raises at use for a missing implementation; E2, owner decision 65) |
+| `CS01009` | Error | A write would evaluate a stored CHECK or column DEFAULT that calls a function the engine does not register, registers as an aggregate, registers with no overload, or more than one, that accepts the stored call, or registers with a result that no longer fits where the definition uses it. The database opens and its reads proceed. The message names the constraint or column, the table and the call. An engine build that declares the database fails with it (ISO SQLSTATE 42883, undefined function, as PostgreSQL raises at use for a missing implementation; E2, owner decision 65) |
 | `CS02010` | Error | A type name that is neither a built-in type nor a domain in the merged engine/SQL type environment: a column type in DDL or a `CAST` target, raised while planning; or a write that assigns a stored column whose domain the opening engine cannot resolve, or resolves over another storage type, length, precision or scale than the column stores. The database opens and its reads, and writes that do not assign the column, proceed; an engine build that declares the database fails with it (ISO SQLSTATE 42704, undefined object, PostgreSQL's "type ... does not exist"; E3, decision 65's rule applied to domains). The one code names both causes, an unknown name while planning and a stored column's unregistered domain, where E2 split a function's two (`CS01006`, `CS01009`); whether to split it is an open owner question |
 | `CS02011` | Error | A `CAST` whose operand's type no registered cast converts to the target, nor is of its storage type: raised while planning when the plan knows the operand's type, the same over an empty table as over a populated one, and while evaluating for a parameter, whose type only its value reveals (ISO SQLSTATE 42846, cannot coerce, PostgreSQL's "cannot cast type ... to ..."; E3) |
 | `CS02012` | Error | Character value exceeds its destination's declared length and the excess is not entirely ASCII spaces: INSERT, INSERT ... SELECT, UPDATE, DEFAULT or ADD COLUMN backfill, for plain columns and domain base types. Explicit CAST truncates instead (ISO SQLSTATE 22001, string data right truncation; #1418) |
@@ -7501,6 +7504,7 @@ and an update to any existing refusal test for that spelling.
 | `CS01093` | Error | A record definition list is required, forbidden, duplicated or incompatible with the function result. |
 | `CS01094` | Error | A set-returning function was called outside a FROM source. |
 | `CS01095` | Error | No unique supported table function signature matches the supplied arguments. |
+| `CS01111` | Error | A stored column DEFAULT parses but fails to bind for a reason other than an unresolved function. The statement needs the default (SQLSTATE 42P17, `invalid_object_definition`). |
 | `CS02018` | Error | Invalid ordering ordinal, row count or CAST target declaration |
 | `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output alias |
 | `CS01020` | Error | No value supplied for a parameter; rejected before rows are read or written |
@@ -8003,8 +8007,8 @@ a schema refusal uses InvalidDocument at schema.format. Export with the writing 
 recreate, rebuild and reapply the declaration (#1152); no compatibility reader is provided.
 
 Unknown COLLATE names are syntactically valid identifiers and fail during binding with
-CS01052 / 42704, including declarations with DEFAULT context. A missing collation in loaded
-persisted text retains CS06058 / XX001. Culture-aware and user-defined collation creation
+CS01052 / 42704, including declarations with DEFAULT context. A missing collation in a stored CHECK retains
+CS06058 / XX001. In a stored column DEFAULT it gives CS01111 / 42P17 on assignment. Culture-aware and user-defined collation creation
 remain unsupported. Quoted names use the ordinary delimited-identifier decoding.
 
 ## DDL workspace verification (#1444)

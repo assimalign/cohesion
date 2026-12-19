@@ -156,17 +156,16 @@ public sealed class SqlNextvalReopenFixTests
         (await RowsAsync(session, "SELECT nextval('s')")).ShouldHaveSingleItem()[0].ShouldBe(1L);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Sequence default damage: invalid vectors and dangling or replaced identities still fail open (#1770)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Inconsistent sequence DEFAULT calls fail only on assignment and can be replaced")]
     [InlineData("missing-vector")]
     [InlineData("extra-vector")]
     [InlineData("function-vector")]
     [InlineData("mismatched-id")]
-    [InlineData("missing-sequence")]
-    [InlineData("replaced-sequence")]
-    public async Task Open_DamagedSequenceDefault_ShouldKeepCorruptionDiagnosticAsync(string damage)
+    public async Task Open_InvalidSequenceDefaultCalls_ShouldDeferFailureUntilAssignment(string damage)
     {
-        // Arrange: the catalog API deliberately writes metadata that SQL DDL cannot publish.
+        // Arrange
         var storage = new CrashCaptureSqlStorageStrategy();
+        string text;
         await using (var engine = SqlDatabaseEngine.Create("nextval-damage", new() { StorageStrategy = storage }))
         {
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
@@ -179,10 +178,54 @@ public sealed class SqlNextvalReopenFixTests
                 "function-vector" => ["F:\"NEXTVAL\"(8)"],
                 _ => [$"S:{id}"],
             };
+            text = $"nextval({(damage == "mismatched-id" ? id + 100 : id)})";
             await database.Catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("seq_id", new DatabaseTypeInfo(DatabaseType.Int64),
-                defaultLiteral: $"nextval({(damage == "mismatched-id" ? id + 100 : id)})", defaultFunctionCalls: calls)]);
-            if (damage is "missing-sequence" or "replaced-sequence")
-            { DamageSequence(database, id, damage == "replaced-sequence"); }
+                defaultLiteral: text, defaultFunctionCalls: calls)]);
+        }
+
+        // Act
+        var image = storage.CaptureDurableImages();
+        await using (var reopened = SqlDatabaseEngine.Create("nextval-damage", new() { StorageStrategy = image }))
+        {
+            var restored = await reopened.OpenDatabaseAsync("db", CancellationToken.None);
+            await using var session = await restored.CreateSessionAsync(CancellationToken.None);
+            await ExecuteAsync(session, "INSERT INTO t VALUES (7)");
+            var failure = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session, "INSERT INTO t DEFAULT VALUES"));
+
+            // Assert
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
+            failure.GetBaseException().ShouldBeOfType<SqlCatalogException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06061");
+            failure.Message.ShouldContain(text, Case.Sensitive);
+            failure.Message.ShouldContain("ALTER TABLE \"dbo\".\"t\" ALTER COLUMN \"seq_id\" SET DEFAULT", Case.Sensitive);
+            failure.Message.ShouldContain("DROP DEFAULT", Case.Sensitive);
+            failure.Message.ShouldNotContain("backup");
+            (await RowsAsync(session, "SELECT seq_id FROM t")).ShouldHaveSingleItem()[0].ShouldBe(7L);
+            (await RowsAsync(session, "SELECT nextval('s')")).ShouldHaveSingleItem()[0].ShouldBe(1L);
+            await ExecuteAsync(session, "ALTER TABLE t ALTER COLUMN seq_id SET DEFAULT 9");
+        }
+
+        await using var repaired = SqlDatabaseEngine.Create("nextval-damage", new() { StorageStrategy = image.CaptureDurableImages() });
+        var databaseAfterRepair = await repaired.OpenDatabaseAsync("db", CancellationToken.None);
+        await using var reader = await databaseAfterRepair.CreateSessionAsync(CancellationToken.None);
+        await ExecuteAsync(reader, "INSERT INTO t DEFAULT VALUES");
+        (await RowsAsync(reader, "SELECT seq_id FROM t ORDER BY seq_id")).ShouldBe([[7L], [9L]]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql] - A missing or replaced sequence record still fails catalog validation")]
+    [InlineData("missing-sequence")]
+    [InlineData("replaced-sequence")]
+    public async Task Open_DamagedSequenceDefault_ShouldKeepCorruptionDiagnosticAsync(string damage)
+    {
+        // Arrange
+        var storage = new CrashCaptureSqlStorageStrategy();
+        await using (var engine = SqlDatabaseEngine.Create("nextval-damage", new() { StorageStrategy = storage }))
+        {
+            var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            var sequence = await database.Catalog.CreateSequenceAsync("dbo", "s", new());
+            ulong id = sequence.ObjectId;
+            await database.Catalog.CreateTableAsync("dbo", "t", [new SqlCatalogColumn("seq_id", new DatabaseTypeInfo(DatabaseType.Int64),
+                defaultLiteral: $"nextval({id})", defaultFunctionCalls: [$"S:{id}"])]);
+            DamageSequence(database, id, damage == "replaced-sequence");
         }
 
         // Act

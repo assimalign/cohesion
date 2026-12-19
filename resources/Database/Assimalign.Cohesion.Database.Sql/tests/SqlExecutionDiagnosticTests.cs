@@ -197,12 +197,12 @@ public sealed class SqlExecutionDiagnosticTests
     [Theory(DisplayName = "Cohesion Test [Sql] - Persisted failures: damaged definitions and default wrappers retain codes and statement spans (#1653)")]
     [InlineData(false, "qty >", "CS06058")]
     [InlineData(true, "qty >", "CS06058")]
-    [InlineData(false, "'bad'", "CS02022")]
-    [InlineData(true, "'bad'", "CS02022")]
-    [InlineData(false, "1 IS TRUE", "CS02003")]
-    [InlineData(true, "1 IS TRUE", "CS02003")]
-    [InlineData(false, "'a' COLLATE \"nope\"", "CS06058")]
-    [InlineData(true, "'a' COLLATE \"nope\"", "CS06058")]
+    [InlineData(false, "'bad'", "CS01111")]
+    [InlineData(true, "'bad'", "CS01111")]
+    [InlineData(false, "1 IS TRUE", "CS01111")]
+    [InlineData(true, "1 IS TRUE", "CS01111")]
+    [InlineData(false, "'a' COLLATE \"nope\"", "CS01111")]
+    [InlineData(true, "'a' COLLATE \"nope\"", "CS01111")]
     public async Task ExecuteAsync_PersistedFailure_ShouldKeepCarrier(bool wire, string literal, string code)
     {
         // Arrange: use the engine's existing test grant to publish a definition SQL DDL refuses.

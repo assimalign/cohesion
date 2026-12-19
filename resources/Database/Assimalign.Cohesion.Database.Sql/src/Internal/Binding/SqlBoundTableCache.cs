@@ -33,8 +33,8 @@ internal enum SqlValueSpillMode : byte
 /// </para>
 /// <para>
 /// The database binds every table when it opens (<see cref="BindCatalog"/>), so a persisted
-/// definition that does not load fails the open, naming its table and constraint or column, and
-/// never a later write. Each DDL binds the version it publishes before the statement completes.
+/// definition with malformed text fails the open. A DEFAULT that parses but cannot bind raises
+/// its failure only on assignment. Each DDL binds the version it publishes before it completes.
 /// A version that reaches a statement unbound, such as a table a test created through the
 /// catalog directly, is bound on first use.
 /// </para>
@@ -399,21 +399,11 @@ internal sealed class SqlBoundTableCache
         foreach (var table in tables)
         {
             var bound = state.Get(table, cancellationToken);
-            foreach (var column in table.Columns)
+            // Use the binding that writes will evaluate. Replaying only the call lookup
+            // would miss result mismatches and could throw again on a missing RETURNING type.
+            foreach (var value in bound.DefaultValues)
             {
-                if (column.DefaultLiteral is not { } text) { continue; }
-                var expression = SqlPersistedExpression.Load(text, "DEFAULT");
-                if (SqlSequenceDefault.IsCandidate(expression))
-                {
-                    SqlSequenceDefault.ValidateIdentity(expression, column.DefaultFunctionCalls);
-                    continue;
-                }
-                var scope = new SqlExpressionEvaluator([], null, defaultCollation: _catalog.DefaultCollation, functions: state.Functions);
-                SqlDefinitionBinder.PinCalls(expression, scope, column.DefaultFunctionCalls);
-                if (SqlDefinitionBinder.HasUnavailableCall(expression, scope))
-                {
-                    definition ??= new SqlUnresolvedDefinition("DEFAULT of '" + table.Name + "." + column.Name + "'", text, "which this engine does not register");
-                }
+                if (value is SqlBoundDefault expression) { definition ??= expression.Unresolved; }
             }
             foreach (var check in bound.Checks)
             {
@@ -511,8 +501,8 @@ internal sealed class SqlBoundTableCache
             if (column.DefaultLiteral is not null)
             {
                 // Converted to the column's type once, here: no decoded row and no INSERT converts it again.
-                defaults[ordinal] = declaredDefaults?[ordinal] ?? SqlPlanExecutor.BindDefaultExpression(column,
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnDefaultSubject, column.Name, tableName), functions, _catalog.DefaultCollation, cancellationToken);
+                defaults[ordinal] = declaredDefaults?[ordinal] ?? SqlPlanExecutor.BindStoredDefault(table, column,
+                    functions, _catalog.DefaultCollation, cancellationToken);
             }
 
             if (column.MissingValueLiteral is { } text)
@@ -634,7 +624,7 @@ internal sealed class SqlBoundTableCache
             // An application function the engine registers, with a result that no longer fits where
             // the stored predicate uses it: its registration changed after the predicate was stored.
             unresolved = new SqlUnresolvedDefinition(subject, Signature(table, mismatch.Call, functions),
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RegisteredResultTypeMismatch, mismatch.Returned, mismatch.Needed));
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RegisteredResultTypeMismatch, mismatch.Returned, "CHECK", mismatch.Needed));
         }
 
         if (unresolved is not null)
@@ -733,7 +723,7 @@ internal sealed class SqlBoundTableCache
     private string Signature(SqlCatalogTable table, SqlFunctionCallExpression call, SqlFunctionEnvironment functions)
         => Signature(new SqlExpressionEvaluator(table.Columns, null, defaultCollation: _catalog.DefaultCollation, functions: functions), call);
 
-    private static string Signature(SqlExpressionEvaluator scope, SqlFunctionCallExpression call)
+    internal static string Signature(SqlExpressionEvaluator scope, SqlFunctionCallExpression call)
     {
         var signature = new StringBuilder(call.FunctionName).Append('(');
         for (int index = 0; index < call.Arguments.Count; index++)
