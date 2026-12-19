@@ -1,10 +1,12 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Documents.Catalog;
 using Assimalign.Cohesion.Database.Documents.Internal;
+using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Documents.Protocol;
@@ -102,10 +104,11 @@ public sealed class DocumentCollection
     /// <exception cref="ObjectDisposedException">The database has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     /// <exception cref="DatabaseException">
-    /// <paramref name="expectedVersion"/> is set and does not match; the session belongs to another
-    /// database, or the collection is bound to another session; the session is closed, another
-    /// statement holds it, or its transaction refuses statements (<c>CD04101</c>); or the
-    /// collection is no longer available in the statement's snapshot.
+    /// <paramref name="content"/> is outside the document format, including invalid Unicode in a
+    /// string or property name (<c>CD02008</c>). Other causes include a mismatched
+    /// <paramref name="expectedVersion"/>, a session belonging to another
+    /// database, a collection bound to another session, a closed or busy session, a transaction
+    /// refusing statements (<c>CD04101</c>), or a collection absent from the statement's snapshot.
     /// </exception>
     /// <exception cref="DatabaseOfflineException">The database is offline (<c>CD06102</c>, #1243).</exception>
     /// <exception cref="DatabaseTransactionAbortedException">The document, the collection or its indexes changed since the transaction's snapshot (retryable).</exception>
@@ -132,7 +135,15 @@ public sealed class DocumentCollection
         var previous = _database.Catalog.FindDocument(_collection.Id, id.Value, context.Snapshot);
         EnsureCurrent(context, id, previous, expectedVersion);
         if (insertOnly && previous is not null) { throw new DocumentDuplicateKeyException(Name, id); }
-        var reference = await _database.DataStorage.WriteContentAsync(_database.Coordinator, context, bytes, cancellationToken).ConfigureAwait(false);
+        DocumentContentReference reference;
+        try
+        {
+            reference = await _database.DataStorage.WriteContentAsync(_database.Coordinator, context, bytes, cancellationToken).ConfigureAwait(false);
+        }
+        catch (JsonException error)
+        {
+            throw DatabaseException.InvalidDocumentContent(error);
+        }
         if (previous is not null)
         {
             await _database.DataStorage.TombstoneContentAsync(_database.Coordinator, context, DocumentDatabase.Content(previous.Value), cancellationToken).ConfigureAwait(false);

@@ -1,19 +1,18 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Assimalign.Cohesion.Web.Hosting;
-
-using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.DependencyInjection;
+using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Web.Hosting.Internal;
+
+namespace Assimalign.Cohesion.Web.Hosting;
 
 /// <summary>
 /// The context of a built Web application: its service provider and the lifecycle composition
@@ -79,19 +78,61 @@ public sealed class WebApplicationContext : HostContext, IWebApplicationContext
     public IServiceProvider ServiceProvider => _serviceProvider
         ?? throw new InvalidOperationException(ErrorMessages.ServiceProviderNotCreated);
 
-    public override IHostEnvironment Environment => ServiceProvider.GetRequiredService<IHostEnvironment>();
+    /// <inheritdoc />
+    public override IHostEnvironment Environment
+    {
+        get
+        {
+            return ServiceProvider.GetRequiredService<IHostEnvironment>();
+        }
+    }
 
-    public override IEnumerable<IHostService> HostedServices => _serverServices is null
-        ? _applicationServices
-        : _applicationServices.Concat(_serverServices.Value);
+    /// <inheritdoc />
+    public override IEnumerable<IHostService> HostedServices
+    {
+        get
+        {
+            return _serverServices is null
+                ? _applicationServices
+                : _applicationServices.Concat(_serverServices.Value);
+        }
+    }
 
-    public IEnumerable<IWebApplicationServer> Servers => _servers?.Value ?? Array.Empty<IWebApplicationServer>();
+    /// <inheritdoc />
+    public IEnumerable<IWebApplicationServer> Servers
+    {
+        get
+        {
+            return _servers?.Value ?? Array.Empty<IWebApplicationServer>();
+        }
+    }
 
-    public IEnumerable<IWebApplicationMiddleware> Middleware => ServiceProvider.GetRequiredService<IEnumerable<IWebApplicationMiddleware>>();
+    /// <inheritdoc />
+    public IEnumerable<IWebApplicationMiddleware> Middleware
+    {
+        get
+        {
+            return ServiceProvider.GetRequiredService<IEnumerable<IWebApplicationMiddleware>>();
+        }
+    }
 
-    public IEnumerable<IHttpFeature> Features => ServiceProvider.GetRequiredService<IEnumerable<IHttpFeature>>();
+    /// <inheritdoc />
+    public IEnumerable<IHttpFeature> Features
+    {
+        get
+        {
+            return ServiceProvider.GetRequiredService<IEnumerable<IHttpFeature>>();
+        }
+    }
 
-    public IEnumerable<IWebApplicationSetting> Settings => ServiceProvider.GetRequiredService<IEnumerable<IWebApplicationSetting>>();
+    /// <inheritdoc />
+    public IEnumerable<IWebApplicationSetting> Settings
+    {
+        get
+        {
+            return ServiceProvider.GetRequiredService<IEnumerable<IWebApplicationSetting>>();
+        }
+    }
 
     // Pipeline composition owns these resources until final application teardown.
     internal void RegisterForDisposal(IDisposable resource)
@@ -123,7 +164,13 @@ public sealed class WebApplicationContext : HostContext, IWebApplicationContext
     {
         IServiceProvider serviceProvider = ServiceProvider;
 
-        _applicationServices = serviceProvider.GetRequiredService<IEnumerable<IHostService>>().ToArray();
+        IHostService[] services = serviceProvider.GetRequiredService<IEnumerable<IHostService>>().ToArray();
+        if (services.Any(static service => service is null))
+        {
+            throw new InvalidOperationException(ErrorMessages.ApplicationServiceFactoryResultNull);
+        }
+
+        _applicationServices = services;
         _servers = new Lazy<IWebApplicationServer[]>(() => serviceProvider
             .GetRequiredService<IEnumerable<IWebApplicationServer>>()
             .Where(static server => server is not InactiveWebApplicationServer)

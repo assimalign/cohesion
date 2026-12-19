@@ -26,7 +26,7 @@ conversation, not a convenience call.
 The root references `Assimalign.Cohesion.Http` and no `Assimalign.Cohesion.Hosting*`
 library (O34). `IWebApplication` exposes `Context`, `StartAsync`, and `StopAsync`;
 `IWebApplicationBuilder` supplies Web registration verbs and `Build()`. Background-work
-registration belongs to the concrete `WebApplicationBuilder` in `Web.Hosting`.
+registration goes through `WebApplicationBuilder.Services` in `Web.Hosting`.
 DI, configuration, and logging integration remain builder-time hosting concerns.
 
 ## No feature contracts in the root (#1379)
@@ -151,16 +151,13 @@ the pipeline builder, or setting one from a `Use` verb: configuration belongs to
 
 ## Application lifecycle services
 
-The concrete `WebApplicationBuilder.AddService` in `Web.Hosting` accepts an
-`IHostService` instance or a factory over the final concrete `WebApplicationContext`. The
-factory runs once at build time. The root builder has no service-registration member
-or hosting-library reference; no area-owned service abstraction is introduced (O34).
+Register an instance or a factory with `builder.Services.AddSingleton<IHostService>(...)`
+in `Web.Hosting`. The factory runs once during `Build` and can resolve `IWebApplicationContext`
+from the provider. The root builder has no service-registration member or hosting reference (O34).
 
-Application services and Web servers form two ordered phases rather than one interleaved
-list: services start first in service-registration order, then servers start in
-server-registration order. Host shutdown reverses the full sequence, so every server
-drains before application services stop. This ordering holds regardless of whether an
-`AddService` call appeared before or after an `AddServer` call in the fluent composition.
+The host starts application services in registration order, then Web servers in
+registration order. Shutdown reverses the full sequence so every server drains before
+application services stop. Interleaving service and server registrations preserves these phases.
 
 ## Server lifecycle contract
 
@@ -186,7 +183,7 @@ Multiple servers start in registration order and stop in reverse order;
 `IWebApplicationContext.Servers` exposes the original server objects rather than their
 runtime adapters.
 
-`AddPipeline` is the complete user-pipeline replacement seam. A Hosting runtime may still
+`AddPipeline` replaces the user pipeline until `Build` closes registration. A Hosting runtime may still
 place fixed runtime terminals ahead of the supplied pipeline; replacing user dispatch does
 not replace host-owned lifecycle or management surfaces.
 

@@ -150,28 +150,32 @@ public sealed partial class GraphSchema
                 if (command.IfExists && (indexCommand ? index is not null : constraint is not null)) { return; }
                 if (index is not null || constraint is not null)
                 { throw DatabaseException.CreateGraphFailure("CG03008", string.Format(CultureInfo.CurrentCulture, ErrorMessages.SchemaNameDuplicate, name)); }
-                if (command.IsPoint || command.Dimension.HasValue)
+                if (command.Method is GqlIndexMethod.Point or GqlIndexMethod.Vector)
                 {
                     await CreateSinglePropertyIndexAsync(op, name, command, token).ConfigureAwait(false);
                     affected = 1;
                     return;
                 }
-                if (command.FullText is { } fullText)
+                if (command.Method == GqlIndexMethod.FullText)
                 {
-                    await CreateFullTextAsync(op, name, fullText, command.Relationship, token).ConfigureAwait(false);
+                    await CreateFullTextAsync(op, name, command.FullText!, command.Relationship, token).ConfigureAwait(false);
                     affected = 1;
                     return;
                 }
                 Guid? owner = command.Relationship ? _database.Catalog.FindRelationshipType(command.Definition!, snapshot)?.Id
                     : _database.Catalog.FindLabel(command.Definition!, snapshot)?.Id;
-                DatabaseType? scalar = command.Type is { } target ? StorageType(target) : null;
-                if (command.IfExists && owner is { } id && (indexCommand
-                    ? _database.Catalog.GetIndexes(id, snapshot).Any(item => item.Properties[0] == command.Property && item.Kind == (command.IsText ? GraphIndexKind.Text : GraphIndexKind.Exact))
-                    : _database.Catalog.GetConstraints(id, snapshot).Any(item => item.PropertyKey == command.Property && item.Type == scalar))) { return; }
                 if (indexCommand)
-                { await CreateIndexCoreAsync(op, command.Definition!, name, command.Property!, token, command.IsText).ConfigureAwait(false); }
+                {
+                    var kind = command.Method == GqlIndexMethod.Text ? GraphIndexKind.Text : GraphIndexKind.Exact;
+                    if (command.IfExists && owner is { } id && _database.Catalog.GetIndexes(id, snapshot)
+                        .Any(item => item.Properties[0] == command.Property && item.Kind == kind)) { return; }
+                    await CreateIndexCoreAsync(op, command.Definition!, name, command.Property!, token, kind).ConfigureAwait(false);
+                }
                 else
                 {
+                    DatabaseType? scalar = command.Type is { } target ? StorageType(target) : null;
+                    if (command.IfExists && owner is { } id && _database.Catalog.GetConstraints(id, snapshot)
+                        .Any(item => item.PropertyKey == command.Property && item.Type == scalar)) { return; }
                     var definition = await EnsureDefinitionAsync(op, command.Definition!, command.Relationship, token).ConfigureAwait(false);
                     await CreateConstraintCoreAsync(op, new(definition, name, command.Property!, scalar), token).ConfigureAwait(false);
                 }
@@ -246,7 +250,7 @@ public sealed partial class GraphSchema
     {
         // Length-prefixed UTF-8 fields avoid delimiter ambiguities; aliases and variables do not affect identity.
         string Field(string value) => Encoding.UTF8.GetByteCount(value).ToString(CultureInfo.InvariantCulture) + ":" + value;
-        if (command.IsPoint)
+        if (command.Method == GqlIndexMethod.Point)
         {
             var extent = GraphPointExtent.From(command.CartesianMin, command.CartesianMax);
             string Coordinate(double value) => Field(value == 0 ? "0" : value.ToString("R", CultureInfo.InvariantCulture));
@@ -255,22 +259,23 @@ public sealed partial class GraphSchema
                 Coordinate(extent.MinX) + Coordinate(extent.MinY) + Coordinate(extent.MaxX) + Coordinate(extent.MaxY);
             return "index_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fields)));
         }
-        if (command.Dimension is { } dimension)
+        if (command.Method == GqlIndexMethod.Vector)
         {
             string fields = Field("Vector") + Field(command.Relationship ? "relationship" : "node") +
                 Field(command.Definition!) + Field(command.Property!) +
-                Field(dimension.ToString(CultureInfo.InvariantCulture)) + Field(command.Similarity ?? "cosine");
+                Field(command.Dimension!.Value.ToString(CultureInfo.InvariantCulture)) + Field(command.Similarity ?? "cosine");
             return "index_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fields)));
         }
-        if (command.FullText is { } index)
+        if (command.Method == GqlIndexMethod.FullText)
         {
+            var index = command.FullText!;
             string fields = Field("FullText") + Field(command.Relationship ? "relationship" : "node") +
                 Field(index.Analyzer ?? "simple") + Field(index.LabelsOrTypes.Count.ToString(CultureInfo.InvariantCulture)) +
                 string.Concat(index.LabelsOrTypes.Select(Field)) + string.Concat(index.Properties.Select(Field));
             return "index_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fields)));
         }
         string identity = Field(command.Kind.ToString()) + Field(command.Relationship ? "relationship" : "node") +
-            Field(command.Definition ?? "") + Field(command.Property ?? "") + Field(command.IsText ? "text" : command.Type?.ToString() ?? "exists");
+            Field(command.Definition ?? "") + Field(command.Property ?? "") + Field(command.Method == GqlIndexMethod.Text ? "text" : command.Type?.ToString() ?? "exists");
         return command.Kind.ToString().ToLowerInvariant() + "_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
     }
 
@@ -284,7 +289,7 @@ public sealed partial class GraphSchema
         var id = await EnsureDefinitionAsync(op, command.Definition!, command.Relationship, token).ConfigureAwait(false);
         _database.Store.AfterTextIndexMutation?.Invoke("owner");
         var element = command.Relationship ? GraphIndexElementKind.Relationship : GraphIndexElementKind.Node;
-        var metadata = command.IsPoint
+        var metadata = command.Method == GqlIndexMethod.Point
             ? new GraphIndexMetadata(name, GraphIndexKind.Point, element, [id], [command.Property!], null,
                 extent: GraphPointExtent.From(command.CartesianMin, command.CartesianMax))
             : new GraphIndexMetadata(name, GraphIndexKind.Vector, element, [id], [command.Property!], null,
@@ -295,7 +300,7 @@ public sealed partial class GraphSchema
         if (!_database.Catalog.GetDeclaredPropertyKeys(id, op.Context.Snapshot).Any(key => key.Name == command.Property))
         { await _database.Catalog.SavePropertyKeyAsync(new(id, command.Property!), op.Context, token).ConfigureAwait(false); }
         _database.Store.AfterTextIndexMutation?.Invoke("property");
-        if (command.IsPoint)
+        if (metadata.Kind == GraphIndexKind.Point)
         {
             await _database.Store.CreatePointIndexAsync(name, command.Definition!, command.Relationship,
                 op.Context, budget.Consume, memory.Add, token).ConfigureAwait(false);
@@ -341,8 +346,10 @@ public sealed partial class GraphSchema
             budget.Consume, memory.Add, token).ConfigureAwait(false);
     }
 
-    private async ValueTask CreateIndexCoreAsync(GraphOperation op, string label, string name, string propertyKey, CancellationToken cancellationToken, bool text = false)
+    private async ValueTask CreateIndexCoreAsync(GraphOperation op, string label, string name, string propertyKey,
+        CancellationToken cancellationToken, GraphIndexKind kind = GraphIndexKind.Exact)
     {
+        bool text = kind == GraphIndexKind.Text;
         var metadata = await EnsureDefinitionAsync(op, label, false, cancellationToken).ConfigureAwait(false);
         if (text) { _database.Store.AfterTextIndexMutation?.Invoke("label"); }
         if (_database.Catalog.FindIndex(name, op.Context.Snapshot) is not null ||
@@ -352,7 +359,7 @@ public sealed partial class GraphSchema
             throw new DatabaseException(message, [new Types.Diagnostic
             { Code = "CG03008", Message = message, Severity = Types.DiagnosticSeverity.Error }]);
         }
-        await _database.Catalog.SaveIndexAsync(new GraphIndexMetadata(metadata, name, propertyKey, text ? GraphIndexKind.Text : GraphIndexKind.Exact), op.Context, cancellationToken).ConfigureAwait(false);
+        await _database.Catalog.SaveIndexAsync(new GraphIndexMetadata(metadata, name, propertyKey, kind), op.Context, cancellationToken).ConfigureAwait(false);
         if (text) { _database.Store.AfterTextIndexMutation?.Invoke("catalog"); }
         if (!_database.Catalog.GetDeclaredPropertyKeys(metadata, op.Context.Snapshot).Any(key => key.Name == propertyKey))
         { await _database.Catalog.SavePropertyKeyAsync(new(metadata, propertyKey), op.Context, cancellationToken).ConfigureAwait(false); }

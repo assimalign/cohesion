@@ -27,7 +27,7 @@ public sealed class SqlAnalysisAllocationTests
             for (int i = 0; i < 1000; i++) { Begin(); }
             minimum = Math.Min(minimum, GC.GetAllocatedBytesForCurrentThread() - before);
         }
-        // Assert: batch 4 uses 392 B per scope on both 64-bit architectures. Only
+        // Assert: the baseline uses 392 B per scope on both 64-bit architectures. Only
         // the policy field's pointer remains; its dictionary waits for a hash step.
         _output.WriteLine($"ANALYSIS_SCOPE_ALLOC|bytes={minimum / 1000}|architecture={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
         (minimum / 1000).ShouldBeLessThanOrEqualTo(392 + IntPtr.Size);
