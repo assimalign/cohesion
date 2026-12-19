@@ -100,11 +100,14 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     /// <param name="journal">The same storage's journal.</param>
     /// <param name="records">The model's stamped record access.</param>
     /// <param name="indexPruner">Prunes a bounded index batch below the supplied safe horizon.</param>
+    /// <param name="undoLedgerLimit">Maximum undo bytes per transaction. A null limit uses 64 MiB.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The supplied limit is not positive.</exception>
     /// <exception cref="ArgumentNullException">A required dependency is null.</exception>
     /// <exception cref="InvalidOperationException">Another live coordinator is bound to the storage.</exception>
     public TransactionCoordinator(Storage storage, StorageJournal journal, TransactionRecordSpace records,
-        Func<TransactionSequence, CancellationToken, ValueTask<long>> indexPruner)
-        : this(storage, journal, records, TimeProvider.System, indexPruner ?? throw new ArgumentNullException(nameof(indexPruner)))
+        Func<TransactionSequence, CancellationToken, ValueTask<long>> indexPruner,
+        int? undoLedgerLimit = null)
+        : this(storage, journal, records, TimeProvider.System, indexPruner ?? throw new ArgumentNullException(nameof(indexPruner)), undoLedgerLimit)
     {
     }
 
@@ -117,11 +120,13 @@ public sealed class TransactionCoordinator : IAsyncDisposable
     }
 
     private TransactionCoordinator(Storage storage, StorageJournal journal, TransactionRecordSpace records, TimeProvider time,
-        Func<TransactionSequence, CancellationToken, ValueTask<long>>? indexPruner)
+        Func<TransactionSequence, CancellationToken, ValueTask<long>>? indexPruner,
+        int? undoLedgerLimit = null)
     {
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(journal);
         ArgumentNullException.ThrowIfNull(records);
+        if (undoLedgerLimit is <= 0) { throw new ArgumentOutOfRangeException(nameof(undoLedgerLimit)); }
         _storage = storage;
         _journal = journal;
         _records = records;
@@ -131,7 +136,8 @@ public sealed class TransactionCoordinator : IAsyncDisposable
         // type name inside this scope.
         var locks = new Transactions.LockManager();
         _applyGate = TransactionCheckpointInterlock.ForStorage(storage);
-        _versionStore = new RecordSpaceVersionStore(storage, records, _applyGate);
+        _versionStore = new RecordSpaceVersionStore(storage, records, _applyGate,
+            undoLedgerLimit ?? UndoLedger.DefaultLimit);
         _log = new GatedJournalLog(this);
 
         // The manager over the gated journal log: the statement apply admits a bracket
@@ -1311,7 +1317,11 @@ public sealed class TransactionCoordinator : IAsyncDisposable
                 if (markedEnds is not null)
                 { foreach (var context in markedEnds) { _records.TransactionEnded(context); } }
             }
-            finally { _applyGate.UnconfigureCheckpoint(this); }
+            finally
+            {
+                _versionStore.ReleaseLedgers();
+                _applyGate.UnconfigureCheckpoint(this);
+            }
         }
     }
 

@@ -102,6 +102,142 @@ move neither the transaction gauge nor the rates.
 
 One transaction substrate for five engines. ACID is the platform's defining requirement (area `DESIGN.md` R1), so the machinery that provides it — MVCC snapshots, commit ordering, locking, WAL binding — lives in a kernel project no model owns. Engines *use* the manager; sessions *expose* the resulting `DatabaseTransaction` from the contract root.
 
+## Transaction undo ledger
+
+A writer can retain up to 64 MiB of undo across all its statements. A statement
+grant still covers its own working set. The coordinator's optional positive
+byte limit defaults to the single constant in `Internal/UndoLedger.cs`.
+When the next entry would exceed that limit, the ledger throws
+`TransactionUndoLimitException`. Its `Limit` and `ChargedBytes` properties
+give the limit and the amount charged at refusal. The model translates the
+exception, including when wrapped, into its own diagnostic.
+
+Graph, Documents and Blob abort an explicit transaction on a failed operation.
+SQL and key-value undo the failed statement and keep earlier statements active.
+An auto-commit failure leaves no changes.
+
+### Record stream
+
+The stream concatenates records without padding. Every integer is little-endian.
+A 32-bit total byte length precedes the one-byte kind and repeats at the end so
+rollback can walk backwards without an offset per effect. The lengths include
+both copies. A marker holds the exclusive byte offset after the last kept record.
+
+| Kind | Payload between kind and trailing length | Bytes including framing |
+|---|---|---:|
+| Created or Tombstoned | Opaque 64-bit packed row location | 17 |
+| IndexEntryCreated or IndexEntryTombstoned | 64-bit entry reference, one-byte adapter id, owned key bytes | 18 + key |
+| Index with a side slot | 64-bit entry reference, id 255, 32-bit side slot, owned key bytes | 22 + key |
+| Memory | 32-bit side slot | 13 |
+
+Each transaction has a small table of logical adapters. Ids 0 through 254
+identify adapters by reference or equality. Comparing a handful of stable
+identities avoids hashing inside statement apply. A binding for a posting or
+HNSW index decodes its particular receipt from the key at undo. Graph B-tree
+postings use ordinary encoded keys. Keys can cross chunk boundaries.
+
+The side list holds state that requires an object. This includes SQL row links,
+Graph directory changes, key-value statistics before-images and coordinator
+memory undo. Empty-key, zero-reference callbacks use side slots unless the
+adapter recurs. Additional identities beyond the table also use side slots.
+A future spill can write the byte stream unchanged. It must keep the adapter
+table and side objects resident since model closures cannot be serialized.
+
+### Admission and release
+
+`UndoLedger.Append` reserves pooled 16 KiB chunks, charging each array's
+actual capacity plus 256 bytes per side slot. The fixed estimate includes the
+reference and captured state. The count is a budget for retained undo, not a
+measurement of all live objects or storage pages. A refusal publishes no partial
+record and returns any new rentals. Successful statement completion and releasing
+a marker leave the charge unchanged.
+
+Physical statement failure restores its bracket and runs the suffix callbacks.
+Savepoint rollback truncates each successfully undone suffix in reverse order.
+Truncation drops side objects and adapter identities introduced in that suffix,
+returns whole unused chunks and retains the full charge for a shared last chunk.
+Writer commit extracts prune candidates, then clears and returns every chunk.
+Full rollback returns them after successful undo. Failed undo retains its stream
+for retry. Coordinator disposal releases any remaining rentals. Crash recovery
+scans stamped records and indexes independently of this volatile stream. There
+is no change to storage, journal or checkpoint formats.
+
+### Retained memory across statements
+
+Each measurement used one explicit transaction with 1,000 statements of
+100 inserts. Each lowercase ASCII word had 100 characters and 98 distinct
+trigrams. Graph's text index generates 98 trigrams per node. Its full-text
+index and those of SQL and Documents store one indexed term for the word.
+Counts exclude private document markers and Graph's label index. Vector
+measurements keep the same words and add two deterministic coordinates per
+row. Each vector counts as one indexed entry. Key-value has an exact primary
+index and no text index. Each interval there covers 100 single-key puts.
+
+The heap delta is relative to the start of the transaction. Each sample uses
+two forced, blocking, compacting generation 2 collections with a finalizer
+drain in between. It includes live storage, index and cache state. The statement
+peak is Graph retained memory, Documents statement memory or SQL's
+`PeakHashMemoryBytes`, which stays zero for these VALUES statements.
+Key-value exposes no statement peak. The lifted limit uses `int.MaxValue`
+through the coordinator's test override. The default is 67,108,864 bytes.
+
+#### Before packing on main
+
+| Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings |
+|---|---:|---:|---:|---:|
+| SQL exact | 0 | 20,404,784 | 159,368,336 | 100,000 |
+| SQL full-text | 0 | 23,005,616 | 212,232,944 | 100,000 |
+| Key-value exact | — | 25,881,896 | 238,642,344 | 100,000 |
+| Documents exact | 34,400 | 49,931,072 | 596,702,920 | 100,000 |
+| Documents full-text | 34,400 | 44,103,984 | 364,528,616 | 100,000 |
+| Documents vector | 36,172 | 58,959,072 | 341,717,256 | 100,000 |
+| Graph exact | 147,382 | 42,039,784 | 515,775,376 | 100,000 |
+| Graph text (trigrams) | 2,668,982 | 252,539,728 | 2,726,212,544 | 9,800,000 |
+| Graph full-text | 442,582 | 39,167,984 | 309,700,552 | 100,000 |
+| Graph vector | 1,897,776 | 87,076,944 | 420,537,152 | 100,000 |
+
+#### Packed with the limit lifted
+
+| Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings | Ledger peak (B) |
+|---|---:|---:|---:|---:|---:|
+| SQL exact | 0 | 19,546,560 | 152,162,848 | 100,000 | 13,910,016 |
+| SQL full-text | 0 | 18,681,672 | 185,042,168 | 100,000 | 19,496,960 |
+| Key-value exact | — | 25,374,824 | 226,871,304 | 100,000 | 31,711,232 |
+| Documents exact | 34,400 | 46,201,752 | 553,176,984 | 100,000 | 35,602,432 |
+| Documents full-text | 34,400 | 39,849,128 | 330,757,760 | 100,000 | 21,200,896 |
+| Documents vector | 36,172 | 57,933,168 | 322,462,888 | 100,000 | 6,815,744 |
+| Graph exact | 147,382 | 40,381,536 | 493,081,048 | 100,000 | 38,813,696 |
+| Graph text (trigrams) | 2,668,982 | 168,482,128 | 1,740,743,824 | 9,800,000 | 348,913,664 |
+| Graph full-text | 442,582 | 33,697,800 | 270,014,768 | 100,000 | 23,707,648 |
+| Graph vector | 1,897,776 | 85,580,872 | 395,830,400 | 100,000 | 9,306,112 |
+
+#### Packed with the default limit
+
+| Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings | Ledger peak (B) | Refused statement |
+|---|---:|---:|---:|---:|---:|---:|
+| SQL exact | 0 | 19,538,312 | 152,154,600 | 100,000 | 13,910,016 | — |
+| SQL full-text | 0 | 18,681,672 | 185,042,168 | 100,000 | 19,496,960 | — |
+| Key-value exact | — | 25,374,920 | 227,193,456 | 100,000 | 31,711,232 | — |
+| Documents exact | 34,400 | 42,530,536 | 546,814,832 | 100,000 | 35,602,432 | — |
+| Documents full-text | 34,400 | 42,383,104 | 337,451,136 | 100,000 | 21,200,896 | — |
+| Documents vector | 36,172 | 57,932,136 | 322,461,856 | 100,000 | 6,815,744 | — |
+| Graph exact | 147,382 | 40,381,152 | 493,088,600 | 100,000 | 38,813,696 | — |
+| Graph text (trigrams) | 2,668,982 | 168,575,144 | — | 0 | 67,108,864 | 193 |
+| Graph full-text | 442,582 | 33,697,768 | 270,014,736 | 100,000 | 23,707,648 | — |
+| Graph vector | 1,897,776 | 85,584,320 | 395,833,848 | 100,000 | 9,306,112 | — |
+
+Graph text refused statement 193 at 67,108,864 bytes. The first 192 statements
+had inserted 19,200 nodes with 1,881,600 trigrams. The refusal aborted the
+entire explicit transaction. No postings survived and there is no sample at
+1,000 statements for that case.
+
+Graph exact retained 493,088,600 bytes with the default limit, below the
+515,775,376 bytes measured on main. Ordinary explicit statements do not create
+private savepoints. None of the Graph measurements retained directory
+before-images. A live caller savepoint still requires them. Key-value retained
+100,000 statistics before-images. The SQL and Documents inserts used no side
+slots. None of the inserts required coordinator memory undo or SQL row links.
+
 ## In-memory undo markers (#1726, XT-2)
 
 The coordinator's internal `CreateUndoMarkerAsync`, `ReleaseUndoMarkerAsync` and
@@ -1199,8 +1335,8 @@ The seam follows the executable differences between the original implementations
 `RecordSpaceVersionStore` is a ledger over actual records, not a second payload
 store. Logical rollback deletes created versions and clears tombstones only
 when their current stamps match the recorded writer. A failed physical statement
-can leave stale ledger entries; they stay harmless because the store reads a
-ledger location with `Storage.TryReadRecord`, which reports a reclaimed location
+discards its suffix. A retry can still see a location reclaimed during a prior
+undo bracket. The store reads it with `Storage.TryReadRecord`, which reports a reclaimed location
 (a deleted or reverted slot, a freed page, a page reallocated as a non-data page)
 as nothing to do, and the stamp rechecks reject a location another writer reused.
 Committed tombstones enter the prunable set. Only committed writers enter it, so a
@@ -1661,7 +1797,7 @@ batch commits before the next begins. Stamp checks
 make retries idempotent even when earlier batches committed before a later batch
 failed: the full ledger is requeued, already-undone versions are skipped, and the
 remaining work completes. Recovery scrub keeps at most 64 replacement payloads in
-memory. The ledger and prune candidates still scale with record count.
+memory. The transaction limit bounds the volatile ledger. Prune candidates still scale with record count.
 
 The safe prune bound starts at `max(manager.PruneBound, recoveredSequenceFloor)`
 and is reduced to every open context's `Snapshot.Minimum`. A snapshot captured

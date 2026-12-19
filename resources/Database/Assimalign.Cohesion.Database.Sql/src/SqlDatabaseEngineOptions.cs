@@ -21,6 +21,9 @@ namespace Assimalign.Cohesion.Database.Sql;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.SqlDatabaseEngineOptions.DebugView))]
 public sealed class SqlDatabaseEngineOptions
 {
+    // Test override. Production uses the shared transaction limit.
+    internal int? UndoLedgerLimit { get; set; }
+
     /// <summary>
     /// Gets or sets how commits reach stable storage across every database this
     /// engine opens. When unset, each storage file set selects
@@ -300,6 +303,7 @@ public sealed class SqlDatabaseEngineOptions
         PageWriteBackInterval = PageWriteBackInterval,
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
+        UndoLedgerLimit = UndoLedgerLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         ExpressionNestingLimit = ExpressionNestingLimit,

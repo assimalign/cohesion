@@ -234,9 +234,14 @@ requires a saving of at least 600 bytes per call against that control.
 
 PostingUndo owns the changed terms, reference, per-term version ordinal, original
 writer and deletion identity. Inside the statement apply callback, the model calls
-receipt.Record(coordinator.VersionStore). The ledger then owns the receipt and
-applies it on savepoint or transaction rollback before releasing writer ownership.
-Two bindings for the same receipt compare equal across statement markers. A model
+`receipt.Record(coordinator.VersionStore)`. A single binding per index handle
+identifies the physical structure by latch equality. Recording copies the document
+length and entry count (two little-endian 32-bit integers), then each term's
+16-bit encoded length, three 64-bit ordinals or stamps (order, writer, delete
+order) and encoded bytes into the ledger key. The private document marker is
+included. The envelope supplies the reference, writer sequence and operation.
+The binding reconstructs the receipt only during savepoint or transaction undo.
+A model
 with its own ledger retains successful statement receipts and calls UndoAsync in
 reverse order in a fresh physical bracket. Erase matches version and writer. Clear also matches the deleter
 and deletion ordinal. A successful undo advances that term’s durable ordinal
@@ -788,7 +793,11 @@ reachability in that interval. Storage holds the enlisted root latch throughout
 restoration of the graph pages, as it does for the [B+Tree](#a-rollback-restores-the-tree-under-its-latch-1371).
 
 For each successful statement, enlist the receipt with `HnswUndo.Record` inside the
-coordinator apply callback, or retain it in the model's ledger. Roll back committed
+coordinator apply callback, or retain it in the model's ledger. Recording encodes
+the signed 64-bit element id and unsigned 64-bit deletion ordinal in little-endian
+order. The stable index binding uses the physical root latch for equality.
+It combines the key with the ledger reference, operation and writer to reconstruct
+the original receipt for stamp-checked undo. Roll back committed
 statements in reverse order in a fresh bracket under writer ownership. Undo-insert marks
 the precise element dead and restores its predecessor as the latest incarnation. The
 tombstone retains its writer until the safe horizon passes that transaction. This protects
@@ -935,7 +944,7 @@ unpublished owner first, commits at most 64 source elements per physical bracket
 publishes only after all chunks succeed. The abandonment intent covers rollback of the
 unpublished structure, so the builder can discard each insert receipt. The build workspace
 grant covers the chunk and one insertion’s scratch. Ordinary transactional edits enlist
-receipts and charge the transaction ledger for every retained receipt. Cancellation before and between elements
+receipts and charge the transaction ledger for their packed bytes. Cancellation before and between elements
 abandons the unpublished owner for horizon-safe retirement. Searches and builds check
 cancellation between expansions, and searches also check during latch acquisition.
 

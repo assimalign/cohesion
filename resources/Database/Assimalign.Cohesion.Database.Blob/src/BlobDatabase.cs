@@ -60,7 +60,9 @@ public sealed class BlobDatabase : DatabaseInstance
     {
         _engine = engine;
         DataStorage = storage;
-        Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
+        Coordinator = engine.EngineOptions.UndoLedgerLimit is int limit
+            ? new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records, static (_, _) => new ValueTask<long>(0), limit)
+            : new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records);
 
         // A wait for the database writer lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the
@@ -290,6 +292,9 @@ public sealed class BlobDatabase : DatabaseInstance
     internal Exception TranslateKernelFailure(Exception error) => error switch
     {
         _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
+        _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
+            CodedFailure("CB05001", error, string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                ErrorMessages.UndoLedgerLimit, limit.ChargedBytes)),
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,
@@ -302,9 +307,9 @@ public sealed class BlobDatabase : DatabaseInstance
         _ => error,
     };
 
-    private static DatabaseException CodedFailure(string code, Exception error)
-        => new(error.Message, [new Types.Diagnostic
-        { Code = code, Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error);
+    private static DatabaseException CodedFailure(string code, Exception error, string? message = null)
+        => new(message ?? error.Message, [new Types.Diagnostic
+        { Code = code, Message = message ?? error.Message, Severity = Types.DiagnosticSeverity.Error }], error);
 
     internal ValueTask<BlobContainer> CreateContainerAsync(string name, BlobDatabaseSession session, CancellationToken token)
     {

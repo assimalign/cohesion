@@ -103,4 +103,5 @@
   </data>
   <data name="DatabaseContainerConfigurationEnded" xml:space="preserve"><value>Blob container declarations are frozen after the database configuration callback ends.</value></data>
   <data name="DatabaseContainerAlreadyDeclared" xml:space="preserve"><value>Blob database '{0}' already declares container '{1}'.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
 </root>

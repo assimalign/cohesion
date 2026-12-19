@@ -391,4 +391,5 @@
   <data name="VectorLimit" xml:space="preserve"><value>Vector SEARCH requires an integer limit from 0 through 4096.</value></data>
   <data name="VectorSearchIndex" xml:space="preserve"><value>No visible vector index '{0}' covers the requested element kind.</value></data>
   <data name="VectorFilterBinding" xml:space="preserve"><value>The inner vector SEARCH filter cannot reference '{0}'. Only the search variable, parameters and literals are in scope.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
 </root>

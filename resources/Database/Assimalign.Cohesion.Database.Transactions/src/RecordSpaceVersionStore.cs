@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.ExceptionServices;
@@ -9,6 +10,8 @@ namespace Assimalign.Cohesion.Database.Transactions;
 
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions.Internal;
+using LedgerEntry = Assimalign.Cohesion.Database.Transactions.Internal.UndoLedger.Entry;
+using LedgerEntryKind = Assimalign.Cohesion.Database.Transactions.Internal.UndoLedger.Kind;
 
 /// <summary>
 /// Tracks physical record and index effects over a record space whose versions
@@ -25,7 +28,8 @@ public sealed class RecordSpaceVersionStore : VersionStore
     private readonly Storage _storage;
     private readonly TransactionRecordSpace _records;
     private readonly TransactionCheckpointInterlock _applyGate;
-    private readonly Dictionary<ulong, List<LedgerEntry>> _ledger = new();
+    private readonly Dictionary<ulong, UndoLedger> _ledger = new();
+    private readonly int _ledgerLimit;
     private readonly List<PrunableVersion> _prunable = new();
     private readonly HashSet<ulong> _pendingAbortedPurges = new();
     private readonly object _sync = new();
@@ -35,6 +39,23 @@ public sealed class RecordSpaceVersionStore : VersionStore
     // existing lock, so even never-marked transactions pay no additional lock or allocation.
     private TransactionSequence _statementWriter;
     private int _statementPosition = -1;
+    internal ArrayPool<byte> LedgerPool { get; set; } = ArrayPool<byte>.Shared;
+
+    internal long LedgerBytes(TransactionSequence writer)
+    {
+        lock (_sync) { return _ledger.TryGetValue(writer.Value, out var ledger) ? ledger.Bytes : 0; }
+    }
+
+    internal void ReleaseLedgers()
+    {
+        lock (_sync)
+        {
+            foreach (var ledger in _ledger.Values) { ledger.Dispose(); }
+            _ledger.Clear();
+            _undoScopes?.Clear();
+        }
+    }
+
     // Test-only progress seam after an undo batch mutates records and releases page
     // latches, before its physical commit. No store/model monitor is held here.
     internal Action? UndoBatchApplied { get; set; }
@@ -99,14 +120,18 @@ public sealed class RecordSpaceVersionStore : VersionStore
     internal void DiscardStatementSuffix(TransactionSequence writer)
     {
         if (_statementPosition < 0) { return; }
-        List<LedgerEntry>? entries;
+        UndoLedger? entries;
         lock (_sync) { _ledger.TryGetValue(writer.Value, out entries); }
         if (entries is null) { return; }
-        // The apply gate freezes the writer's list. No store monitor spans a model
+        // The apply gate freezes the writer's stream. No store monitor spans a model
         // callback; models can take their own cache monitor while restoring memory.
         try
         {
-            for (int i = entries.Count - 1; i >= _statementPosition; i--) { entries[i].Index?.StatementRolledBack(); }
+            for (int end = entries.Position; end > _statementPosition;)
+            {
+                end = entries.Previous(end);
+                entries.Read(end, includeKey: false).Index?.StatementRolledBack();
+            }
         }
         catch
         {
@@ -117,14 +142,14 @@ public sealed class RecordSpaceVersionStore : VersionStore
             }
             throw;
         }
-        lock (_sync) { entries.RemoveRange(_statementPosition, entries.Count - _statementPosition); }
+        lock (_sync) { entries.Truncate(_statementPosition); }
     }
 
     internal void RecordMemoryUndo(TransactionSequence writer, RecordVersionIndex undo)
         => Record(writer, new LedgerEntry(LedgerEntryKind.Memory, 0, undo));
 
     private int LedgerPosition(TransactionSequence writer)
-        => _ledger.TryGetValue(writer.Value, out var entries) ? entries.Count : 0;
+        => _ledger.TryGetValue(writer.Value, out var entries) ? entries.Position : 0;
 
     internal void BeginRollbackToMarker(TransactionSequence writer, TransactionUndoMarker marker)
     {
@@ -141,7 +166,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
 
     internal bool BuildRollbackLookup(TransactionSequence writer, TransactionUndoMarker marker)
     {
-        List<LedgerEntry>? entries;
+        UndoLedger? entries;
         lock (_sync) { _ledger.TryGetValue(writer.Value, out entries); }
 
         // Admitted control alone freezes this writer's ledger, excluding its statements
@@ -150,40 +175,38 @@ public sealed class RecordSpaceVersionStore : VersionStore
         // Retain only suffix tombstones, removing those already present before the marker:
         // memory is O(suffix), and an empty/create-only suffix never visits the prefix.
         HashSet<LedgerEntry>? tombstonesToUndo = null;
+        bool physical = false;
         if (entries is not null)
         {
-            for (int suffix = marker.Position; suffix < entries.Count; suffix++)
+            for (int suffix = marker.Position; suffix < entries.Position; suffix = entries.Next(suffix))
             {
-                var entry = entries[suffix];
-                if (entry.Kind is LedgerEntryKind.Tombstoned or LedgerEntryKind.IndexEntryTombstoned)
+                var kind = entries.KindAt(suffix);
+                physical |= kind != LedgerEntryKind.Memory;
+                if (kind is LedgerEntryKind.Tombstoned or LedgerEntryKind.IndexEntryTombstoned)
                 {
                     tombstonesToUndo ??= new HashSet<LedgerEntry>(TombstoneComparer.Instance);
-                    tombstonesToUndo.Add(entry);
+                    // This set outlives the chunks returned by each committed undo batch.
+                    var entry = entries.Read(suffix);
+                    tombstonesToUndo.Add(entry.Key.IsEmpty ? entry : entry with { Key = entry.Key.ToArray() });
                 }
             }
             if (tombstonesToUndo is not null)
             {
-                for (int prefix = 0; prefix < marker.Position && tombstonesToUndo.Count != 0; prefix++)
+                for (int prefix = 0; prefix < marker.Position && tombstonesToUndo.Count != 0; prefix = entries.Next(prefix))
                 {
-                    var entry = entries[prefix];
-                    if (entry.Kind is LedgerEntryKind.Tombstoned or LedgerEntryKind.IndexEntryTombstoned)
-                    { tombstonesToUndo.Remove(entry); }
+                    if (entries.KindAt(prefix) is LedgerEntryKind.Tombstoned or LedgerEntryKind.IndexEntryTombstoned)
+                    { tombstonesToUndo.Remove(entries.Read(prefix)); }
                 }
             }
         }
 
         lock (_sync) { _undoScopes![writer.Value].TombstonesToUndo = tombstonesToUndo; }
-        if (entries is not null)
-        {
-            for (int i = marker.Position; i < entries.Count; i++)
-            { if (entries[i].Kind != LedgerEntryKind.Memory) { return true; } }
-        }
-        return false;
+        return physical;
     }
 
     internal async ValueTask RollbackToMarkerUnderGateAsync(TransactionSequence writer, TransactionUndoMarker marker)
     {
-        List<LedgerEntry>? entries;
+        UndoLedger? entries;
         HashSet<LedgerEntry>? tombstonesToUndo;
         lock (_sync)
         {
@@ -191,36 +214,9 @@ public sealed class RecordSpaceVersionStore : VersionStore
             tombstonesToUndo = _undoScopes![writer.Value].TombstonesToUndo;
         }
 
-        // Reverse the combined row/index/maintenance order. Only remove a batch from the
-        // ledger after its physical commit; an exception rolls its bracket back and retains
-        // exactly the outstanding suffix for retry or whole-transaction abort. Bounded
-        // brackets use ordinary WAL operations with the existing root-writer stamps.
-        while (entries is not null && entries.Count > marker.Position)
+        if (entries is not null)
         {
-            int end = entries.Count;
-            if (entries[end - 1].Kind == LedgerEntryKind.Memory)
-            {
-                entries[end - 1].Index!.StatementRolledBack();
-                lock (_sync) { entries.RemoveAt(end - 1); }
-                continue;
-            }
-            int start = Math.Max(marker.Position, end - mutationBatchSize);
-            // Keep memory callbacks outside physical brackets and preserve reverse order.
-            for (int i = end - 2; i >= start; i--)
-            { if (entries[i].Kind == LedgerEntryKind.Memory) { start = i + 1; break; } }
-            using var bracket = _storage.BeginTransaction("Undo", unchecked((long)writer.Value));
-            for (int index = end - 1; index >= start; index--)
-            {
-                // A repeated same-writer delete can record a no-op. Its pre-marker tombstone
-                // must survive. Compare encoded key bytes and logical index identity by value.
-                var entry = entries[index];
-                if ((entry.Kind is LedgerEntryKind.Tombstoned or LedgerEntryKind.IndexEntryTombstoned) &&
-                    tombstonesToUndo?.Contains(entry) == false) { continue; }
-                await UndoEntryAsync(writer, entries[index], bracket, CancellationToken.None).ConfigureAwait(false);
-            }
-            UndoBatchApplied?.Invoke();
-            bracket.Commit(awaitDurability: false);
-            lock (_sync) { entries.RemoveRange(start, end - start); }
+            await UndoSuffixAsync(writer, entries, marker.Position, tombstonesToUndo, partial: true, CancellationToken.None).ConfigureAwait(false);
         }
 
         lock (_sync)
@@ -231,8 +227,10 @@ public sealed class RecordSpaceVersionStore : VersionStore
         }
     }
 
-    internal RecordSpaceVersionStore(Storage storage, TransactionRecordSpace records, TransactionCheckpointInterlock applyGate)
+    internal RecordSpaceVersionStore(Storage storage, TransactionRecordSpace records, TransactionCheckpointInterlock applyGate,
+        int ledgerLimit = UndoLedger.DefaultLimit)
     {
+        _ledgerLimit = ledgerLimit;
         _storage = storage;
         _records = records;
         _applyGate = applyGate;
@@ -306,7 +304,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// <param name="key">The encoded key; a private copy is retained for undo.</param>
     /// <param name="entryReference">The index entry's record reference.</param>
     public void RecordIndexEntryCreated(TransactionSequence writer, RecordVersionIndex index, ReadOnlyMemory<byte> key, ulong entryReference)
-        => Record(writer, new LedgerEntry(LedgerEntryKind.IndexEntryCreated, entryReference, index, key.ToArray()));
+        => Record(writer, new LedgerEntry(LedgerEntryKind.IndexEntryCreated, entryReference, index, key));
 
     /// <summary>
     /// Records that <paramref name="writer"/> tombstoned an index entry —
@@ -318,7 +316,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// <param name="key">The encoded key; a private copy is retained for undo.</param>
     /// <param name="entryReference">The index entry's record reference.</param>
     public void RecordIndexEntryTombstoned(TransactionSequence writer, RecordVersionIndex index, ReadOnlyMemory<byte> key, ulong entryReference)
-        => Record(writer, new LedgerEntry(LedgerEntryKind.IndexEntryTombstoned, entryReference, index, key.ToArray()));
+        => Record(writer, new LedgerEntry(LedgerEntryKind.IndexEntryTombstoned, entryReference, index, key));
 
     /// <summary>
     /// Completes a committed writer's ledger: created versions are permanent
@@ -335,11 +333,12 @@ public sealed class RecordSpaceVersionStore : VersionStore
                 return;
             }
 
-            foreach (var entry in entries)
+            using (entries)
             {
-                if (entry.Kind == LedgerEntryKind.Tombstoned)
+                for (int start = 0; start < entries.Position; start = entries.Next(start))
                 {
-                    _prunable.Add(new PrunableVersion(writer.Value, entry.Location));
+                    if (entries.KindAt(start) == LedgerEntryKind.Tombstoned)
+                    { _prunable.Add(new PrunableVersion(writer.Value, entries.Read(start).Location)); }
                 }
             }
         }
@@ -485,7 +484,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
     /// </remarks>
     protected override async ValueTask<long> PurgeWriterCoreAsync(TransactionSequence writer, CancellationToken cancellationToken)
     {
-        List<LedgerEntry>? entries;
+        UndoLedger? entries;
 
         lock (_sync)
         {
@@ -503,6 +502,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
 
         if (entries is null || entries.Count == 0)
         {
+            entries?.Dispose();
             lock (_sync)
             {
                 _pendingAbortedPurges.Remove(writer.Value);
@@ -514,6 +514,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
         try
         {
             long removed = await UndoAsync(writer, entries, cancellationToken).ConfigureAwait(false);
+            entries.Dispose();
 
             lock (_sync)
             {
@@ -528,14 +529,9 @@ public sealed class RecordSpaceVersionStore : VersionStore
             // its targets.
             lock (_sync)
             {
-                if (_ledger.TryGetValue(writer.Value, out var existing))
-                {
-                    existing.AddRange(entries);
-                }
-                else
-                {
-                    _ledger[writer.Value] = entries;
-                }
+                // End admission has drained the writer. No statement can append
+                // while the detached stream belongs to whole-transaction undo.
+                _ledger.Add(writer.Value, entries);
 
                 _pendingAbortedPurges.Add(writer.Value);
             }
@@ -640,42 +636,51 @@ public sealed class RecordSpaceVersionStore : VersionStore
         return changed;
     }
 
-    private async ValueTask<long> UndoAsync(TransactionSequence writer, List<LedgerEntry> entries, CancellationToken cancellationToken)
+    private async ValueTask<long> UndoAsync(TransactionSequence writer, UndoLedger entries, CancellationToken cancellationToken)
     {
-        long removed = 0;
-
         await _applyGate.WaitAsync(cancellationToken, "Undo", unchecked((long)writer.Value), drain: true).ConfigureAwait(false);
         try
         {
-            for (int end = entries.Count; end > 0;)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (entries[end - 1].Kind == LedgerEntryKind.Memory)
-                {
-                    entries[end - 1].Index!.StatementRolledBack();
-                    end--;
-                    continue;
-                }
-                int start = Math.Max(0, end - mutationBatchSize);
-                for (int i = end - 2; i >= start; i--)
-                { if (entries[i].Kind == LedgerEntryKind.Memory) { start = i + 1; break; } }
-                using var bracket = _storage.BeginTransaction("Undo", unchecked((long)writer.Value));
-                for (int index = end - 1; index >= start; index--)
-                {
-                    removed += await UndoEntryAsync(writer, entries[index], bracket, cancellationToken).ConfigureAwait(false);
-                }
+            return await UndoSuffixAsync(writer, entries, 0, null, partial: false, cancellationToken).ConfigureAwait(false);
+        }
+        finally { _applyGate.Release(); }
+    }
 
-                // Undo remains idempotent across batches: every mutation checks
-                // stamps, so retry/recovery can repeat already committed batches.
-                bracket.Commit(awaitDurability: false);
+    // Both paths preserve the combined reverse order. A failed savepoint keeps
+    // exactly its uncommitted suffix. Whole abort retains the complete stream for
+    // stamp-verified retry until every physical bracket has committed.
+    private async ValueTask<long> UndoSuffixAsync(TransactionSequence writer, UndoLedger entries, int stop,
+        HashSet<LedgerEntry>? tombstonesToUndo, bool partial, CancellationToken cancellationToken)
+    {
+        long removed = 0;
+        for (int end = entries.Position; end > stop;)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int start = entries.Previous(end);
+            if (entries.KindAt(start) == LedgerEntryKind.Memory)
+            {
+                entries.Read(start).Index!.StatementRolledBack();
                 end = start;
             }
+            else
+            {
+                using var bracket = _storage.BeginTransaction("Undo", unchecked((long)writer.Value));
+                for (int count = 0; end > stop && count < mutationBatchSize; count++)
+                {
+                    start = entries.Previous(end);
+                    if (entries.KindAt(start) == LedgerEntryKind.Memory) { break; }
+                    end = start;
+                    var entry = entries.Read(start);
+                    // A repeated same-writer delete must preserve its pre-marker tombstone.
+                    if ((entry.Kind is LedgerEntryKind.Tombstoned or LedgerEntryKind.IndexEntryTombstoned) &&
+                        tombstonesToUndo?.Contains(entry) == false) { continue; }
+                    removed += await UndoEntryAsync(writer, entry, bracket, cancellationToken).ConfigureAwait(false);
+                }
+                if (partial) { UndoBatchApplied?.Invoke(); }
+                bracket.Commit(awaitDurability: false);
+            }
+            if (partial) { lock (_sync) { entries.Truncate(end); } }
         }
-        finally
-        {
-            _applyGate.Release();
-        }
-
         return removed;
     }
 
@@ -733,13 +738,13 @@ public sealed class RecordSpaceVersionStore : VersionStore
         {
             if (!_ledger.TryGetValue(writer.Value, out var entries))
             {
-                entries = new List<LedgerEntry>();
+                entries = new UndoLedger(_ledgerLimit, LedgerPool);
                 _ledger[writer.Value] = entries;
             }
 
             if (_statementWriter == writer && _statementPosition < 0)
-            { _statementPosition = entries.Count; }
-            entries.Add(entry);
+            { _statementPosition = entries.Position; }
+            entries.Append(entry);
         }
     }
 
@@ -791,7 +796,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
 
         public bool Equals(LedgerEntry left, LedgerEntry right)
             => left.Kind == right.Kind && left.Location == right.Location && Equals(left.Index, right.Index)
-                && left.Key.AsSpan().SequenceEqual(right.Key);
+                && left.Key.Span.SequenceEqual(right.Key.Span);
 
         public int GetHashCode(LedgerEntry entry)
         {
@@ -799,7 +804,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
             hash.Add(entry.Kind);
             hash.Add(entry.Location);
             hash.Add(entry.Index);
-            hash.AddBytes(entry.Key);
+            hash.AddBytes(entry.Key.Span);
             return hash.ToHashCode();
         }
     }
@@ -817,21 +822,6 @@ public sealed class RecordSpaceVersionStore : VersionStore
             public DebugView(UndoScopes scopes) { _ = scopes; }
         }
     }
-
-    private enum LedgerEntryKind : byte
-    {
-        Created = 0,
-        Tombstoned,
-        IndexEntryCreated,
-        IndexEntryTombstoned,
-        Memory,
-    }
-
-    private readonly record struct LedgerEntry(
-        LedgerEntryKind Kind,
-        ulong Location,
-        RecordVersionIndex? Index = null,
-        byte[]? Key = null);
 
     private readonly record struct PrunableVersion(ulong Deleter, ulong Location);
 
