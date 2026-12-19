@@ -1,9 +1,8 @@
 ﻿using System;
 
+using Assimalign.Cohesion.Http;
+
 namespace Assimalign.Cohesion.Web;
-
-using Http;
-
 
 /// <summary>
 /// Composes a web application: the features every exchange carries, the servers that accept its
@@ -121,6 +120,7 @@ public interface IWebApplicationBuilder
     /// <param name="pipeline">The application request pipeline.</param>
     /// <returns>The same builder for chaining.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="pipeline"/> is null.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="Build"/> has closed pipeline replacement.</exception>
     IWebApplicationBuilder AddPipeline(IWebApplicationPipeline pipeline);
 
     /// <summary>
@@ -128,7 +128,7 @@ public interface IWebApplicationBuilder
     /// </summary>
     /// <returns>The built application, ready to start.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The builder has already built an application, or its registrations cannot be composed into one.
+    /// The builder has already been consumed, or its registrations cannot be composed into an application.
     /// </exception>
     IWebApplication Build();
 }

@@ -48,13 +48,22 @@ public class GqlQueryParserTests
         statement.GqlExpression.Stages.ShouldBeEmpty();
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Schema creation preserves the object kind")]
-    [InlineData("CREATE INDEX ix FOR (n:N) ON (n.k)", GqlSchemaObjectKind.Index, false)]
-    [InlineData("CREATE TEXT INDEX ix FOR (n:N) ON (n.k)", GqlSchemaObjectKind.Index, true)]
-    [InlineData("CREATE CONSTRAINT c FOR (n:N) REQUIRE n.k IS NOT NULL", GqlSchemaObjectKind.Constraint, false)]
-    [InlineData("CREATE LABEL N", GqlSchemaObjectKind.Label, false)]
-    [InlineData("CREATE RELATIONSHIP TYPE R", GqlSchemaObjectKind.RelationshipType, false)]
-    public void Parse_CreateSchemaObject_ShouldPreserveOperation(string source, GqlSchemaObjectKind kind, bool text)
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Schema commands preserve the object kind and index method")]
+    [InlineData("CREATE INDEX ix FOR (n:N) ON (n.k)", GqlSchemaObjectKind.Index, GqlIndexMethod.Exact)]
+    [InlineData("CREATE TEXT INDEX ix FOR (n:N) ON (n.k)", GqlSchemaObjectKind.Index, GqlIndexMethod.Text)]
+    [InlineData("DROP INDEX ix", GqlSchemaObjectKind.Index, null, true)]
+    [InlineData("CREATE CONSTRAINT c FOR (n:N) REQUIRE n.k IS NOT NULL", GqlSchemaObjectKind.Constraint, null)]
+    [InlineData("CREATE CONSTRAINT c FOR (n:N) REQUIRE n.k IS :: POINT", GqlSchemaObjectKind.Constraint, null)]
+    [InlineData("CREATE CONSTRAINT c FOR ()-[r:R]-() REQUIRE r.k IS NOT NULL", GqlSchemaObjectKind.Constraint, null)]
+    [InlineData("CREATE CONSTRAINT c FOR ()-[r:R]-() REQUIRE r.k IS :: VECTOR", GqlSchemaObjectKind.Constraint, null)]
+    [InlineData("DROP CONSTRAINT c", GqlSchemaObjectKind.Constraint, null, true)]
+    [InlineData("CREATE LABEL N", GqlSchemaObjectKind.Label, null)]
+    [InlineData("DROP LABEL N", GqlSchemaObjectKind.Label, null, true)]
+    [InlineData("CREATE RELATIONSHIP TYPE R", GqlSchemaObjectKind.RelationshipType, null)]
+    [InlineData("DROP RELATIONSHIP TYPE R", GqlSchemaObjectKind.RelationshipType, null, true)]
+    [InlineData("ALTER CURRENT GRAPH TYPE SET {}", GqlSchemaObjectKind.GraphType, null)]
+    [InlineData("ALTER CURRENT GRAPH TYPE CLOSED", GqlSchemaObjectKind.GraphType, null)]
+    public void Parse_SchemaCommand_ShouldPreserveOperation(string source, GqlSchemaObjectKind kind, GqlIndexMethod? method, bool drop = false)
     {
         // Act
         var statement = Parse(source);
@@ -63,10 +72,49 @@ public class GqlQueryParserTests
         statement.Diagnostics.ShouldBeEmpty();
         statement.GqlExpression.Stages.ShouldBeEmpty();
         var command = statement.GqlExpression.SchemaCommand.ShouldNotBeNull();
-        command.Drop.ShouldBeFalse();
+        command.Drop.ShouldBe(drop);
         command.Kind.ShouldBe(kind);
-        command.IsText.ShouldBe(text);
+        command.Method.ShouldBe(method);
         Parse("SHOW LABELS " + source).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG00007");
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Language] - Index methods and options round trip in canonical schema text")]
+    [InlineData("""CREATE INDEX "ix" FOR ("n":"N") ON ("n"."p")""", GqlIndexMethod.Exact)]
+    [InlineData("""CREATE TEXT INDEX "ix" FOR ("n":"N") ON ("n"."p")""", GqlIndexMethod.Text)]
+    [InlineData("""CREATE FULLTEXT INDEX FOR ("n":"A"|"B") ON EACH ["n"."p", "n"."q"] OPTIONS {analyzer: 'english'}""", GqlIndexMethod.FullText)]
+    [InlineData("""CREATE FULLTEXT INDEX FOR ()-["r":"R"]-() ON EACH ["r"."p"]""", GqlIndexMethod.FullText)]
+    [InlineData("""CREATE VECTOR INDEX FOR ("n":"N") ON ("n"."v") OPTIONS {dimension: 3, similarity: 'euclidean'}""", GqlIndexMethod.Vector)]
+    [InlineData("""CREATE VECTOR INDEX FOR ()-["r":"R"]-() ON ("r"."v") OPTIONS {dimension: 2}""", GqlIndexMethod.Vector)]
+    [InlineData("""CREATE POINT INDEX FOR ("n":"N") ON ("n"."p")""", GqlIndexMethod.Point)]
+    [InlineData("""CREATE POINT INDEX FOR ()-["r":"R"]-() ON ("r"."p") OPTIONS {cartesianMin: [-1, 0], cartesianMax: [2, 3]}""", GqlIndexMethod.Point)]
+    public void ToString_CreateIndex_ShouldRoundTripCommandAndText(string source, GqlIndexMethod method)
+    {
+        // Arrange
+        var parsed = Parse(source);
+        parsed.Diagnostics.ShouldBeEmpty();
+        var command = parsed.GqlExpression.SchemaCommand.ShouldNotBeNull();
+
+        // Act
+        string rendered = command.ToString();
+        var reparsed = Parse(rendered);
+
+        // Assert
+        command.Method.ShouldBe(method);
+        rendered.ShouldBe(source);
+        reparsed.Diagnostics.ShouldBeEmpty();
+        var second = reparsed.GqlExpression.SchemaCommand.ShouldNotBeNull();
+        second.ToString().ShouldBe(rendered);
+        if (method == GqlIndexMethod.FullText)
+        {
+            // Full-text lists have reference equality, so compare their contents in declaration order.
+            var target = command.FullText.ShouldNotBeNull();
+            var other = second.FullText.ShouldNotBeNull();
+            other.LabelsOrTypes.ShouldBe(target.LabelsOrTypes);
+            other.Properties.ShouldBe(target.Properties);
+            other.Analyzer.ShouldBe(target.Analyzer);
+            (second with { FullText = null }).ShouldBe(command with { FullText = null });
+        }
+        else { second.ShouldBe(command); }
     }
 
     [Fact(DisplayName = "Cohesion Test [Graph.Language] - MERGE keeps its ON CREATE action")]

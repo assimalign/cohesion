@@ -23,12 +23,12 @@ public sealed record GqlSchemaCommand
     public bool Drop { get; init; }
     /// <summary>Gets the schema object kind.</summary>
     public GqlSchemaObjectKind Kind { get; init; }
-    /// <summary>Gets whether an index uses case-sensitive Unicode trigrams.</summary>
-    public bool IsText { get; init; }
     /// <summary>
-    /// Gets whether this command creates a point index.
+    /// Gets the method for every <c>CREATE ... INDEX</c> command. The parser leaves it null
+    /// for <c>DROP INDEX</c>, which identifies the index by name alone, and for constraints,
+    /// labels, relationship types and graph-type commands.
     /// </summary>
-    public bool IsPoint { get; init; }
+    public GqlIndexMethod? Method { get; init; }
     /// <summary>
     /// Gets the explicit lower corner of the Cartesian extent, or null when omitted.
     /// </summary>
@@ -58,11 +58,19 @@ public sealed record GqlSchemaCommand
     {
         if (GraphType is { } graphType) { return graphType.ToString(); }
         string kind = Kind switch { GqlSchemaObjectKind.RelationshipType => "RELATIONSHIP TYPE", _ => Kind.ToString().ToUpperInvariant() };
-        string prefix = (Drop ? "DROP " : "CREATE ") + (IsPoint ? "POINT " : Dimension is not null ? "VECTOR " : FullText is not null ? "FULLTEXT " : IsText && !Drop ? "TEXT " : "") + kind + (Name is null ? "" : " " + Quote(Name)) +
+        string modifier = Method switch
+        {
+            GqlIndexMethod.Text when !Drop => "TEXT ",
+            GqlIndexMethod.FullText => "FULLTEXT ",
+            GqlIndexMethod.Vector => "VECTOR ",
+            GqlIndexMethod.Point => "POINT ",
+            _ => ""
+        };
+        string prefix = (Drop ? "DROP " : "CREATE ") + modifier + kind + (Name is null ? "" : " " + Quote(Name)) +
             (IfExists ? Drop ? " IF EXISTS" : " IF NOT EXISTS" : "");
         if (Drop || Kind is GqlSchemaObjectKind.Label or GqlSchemaObjectKind.RelationshipType) { return prefix; }
         string variable = Quote(Variable ?? "n");
-        if (FullText is { } index)
+        if (Method == GqlIndexMethod.FullText && FullText is { } index)
         {
             string target = variable + ":" + string.Join("|", index.LabelsOrTypes.Select(Quote));
             string keys = string.Join(", ", index.Properties.Select(key => variable + "." + Quote(key)));
@@ -72,7 +80,7 @@ public sealed record GqlSchemaCommand
         }
         string pattern = variable + ":" + Quote(Definition ?? "");
         string property = variable + "." + Quote(Property ?? "");
-        if (IsPoint)
+        if (Method == GqlIndexMethod.Point)
         {
             string options = CartesianMin is { } min && CartesianMax is { } max
                 ? System.FormattableString.Invariant($" OPTIONS {{cartesianMin: [{min.X:R}, {min.Y:R}], cartesianMax: [{max.X:R}, {max.Y:R}]}}")
@@ -80,7 +88,7 @@ public sealed record GqlSchemaCommand
             return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +
                 " ON (" + property + ")" + options;
         }
-        if (Dimension is { } dimension)
+        if (Method == GqlIndexMethod.Vector && Dimension is { } dimension)
         {
             return prefix + " FOR " + (Relationship ? "()-[" + pattern + "]-()" : "(" + pattern + ")") +
                 " ON (" + property + ") OPTIONS {dimension: " + dimension.ToString(System.Globalization.CultureInfo.InvariantCulture) +

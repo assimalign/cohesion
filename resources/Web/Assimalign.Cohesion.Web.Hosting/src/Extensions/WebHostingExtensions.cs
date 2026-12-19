@@ -85,9 +85,12 @@ public static class WebHostingExtensions
         /// <param name="sectionKey">The root section key. Defaults to <c>"Http"</c>.</param>
         /// <returns>The current server builder.</returns>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="configuration"/> is <see langword="null"/>.</exception>
-        /// <exception cref="InvalidOperationException">Thrown when a configured value cannot be parsed or a certificate cannot be loaded.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The application builder has been consumed, or binding at host start fails to parse a value or load a certificate.
+        /// </exception>
         public WebApplicationServerBuilder UseConfiguration(IConfiguration configuration, string sectionKey = HttpServerConfiguration.DefaultSectionKey)
         {
+            builder.EnsureMutable();
             ArgumentNullException.ThrowIfNull(configuration);
 
             return builder.UseServer((_, options) => HttpServerConfiguration.Bind(
@@ -155,7 +158,9 @@ public static class WebHostingExtensions
         public HttpConnectionListenerOptions UseHttp1s(Action<TcpConnectionListenerOptions> configure, TlsServerOptions tlsOptions)
             => options.UseHttp1s(configure, tlsOptions, null);
 
-        /// <summary>Serves HTTP/1 over TLS with explicit per-listener protocol options.</summary>
+        /// <summary>
+        /// Serves HTTP/1 over TLS with explicit per-listener protocol options.
+        /// </summary>
         /// <param name="configure">The TCP listener configuration.</param>
         /// <param name="tlsOptions">The server TLS options.</param>
         /// <param name="configureHttp">Optional protocol settings, including request limits.</param>
@@ -198,7 +203,9 @@ public static class WebHostingExtensions
         public HttpConnectionListenerOptions UseHttp2s(Action<TcpConnectionListenerOptions> configure, TlsServerOptions tlsOptions)
             => options.UseHttp2s(configure, tlsOptions, null);
 
-        /// <summary>Serves HTTP/2 over TLS with explicit per-listener protocol options.</summary>
+        /// <summary>
+        /// Serves HTTP/2 over TLS with explicit per-listener protocol options.
+        /// </summary>
         /// <param name="configure">The TCP listener configuration.</param>
         /// <param name="tlsOptions">The server TLS options.</param>
         /// <param name="configureHttp">Optional protocol settings, including request limits.</param>

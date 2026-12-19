@@ -56,9 +56,9 @@ internal static class SqlRowCodec
 {
     /// <summary>
     /// The SQL record-space version stored in the catalog. It covers the catalog tuples,
-    /// row layouts and physical index registrations, including posting trees and analyzers.
+    /// row layouts and physical index registrations, including posting methods and spatial bounds.
     /// </summary>
-    internal const int RecordSpaceFormatVersion = 49;
+    internal const int RecordSpaceFormatVersion = 50;
 
     /// <summary>
     /// The size of the fixed version-stamp header preceding the tuple payload.
@@ -263,7 +263,7 @@ internal static class SqlRowCodec
         }
         if (type == DatabaseType.Character && value is not null)
         {
-            writer.AppendString(value is SqlCharacter character ? character.Text : ((string)value).TrimEnd(' '), collation);
+            AppendValue(writer, DatabaseType.String, value is SqlCharacter character ? character.Text : ((string)value).TrimEnd(' '), collation);
             return;
         }
         if (type == DatabaseType.JsonBinary && value is not null)
@@ -356,6 +356,17 @@ internal static class SqlRowCodec
     /// keys go through <see cref="AppendKeyValue"/> instead.
     /// </summary>
     internal static void AppendValue(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation? collation = null)
+    {
+        // Store and index encoders can encounter malformed text (including array
+        // elements) or an incomplete spatial value supplied by an embedded caller.
+        try { AppendValueCore(writer, type, value, collation); }
+        catch (DatabaseTypeException failure)
+        {
+            throw new SqlExecutionException(SqlEvaluationException.InvalidTextRepresentationCode, failure.Message, failure);
+        }
+    }
+
+    private static void AppendValueCore(DatabaseKeyWriter writer, DatabaseType type, object? value, Collation? collation)
     {
         if (value is null)
         {

@@ -198,24 +198,27 @@ internal sealed partial class SqlPlanner
             var arguments = aggregate?.Arguments ?? window.Function.Arguments.Select(scope.Bind).ToArray();
             if (name is "LAG" or "LEAD")
             {
-                Coerce(0);
-                if (arguments.Length > 2) { Coerce(2); }
+                var element = type == DatabaseType.Array && arguments.Length == 3
+                    ? scope.ElementOf(window) ?? throw SqlArray.Invalid().At(window.Location) : null;
+                Coerce(0, element);
+                if (arguments.Length > 2) { Coerce(2, element); }
             }
             group.Functions.Add(new(window, name, ordinal, arguments, type, frame, aggregate));
 
-            void Coerce(int index)
+            void Coerce(int index, DatabaseTypeInfo? element)
             {
                 if (_functions.Types.HasEnums && scope.EnumType(window) is { } enumeration)
                 {
                     arguments[index] = scope.BindEnum(call.Arguments[index], arguments[index], enumeration);
                     return;
                 }
-                var source = scope.StaticTypeOf(window.Function.Arguments[index]);
-                if (source == type || source == DatabaseType.Null) { return; }
-                var target = SqlType.ForStorage(new DatabaseTypeInfo(type));
+                var source = scope.StaticTypeOf(call.Arguments[index]);
+                if (source == DatabaseType.Null || source == type &&
+                    (element is null || scope.ElementOf(call.Arguments[index])?.Type == element.Type)) { return; }
+                var target = SqlType.ForStorage(new DatabaseTypeInfo(type, elementType: element));
                 var cast = new SqlBoundCast(arguments[index], target.Name, target, _functions.Types.ResolveCasts(null, target),
                     _functions.Database, _catalog.DefaultCollation, sourceType: source);
-                arguments[index] = window.Function.Arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String } literal
+                arguments[index] = call.Arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String } literal
                     ? new SqlBoundConstant(SqlCastConverter.Convert(literal.Value, cast, _cancellationToken)) : cast;
             }
         }

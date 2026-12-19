@@ -70,8 +70,11 @@ internal sealed partial class SqlPlanner
         {
             var a = SetColumn(first.Projections[i], first.Columns);
             var b = SetColumn(second.Projections[i], second.Columns);
-            SqlSpatial.RequireComparable(a.Type.Type);
-            SqlSpatial.RequireComparable(b.Type.Type);
+            if (set.Operator != SqlSetOperator.Union || !set.IsAll)
+            {
+                SqlSpatial.RequireComparable(a.Type.Type);
+                SqlSpatial.RequireComparable(b.Type.Type);
+            }
             // PostgreSQL parse_coerce.c:1362-1387,1455-1457: unknowns do not choose
             // a category; an all-unknown pair becomes text. Domains survive identical inputs.
             var type = a.Unknown
@@ -94,15 +97,20 @@ internal sealed partial class SqlPlanner
                     second.Projections[i].Metadata?.Collation ?? default) : default;
             var collation = SqlBoundCollation.Of(candidate, default, _catalog.DefaultCollation);
             bool nullable = SetNullable(left, i) || SetNullable(right, i);
+            var spatial = SqlSpatialModifier.IsSpatial(type.Type)
+                ? CommonSpatial(first.Projections[i], second.Projections[i]) : null;
+            var output = new SqlCatalogColumn(first.Projections[i].Name, type, nullable,
+                collation: candidate.Priority >= 2 ? candidate.Collation : null, domainName: domain)
+            { Spatial = spatial };
+            columns.Add(output);
             projections.Add(new SqlProjection(first.Projections[i].Name, null, null, type.Type)
             {
                 Value = new SqlBoundSlot(i), Collation = collation, IsNullable = nullable,
                 HasOutputName = first.Projections[i].HasOutputName,
                 HasSynthesizedName = first.Projections[i].HasSynthesizedName,
-                ElementType = type.ElementType?.Type, MaxLength = type.MaxLength, Metadata = new SqlProjectionMetadata(candidate, null, type, domain),
+                ElementType = type.ElementType?.Type, MaxLength = type.MaxLength,
+                Metadata = new SqlProjectionMetadata(candidate, output.Spatial is null ? null : output, type, domain),
             });
-            columns.Add(new SqlCatalogColumn(projections[i].Name, type, nullable,
-                collation: candidate.Priority >= 2 ? candidate.Collation : null, domainName: domain));
             leftValues.Add(CoerceSetValue(i, a.Type.Type, type, a.Unknown ? first.Projections[i].Expression : null, enumType));
             rightValues.Add(CoerceSetValue(i, b.Type.Type, type, b.Unknown ? second.Projections[i].Expression : null, enumType));
         }
@@ -131,6 +139,7 @@ internal sealed partial class SqlPlanner
             {
                 throw new SqlPlanningException("CS02018", ErrorMessages.SetOrderOutput, order.Expression.Location);
             }
+            SqlSpatial.RequireComparable(projections[ordinal].Type);
             ordering.Add(new SqlBoundOrdering(new SqlBoundSlot(ordinal), order.IsDescending, NullsFirst(order), projections[ordinal].Collation));
         }
         // PostgreSQL prepunion.c:1380-1420: pull compatible UNION children into
@@ -167,6 +176,18 @@ internal sealed partial class SqlPlanner
                     ref scope, false, clause);
             }
         }
+    }
+
+    private SqlSpatialModifier? CommonSpatial(SqlProjection first, SqlProjection second)
+    {
+        var left = Modifier(first);
+        var right = Modifier(second);
+        return left is not null && right is not null && left.Kind == right.Kind && left.Srid == right.Srid ? left : null;
+
+        SqlSpatialModifier? Modifier(SqlProjection projection)
+            => projection.Metadata?.SourceColumn?.Spatial ??
+                (projection.Expression is { } expression && UnwrapCollation(expression) is SqlCastExpression cast
+                    ? ResolveCastTarget(cast, _functions.Types).Spatial : null);
     }
 
     private (DatabaseTypeInfo Type, string? Domain, bool Unknown) SetColumn(SqlProjection projection, IReadOnlyList<SqlCatalogColumn> columns)

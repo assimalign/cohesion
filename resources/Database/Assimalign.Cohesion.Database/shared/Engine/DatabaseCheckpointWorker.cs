@@ -240,7 +240,8 @@ internal abstract class DatabaseCheckpointWorker<TDatabase> : DatabaseLaneWorker
         {
             if (!IsCheckpointDue(database, interval, visit))
             {
-                if (visit is not null) { visit.Reason = DatabaseWorkerPass.VisitReason.NotDue; }
+                // A recheck with no new work must preserve the outcome just collected.
+                if (visit is not null && !visit.Collected) { visit.Reason = DatabaseWorkerPass.VisitReason.NotDue; }
                 return;
             }
 

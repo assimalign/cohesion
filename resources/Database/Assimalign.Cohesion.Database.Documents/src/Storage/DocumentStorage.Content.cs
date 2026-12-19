@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+
+using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -20,10 +23,17 @@ public sealed partial class DocumentStorage
 
     /// <summary>Validates one UTF-8 JSON value against the persisted document format.</summary>
     /// <param name="content">The complete JSON document.</param>
-    /// <exception cref="JsonException">JSON is malformed, duplicates a property, or contains a number outside the decimal domain.</exception>
+    /// <exception cref="JsonException">JSON is malformed, contains invalid UTF-8 or an unpaired surrogate in a string or property name, duplicates a property, or contains a number outside the decimal domain.</exception>
     public static void ValidateContent(ReadOnlyMemory<byte> content)
+        => ValidateContentCore(content, writing: true);
+
+    private static void ValidateContentCore(ReadOnlyMemory<byte> content, bool writing)
     {
         using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 128 });
+        if (writing && !DocumentUnicode.IsValid(JsonMarshal.GetRawUtf8Value(document.RootElement)))
+        {
+            throw new JsonException(ErrorMessages.DocumentUnicodeInvalid);
+        }
         Validate(document.RootElement);
     }
 
@@ -33,7 +43,7 @@ public sealed partial class DocumentStorage
     /// <param name="content">One UTF-8 JSON value.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The immutable content reference for catalog publication.</returns>
-    /// <exception cref="JsonException">The content is outside the document format.</exception>
+    /// <exception cref="JsonException">The content is outside the document format, including invalid Unicode in a string or property name.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
     /// <remarks>The caller must abort the transaction after a failure to undo any chunks already written.</remarks>
     public async ValueTask<DocumentContentReference> WriteContentAsync(TransactionCoordinator coordinator,
@@ -49,7 +59,7 @@ public sealed partial class DocumentStorage
         {
             result = reference;
             return default;
-        }, static () => ValueTask.CompletedTask, cancellationToken))
+        }, static () => ValueTask.CompletedTask, cancellationToken, contentValidated: true))
         {
             await write.WriteAsync(content, cancellationToken).ConfigureAwait(false);
         }
@@ -81,7 +91,7 @@ public sealed partial class DocumentStorage
         try
         {
             BeforeContentValidation?.Invoke();
-            ValidateContent(result);
+            ValidateContentCore(result, writing: false);
         }
         catch (JsonException error)
         {

@@ -13,7 +13,7 @@ bytes per point. At 8092 bytes per record this admits 503 points. Other
 columns and additional parts consume space from that same limit. An
 oversized row fails with CS05042 before heap mutation.
 
-Format 49 adds these component types. After each spatial column's
+Format 49 introduced these component types. After each spatial column's
 default-recast flag, a Boolean records whether it has modifiers. When true,
 two Int32 fields carry the kind (zero means any) and SRID. Only a planar
 modifier can omit the SRID, encoded as -1. Every geography modifier stores
@@ -56,9 +56,148 @@ comparison contract across joins, grouping, set operations and spills.
 The existing CLR value objects retain their structural equality. SQL callers
 can choose explicit output bytes when they need representation identity.
 
+## Spatial indexes in format 50
+
+The kind-8 marker now requires SQL record-space format 50. The read-only probe
+refuses earlier formats, including 49, with CS06041. The extension tag of
+each kind-5 description encodes the method. Extension 4 describes a B-tree,
+5 describes full text and 6 describes one spatial key. Extension 6 carries
+an extent-present Boolean followed, when true, by four binary64 values in
+xmin, ymin, xmax, ymax order. A present extent includes the effective default
+for planar SRID 4326. Geography has no extent. The column or its domain
+supplies the SRID, including an explicit planar zero. Reload checks the
+description, column and kind-16 registration before attaching the tree.
+Both search methods register IndexKind.Posting. Ordered, covering, join and
+constraint probes exclude both.
+
+The information schema displays constrained geometry and geography in their
+declared form. UNION ALL compares nothing and carries a common subtype and
+SRID through derived columns when both sides agree. Other set operations
+still require comparison, as does a set-level ORDER BY.
+
+### Stored cells and candidates
+
+SQL uses shared cell key format 1 at a fixed budget of **10** cells.
+CreatePlanar receives the closed extent and declared SRID. CreateGeography
+uses 4326 and the WGS84 metre scale. Each cell id becomes an unsigned
+big-endian IndexKey. Each physical page and slot reference gets one posting
+per cell, with no payload. NULL and empty values have no postings. Changing
+the constant or the shared covering changes stored keys and requires a
+SQL format bump and an index rebuild.
+
+The covering limit of 10 was measured on planar data only. The measurement
+used 1,024 rectangular polygons and 1,024 sloped line segments
+in [0,1024]². Each set received 1,024 point probes on a 32 by 32 lattice
+with a four-unit buffer. The table counts stored keys and distinct candidate
+rows summed over probes, before exact evaluation.
+
+| Limit | Polygon keys | Polygon candidates | Line keys | Line candidates |
+|---:|---:|---:|---:|---:|
+| 6 | 6,029 | 4,164 | 6,082 | 3,379 |
+| 8 | 8,140 | 3,893 | 8,118 | 2,804 |
+| 10 | 10,168 | 3,637 | 10,194 | 2,492 |
+| 12 | 12,269 | 3,549 | 12,237 | 2,390 |
+| 16 | 16,356 | 3,389 | 16,345 | 2,317 |
+| 32 | 32,730 | 2,953 | 32,708 | 2,158 |
+| 64 | 65,522 | 2,649 | 65,495 | 1,844 |
+
+Moving from eight to ten cut polygon candidates by 6.6% and line candidates
+by 11.1%. The next two cells cost about 20% more postings for reductions of
+only 2.4% and 4.1%. Ten limits both write amplification and repeated hits.
+
+For planar collections SQL covers the complete envelope, including gaps.
+The shared grid covers the diagonal of the clipped rectangle as exactly that
+rectangle. This makes envelope overlap safe even for separated components.
+A row extending outside the box also receives key zero, disjoint from all
+cell ids. A disjoint stored envelope needs only that key. Probe zero only when the query extends outside, including its
+distance buffer. A rounded sum on an edge uses the discarded bits to
+distinguish an exact touch from an escape. Geography has no overflow bucket.
+
+For either argument order, a true intersection, containment, within or
+covers predicate on nonempty inputs shares a position. A true DWithin
+shares a position with the buffered query. For && the witness belongs to
+both envelopes. When the query region is inside the extent that position
+is inside too, even if the stored row extends outside. Its owner leaf has
+both covering cells on its ancestor chain. No orientation needs an
+unconditional overflow read. The WGS84 buffer also bounds a spherical
+distance query because its conservative scale of 6,300,000 metres is below
+the PostGIS sphere radius. The shared angular guard includes intersection
+tolerance.
+
+A unique B-tree seek wins when WHERE binds every key by equality, including
+parameters. It needs no spatial probe or posting read. Otherwise SQL first
+costs the ordinary paths. If WHERE bounds the chosen B-tree, SQL compares
+its range count with the sum of physical posting counts for the query cells
+and any required overflow term. Duplicate and unpruned versions make this
+sum an upper bound. A smaller sum wins immediately. SQL extends an
+incomplete B-tree count once before it can beat the spatial index.
+The extension examines up to one entry past the sum, capped at 16,384
+entries. Passing the sum below that ceiling favors spatial. If the page
+limit or ceiling stops the probe, SQL compares the sum with the ordinary
+estimate for the unfinished count. Ties keep the B-tree. Summing can stop
+above a complete count or the largest estimate the ceiling permits.
+An eligible spatial path replaces a scan or an unbounded index path.
+
+EXPLAIN reports a unique seek or both counts used in the comparison.
+It marks lower bounds with `>=` and shows the estimate when it decides
+the comparison.
+
+Statement costing evaluates independent arguments after binding and checks
+the live descriptor and builder snapshot. Ranges supplies inclusive
+ancestor and descendant intervals. EnumerateTerms and posting cursors use
+the same statement as the base fetch. A memory-charged set deduplicates and
+orders physical references. If it cannot fit, the executor releases the set
+and scans the table before returning any rows. The normal heap decoder rechecks writer and
+deleter visibility and the normal WHERE evaluator rechecks the whole
+predicate. EXPLAIN reports the method or fallback reason. ANALYZE counts
+visible overflow candidates even when the regular cells found them too.
+Distance ordering remains an exact sort.
+
+### Errors that could be hidden by a scan
+
+| Source and condition | Decision for both argument orders |
+|---|---|
+| Shape casts to DatabaseGeometry or unwraps DatabaseGeography. Pair rejects a non-shape or different families (CS02055). | Strict NULL handling precedes the call. Only an indexed column and a bound query in the same family qualify. Stored values are typed, so the cast cannot fail. |
+| Pair and the shared comparisons reject unequal SRIDs even for empty operands (CS02055). | Require equality with the declared SRID at every binding. Columns enforce it at assignment. Geography normalizes to 4326. |
+| Empty geometry or geography | Predicates served here are false. No posting is needed. Empty query shapes use the exact plan. |
+| Planar envelope, intersects, within, contains and within distance | No additional kind or coordinate error for stored SQL values. Serve these and &&. Negative or nonfinite thresholds raise InvalidDistance (CS02055) on evaluation and stay exact. |
+| Planar covers constructs a collection for a non-point second operand. Depth, point or part limits raise a DatabaseTypeException (CS02022). | A depth-32 stored collection uses the root cell and reaches every nonempty probe. A query without room for wrapping runs exactly. Each SQL row fits well below half of 65,536 positions and 4,096 parts. A point second operand uses intersection. |
+| Geographic topology and both distance implementations can raise AntipodalEdge or AmbiguousHemisphere (CS02055), including in child parts. | Invalid stored geography uses a conservative whole-sphere cover. Every probe visits a face root, so the same rows reach the ordinary evaluation and raise the same errors. Invalid queries stay exact. |
+| Geographic UnsupportedSrid, InvalidPosition and InvalidRadius | Stored geography construction enforces coordinates and identifier. WGS84 and the fixed positive sphere radius satisfy the metric guards. No bare positions are supplied. |
+| Nonempty geography && with a non-point operand and unsupported operation names (CS05057) | Always exact. Disjoint and distance expressions also run exactly. |
+| Invalid query shape, distance or spheroid flag, including deferred argument failures | Preserve binding diagnostics. If evaluation could fail, use the ordinary plan so empty inputs and strict NULLs retain their behavior. |
+
+Only direct column predicates in the top-level conjunction qualify. A
+whole-domain covering, unavailable builder or another conjunct that might
+raise a skipped error keeps exact evaluation. Cancellation propagates
+during covering, dictionary traversal, posting reads and recheck.
+
+### Publication and undo
+
+CREATE uses the full-text owner reservation, table lock, visible-row
+scan, charged sorted streams, bounded BulkBuild and separate publication
+commit. The build reserves 64 KiB plus 48 bytes per document and 200 per
+spatial term. Failure, cancellation or a crash before publication leaves
+the owner eligible for reclamation. An older snapshot uses the heap if it
+cannot see the builder.
+
+Writes call PostingIndex.InsertAsync and DeleteAsync inside statement apply.
+Each PostingUndo joins the version ledger, so statement, savepoint and
+transaction rollback restore the document and all its cells. An update
+tombstones the old physical reference even when the shape is unchanged.
+The uncharged undo bound remains open in #1841. Each row can add up to ten
+cell changes per version plus planar overflow and the document marker.
+
+RENAME COLUMN changes the key name. A compatible type rewrite rebuilds
+cells using the replacement declaration and retained bounds. Removing a
+geometry SRID is refused (CS05112). DROP COLUMN and DROP DOMAIN respect
+dependencies. TRUNCATE publishes an empty replacement. DROP INDEX and
+DROP TABLE retire the physical owner through the snapshot horizon.
+Script ownership applies to the index.
+
 ## Full-text indexes in format 49
 
-Each index has one kind-16 registration. A posting index uses extension 5
+Each index has one kind-16 registration. A full-text index uses extension 5
 of the kind-5 description for the ordered list of independently analyzed
 columns and the analyzer name, version and fold-accents flag. A stored
 analyzer that this build cannot recreate reports CS06062 before writable
@@ -289,6 +428,17 @@ Hash joins, grouping, DISTINCT and set operations use the same scalar
 comparison and hashing rules for each element.
 
 ## Collecting arrays and scanning their elements
+
+The planner resolves the scalar element and its declared length before it
+projects an array. For `MIN` and `MAX`, the `ANYELEMENT` argument supplies
+both, including when the aggregate runs over a window. `FIRST_VALUE`,
+`LAST_VALUE` and `NTH_VALUE` use their value argument. `LAG` and `LEAD`
+apply their common-type rule to the elements of the value and default.
+An untyped literal takes the other argument's array type. The planner
+binds any widening casts before execution so both branches match the
+header. The same lookup handles a CASE or COALESCE whose alternatives
+retain an element type but lose a length modifier. Empty inputs and NULL
+results therefore carry the same array metadata as populated results.
 
 The reference is PostgreSQL [REL_16_15](https://github.com/postgres/postgres/tree/REL_16_15/src/backend).
 The transition and final functions in `utils/adt/array_userfuncs.c` retain
@@ -1634,7 +1784,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 49 retains index
+format 36 introduced the default key order (#1787); current format 50 retains index
 extension 4 for B-tree indexes with a required included-column count. Compiled
 schema v13 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -1736,7 +1886,7 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 49 and compiled schema v13 agree on the default key order.
+TCP carry the same descriptions and rows. SQL format 50 and compiled schema v13 agree on the default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
@@ -1761,7 +1911,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 4. SQL format 49 requires a count of included columns, including zero.
+extension 4. SQL format 50 requires a count of included columns, including zero.
 Compiled schema v13 records `CompiledSchemaIndex.Predicate`.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -2729,7 +2879,11 @@ at publication, including a delayed observer; elapsed times are diagnostic. Defe
 require a recorded undo-only worker completion, a positive-work DeferredUndoCompleted event and a
 released writer with 30-second hang guards,
 independently of the hour-long full-maintenance interval.
-Checkpoint due evidence remains optional checkpoint-specific data. Resilience tests hold the actual
+Checkpoint due evidence remains optional checkpoint-specific data. A pass that collects a
+successful checkpoint can report `Completed` with both data and catalog due flags clear.
+Those flags tell the pump whether either file set needs another checkpoint.
+
+Resilience tests hold the actual
 page-write/fsync faults (purge/index use the internal dispatch hook), require K = 4 healthy
 positive-work completions while exactly one runner remains held, and assert lane-wait counters.
 Page-write setup holds dispatch while preparing the dirty page, then releases it into the device gate.
@@ -2807,6 +2961,9 @@ src/backend/access/common/printtup.c:360).
 Ordinary SELECT, plain EXPLAIN, system views and SHOW encode one frame at a time during delivery,
 after materialization and statement admission have ended. A late encoding, enumeration or
 disposal failure ends the exchange with ExecutionFailure, even after partial result frames.
+If the header encoder rejects the server's own array descriptor, no header has
+been sent. This is a result delivery failure (CS05045). The session sends
+ExecutionFailure and Ready, and a pending write rolls back inside its statement.
 The client discards partial columns and rows; the connection and any explicit transaction stay
 usable because the statement wrote nothing. Uncoded result failures use CS05045; already-coded
 failures retain their diagnostics. Transport failures during delivery remain terminal on both
@@ -6795,7 +6952,7 @@ project reference or InternalsVisibleTo change is required.
   key on.
 - **Format rule (data-storage format version, catalog-persisted): exactly one
   format, no upgrade path.** The catalog stores the format version of the whole
-  data file set in a single kind-8 record. The engine requires format 49.
+  data file set in a single kind-8 record. The engine requires format 50.
   Tables use physical column layouts in extension 10 and stamped rows in per-object
   page chains. Index registrations use kind 16 and B-tree pages use format 3.
   Creation commits the optional default collation, then dbo, then the format marker.
@@ -6848,7 +7005,7 @@ project reference or InternalsVisibleTo change is required.
   registrations, before recovery's scrub or checkpoint writes anything. A marker
   that does not describe its trees — a damaged root, or pages another engine build
   wrote — fails the open with `SqlDataStorageFormatException` ("uses data-storage
-  format 49, but one of its index trees does not: CK06101: …", the index manager's
+  format 50, but one of its index trees does not: CK06101: …", the index manager's
   `IndexFormatException` as its inner exception), and the files are left
   byte-identical. `SqlDataStorageFormatTests` pins both refusals with real format-1
   index pages. **Below the gate, each file set has its own storage format (#1251).**
@@ -7436,7 +7593,7 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 49 and catalog registration kind 16 require a separate owner for every
+SQL record-space format 50 and catalog registration kind 16 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name/kind/uniqueness, fixed root and physical owner id. Root headers must agree
 with that map; owners cannot alias a table, sequence, retired owner or another live tree. The
@@ -7486,7 +7643,7 @@ contain indexed values. No new diagnostic identity or wire format is introduced.
 
 ## Included index columns (#1739)
 
-SQL data-storage format 49 stores the ordered names of included columns in catalog index
+SQL data-storage format 50 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a nonnegative count and that
 many binary-collation names. A key-only index has a zero count and an empty leaf payload.
 The catalog marker gates open before writable data recovery. B-tree page format 3 stores
@@ -7621,7 +7778,7 @@ fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, inclu
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v13 has no
-physical scan field. SQL format 49, B-tree index extension 4, B-tree page format 3,
+physical scan field. SQL format 50, B-tree index extension 4, B-tree page format 3,
 ResultHeader starts with the column count. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 
@@ -9450,9 +9607,29 @@ guards use the same codes without depending on engine-layer types. Each producer
 its diagnostics. Internal execution failures carry CS05060 (XX000). SQL ownership guards
 supply CS03066 (42501), and shared ownership checks default to CK03003. Both preserve
 DatabaseObjectLockedException metadata.
+
+Group key matching can reach a COLLATE clause before expression validation, both when
+matching an expression to a GROUP BY key and when reusing a whole key containing a
+volatile aggregate input. Both sides use the planner's ordinary collation lookup. An unknown
+name gets CS01052 (42704) at the identifier, including its quotes. A loaded persisted
+expression that loses its collation keeps CS06058 (XX001).
+
+VALUES and LAG/LEAD retain the array element type when coercing an untyped string.
+Malformed array literals keep CS02096. A quantified comparison cannot infer a spatial
+array from a geometry or geography operand (CS05057). Malformed text and incomplete
+spatial values encountered while encoding a stored row or index key use CS02022.
+
 The session uses its existing catch slot to attach the enclosing statement span to unlocated
 diagnostics, retaining a more precise current-statement expression span and concrete constraint/catalog/ownership
-exception types. Already translated storage failures and aborted-transaction refusals retain
+exception types. After storage and transaction classification, a DatabaseTypeException that
+has no more specific SQL diagnostic becomes a SqlExecutionException with CS05060 (XX000)
+and the original type error as its inner exception. This includes a type error wrapped by a
+runtime sort. Text, parameterized and typed execution and COPY TO share this boundary.
+The wire sends ExecutionFailure followed by Ready, so the same session can continue.
+Malformed incoming parameters remain terminal protocol violations. Result encoding keeps
+its separate CS05045 handling.
+
+Already translated storage failures and aborted-transaction refusals retain
 their exact exception identity and recorded cause (#1364). Open-time failures have no statement span. DEFAULT wrappers retain the inner
 carrier and cause. Persisted CHECK/DEFAULT bindings and evaluations discard synthetic offsets before
 statement fallback, as does compiled CHECK provisioning; numeric containment alone cannot establish provenance.
@@ -9899,7 +10076,8 @@ byte `Q + 4`, a nonnegative signed 32-bit big-endian encoded-value length `V` at
 `Q + 8 + N`. `ResultHeader` (65) starts with a nonnegative signed 32-bit big-endian column count at bytes 0–3; each
 repeated column has the same four-byte name length and UTF-8 name, then one unsigned
 `DatabaseType` byte, then a signed 32-bit big-endian `MaxLength` (-1 when unbounded; 0 and
-values below -1 are refused). `ResultRow` (66) concatenates one
+values below -1 are refused). An array column (type 21) adds one scalar element
+type byte (1 through 19). Its `MaxLength` describes the element. `ResultRow` (66) concatenates one
 self-describing scalar component per result field from byte 0 through the payload end, with
 no count prefix. SQL
 transaction commands travel as statement text in `Execute`.
@@ -10384,7 +10562,7 @@ the child even when the planner can see the whole SELECT.
 
 ### Function replacement and publication
 
-SQL catalog format 49 retains this layout. Record kind 10 already stores canonical body text,
+SQL catalog format 50 retains this layout. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
@@ -10550,7 +10728,7 @@ and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#statemen
 
 ## JSONB storage and comparison
 
-SQL record-space format 49 stores canonical JSONB UTF-8 in the ordinary variable-length
+SQL record-space format 50 stores canonical JSONB UTF-8 in the ordinary variable-length
 heap component. The existing catalog gate returns CS06041 for earlier or newer formats
 before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
 A database must be created with the current engine.
@@ -11097,7 +11275,7 @@ two questions for the planner: *what objects exist* (with stable identities) and
 #### Catalog: Standalone sequences and shared allocation (#1717, SQ-S1)
 
 SQL format **28** introduced kind **18** sequence definitions and kind **19** reservations;
-format **29** introduced kind 18 ownership; current format **49** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
+format **29** introduced kind 18 ownership; current format **50** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
 INCREMENT, MINVALUE, MAXVALUE, CACHE and CYCLE as a typed tuple. Kind 4 stores object id,
 durable endpoint and a called flag; a false flag persists an explicit restart before first use.
 Earlier database formats are refused by the existing format gate; compiled-schema v13 is current.
@@ -11425,7 +11603,7 @@ Typed-schema worker handoff and joint crash/wire convergence are described in SQ
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 49); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 50); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -11764,7 +11942,7 @@ domain conversions require opt-in because application casts are unknown to the s
 existing metadata-only gating stays unchanged.
 
 Kind 9 identifies joint jobs with Joint/ step kinds; kind 6 and kind 14 keep their encodings.
-SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 49
+SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 50
 also fences the separate tree owners and classification steps described below; every earlier
 format is refused by the existing read-only gate, with no upgrade reader.
 Compiled-schema v13 stays current. There is no new public interface, reference or wire message.
@@ -12191,7 +12369,7 @@ The #1443 review kept record-space format 11 unchanged. #1437 advances it to 12 
 
 #### Catalog: Applied-schema history and held declarations (#1779, SQ-A7)
 
-SQL format 49 stores applied-schema history in kind 3 and the current state in kind 6.
+SQL format 50 stores applied-schema history in kind 3 and the current state in kind 6.
 Each hash-only history entry stores ContentHash, FirstAppliedGeneration and LastAppliedGeneration.
 Entries are never evicted: forgetting one could let an old opted-in declaration delete newer data.
 A chunk holds at most 32 entries. With 64-character SHA-256 hashes each entry is 86 encoded bytes;
@@ -12313,7 +12491,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 49 requires the complete table extension 10 record,
+after the existing constraints. Current format 50 requires the complete table extension 10 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -12391,7 +12569,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 49 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 50 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -12471,7 +12649,7 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   first. Dropping an included column retires its index subject to foreign-key dependencies.
 
 - **Record-space format.** A single kind-8 record (`RecordSpaceFormatVersion`)
-  identifies SQL format 49. The engine stamps it during creation and refuses
+  identifies SQL format 50. The engine stamps it during creation and refuses
   existing databases with a missing or different marker before writable open.
   A zero in memory indicates an unstamped catalog. Indexing also checks the
   page format of each tree.
@@ -12658,7 +12836,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, allowing schema reconciliation to distinguish it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. The marker gates SQL format 49 before opening the data files.
+names. The marker gates SQL format 50 before opening the data files.
 
 #### Catalog: Persisted SQL expressions are canonical text
 
@@ -13537,7 +13715,7 @@ The collapse default of eight remains distinct from PostgreSQL's GEQO default of
 
 No catalog statistic, maintenance command, storage format change or legacy reader is introduced.
 Binding still proves sargability and keeps the entire WHERE/ON residual. Competing seek paths
-are ranked by snapshot-visible B+Tree range counts. Each probe visits at most 32 pages and
+are ranked by snapshot-visible B+Tree range counts. Each initial probe visits at most 32 pages and
 examines at most 512 physical entries, including invisible entries and the stopping key.
 Exact exhaustion and incomplete lower bounds are distinct. Probes use CountRange's tree read
 latch, with table/index identity validation around the count. DROP detaches indexes without

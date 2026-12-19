@@ -42,8 +42,8 @@ internal sealed partial class SqlPlanner
             var value = evaluator.Bind(column.Expression, out var collation, out var candidate);
             var siblingColumn = value is SqlBoundOuterColumn outer && IsLateralScope(outer.Reference.Scope) ? outer.Reference.Column : null;
             string name = column.Alias ?? siblingColumn?.Name ?? $"column{projections.Count + 1}";
-            projections.Add(new SqlProjection(name, null, column.Expression,
-                GroupExpressionType(column.Expression, Array.Empty<SqlCatalogColumn>(), evaluator))
+            var type = GroupExpressionType(column.Expression, Array.Empty<SqlCatalogColumn>(), evaluator);
+            projections.Add(new SqlProjection(name, null, column.Expression, type)
             {
                 Value = value, Collation = collation, Metadata = CaptureProjectionMetadata(candidate, expression: column.Expression, evaluator: evaluator),
                 HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression,
@@ -52,7 +52,7 @@ internal sealed partial class SqlPlanner
                 HasSynthesizedName = column.Alias is null && (column.Expression is not SqlColumnReferenceExpression reference ||
                     !string.Equals(name, reference.ColumnName, StringComparison.OrdinalIgnoreCase) ||
                     evaluator.ColumnMetadata(reference).HasSynthesizedName),
-                MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                MaxLength = evaluator.MaximumLengthOf(column.Expression, type, out var elementType),
                 ElementType = elementType, IsNullable = siblingColumn?.IsNullable ?? true,
             });
         }

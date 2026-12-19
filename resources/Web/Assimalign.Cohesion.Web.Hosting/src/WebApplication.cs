@@ -1,24 +1,25 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Data.Common;
 using System.Globalization;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Assimalign.Cohesion.Configuration;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Http;
-using Assimalign.Cohesion.Internal;
+using Assimalign.Cohesion.Logging;
 using Assimalign.Cohesion.Web.Hosting.Internal;
 using Assimalign.Cohesion.Web.Routing;
 
 namespace Assimalign.Cohesion.Web.Hosting;
 
+/// <summary>
+/// Hosts a Web application's lifecycle services, request pipeline and servers.
+/// </summary>
 [global::System.Diagnostics.DebuggerDisplay("WebApplication {Id,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 public sealed class WebApplication : Host<WebApplicationContext>, IWebApplication, IWebApplicationPipelineBuilder
@@ -41,7 +42,35 @@ public sealed class WebApplication : Host<WebApplicationContext>, IWebApplicatio
         _middleware = new List<Func<WebApplicationMiddleware, WebApplicationMiddleware>>();
     }
 
+    /// <summary>
+    /// Gets the application context shared by the lifecycle services, pipeline and servers.
+    /// </summary>
     public override WebApplicationContext Context => _context;
+
+    /// <summary>
+    /// Gets the application's host environment, the same instance as <see cref="WebApplicationBuilder.Environment"/>.
+    /// </summary>
+    public IHostEnvironment Environment => _context.Environment;
+
+    /// <summary>
+    /// Gets the service provider created by <see cref="WebApplicationBuilder.Build"/>.
+    /// </summary>
+    /// <remarks>The application owns the provider and disposes it when the application is disposed.</remarks>
+    public IServiceProvider Services => _context.ServiceProvider;
+
+    /// <summary>
+    /// Gets the logger factory created by <see cref="WebApplicationBuilder.Build"/> and registered as
+    /// <see cref="ILoggerFactory"/>.
+    /// </summary>
+    public ILoggerFactory Logging => _context.ServiceProvider.GetRequiredService<ILoggerFactory>();
+
+    /// <summary>
+    /// Gets the configuration manager from <see cref="WebApplicationBuilder.Configuration"/>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="WebApplicationBuilder.Build"/> closes provider registration. Configuration values remain readable.
+    /// </remarks>
+    public IConfiguration Configuration => _context.ServiceProvider.GetRequiredService<IConfiguration>();
 
     /// <inheritdoc />
     protected override Task OnStartedAsync(CancellationToken cancellationToken = default)
@@ -133,7 +162,7 @@ public sealed class WebApplication : Host<WebApplicationContext>, IWebApplicatio
     IWebApplicationContext IWebApplication.Context => Context;
     IWebApplicationPipeline IWebApplicationPipelineBuilder.Build()
     {
-        InvalidOperationException.ThrowIf(_isBuilt, "The web host is already built.");
+        InvalidOperationException.ThrowIf(_isBuilt, ErrorMessages.PipelineAlreadyBuilt);
 
         var middleware = new WebApplicationMiddleware(WebApplicationTerminal.InvokeAsync);
 
@@ -202,7 +231,7 @@ public sealed class WebApplication : Host<WebApplicationContext>, IWebApplicatio
     {
         ArgumentNullException.ThrowIfNull(middleware);
 
-        InvalidOperationException.ThrowIf(_isBuilt, "Middleware cannot be added because the web pipeline has already been built.");
+        InvalidOperationException.ThrowIf(_isBuilt, ErrorMessages.MiddlewareRegistrationClosed);
 
         _middleware.Add(middleware);
 
@@ -221,6 +250,10 @@ public sealed class WebApplication : Host<WebApplicationContext>, IWebApplicatio
         return (this as IHost).StopAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Creates a Web application builder with an empty configuration and no default endpoints.
+    /// </summary>
+    /// <returns>A new Web application builder.</returns>
     public static WebApplicationBuilder CreateBuilder()
     {
         return CreateBuilder(new WebApplicationOptions()
@@ -250,6 +283,12 @@ public sealed class WebApplication : Host<WebApplicationContext>, IWebApplicatio
         return new WebApplicationBuilder(new WebApplicationOptions(), args);
     }
 
+    /// <summary>
+    /// Creates a Web application builder with the supplied host options.
+    /// </summary>
+    /// <param name="options">The host options.</param>
+    /// <returns>A new Web application builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
     public static WebApplicationBuilder CreateBuilder(WebApplicationOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);

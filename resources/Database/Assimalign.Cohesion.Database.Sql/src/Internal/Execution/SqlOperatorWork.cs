@@ -18,6 +18,7 @@ internal sealed class SqlOperatorWork
     internal long DistinctOnGroups { get => WindowTransitions; set => WindowTransitions = value; }
 
     internal long LateralExecutions { get => WindowTransitions; set => WindowTransitions = value; }
+    internal long SpatialFallbacks { get => WindowTransitions; set => WindowTransitions = value; }
 
     private sealed class DebugView
     {

@@ -17,7 +17,7 @@ public sealed class ServiceProviderEngineScopeTests
     {
         // Arrange: every service activation passes through CaptureDisposable, and most services are
         // not disposable.
-        using var builder = new ServiceProviderBuilder();
+        var builder = new ServiceProviderBuilder();
         using var provider = (ServiceProvider)((IServiceProviderBuilder)builder).Build();
         using var scope = (ServiceProviderEngineScope)provider.CreateScope();
         object service = new object();

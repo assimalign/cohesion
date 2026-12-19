@@ -27,7 +27,7 @@ public sealed class GqlSchemaDdlParserTests
         rendered.GqlExpression.SchemaCommand.ShouldBe(parsed.GqlExpression.SchemaCommand);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Graph.Language] - Schema DDL: standalone commands preserve ordinary query allocation size")]
+    [Fact(DisplayName = "Cohesion Test [Graph.Language] - Schema DDL: Should preserve ordinary query allocation size")]
     public void Construct_OrdinaryExpression_ShouldPreserveAllocationSize()
     {
         // Arrange: warm cached empty arrays and retain every measured object against elimination.
@@ -38,8 +38,8 @@ public sealed class GqlSchemaDdlParserTests
         for (int i = 0; i < expressions.Length; i++) { expressions[i] = Create(); }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         GC.KeepAlive(expressions);
-        // Assert: the existing body slot holds stages, a composite or standalone DDL.
-        allocated.ShouldBe(256L * 136);
+        // QueryExpression owns both source references. Stages, composites and DDL share one body slot.
+        allocated.ShouldBe(256L * 120);
 
         static GqlQueryExpression Create() => new(Array.Empty<GqlMatchClause>(), Array.Empty<GqlPathPattern>(),
             Array.Empty<string>(), false, Array.Empty<GqlProjection>());
