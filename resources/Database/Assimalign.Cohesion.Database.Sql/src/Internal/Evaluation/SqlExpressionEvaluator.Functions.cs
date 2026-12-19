@@ -160,18 +160,23 @@ internal sealed partial class SqlExpressionEvaluator
         return bound;
     }
 
-    /// <summary>The declared character/binary length of a projected expression, if fixed.</summary>
+    /// <summary>
+    /// The declared character/binary length of a projected expression, if fixed.
+    /// </summary>
     /// <param name="expression">The projected expression.</param>
     /// <param name="type">The resolved projection type.</param>
     /// <param name="element">The scalar element type when the expression returns an array.</param>
     /// <returns>The declared length, or null when no single modifier describes the result.</returns>
     internal int? MaximumLengthOf(SqlExpression expression, DatabaseType type, out DatabaseType? element)
     {
-        var info = OutputTypeInfo(expression);
-        if (info is null && type == DatabaseType.Array && expression is SqlWindowExpression window)
-        { info = NavigationArrayType(window); }
-        element = info is null ? AlternativeArrayElement(expression)?.Type : info.ElementType?.Type;
-        return info?.MaxLength;
+        if (type == DatabaseType.Array)
+        {
+            var item = ElementOf(expression);
+            element = item?.Type;
+            return item?.MaxLength;
+        }
+        element = null;
+        return OutputTypeInfo(expression)?.MaxLength;
     }
 
     /// <summary>Retains declared type facets through scalar slots, casts and function outputs.</summary>

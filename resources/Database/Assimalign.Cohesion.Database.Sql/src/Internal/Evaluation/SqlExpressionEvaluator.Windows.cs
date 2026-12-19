@@ -7,17 +7,22 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlExpressionEvaluator
 {
-    // An unknown LAG/LEAD literal needs its peer's element for both conversion
-    // and projection. Only look it up when the resolved output is an array.
-    internal DatabaseTypeInfo? NavigationArrayType(SqlWindowExpression window)
+    private DatabaseTypeInfo? WindowArrayElement(SqlWindowExpression window)
     {
-        var arguments = window.Function.Arguments;
-        if (arguments.Count != 3 || !(window.Function.FunctionName.Equals("LAG", StringComparison.OrdinalIgnoreCase) ||
-            window.Function.FunctionName.Equals("LEAD", StringComparison.OrdinalIgnoreCase))) { return null; }
-        var source = arguments[0] is SqlLiteralExpression { LiteralType: SqlLiteralType.String } ? arguments[2]
-            : arguments[2] is SqlLiteralExpression { LiteralType: SqlLiteralType.String } ? arguments[0] : null;
-        if (source is null) { return null; }
-        return OutputTypeInfo(source) ?? (AlternativeArrayElement(source) is { } element ? ArrayType(element) : null);
+        var call = window.Function;
+        if (_functions.Catalog.IsAggregate(call.FunctionName)) { return ElementOf(call); }
+        var args = call.Arguments;
+        if (args.Count == 0) { return null; }
+        string name = call.FunctionName.ToUpperInvariant();
+        if (name is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE") { return ElementOf(args[0]); }
+        if (name is not ("LAG" or "LEAD")) { return null; }
+
+        // The value and default share one result column. An unknown literal
+        // takes its peer's element, and two typed arrays can need widening.
+        var value = ElementOf(args[0]);
+        if (args.Count < 3 || ElementOf(args[2]) is not { } fallback) { return value; }
+        if (value is null || SameOutputTypeInfo(value, fallback)) { return fallback; }
+        return new DatabaseTypeInfo(CommonWindowType(value.Type, fallback.Type, window));
     }
 
     internal DatabaseType WindowType(SqlWindowExpression window)
@@ -42,7 +47,13 @@ internal sealed partial class SqlExpressionEvaluator
         bool unknownFirst = args[0] is SqlLiteralExpression { LiteralType: SqlLiteralType.Null or SqlLiteralType.String };
         bool unknownOther = args[2] is SqlLiteralExpression { LiteralType: SqlLiteralType.Null or SqlLiteralType.String };
         if (unknownFirst) { return other == DatabaseType.Null ? DatabaseType.String : other; }
-        if (unknownOther || first == other) { return first; }
+        if (unknownOther) { return first; }
+        return CommonWindowType(first, other, window);
+    }
+
+    private DatabaseType CommonWindowType(DatabaseType first, DatabaseType other, SqlWindowExpression window)
+    {
+        if (first == other) { return first; }
         if (Category(first) != 0 && Category(first) == Category(other))
         {
             var common = first;

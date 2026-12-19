@@ -97,6 +97,20 @@ internal sealed partial class SqlExpressionEvaluator
     {
         if (_projectionSources is not null && _projectionSources.TryGetValue(syntax, out var output) && output.ElementType is { } element)
         { return new DatabaseTypeInfo(element); }
+        if (syntax is SqlWindowExpression window) { return WindowArrayElement(window); }
+        if (syntax is SqlFunctionCallExpression call && _functions.Catalog.IsAggregate(call.FunctionName) &&
+            ResolveFunction(call) is SqlAggregateFunction aggregate)
+        {
+            // Match the ANYELEMENT argument that supplied the aggregate's result type.
+            // ARRAY_AGG already declares its resolved array descriptor.
+            if (!aggregate.ReturnType.IsPseudo) { return aggregate.ReturnType.Storage.ElementType; }
+            for (int i = 0; i < aggregate.ParameterTypes.Length; i++)
+            {
+                if (aggregate.ParameterTypes[i] == SqlType.AnyElement && ElementOf(call.Arguments[i]) is { } item)
+                { return item; }
+            }
+            return null;
+        }
         return OutputTypeInfo(syntax)?.ElementType ?? AlternativeArrayElement(syntax);
     }
 
