@@ -90,9 +90,7 @@ public sealed class KeyValueDatabase : DatabaseInstance
         var records = new KeyValueTransactionRecordSpace(storage, (bracket, page, slot, record, direction) =>
             KeyValueStatisticsRecord.Adjust(storage, bracket, page, slot, record, direction));
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, records,
-            PruneIndexesAsync, (engine.EngineOptions.UndoLedgerLimit, static bytes =>
-                DatabaseException.CreateKeyValuePairFailure("CV05004",
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, bytes))));
+            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit);
 
         // A wait for a lock of the database ends when it goes offline (#1268 review): an offline
         // database undoes nothing, so a writer that holds a lock keeps it until the reopen, and a
@@ -551,8 +549,10 @@ public sealed class KeyValueDatabase : DatabaseInstance
     internal Exception TranslateFailure(Exception error)
     {
         if (error is DatabaseException { Diagnostics: [{ Code: "CK06003" }, ..] }) { return error; }
-        // A transaction refusal owns its diagnostic even when its cause is storage corruption.
-        if (error is DatabaseException { Diagnostics: [{ Code: "CV04101" }, ..] }) { return error; }
+        // A subsequent command on an aborted transaction keeps its refusal. The original
+        // kernel abort can still identify a storage failure that took the database offline.
+        if (error is DatabaseException { Diagnostics: [{ Code: "CV04101" }, ..] }
+            and not DatabaseTransactionAbortedException) { return error; }
         // Function failures own their identity; an application's inner I/O failure is not storage I/O.
         if (error is DatabaseException { Diagnostics: [{ Code: "CV05003" or "CV02016" or "CV01018" or "CV01019" or "CV01020" or "CV01021" }, ..] }) { return error; }
         var translated = TranslateOffline(error);
@@ -561,10 +561,18 @@ public sealed class KeyValueDatabase : DatabaseInstance
         return error switch
         {
             _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
+            _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit => UndoLimitFailure(limit, error),
             _ when DatabaseFailure.IsStorageFailure(error) => new DatabaseException(error.Message, [new Types.Diagnostic
             { Code = "CV06105", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
             _ => error,
         };
+    }
+
+    private static DatabaseException UndoLimitFailure(TransactionUndoLimitException limit, Exception error)
+    {
+        string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes);
+        return new DatabaseException(message, [new Types.Diagnostic
+        { Code = "CV05004", Message = message, Severity = Types.DiagnosticSeverity.Error }], error);
     }
 
     /// <summary>

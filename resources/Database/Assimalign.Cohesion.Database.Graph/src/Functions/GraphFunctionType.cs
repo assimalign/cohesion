@@ -33,7 +33,7 @@ public sealed class GraphFunctionType
         GraphFunctionKind.Integral => GraphFunctionValueKind.Integral,
         GraphFunctionKind.NonIntegral => GraphFunctionValueKind.NonIntegral,
         GraphFunctionKind.Number => GraphFunctionValueKind.Number,
-        GraphFunctionKind.Scalar => GraphFunctionValueKind.Scalar,
+        GraphFunctionKind.Scalar or GraphFunctionKind.Point or GraphFunctionKind.Vector => GraphFunctionValueKind.Scalar,
         _ => GraphFunctionValueKind.Any,
     };
     /// <summary>Gets the exact scalar column type, or Null for a union/entity/composite.</summary>
@@ -74,12 +74,17 @@ public sealed class GraphFunctionType
     /// <summary>Creates this shape with a non-NULL contract.</summary><returns>The nonnullable shape.</returns>
     public GraphFunctionType NotNull() => new(Kind, DatabaseType, ClrType, Element, false);
     /// <summary>Gets metadata for a supported CLR query type without runtime code generation.</summary>
+    /// <remarks>
+    /// <see cref="DatabaseType.Geometry"/> declares a <see cref="GraphPoint"/> and
+    /// <see cref="DatabaseType.Vector"/> declares a <see cref="DatabaseVector"/>.
+    /// Graph does not support general geometry.
+    /// </remarks>
     /// <typeparam name="T">A canonical query type (numeric: Int64, Double or Decimal, including nullable forms), or object for any query value.</typeparam><returns>The metadata.</returns>
     /// <exception cref="ArgumentException">The CLR type is unsupported.</exception>
     public static GraphFunctionType Of<T>()
     {
         Type type = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
-        if (type == typeof(DatabaseVector) || type == typeof(DatabaseGeometry) || type == typeof(DatabaseGeography) || type.IsArray && type != typeof(object[])) { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.VectorUnsupported); }
+        if (type == typeof(DatabaseGeometry) || type == typeof(DatabaseGeography) || type.IsArray && type != typeof(object[])) { throw DatabaseException.CreateGraphFailure("CG03003", ErrorMessages.PropertyKindUnsupported); }
         if (type == typeof(object)) { return Any; }
         if (type == typeof(GraphNode)) { return Node; }
         if (type == typeof(GraphRelationship)) { return Relationship; }
@@ -91,6 +96,8 @@ public sealed class GraphFunctionType
             : type == typeof(long) ? (GraphFunctionKind.Integral, DatabaseType.Int64)
             : type == typeof(double) ? (GraphFunctionKind.NonIntegral, DatabaseType.Float64)
             : type == typeof(decimal) ? (GraphFunctionKind.NonIntegral, DatabaseType.Decimal)
+            : type == typeof(GraphPoint) ? (GraphFunctionKind.Point, DatabaseType.Geometry)
+            : type == typeof(DatabaseVector) ? (GraphFunctionKind.Vector, DatabaseType.Vector)
             : type == typeof(DateOnly) ? (GraphFunctionKind.Date, DatabaseType.Date)
             : type == typeof(DateTimeOffset) ? (GraphFunctionKind.Timestamp, DatabaseType.DateTimeOffset)
             : throw new ArgumentException(ErrorMessages.FunctionTypeUnsupported);

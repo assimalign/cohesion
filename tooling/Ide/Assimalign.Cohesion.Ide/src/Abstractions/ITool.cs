@@ -34,15 +34,17 @@ public interface ITool : IAsyncDisposable
     ValueTask<IReadOnlyList<ToolNode>> GetChildrenAsync(ToolNodeId? parent, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Lists the children and optionally updates the descriptor of the item being expanded.
+    /// Lists the immediate children of a tree node and reports any changes to its descriptor.
     /// </summary>
     /// <param name="parent">The parent identifier, or null to request the roots.</param>
     /// <param name="cancellationToken">Cancels enumeration.</param>
-    /// <returns>The branch and any parent descriptor discovered by expanding it.</returns>
+    /// <returns>
+    /// A branch containing the children in display order. <see cref="TreeBranch.Parent"/> is the
+    /// updated descriptor, or null when the parent is unchanged or the roots were requested.
+    /// </returns>
     /// <exception cref="ToolException">The parent is unknown.</exception>
     /// <exception cref="OperationCanceledException">Enumeration was cancelled.</exception>
-    async ValueTask<TreeBranch> GetBranchAsync(ToolNodeId? parent, CancellationToken cancellationToken = default)
-        => new(await GetChildrenAsync(parent, cancellationToken).ConfigureAwait(false));
+    ValueTask<TreeBranch> GetBranchAsync(ToolNodeId? parent, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Opens the panel associated with a tree action.

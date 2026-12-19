@@ -72,9 +72,7 @@ public sealed class DocumentDatabase : DatabaseInstance
         _engine = engine;
         DataStorage = storage;
         Coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, storage.Records,
-            PruneIndexesAsync, (engine.EngineOptions.UndoLedgerLimit, static bytes =>
-                new DocumentPlanningException("CD05018",
-                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, bytes)) { IsUndoLedgerLimit = true }));
+            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit);
 
         // A wait for the database writer lock ends when the database goes offline (#1268 review):
         // an offline database undoes nothing, so the writer that holds the lock keeps it until the
@@ -120,6 +118,8 @@ public sealed class DocumentDatabase : DatabaseInstance
         }
         else { Catalog = DocumentCatalog.Open(storage, Coordinator); }
         Catalog.AnalyzeText = DocumentTextAnalysis.Read;
+        Catalog.GeoKeys = DocumentGeoShape.Keys;
+        Catalog.PlanarCellAt = static (options, point) => DocumentPlanarShape.Grid(options).CellAt(point, options.Bits).Id;
         Catalog.IndexBuildStarted = owner => DocumentDatabaseEventSource.Log.IndexBuildBegan(storage, owner);
         Catalog.IndexBuildStopped = (owner, succeeded) => DocumentDatabaseEventSource.Log.IndexBuildEnded(storage, owner, succeeded);
         Catalog.IndexPagesReclaimed = (owner, pages) => DocumentDatabaseEventSource.Log.PagesReclaimed(storage, owner, pages);
@@ -462,11 +462,14 @@ public sealed class DocumentDatabase : DatabaseInstance
     internal Exception TranslateKernelFailure(Exception error) => error switch
     {
         _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
+        _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
+            new DocumentPlanningException("CD05018",
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes), innerException: error),
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,
-        TransactionDeadlockException => new DatabaseTransactionDeadlockException(error.Message, error),
-        TransactionAbortedException => new DatabaseTransactionAbortedException(error.Message, error),
+        TransactionDeadlockException => DatabaseTransactionDeadlockException.CreateEngineDeadlock(error),
+        TransactionAbortedException => DatabaseTransactionAbortedException.CreateEngineAbort("CD04101", error),
         TransactionCommitUnconfirmedException unconfirmed => DatabaseTransactionCommitUnconfirmedException.Create(OfflineCode, Name, unconfirmed),
         _ when DatabaseFailure.Find<IOException>(error) is not null || DatabaseFailure.Find<Assimalign.Cohesion.Database.Storage.StorageException>(error) is not null => CodedFailure("CD06104", error),
         _ when DatabaseFailure.Find<Assimalign.Cohesion.Database.Indexing.IndexException>(error) is not null => CodedFailure("CD06105", error),

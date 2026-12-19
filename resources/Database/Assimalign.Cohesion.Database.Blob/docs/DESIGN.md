@@ -520,7 +520,8 @@ read, and the engine names the database: "Database 'x' cannot be opened. CK06001
 storage's `StorageFormatException` as its inner exception, the files byte-identical
 (`BlobEngineTests`).
 
-GetDatabasesAsync opens stored databases through recovery; health uses OpenDatabases instead.
+GetDatabasesAsync opens stored databases through recovery, skipping only names whose open throws
+DatabaseNotFoundException, while health reads the OpenDatabases snapshot without recovery.
 Health never opens, reopens or waits for a database and takes no engine lock. A stored database
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens, including when GetDatabasesAsync attempted
@@ -569,7 +570,7 @@ and UInt64 deleter at offset 8. The record kind at offset 16 distinguishes conta
 (1), blob metadata (2), and chunks (3). Metadata uses owner-zero pages; content uses nonzero
 owners. Packed locations store the page identifier in the high 48 bits and slot in the low
 16 bits. The catalog carries content length, content type, original creation and latest
-modification timestamps, a durable unique entity tag, CRC-32 and the head location. The chunk
+modification timestamps, a durable unique entity tag, CRC-32C and the head location. The chunk
 format specifies its own format byte and link/payload offsets in the storage document.
 
 ## Atomic publication and recovery
@@ -654,6 +655,12 @@ operation's clean-up cannot hand the next writer the lock over blob versions the
 removed yet (#1226, `Database.Transactions` DESIGN.md, "Ending a transaction").
 
 ### Failed operations in explicit transactions (#1225)
+
+The 64 MiB transaction undo limit counts the packed locations of content chunks
+and catalog records. Blob content stays in storage. Replacing a blob records
+both the old and the new chunk chains. CB05001 gives the bytes already charged
+and advises committing in smaller transactions. This refusal follows the same
+abort rule as any other failed operation.
 
 An operation that fails inside an explicit transaction still aborts the whole transaction
 (owner, 2026-10-25, #1726). An upload writes a physical bracket per chunk, and a delete
@@ -864,7 +871,7 @@ be nonempty and compare ordinally, case-sensitively. No Unicode normalization is
 | 70 | `Delete` | Client → server | `text container`, `text name` |
 | 71 | `GetProperties` | Client → server | `text container`, `text name` |
 | 72 | `List` | Client → server | `text container`, `text prefix` (empty selects every object) |
-| 73 | `Properties` | Server → client | `text name`, Int64 nonnegative length, UInt8 content-type presence (0 or 1), optional `text contentType`, UInt64 ETag, Int64 creation UTC ticks, Int64 modification UTC ticks, UInt32 CRC-32 |
+| 73 | `Properties` | Server → client | `text name`, Int64 nonnegative length, UInt8 content-type presence (0 or 1), optional `text contentType`, UInt64 ETag, Int64 creation UTC ticks, Int64 modification UTC ticks, UInt32 CRC-32C |
 | 74 | `OperationComplete` | Server → client | Int64 nonnegative result count |
 | 75 | `ListContainers` | Client → server | Empty |
 | 76 | `ContainerProperties` | Server → client | `text name`, UInt8 owner (`0` ad hoc, `1` schema), `text owningSchema` only for owner `1` |
@@ -890,6 +897,11 @@ packet-beta
 0-63: "TransferStart declared / Ack accepted / Complete actual length (i64, big-endian)"
 64-95: "TransferStart only: content-type byte length N (i32, big-endian)"
 ```
+
+`BlobPropertiesMessage` ends with the CRC-32C of the complete blob as a big-endian UInt32.
+To verify a download, process the concatenated `Chunk` payloads in order, excluding frame headers
+and metadata. Use Castagnoli with reflected polynomial `0x82F63B78`, initial value `0xFFFFFFFF`
+and final XOR `0xFFFFFFFF`. The ASCII bytes `123456789` give `0xE3069283`.
 
 Properties timestamps are ticks since 0001-01-01 UTC, limited to the DateTime range.
 Content-type presence distinguishes null from an explicitly empty string. ETags retain all 64 bits.
@@ -1011,6 +1023,10 @@ linked-token creation and CancelAfter, is inside its cleanup boundary: setup fai
 disposes the transport and completes/removes the registry entry. ObjectDisposedException while
 draining input means the transport closed, including a TLS reader closed by output completion;
 it is not SessionCleanupFailed.
+
+From the moment a session appears in `Sessions`, its `Completion` task belongs to that
+session's pump. Both `Completion` and `DisposeAsync` wait for teardown, including rollback
+of any open transaction, removal from `Sessions` and the `SessionClosed` event.
 
 StopCoreAsync intentionally joins all session and rejection completions after hard abort,
 without another timeout. Abort must release transport I/O, and teardown must join that I/O
@@ -1482,19 +1498,26 @@ four servers.
 | --- | --- | --- | --- | --- |
 | 15 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
-| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions` |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created) |
+| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit` or `EngineRefused`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
-| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters) |
+| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
 | 8 | `SessionCleanupFailed` | Warning | — | `sessionId`, `exceptionType`, `exceptionMessage` |
 | 9 | `SessionsAborted` | Warning | — | `engineName`, `sessions`, `drainTimeoutMilliseconds` |
-| 10 | `DatabaseRefused` | Warning | — | `sessionId`, `database` (cut to 256 characters), `phase` (`Handshake` or `Exchange`), `detail` (the refusal, led by `CB06003`; cut to 1024 characters) |
-| 11 | `EngineRefused` | Warning | — | `engineName`, `phase` (`Accept`, `Handshake` or `Exchange`), `state` (the `EngineState` name) |
+| 10 | `DatabaseRefused` | Warning | — | `sessionId`, `database` (cut to 256 characters), `phase` (`Handshake` or `Exchange`), `detail` (the refusal, led by `CB06003`; cut to 1024 characters), `suppressedCount` (int) |
+| 11 | `EngineRefused` | Warning | — | `engineName`, `phase` (`Accept`, `Handshake` or `Exchange`), `state` (the `EngineState` name), `suppressedCount` (int) |
 | 12 | `HostTransactionAbortFailed` | Warning | — | `sessionId`, `exceptionType`, `exceptionMessage` |
-| 13 | `TransferFailed` | Error | — | `sessionId`, `container` (cut to 256 characters), `code` (the error frame's `ProtocolErrorCode`: `ExecutionFailure`, or `Unavailable` for an offline database; empty for the guarded stream, which sends none), `exceptionType` |
+| 13 | `TransferFailed` | Error | — | `sessionId`, `container` (cut to 256 characters), `code` (the error frame's `ProtocolErrorCode`: `ExecutionFailure`, or `Unavailable` for an offline database; empty for the guarded stream, which sends none), `exceptionType`, `suppressedCount` (int) |
 | 14 | `StatementCleanupFailed` | Warning | — | `database`, `exceptionType`; snapshot cleanup failed after a successful automatic commit |
+
+The source reports `SessionRejected` (2), `HandshakeRefused` (3), `HandshakeTimedOut` (4),
+`SessionProtocolViolation` (6), `DatabaseRefused` (10), `EngineRefused` (11) and
+`TransferFailed` (13) at most once per second per event, with the suppressed count on the next report.
+Each event has its own `DatabaseEventThrottle` across all sessions. The final
+`suppressedCount` field saturates at `int.MaxValue`. The totals count every occurrence,
+including suppressed reports and failures while nobody listens.
 
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
@@ -1505,9 +1528,9 @@ which the pump does not catch). The handshake refuses with `ProtocolViolation` a
 is not Startup and an answer that is not AuthenticateResponse, with `UnsupportedVersion`,
 `DatabaseNotFound` and `AuthenticationFailed`, and with `Unavailable` an engine that refuses
 every database, a database a failing worker refuses (owner decision 42) and an offline database
-(#1243). A refusal of the engine or of one database writes its own event beside the common one:
-`EngineRefused` beside `SessionRejected` at the accept and beside `HandshakeRefused` at the
-handshake, `DatabaseRefused` beside `HandshakeRefused`.
+(#1243). An engine refusal counts alongside `SessionRejected` at accept or `HandshakeRefused`
+at handshake. A database refusal at handshake counts alongside `HandshakeRefused`.
+Each refusal event shares one interval across its phases.
 
 **A peer that hangs up is not a fault** (#1343 D9). A transport failure from the peer's side
 reaches the pump as the TCP driver's raw `SocketException`, a `ConnectionException`
@@ -1527,12 +1550,14 @@ failure other than `OutOfMemoryException` and attempts the remaining releases. I
 notifies the server. Only a successful removal frees the slot and records `SessionClosed`,
 so the session is counted out once even when disposal throws.
 
-`TransferFailed` is written once for each exchange the server ends over a failure, with the
-container its request named (the server reads it back from the request frame only while the
-event is on), and by the guarded stream when it swallows its completion's failure after a read
-already failed; the stream serves in-process readers too and knows neither, so it writes an
-empty `sessionId` and `container`, and a failed wire read writes both. An exchange the
-transport ends (the pump's rule: a peer that hung up or reset the connection, or the shutdown's
+`TransferFailed` reports failed exchanges, including a read of a missing blob. The pump
+counts each failed exchange once. When the event is enabled the pump reads the container
+from the request frame and calls `TransferFailed`, which increments the total before
+throttling. Otherwise it calls `TransferFailedUnreported` to increment the total without
+decoding the frame. The guarded stream also calls `TransferFailed` for a completion
+failure after a failed read. Its `sessionId` and `container` are empty.
+
+An exchange the transport ends (the pump's rule: a peer that hung up or reset the connection, or the shutdown's
 abort, which `SessionsAborted` reports) writes no `TransferFailed`; `SessionClosed` carries
 `ConnectionAborted` or `TransportFailed` instead (#1343 D9). A bare `IOException` is still
 reported: inside an exchange it can be the storage device's, not the peer's. It is an Error, as
@@ -1545,10 +1570,13 @@ engine's message unchanged. `HostTransactionAbortFailed` and `SessionCleanupFail
 failures the session swallows; `SessionFaulted` is the catch-all that used to leave only an
 internal-error frame.
 
-Counters, maintained whether or not anyone listens and updated on accept, rejection and close
-only, never per frame or chunk: `current-server-sessions` (gauge: up when the accept loop
-registers a session, down when the session's completion removes it), `total-server-sessions`,
-`total-rejected-sessions` (session-limit and engine refusals at the accept).
+**Counters.** `current-server-sessions` rises on registration and falls on removal.
+`total-server-sessions` counts accepted sessions. Events 2, 3, 4 and 6 increment
+`total-rejected-sessions`, `total-refused-handshakes`, `total-handshake-timeouts` and
+`total-protocol-violations`, respectively. Events 10, 11 and 13 increment
+`total-database-refusals`, `total-engine-refusals` and `total-failed-transfers`.
+`total-rejected-sessions` covers the session limit and engine refusals at accept.
+The source also publishes `total-terminal-drain-timeouts`.
 
 Every write sits behind `IsEnabled(level, keywords)`, and a session reads its start timestamp
 only while `SessionClosed` is on. A string a peer sent can reach a payload before
@@ -1711,13 +1739,16 @@ to the storage and the coordinator but does not own them; the engine that opens 
 This assembly contains
 no local pager, journal, transaction manager, or model-lock implementation.
 
-#### Catalog: Metadata disk format, version 1
+#### Catalog: Metadata disk format, version 2
 
 Every record is one slotted-page record in the owner-zero record space. Multibyte numeric
 values use little endian. Offsets are zero based. All records begin with the shared 16-byte
 `RecordVersionStamp`: unsigned 64-bit writer sequence at offset 0, unsigned 64-bit deleter
 sequence at offset 8; zero deleter means no tombstone. Offset 16 is the one-byte record kind
-(`1` container, `2` blob); offset 17 is the one-byte format version (`1`).
+(`1` container, `2` blob); offset 17 is the one-byte format version (`2`).
+Before recovery writes, `BlobDatabase.EnsureFormats` decodes these records through
+`BlobCatalogCodec`. The engine refuses unsupported versions with `CB06006` and
+has no upgrade path.
 
 Strings consist of a signed 32-bit UTF-8 byte length followed by exactly that many bytes;
 `-1` represents null. UTF-8 is strict. Names must be non-null and contain a non-whitespace
@@ -1741,7 +1772,7 @@ Identities cannot be empty. All fields below occur sequentially starting at offs
 | Entity tag | Unsigned 64-bit value |
 | Created time | Signed 64-bit UTC ticks since 0001-01-01, then signed 16-bit offset minutes |
 | Modified time | Same 10-byte encoding as created time |
-| Content checksum | Unsigned 32-bit CRC-32 |
+| Content checksum | Unsigned 32-bit CRC-32C |
 | Head location | Unsigned 64-bit packed chunk record reference, as defined by Blob.Storage |
 
 A head of zero is valid exactly when content length is zero. There is no trailing padding or
@@ -1814,8 +1845,7 @@ identity or visibility proofs: visibility is per record, and every chunk bracket
 runs under the coordinator's apply gate. A full 8,064-byte chunk still takes a
 page alone; the partly filled page it passes over is not revisited until the
 kernel tracks partial free space (Database.Storage DESIGN.md, "Per-owner record
-chains"). A file written with per-transaction owners needs no migration: its
-chunks stay readable, and its pages simply take no new chunks.
+chains").
 
 Every integer in a chunk record is unsigned little-endian unless stated otherwise.
 The chunk format is version 1:
@@ -1834,23 +1864,27 @@ A packed location contains the page number in its high 48 bits and the zero-base
 slot in its low 16 bits. Data pages start at page 1, so zero is an unambiguous null
 location. The maximum record is 8092 bytes: 8064 content bytes and the 28-byte
 chunk header. There is no padding inside a record. No empty chunk is emitted.
-Empty content is represented by a zero head, zero length, and zero CRC-32.
+Empty content is represented by a zero head, zero length, and zero CRC-32C.
 
-The catalog stores the head, signed nonnegative 64-bit total length, and IEEE
-CRC-32. The CRC uses reflected polynomial `0xEDB88320`, initial register
-`0xFFFFFFFF`, and final complement; ASCII `123456789` yields `0xCBF43926`.
-The checksum describes content bytes only, in chain order. A read checks page
+The catalog stores the head, signed nonnegative 64-bit total length, and CRC-32C
+of all content bytes in chain order. Both streams use the shared `Crc32C`
+implementation (Castagnoli, reflected polynomial `0x82F63B78`, initial value
+`0xFFFFFFFF` and final XOR `0xFFFFFFFF`). A read checks page
 CRC through the kernel, validates each chunk's kind/version/length/link, and
 checks the complete content checksum when it reaches the catalog length. Early
 termination, an extra link after the declared length, a cycle, or a checksum
 mismatch is corruption. Closing a partially consumed download does not claim
 that the unread suffix's aggregate checksum was checked.
 
+On x64 Linux with SSE4.2, writing and fully verifying one 64 MiB blob in memory
+took 815.86 ms with IEEE CRC-32 and 550.84 ms with CRC-32C (process CPU 827.56
+and 557.65 ms respectively, medians of 15 [Release measurements](../../Assimalign.Cohesion.Database.Storage/docs/DESIGN.md#content-checksum-measurements)).
+
 The head references the first chunk; every nonfinal chunk references the next.
 
 ```mermaid
 flowchart TD
-    Meta["Catalog metadata: head, length, CRC-32"] --> A["Chunk: stamp, next, content"]
+    Meta["Catalog metadata: head, length, CRC-32C"] --> A["Chunk: stamp, next, content"]
     A --> B["Chunk: stamp, next, content"]
     B --> C["Final chunk: stamp, zero next, content"]
 ```
@@ -1976,6 +2010,10 @@ terminal wire behavior. An internal format-refusal marker preserves that identit
 original message gains page/slot context. Malformed current-format metadata still carries
 located CK06003. No public type/member, format version or frame is added by this distinction.
 
+Container names, blob names and content types use strict UTF-8. Invalid bytes in
+these fields raise `CB06006` in the catalog with `CK06003` identifying the page
+and slot. Blob contents remain opaque bytes.
+
 ## Shared server options and TCP composition (#1391, D7 B)
 
 The five sealed model server-options types derive from root DatabaseServerOptions. The base owns
@@ -2073,12 +2111,12 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-## Model failure producer completion
+## Engine failure diagnostics
 
-Previously uncoded engine refusals now attach an Error diagnostic at their producer. Exception
-types and message detail are preserved; the code stays in Diagnostics. These refusals have no
-statement span, so Start and End remain absent. Existing argument, disposal and cancellation
-exceptions retain their identity, and transaction disposal retains its original abort cause.
+The engine attaches an Error diagnostic to each of the following failures. The code lives
+in `Diagnostics`. These failures have no statement span, so `Start` and `End` are absent.
+Argument, disposal and cancellation exceptions retain their identity. Transaction disposal
+retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |

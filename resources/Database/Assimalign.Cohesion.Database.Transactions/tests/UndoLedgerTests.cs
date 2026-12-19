@@ -73,13 +73,29 @@ public sealed class UndoLedgerTests
         pool.Returned.ShouldBe(5);
     }
 
+    [Theory(DisplayName = "Cohesion Test [Database.Transactions] - A configured undo limit must be positive")]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Construct_NonPositiveUndoLimit_ShouldRefuse(int limit)
+    {
+        // Arrange
+        using var storage = new UndoTestStorage();
+
+        // Act
+        var error = Should.Throw<ArgumentOutOfRangeException>(() => new TransactionCoordinator(
+            storage, storage.Log, storage.Records, static (_, _) => new ValueTask<long>(0), limit));
+
+        // Assert
+        error.ParamName.ShouldBe("undoLedgerLimit");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Transactions] - Combined ledger limit refuses rows, keys and memory independently per writer")]
     public async Task Record_LimitReached_ShouldRejectBeforePublication()
     {
         // Arrange
         using var storage = new UndoTestStorage();
         await using var coordinator = new TransactionCoordinator(storage, storage.Log, storage.Records,
-            static (_, _) => new ValueTask<long>(0), (UndoLedger.ChunkSize, static _ => new InvalidOperationException()));
+            static (_, _) => new ValueTask<long>(0), UndoLedger.ChunkSize);
         var store = coordinator.VersionStore;
         var first = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
         var second = await coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
@@ -92,11 +108,11 @@ public sealed class UndoLedgerTests
 
         // Act
         bool changed = false;
-        Should.Throw<InvalidOperationException>(() =>
+        Should.Throw<TransactionUndoLimitException>(() =>
             coordinator.ApplyMemoryChange(first, index, () => changed = true, CancellationToken.None));
-        Should.Throw<InvalidOperationException>(() => store.RecordCreated(first.Sequence, (PageId)1, 2));
-        Should.Throw<InvalidOperationException>(() => store.RecordTombstoned(first.Sequence, (PageId)1, 2));
-        Should.Throw<InvalidOperationException>(() =>
+        Should.Throw<TransactionUndoLimitException>(() => store.RecordCreated(first.Sequence, (PageId)1, 2));
+        Should.Throw<TransactionUndoLimitException>(() => store.RecordTombstoned(first.Sequence, (PageId)1, 2));
+        Should.Throw<TransactionUndoLimitException>(() =>
             store.RecordIndexEntryTombstoned(first.Sequence, index, new byte[] { 1 }, 42));
         store.RecordCreated(second.Sequence, (PageId)1, 3);
 
@@ -113,7 +129,7 @@ public sealed class UndoLedgerTests
     public void Append_CrossChunkFields_ShouldRoundTripInBothDirections()
     {
         // Arrange
-        using var ledger = new UndoLedger(UndoLedger.DefaultLimit, null, ArrayPool<byte>.Shared);
+        using var ledger = new UndoLedger(UndoLedger.DefaultLimit, ArrayPool<byte>.Shared);
         var adapter = new Probe(1);
         const ulong reference = 0x8877665544332211UL;
         var source = Enumerable.Range(0, 2 * UndoLedger.ChunkSize).Select(i => (byte)i).ToArray();
@@ -148,7 +164,7 @@ public sealed class UndoLedgerTests
     public void Append_MixedAdapters_ShouldRetainOnlyLiveSideSlots()
     {
         // Arrange
-        using var ledger = new UndoLedger(UndoLedger.DefaultLimit, null, ArrayPool<byte>.Shared);
+        using var ledger = new UndoLedger(UndoLedger.DefaultLimit, ArrayPool<byte>.Shared);
         var first = new Probe(1000);
         ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 0, first));
         ledger.Append(new(UndoLedger.Kind.IndexEntryCreated, 0, new Probe()));
@@ -180,19 +196,15 @@ public sealed class UndoLedgerTests
     {
         // Arrange
         var pool = new CountingPool();
-        long observed = -1;
-        using var ledger = new UndoLedger(2 * UndoLedger.ChunkSize, bytes =>
-        {
-            observed = bytes;
-            return new InvalidOperationException();
-        }, pool);
+        using var ledger = new UndoLedger(2 * UndoLedger.ChunkSize, pool);
 
         // Act
-        Should.Throw<InvalidOperationException>(() => ledger.Append(new UndoLedger.Entry(
+        var failure = Should.Throw<TransactionUndoLimitException>(() => ledger.Append(new UndoLedger.Entry(
             UndoLedger.Kind.IndexEntryCreated, 1, new Probe(), new byte[UndoLedger.ChunkSize])));
 
         // Assert
-        observed.ShouldBe((long)CountingPool.Capacity);
+        failure.Limit.ShouldBe(2L * UndoLedger.ChunkSize);
+        failure.ChargedBytes.ShouldBe((long)CountingPool.Capacity);
         pool.Returned.ShouldBe(2);
         pool.Live.ShouldBe(0);
         ledger.Bytes.ShouldBe(0L);

@@ -187,7 +187,7 @@ public sealed class KeyValueFunctionTests
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Functions: database and statement cancellation retain identity; application faults are coded")]
     public void Invoke_CallbackFailures_ShouldPreserveDatabaseOrCancellationAndCodeApplicationFaults()
     {
-        Exception[] failures = [new DatabaseException("original"), new StorageCorruptionException("storage"), new IOException("device"), new TimeoutException("timeout")];
+        Exception[] failures = [DatabaseException.CreateEngineFailure("CV05003", "original"), new StorageCorruptionException("storage"), new IOException("device"), new TimeoutException("timeout")];
         foreach (Exception failure in failures)
         {
             var function = new ConstantKeyValueFunction("fault", DatabaseType.Int64, () => throw failure);

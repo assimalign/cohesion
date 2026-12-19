@@ -9,5 +9,8 @@ internal sealed record StorageRecoveryAnalysis(
     long LastLsn,
     long MaxSequence,
     long CheckpointLsn,
-    IReadOnlySet<long> Committed,
-    IReadOnlyDictionary<long, StorageRecoveryPagePlan> Pages);
+    StorageRecoverySequences Sequences,
+    IReadOnlyDictionary<long, StorageRecoveryPagePlan> Pages)
+{
+    internal IReadOnlySet<long> Committed => Sequences.Committed;
+}

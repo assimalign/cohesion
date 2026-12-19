@@ -22,6 +22,27 @@ var parameters = new Dictionary<string, object?> { ["xs"] = Enumerable.Range(0, 
 int checks = 0;
 
 await CheckVectorSubstrate();
+var embedding = DatabaseVector.Create(Enumerable.Range(0, 2000).Select(i => (float)i).ToArray());
+var location = GraphPoint.Create(4979, 12, 34, 56);
+foreach (object value in new object[] { embedding, location })
+{
+    if (!value.Equals(GraphValueCodec.Decode(GraphValueCodec.Encode(value))))
+    { throw new InvalidOperationException("Graph value codec mismatch."); }
+    checks++;
+}
+parameters["embedding"] = embedding;
+parameters["location"] = location;
+await session.ExecuteAsync("INSERT (:TypedSmoke {v:$embedding,p:point({longitude:12,latitude:34,height:56})})", parameters, CancellationToken.None);
+await Check("MATCH (n:TypedSmoke) RETURN n.v=$embedding,n.p=$location,n.p.srid,n.p.height,vector([1])=vector([1])", [[1,1,4979,56,1]]);
+await session.ExecuteAsync("CREATE VECTOR INDEX nearest FOR (n:TypedSmoke) ON n.v OPTIONS {dimension:2000}", cancellationToken: CancellationToken.None);
+await Check("MATCH (n) SEARCH n IN (VECTOR INDEX nearest FOR $embedding LIMIT 1) SCORE AS s RETURN s=vector.similarity.cosine(n.v,$embedding)", [[1]]);
+await session.ExecuteAsync("DROP INDEX nearest", cancellationToken: CancellationToken.None);
+await session.ExecuteAsync("CREATE POINT INDEX position FOR (n:TypedSmoke) ON (n.p)", cancellationToken: CancellationToken.None);
+await Check("MATCH (n:TypedSmoke) WHERE point.distance(n.p,$location)<=0 RETURN point.withinBBox(n.p,$location,$location)", [[1]]);
+await session.ExecuteAsync("DROP INDEX position", cancellationToken: CancellationToken.None);
+await session.ExecuteAsync("MATCH (n:TypedSmoke) DELETE n", cancellationToken: CancellationToken.None);
+parameters.Remove("embedding");
+parameters.Remove("location");
 
 var renderedPath = GraphQueryRequest.FromGql("MATCH p = SHORTEST 2 WALK GROUPS ((a WHERE a.k>0)->{0,3}(b) WHERE a.k<>b.k) RETURN p")
     .Statement.GqlExpression.Matches[0].ToString();
@@ -52,6 +73,9 @@ await Check("MATCH (n:TextSmoke) WHERE n.p STARTS WITH 'abc' RETURN n.k ORDER BY
 await Check("MATCH (n:TextSmoke) WHERE n.p='abcd' RETURN n.k", [[2L]]);
 await Check("MATCH (n:TextSmoke) WHERE n.p CONTAINS '😀😀' RETURN n.k", [[3L]]);
 await session.ExecuteAsync("DROP INDEX text_smoke", cancellationToken: CancellationToken.None);
+await session.ExecuteAsync("CREATE FULLTEXT INDEX ranked FOR (n:TextSmoke) ON EACH [n.p]", cancellationToken: CancellationToken.None);
+await Check("MATCH (n) SEARCH n IN (FULLTEXT INDEX ranked FOR 'ABCD' LIMIT 1) SCORE AS s RETURN n.k, s>0", [[2L,1L]]);
+await session.ExecuteAsync("DROP INDEX ranked", cancellationToken: CancellationToken.None);
 await Check("FOR x IN [1,1] RETURN x UNION FOR x IN [1,2] RETURN x", [[1L],[2L]]);
 await Check("RETURN 1 AS x UNION DISTINCT RETURN 1.0 AS x UNION RETURN 2 AS x", [[1L],[2L]]);
 await Check("FOR x IN [1,1,2] RETURN x EXCEPT ALL RETURN 1 AS x", [[1L],[2L]]);
@@ -271,7 +295,7 @@ foreach (string query in new[] { "INSERT (:SchemaSmoke)", "MATCH (n:SchemaSmoke)
     checks++;
 }
 if ((await schema.GetConstraintsAsync(CancellationToken.None)).Count != 2 ||
-    (await schema.FindIndexAsync("schema_index", CancellationToken.None))?.LabelId != schemaLabel)
+    (await schema.FindIndexAsync("schema_index", CancellationToken.None))?.DefinitionIds[0] != schemaLabel)
 { throw new InvalidOperationException("Named schema AOT discovery failed."); }
 checks++;
 await schema.DropConstraintAsync("schema_exists", CancellationToken.None);

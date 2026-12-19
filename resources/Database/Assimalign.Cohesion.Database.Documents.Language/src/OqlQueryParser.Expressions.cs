@@ -303,6 +303,10 @@ public sealed partial class OqlQueryParser
 
             return new OqlParameterExpression(start.Text[1..], Span(start, start));
         }
+        if (_geoObject && Current.Type == TokenType.QuotedIdentifier)
+        {
+            return new OqlLiteralExpression(OptionString(), Span(start, start));
+        }
         if (Take(TokenType.String))
         {
             return new OqlLiteralExpression(Unquote(start.Text), Span(start, start));
@@ -343,7 +347,20 @@ public sealed partial class OqlQueryParser
                     do
                     {
                         var argument = Current;
-                        arguments.Add(function == "SEARCH" && arguments.Count == 2 ? SearchOption("index") : ParseExpression());
+                        if (arguments.Count == 2 && function is ("VECTOR_DISTANCE" or "KNN_DISTANCE" or "APPROX_VECTOR_DISTANCE" or "ANN_DISTANCE")
+                            && OptionString() is string metric)
+                        { arguments.Add(new OqlLiteralExpression(metric, Span(argument, argument))); }
+                        else if (arguments.Count == 1 && Current.Type == TokenType.LeftBrace &&
+                            function is "GEO_DISTANCE" or "GEO_WITHIN" or "GEO_INTERSECTS" or "GEO_WITHIN_DISTANCE")
+                        {
+                            // The normal OQL object constructor also accepts double-quoted
+                            // string values here. Types owns all GeoJSON interpretation.
+                            bool previous = _geoObject;
+                            _geoObject = true;
+                            try { arguments.Add(ParseExpression()); }
+                            finally { _geoObject = previous; }
+                        }
+                        else { arguments.Add(function == "SEARCH" && arguments.Count == 2 ? SearchOption("index") : ParseExpression()); }
                         if (!Failed && function == "SEARCH" && arguments.Count == 2 &&
                             arguments[1] is not (OqlLiteralExpression { Value: string } or OqlParameterExpression))
                         { Error("CD02029", ErrorMessages.SearchArgument, argument); }
@@ -434,14 +451,14 @@ public sealed partial class OqlQueryParser
         return new OqlLiteralExpression(null, Span(start, start));
     }
 
-    // Double quotes denote strings only in these two JSON option objects.
+    // JSON option objects and the vector metric position accept double-quoted strings.
     private OqlObjectExpression SearchOption(string key)
     {
         var start = Current;
-        if (Take(TokenType.LeftBrace) && StringValue() is string name && name == key && Take(TokenType.Colon))
+        if (Take(TokenType.LeftBrace) && OptionString() is string name && name == key && Take(TokenType.Colon))
         {
             var token = Current;
-            if (StringValue() is string value && Take(TokenType.RightBrace))
+            if (OptionString() is string value && Take(TokenType.RightBrace))
             {
                 var literal = new OqlLiteralExpression(value, Span(token, token));
                 return new OqlObjectExpression([new(key, literal)], Span(start, Previous));
@@ -449,15 +466,15 @@ public sealed partial class OqlQueryParser
         }
         Error("CD02029", string.Format(CultureInfo.CurrentCulture, ErrorMessages.SearchOption, key), Current);
         return new OqlObjectExpression([], Span(start, start));
+    }
 
-        string? StringValue()
-        {
-            var token = Current;
-            if (Take(TokenType.String)) { return Unquote(token.Text); }
-            if (Take(TokenType.QuotedIdentifier))
-            { return token.Text[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal); }
-            return null;
-        }
+    private string? OptionString()
+    {
+        var token = Current;
+        if (Take(TokenType.String)) { return Unquote(token.Text); }
+        if (Take(TokenType.QuotedIdentifier))
+        { return token.Text[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal); }
+        return null;
     }
 
     private OqlPathExpression ParseDocumentPath()

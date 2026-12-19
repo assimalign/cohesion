@@ -45,6 +45,8 @@ const sqlFixture = buildFixture("../../resources/Database/Assimalign.Cohesion.Da
     "Assimalign.Cohesion.Database.SampleHost");
 const blobFixture = buildFixture("../../tooling/Ide/Assimalign.Cohesion.Ide.Database/fixtures",
     "Assimalign.Cohesion.Ide.Database.BlobFixture");
+const webFixture = buildFixture("../../tooling/Ide/Assimalign.Cohesion.Ide.Web/fixtures",
+    "Assimalign.Cohesion.Ide.Web.WebFixture");
 process.loadEnvFile(new URL("./vscode-test.env", import.meta.url));
 const vscodeExecutablePath = await downloadVSCode(process.env.VSCODE_TEST_VERSION);
 const extensionDevelopmentPath = process.env.COHESION_VSCODE_EXTENSION_PATH ?? process.cwd();
@@ -69,6 +71,7 @@ function startFixture(executable, args) {
 
 const sample = startFixture(sqlFixture, ["--Sample:TestHandshake=true", "--Sample:DataPath=" + join(home, "data")]);
 const blobs = startFixture(blobFixture, [join(home, "blobs")]);
+const web = startFixture(webFixture, []);
 
 async function ready() {
     for await (const line of sample.lines) {
@@ -78,19 +81,27 @@ async function ready() {
             }
             const run = join(windows ? process.env.USERPROFILE : home, ".cohesion", "run");
             for (let attempt = 0; attempt < 100; attempt++) {
-                const files = await readdir(run).catch(error => {
+                const folders = await readdir(run, { withFileTypes: true }).catch(error => {
                     if (error.code !== "ENOENT") throw error;
                     return [];
                 });
-                if (files.some(file => file.startsWith(sample.child.pid + "-") && file.endsWith(".json"))) {
+                if (folders.some(folder => folder.isDirectory() && folder.name.startsWith(sample.child.pid + "-") &&
+                    existsSync(join(run, folder.name, "manifest.json")) && existsSync(join(run, folder.name, "database.json")))) {
                     return;
                 }
                 await delay(100);
             }
-            throw new Error("Missing SampleHost connection file.");
+            throw new Error("Missing SampleHost development files.");
         }
     }
     throw new Error("SampleHost exited before READY.");
+}
+
+async function webReady() {
+    for await (const line of web.lines) {
+        if (line === "READY") return;
+    }
+    throw new Error("Web fixture exited before READY.");
 }
 
 async function blobPort() {
@@ -119,10 +130,11 @@ try {
     const timeout = setTimeout(() => {
         sample.lines.close();
         blobs.lines.close();
+        web.lines.close();
     }, 45000);
     let port;
     try {
-        [port] = await Promise.all([blobPort(), ready()]);
+        [port] = await Promise.all([blobPort(), ready(), webReady()]);
     } finally {
         clearTimeout(timeout);
     }
@@ -148,7 +160,7 @@ try {
     });
 } finally {
     try {
-        await Promise.all([stopFixture(sample), stopFixture(blobs)]);
+        await Promise.all([stopFixture(sample), stopFixture(blobs), stopFixture(web)]);
     } finally {
         await rm(home, { recursive: true, force: true, maxRetries: 5 });
     }

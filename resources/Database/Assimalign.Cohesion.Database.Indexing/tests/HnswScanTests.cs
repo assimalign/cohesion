@@ -9,6 +9,8 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Indexing.Internal;
 using Assimalign.Cohesion.Database.Indexing.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Indexing.Tests;
@@ -400,7 +402,124 @@ public sealed class HnswScanTests
     [InlineData(true)]
     public async Task ReadBatchAsync_PhysicalRollbackOfNewElementPage_ShouldSkipOnlyValidVacancies(bool damagePage)
     {
+        // Arrange and act
         await using var harness = new IndexTestHarness();
+        var (graph, reader, queued, element) = await QueueRolledBackPageAsync(harness);
+        await using var scan = queued;
+
+        // Assert
+        if (damagePage)
+        {
+            // Reuse the released address for a malformed page of this graph.
+            using var damage = harness.Storage.BeginTransaction();
+            using (var pin = harness.Storage.AllocatePageForWrite(damage, PageType.Index, HnswTestModel.Owner))
+            {
+                pin.Id.Value.ShouldBe(element);
+                pin.Page.AsBodySpan()[3] = 1;
+                pin.MarkDirty();
+            }
+            damage.Commit();
+            var failure = await Should.ThrowAsync<IndexCorruptionException>(async () => await DrainAsync(scan));
+            failure.PageId.ShouldBe(element);
+
+            // An invalid owner on a fresh edge is still corruption, even though
+            // a scan may skip a previously queued address after reassignment.
+            await AssertFreshForeignLinkFailsAsync(harness, graph, reader);
+        }
+        else { (await DrainAsync(scan)).ShouldBe(new VectorMatch[] { new(1, 20) }); }
+        await harness.Manager.CommitAsync(reader);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: resume skips a queued page now held by a different owner")]
+    public async Task ReadBatchAsync_ReassignedElementPage_ShouldSkipForeignOwner()
+    {
+        // Arrange
+        await using var harness = new IndexTestHarness();
+        var (_, reader, queued, element) = await QueueRolledBackPageAsync(harness);
+        await using var scan = queued;
+        using (var other = harness.Storage.BeginTransaction())
+        {
+            using (var pin = harness.Storage.AllocatePageForWrite(other, PageType.Index, HnswTestModel.Owner + 1))
+            {
+                pin.Id.Value.ShouldBe(element);
+                pin.Page.AsBodySpan().Fill(0xff);
+                pin.MarkDirty();
+            }
+            other.Commit();
+        }
+
+        // Act
+        var rest = await DrainAsync(scan);
+
+        // Assert
+        rest.ShouldBe(new VectorMatch[] { new(1, 20) });
+        await harness.Manager.CommitAsync(reader);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: resume skips a queued page this index reused as a reference dictionary node")]
+    public async Task ReadBatchAsync_ElementPageReusedAsDictionaryNode_ShouldSkipCandidate()
+    {
+        // Arrange. The same owner takes the returned address for a B+Tree node,
+        // as the graph's reference dictionary does when it grows.
+        await using var harness = new IndexTestHarness();
+        var (_, reader, queued, element) = await QueueRolledBackPageAsync(harness);
+        await using var scan = queued;
+        using (var growth = harness.Storage.BeginTransaction())
+        {
+            using (var pin = harness.Storage.AllocatePageForWrite(growth, PageType.Index, HnswTestModel.Owner))
+            {
+                pin.Id.Value.ShouldBe(element);
+                BTreeNode.Initialize(pin.Page.AsBodySpan(), BTreeNode.LeafKind);
+                pin.MarkDirty();
+            }
+            growth.Commit();
+        }
+
+        // Act
+        var rest = await DrainAsync(scan);
+
+        // Assert
+        rest.ShouldBe(new VectorMatch[] { new(1, 20) });
+        await harness.Manager.CommitAsync(reader);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Indexing] - HNSW: resume never expands the new occupant of a returned page as the old candidate")]
+    public async Task ReadBatchAsync_ReissuedElementPage_ShouldDiscardOldCandidate()
+    {
+        // Arrange. Each page has one element slot at this dimension.
+        await using var harness = new IndexTestHarness();
+        var (graph, reader, queued, element) = await QueueRolledBackPageAsync(harness);
+        await using var scan = queued;
+        var values = new float[2000];
+        values[0] = 50;
+        var replacement = await harness.BeginAsync();
+        var current = await graph.InsertAsync(replacement, 3, DatabaseVector.Create(values));
+        current.Element.ShouldBe(element);
+        values[0] = 70;
+        var witness = await graph.InsertAsync(replacement, 4, DatabaseVector.Create(values));
+        graph.Latch.EnterWrite();
+        try
+        {
+            // Expanding the reissued address would visit its new successor.
+            graph.Pages.ReadState(current.Element).Newer.ShouldBe(witness.Element);
+            graph.Pages.ReadState(current.Element).Reference.ShouldBe(3UL);
+        }
+        finally { graph.Latch.ExitWrite(); }
+        await harness.CommitAsync(replacement);
+
+        // Act
+        var resumed = await scan.ReadBatchAsync(1);
+
+        // Assert before a fresh edge can legitimately discover the replacement.
+        resumed.ToArray().ShouldBe(new VectorMatch[] { new(1, 20) });
+        scan.BaseVisited.ShouldBe(3);
+        (await DrainAsync(scan)).ShouldBeEmpty();
+        await harness.Manager.CommitAsync(reader);
+    }
+
+    private static async Task<(HnswIndex Graph, TransactionContext Reader, HnswScan Scan, long Element)> QueueRolledBackPageAsync(
+        IndexTestHarness harness)
+    {
         var (_, graph) = await HnswTestModel.CreateAsync(harness, 2000);
         var query = DatabaseVector.Create(new float[2000]);
         var values = new float[2000];
@@ -413,28 +532,38 @@ public sealed class HnswScanTests
         values[0] = 5;
         var unseen = await graph.InsertAsync(change, 2, DatabaseVector.Create(values));
         var reader = await harness.Manager.BeginAsync();
-        await using var scan = graph.OpenScan(reader.Snapshot, query, efSearch: 1);
+        var scan = graph.OpenScan(reader.Snapshot, query, efSearch: 1);
         (await scan.ReadBatchAsync(1)).ToArray().ShouldBe(new VectorMatch[] { new(6, 0) });
         scan.BaseVisited.ShouldBe(3);
 
         await harness.RollbackAsync(change);
 
-        using (var blank = harness.Storage.PageManager.GetPage(unseen.Element))
-        { blank.Page.AsBodySpan().IndexOfAnyExcept((byte)0).ShouldBe(-1); }
-        if (damagePage)
+        harness.Storage.FreeSpaceMap.IsAllocated(unseen.Element).ShouldBeFalse();
+        return (graph, reader, scan, unseen.Element);
+    }
+
+    private static async Task AssertFreshForeignLinkFailsAsync(IndexTestHarness harness, HnswIndex graph, TransactionContext reader)
+    {
+        using var damage = harness.Storage.BeginTransaction();
+        long foreign;
+        graph.Latch.EnterWrite();
+        try
         {
-            using var damage = harness.Storage.BeginTransaction();
-            using (var pin = harness.Storage.OpenPageForWrite(damage, unseen.Element))
-            {
-                pin.Page.AsBodySpan()[3] = 1;
-                pin.MarkDirty();
-            }
-            damage.Commit();
-            var failure = await Should.ThrowAsync<IndexCorruptionException>(async () => await DrainAsync(scan));
-            failure.PageId.ShouldBe(unseen.Element);
+            long entry = graph.Pages.ReadHead().Entry;
+            using var source = harness.Storage.PageManager.GetPage(entry);
+            using var target = harness.Storage.AllocatePageForWrite(damage, PageType.Index, HnswTestModel.Owner + 1);
+            foreign = target.Id.Value;
+            source.Page.AsBodySpan().CopyTo(target.Page.AsBodySpan());
+            target.MarkDirty();
+            graph.Pages.SetNeighbors(damage, entry, 0, [foreign]);
         }
-        else { (await DrainAsync(scan)).ShouldBe(new VectorMatch[] { new(1, 20) }); }
-        await harness.Manager.CommitAsync(reader);
+        finally { graph.Latch.ExitWrite(); }
+        var failure = await Should.ThrowAsync<IndexCorruptionException>(async () =>
+        {
+            await using var fresh = graph.OpenScan(reader.Snapshot, DatabaseVector.Create(new float[2000]), efSearch: 1);
+            await DrainAsync(fresh);
+        });
+        failure.PageId.ShouldBe(foreign);
     }
 
     private static async Task<List<VectorMatch>> DrainAsync(HnswScan scan)

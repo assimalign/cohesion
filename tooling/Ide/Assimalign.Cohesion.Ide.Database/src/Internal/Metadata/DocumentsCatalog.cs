@@ -4,12 +4,13 @@ using System.Linq;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
-internal sealed record DocumentsCatalog(ImmutableArray<DocumentCollectionMetadata> Collections, bool HasMetadata);
+internal sealed record DocumentsCatalog(ImmutableArray<DocumentCollectionMetadata> Collections);
 
-internal sealed record DocumentCollectionMetadata(string Name, string? Catalog = null, string? Owner = null,
-    string? OwningSchema = null, int IndexCount = 0, ImmutableArray<DocumentIndexMetadata> Indexes = default);
+internal sealed record DocumentCollectionMetadata(string Name, string Catalog, string Owner,
+    string? OwningSchema, int IndexCount, ImmutableArray<DocumentIndexMetadata> Indexes);
 
-internal sealed record DocumentIndexMetadata(string Name, string Paths, bool Unique, bool IncludeMissing);
+internal sealed record DocumentIndexMetadata(string Name, string Kind, string Paths, bool Unique, bool IncludeMissing,
+    string? Analyzer, int? Dimension, string? Similarity, double? Min, double? Max, int? Bits);
 
 internal sealed record DocumentFieldSample(int? SampledDocuments, bool? SampleComplete, bool? PathListComplete,
     FrozenDictionary<string, ImmutableArray<DocumentFieldMetadata>> Children)

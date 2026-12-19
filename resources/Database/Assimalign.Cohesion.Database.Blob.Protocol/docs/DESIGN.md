@@ -34,12 +34,17 @@ Blob supports container listing (75–76) and statistics (77–78) on every conn
 | 70 | `Delete` | Container and blob name |
 | 71 | `GetProperties` | Container and blob name |
 | 72 | `List` | Container and blob name prefix |
-| 73 | `Properties` | One blob's catalog metadata |
+| 73 | `Properties` | One blob's catalog metadata, ending with its content CRC-32C |
 | 74 | `OperationComplete` | Nonnegative big-endian Int64 result count |
 | 75 | `ListContainers` | Empty |
 | 76 | `ContainerProperties` | Container name, UInt8 owner, and owning schema name when the owner is `1` |
 | 77 | `GetContainerStatistics` | Container name |
 | 78 | `ContainerStatistics` | Int64 blob count, Int64 total content bytes, and Int64 last-modified UTC ticks for a positive count |
+
+`BlobPropertiesMessage` ends with the CRC-32C of the complete blob as a big-endian UInt32.
+To verify a download, process the concatenated `Chunk` payloads in order, excluding frame headers
+and metadata. Use Castagnoli with reflected polynomial `0x82F63B78`, initial value `0xFFFFFFFF`
+and final XOR `0xFFFFFFFF`. The ASCII bytes `123456789` give `0xE3069283`.
 
 `ListContainers` is a client request for the handshake database. The server sends one
 `ContainerProperties` frame per visible container in ordinal name order, followed by

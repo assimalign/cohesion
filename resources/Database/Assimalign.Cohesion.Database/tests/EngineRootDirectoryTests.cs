@@ -26,6 +26,49 @@ public sealed class EngineRootDirectoryTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "cohesion-root-mode-" + Guid.NewGuid().ToString("N"));
     private const UnixFileMode ownerMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
+    [Theory(DisplayName = "Cohesion Test [Database] - Enumeration across models preserves names and order after restart and honors cancellation and disposal")]
+    [InlineData("Sql")]
+    [InlineData("KeyValuePair")]
+    [InlineData("Documents")]
+    [InlineData("Graph")]
+    [InlineData("Blob")]
+    public async Task GetDatabasesAsync_AfterRestart_ShouldRecoverInOrderAndHonorCancellationAndDisposal(string model)
+    {
+        // Arrange
+        string[] expected = ["alpha", "Bravo", "zulu"];
+        await using (var first = Create(model, _root))
+        {
+            await first.CreateDatabaseAsync("zulu", CancellationToken.None);
+            await first.CreateDatabaseAsync("Bravo", CancellationToken.None);
+            await first.CreateDatabaseAsync("alpha", CancellationToken.None);
+            var original = await first.GetDatabasesAsync().ToArrayAsync();
+            original.Select(database => database.Name.ToString()).ShouldBe(expected);
+        }
+
+        // Act
+        await using var engine = Create(model, _root);
+        engine.OpenDatabases.ShouldBeEmpty();
+        engine.TryGetDatabase("alpha", out _).ShouldBeFalse();
+        var restarted = await engine.GetDatabasesAsync().ToArrayAsync();
+
+        // Assert
+        restarted.Select(database => database.Name.ToString()).ShouldBe(expected);
+        engine.OpenDatabases.Count.ShouldBe(expected.Length);
+
+        using var cancellation = new CancellationTokenSource();
+        await using var sequence = engine.GetDatabasesAsync(cancellation.Token).GetAsyncEnumerator();
+        (await sequence.MoveNextAsync()).ShouldBeTrue();
+        cancellation.Cancel();
+        var failure = await Should.ThrowAsync<OperationCanceledException>(async () => await sequence.MoveNextAsync());
+        failure.CancellationToken.ShouldBe(cancellation.Token);
+        Should.Throw<OperationCanceledException>(() => engine.GetDatabasesAsync(cancellation.Token));
+
+        var deferred = engine.GetDatabasesAsync();
+        await engine.DisposeAsync();
+        Should.Throw<ObjectDisposedException>(() => engine.GetDatabasesAsync());
+        await Should.ThrowAsync<ObjectDisposedException>(async () => await deferred.ToArrayAsync());
+    }
+
     [UnixTheory(DisplayName = "Cohesion Test [Database] - Engine root: every file engine creates a Unix root as 0700")]
     [InlineData("Sql")]
     [InlineData("KeyValuePair")]

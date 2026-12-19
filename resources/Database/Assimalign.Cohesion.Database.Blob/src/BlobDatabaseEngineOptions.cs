@@ -20,6 +20,9 @@ namespace Assimalign.Cohesion.Database.Blob;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.BlobDatabaseEngineOptions.DebugView))]
 public sealed class BlobDatabaseEngineOptions
 {
+    /// <summary>Overrides the per-transaction undo byte limit for tests.</summary>
+    internal int? UndoLedgerLimit { get; set; }
+
     /// <summary>
     /// Gets or sets how commits reach stable storage. When unset, opening a
     /// database selects <see cref="StorageCommitDurability.Synchronous"/> for
@@ -210,6 +213,7 @@ public sealed class BlobDatabaseEngineOptions
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
+        UndoLedgerLimit = UndoLedgerLimit,
         TimeProvider = TimeProvider,
         RootPath = RootPath,
         StorageStrategy = StorageStrategy,

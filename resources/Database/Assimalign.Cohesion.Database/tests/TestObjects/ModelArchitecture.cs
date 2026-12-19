@@ -62,6 +62,21 @@ internal static class ModelArchitecture
         trees.ShouldContain(tree => GetLayer(tree.FilePath) == Layer.Storage);
         violations.ShouldBeEmpty(string.Join(Environment.NewLine, violations));
         VerifyDetection(references, frameworkAssemblies);
+        if (compilation.AssemblyName == "Assimalign.Cohesion.Database.Graph")
+        {
+            // Only the record codec consumes the point type. Other protocol types
+            // and other storage files still follow the ordinary dependency rule.
+            const string imports = "using Assimalign.Cohesion.Database.Graph.Protocol; ";
+            var probe = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(
+                CSharpSyntaxTree.ParseText(imports + "class GraphRecordCodec { GraphPoint Point; GraphNode Node; }",
+                    path: "/src/Internal/Storage/GraphRecordCodec.cs"),
+                CSharpSyntaxTree.ParseText(imports + "class Store { GraphPoint Point; }", path: "/src/Storage/Store.cs"));
+            probe.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+            var rejected = FindViolations(probe, frameworkAssemblies);
+            rejected.Length.ShouldBe(2);
+            rejected.ShouldContain(value => value.Contains("GraphRecordCodec.cs:", StringComparison.Ordinal) && value.EndsWith(".GraphNode", StringComparison.Ordinal));
+            rejected.ShouldContain(value => value.Contains("Store.cs:", StringComparison.Ordinal) && value.EndsWith(".GraphPoint", StringComparison.Ordinal));
+        }
     }
 
     private static string[] FindViolations(CSharpCompilation compilation, HashSet<string> frameworkAssemblies, HashSet<string>? outsideUsages = null)
@@ -70,6 +85,9 @@ internal static class ModelArchitecture
         foreach (SyntaxTree tree in compilation.SyntaxTrees)
         {
             Layer from = GetLayer(tree.FilePath);
+            var pointType = compilation.AssemblyName == "Assimalign.Cohesion.Database.Graph" &&
+                tree.FilePath.Replace('\\', '/').EndsWith("/src/Internal/Storage/GraphRecordCodec.cs", StringComparison.Ordinal)
+                ? compilation.GetTypeByMetadataName("Assimalign.Cohesion.Database.Graph.Protocol.GraphPoint") : null;
             SemanticModel model = compilation.GetSemanticModel(tree);
             foreach (SyntaxNode node in tree.GetRoot().DescendantNodesAndSelf())
             {
@@ -113,7 +131,8 @@ internal static class ModelArchitecture
                         if (!(from == Layer.Storage ? _storageAssemblies : _catalogAssemblies).Contains(assembly.Identity.Name)
                             // Graph.Storage already reached Types through its old Indexing reference.
                             && !(from == Layer.Storage && compilation.AssemblyName == "Assimalign.Cohesion.Database.Graph"
-                                && assembly.Identity.Name == "Assimalign.Cohesion.Database.Types"))
+                                && assembly.Identity.Name == "Assimalign.Cohesion.Database.Types")
+                            && !SymbolEqualityComparer.Default.Equals(owner, pointType))
                         {
                             Report($"{from} references disallowed assembly {assembly.Identity.Name} through type {owner.ToDisplayString()}");
                         }
@@ -161,8 +180,13 @@ internal static class ModelArchitecture
         // The Indexing Build module is kernel-owned Storage infrastructure even when
         // compiled into a model. Check its dependencies as Storage, never as unchecked infrastructure.
         if (normalized.Contains("/Assimalign.Cohesion.Database.Indexing/shared/Build/", StringComparison.Ordinal)) { return Layer.Storage; }
+        // Check the linked checksum as Storage. The journal recovery code also depends on FileSystem.
+        if (normalized.EndsWith("/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/Crc32C.cs", StringComparison.Ordinal)) { return Layer.Storage; }
         if (normalized.Contains("/src/Internal/Storage/", StringComparison.Ordinal) || normalized.Contains("/src/Storage/", StringComparison.Ordinal)) { return Layer.Storage; }
         if (normalized.Contains("/src/Internal/Catalog/", StringComparison.Ordinal) || normalized.Contains("/src/Catalog/", StringComparison.Ordinal)) { return Layer.Catalog; }
+        // Event throttles and their shared test assertions are infrastructure for every layer.
+        if (normalized.EndsWith("/Assimalign.Cohesion.Database/shared/EventThrottle/DatabaseEventThrottle.cs", StringComparison.Ordinal)
+            || normalized.EndsWith("/Assimalign.Cohesion.Database/shared/EventThrottleTests/EventThrottleAssertions.cs", StringComparison.Ordinal)) { return Layer.Infrastructure; }
         // Resources, assembly attributes and their generated accessors are shared infrastructure.
         if (normalized.Contains("/Properties/", StringComparison.Ordinal) || normalized.EndsWith("/ErrorMessages.g.cs", StringComparison.Ordinal) || normalized.EndsWith("/Resources.g.cs", StringComparison.Ordinal)
             || normalized.EndsWith(".AssemblyInfo.cs", StringComparison.Ordinal) || normalized.EndsWith(".AssemblyAttributes.cs", StringComparison.Ordinal)) { return Layer.Infrastructure; }
@@ -190,9 +214,13 @@ internal static class ModelArchitecture
         [
             CSharpSyntaxTree.ParseText("internal class Engine { internal static void Run() {} }", path: "/src/Engine.cs"),
             CSharpSyntaxTree.ParseText("internal class Shared { internal void Run() { Engine.Run(); } }", path: "/Assimalign.Cohesion.Database.Indexing/shared/Build/Probe.cs"),
+            CSharpSyntaxTree.ParseText("internal class Recovery { internal static void Run() {} }", path: "/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/StorageRecoveryJournal.cs"),
+            CSharpSyntaxTree.ParseText("internal class Checksum { internal void Run() { Recovery.Run(); } }", path: "/Assimalign.Cohesion.Database.Storage/shared/JournalFormat/Crc32C.cs"),
         ], references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         sharedProbe.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
-        FindViolations(sharedProbe, frameworkAssemblies).ShouldContain(value => value.Contains("Storage references Engine", StringComparison.Ordinal));
+        string[] sharedViolations = FindViolations(sharedProbe, frameworkAssemblies);
+        sharedViolations.ShouldContain(value => value.Contains("Probe.cs:1: Storage references Engine", StringComparison.Ordinal));
+        sharedViolations.ShouldContain(value => value.Contains("Crc32C.cs:1: Storage references Engine", StringComparison.Ordinal));
 
         // A matching namespace must not hide an outside assembly, including in generic arguments.
         var outside = CSharpCompilation.Create("Disallowed.Assembly",

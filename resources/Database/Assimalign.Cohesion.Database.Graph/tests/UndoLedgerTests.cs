@@ -10,6 +10,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Graph.Tests;
 
@@ -26,14 +27,14 @@ public sealed class UndoLedgerTests
         string[] words = ["green", "blue", "blue sky", "green sky"];
 
         // Act
-        string actual = await ReplayAsync(true);
-        string twin = await ReplayAsync(false);
+        var actual = await ReplayAsync(true);
+        var twin = await ReplayAsync(false);
 
         // Assert
         actual.ShouldBe(twin);
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actual))).ShouldBe(digest);
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actual.Rows))).ShouldBe(digest);
 
-        async Task<string> ReplayAsync(bool discard)
+        async Task<(string Rows, string Indexes)> ReplayAsync(bool discard)
         {
             var random = new Random(seed);
             var database = await engine.CreateDatabaseAsync(discard ? "subject" : "twin", CancellationToken.None);
@@ -69,13 +70,16 @@ public sealed class UndoLedgerTests
                 if (abort) { await transaction.RollbackAsync(); }
                 else { await transaction.CommitAsync(); }
             }
-            return await ScanAsync(session);
+            var rows = await ScanAsync(session);
+            var indexes = await ScanAsync(session, additionalIndexes: true);
+            indexes.ShouldContain("0,");
+            return (rows, indexes);
 
             async Task WriteAsync(int id, string word, bool insert = false)
             {
                 await session.ExecuteAsync(insert
-                    ? $"INSERT (:N {{k:{id},p:'{word}'}})"
-                    : $"MATCH (n:N) WHERE n.k={id} SET n.p='{word}'", cancellationToken: CancellationToken.None);
+                    ? $"INSERT (:N {{k:{id},p:'{word}',v:vector([{id + 1},{word.Length}])}})"
+                    : $"MATCH (n:N) WHERE n.k={id} SET n.p='{word}', n.v=vector([{id + 1},{word.Length}])", cancellationToken: CancellationToken.None);
             }
 
             async Task DeleteAsync(int id)
@@ -89,25 +93,29 @@ public sealed class UndoLedgerTests
     {
         await session.ExecuteAsync("CREATE INDEX by_k FOR (n:N) ON (n.k)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE TEXT INDEX words FOR (n:N) ON (n.p)", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE FULLTEXT INDEX ft FOR (n:N) ON EACH [n.p]", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE VECTOR INDEX vec FOR (n:N) ON n.v OPTIONS {dimension:2}", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("INSERT (:Hub)-[:LINK {v:1}]->(:Leaf)", cancellationToken: CancellationToken.None);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Graph] - Undo limit discards only the refused statement and allows either transaction end")]
+    [Theory(DisplayName = "Cohesion Test [Database.Graph] - Undo limit leaves no writes and aborts an explicit transaction")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ExecuteAsync_LedgerFull_ShouldKeepEarlierWorkUsable(bool commit)
+    public async Task ExecuteAsync_LedgerFull_ShouldDiscardTransaction(bool explicitTransaction)
     {
         // Arrange
-        await using var engine = GraphDatabaseEngine.Create("limit", new() { UndoLedgerLimit = 17 * 1024 });
+        await using var engine = GraphDatabaseEngine.Create("limit", new() { UndoLedgerLimit = 16 * 1024 });
         var database = await engine.CreateDatabaseAsync("limit", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await PrepareAsync(session);
         string empty = await ScanAsync(session);
-        await using var transaction = await session.BeginTransactionAsync();
-        await session.ExecuteAsync("INSERT (:N {k:0,p:'green'})", cancellationToken: CancellationToken.None);
-        string prefix = await ScanAsync(session);
-        prefix.ShouldNotBe(empty);
-        string batch = "FOR x IN [" + string.Join(",", Enumerable.Range(1, 100)) + "] INSERT (:N {k:x,p:'blue'})";
+        await using var transaction = explicitTransaction ? await session.BeginTransactionAsync() : null;
+        if (transaction is not null)
+        {
+            await session.ExecuteAsync("INSERT (:N {k:0,p:'green'})", cancellationToken: CancellationToken.None);
+            (await ScanAsync(session)).ShouldNotBe(empty);
+        }
+        string batch = "FOR x IN [" + string.Join(",", Enumerable.Range(1, 300)) + "] INSERT (:N {k:x,p:'blue'})";
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(async () =>
@@ -117,13 +125,20 @@ public sealed class UndoLedgerTests
         failure.Diagnostics[0].Code.ShouldBe("CG05020");
         failure.Message.ShouldContain("transaction undo ledger limit");
         failure.Message.ShouldContain("Commit in smaller transactions");
-        (await ScanAsync(session)).ShouldBe(prefix);
-        await session.ExecuteAsync("INSERT (:N {k:1,p:'green'})", cancellationToken: CancellationToken.None);
-        string continued = await ScanAsync(session);
-        continued.ShouldNotBe(prefix);
-        if (commit) { await transaction.CommitAsync(); }
-        else { await transaction.RollbackAsync(); }
-        (await ScanAsync(session)).ShouldBe(commit ? continued : empty);
+        var limit = failure.InnerException.ShouldBeOfType<TransactionUndoLimitException>();
+        failure.Message.ShouldContain($"{limit.ChargedBytes} bytes charged");
+        var wrapped = new AggregateException(new InvalidOperationException("wrapped", limit));
+        var translated = database.TranslateFailure(wrapped).ShouldBeAssignableTo<DatabaseException>();
+        translated.Diagnostics[0].Code.ShouldBe("CG05020");
+        translated.InnerException.ShouldBeSameAs(wrapped);
+        if (transaction is not null)
+        {
+            transaction.State.ShouldBe(TransactionState.Faulted);
+            var refused = await Should.ThrowAsync<DatabaseException>(async () => await ScanAsync(session));
+            refused.Diagnostics[0].Code.ShouldBe("CG04007");
+            await transaction.RollbackAsync();
+        }
+        (await ScanAsync(session)).ShouldBe(empty);
         await session.ExecuteAsync("INSERT (:N {k:2,p:'green'})", cancellationToken: CancellationToken.None);
         (await ScanAsync(session)).ShouldNotBe(empty);
     }
@@ -137,10 +152,15 @@ public sealed class UndoLedgerTests
         error.Diagnostics[0].Code.ShouldBe("CG05020");
     }
 
-    private static async Task<string> ScanAsync(GraphDatabaseSession session)
+    private static async Task<string> ScanAsync(GraphDatabaseSession session, bool additionalIndexes = false)
     {
         var rows = new List<string>();
-        string[] queries =
+        string[] queries = additionalIndexes ?
+        [
+            "MATCH (n) SEARCH n IN (FULLTEXT INDEX ft FOR 'blue') RETURN n.k ORDER BY n.k",
+            "MATCH (n) SEARCH n IN (FULLTEXT INDEX ft FOR 'discarded') RETURN n.k ORDER BY n.k",
+            "MATCH (n) SEARCH n IN (VECTOR INDEX vec FOR [1,0] LIMIT 16) SCORE AS s RETURN n.k,s ORDER BY n.k",
+        ] :
         [
             "MATCH (n:N) RETURN n.k,n.p ORDER BY n.k",
             "MATCH (n:N) WHERE n.k=3 RETURN n.p",

@@ -193,8 +193,32 @@ internal sealed partial class DocumentExpressionEvaluator
         {
             return (await AggregateAsync(call, aggregate, group ?? throw new DocumentPlanningException("CD05001", ErrorMessages.AggregateContextMissing), nested).ConfigureAwait(false));
         }
+        if (DocumentGeoShape.IsFunction(call.Name))
+        {
+            var stored = await EvaluateAsync(call.Arguments[0], document, group, nested).ConfigureAwait(false);
+            if (TryFixedGeoShape(call, out var geo))
+            { return geo.Evaluate(call.Name, stored, _cancellationToken, Memory); }
+            return DynamicGeo(call, stored, await EvaluateAsync(call.Arguments[1], document, group, nested).ConfigureAwait(false),
+                call.Arguments.Count == 3 ? await EvaluateAsync(call.Arguments[2], document, group, nested).ConfigureAwait(false) : null);
+        }
+        if (TryFixedPlanarShape(call, out var shape))
+        {
+            var value = await EvaluateAsync(call.Arguments[0], document, group, nested).ConfigureAwait(false);
+            return shape.Evaluate(value, _cancellationToken, Memory);
+        }
+        if (DocumentVectors.IsDistance(call.Name))
+        {
+            var operands = new object?[3];
+            for (int i = 0; i < operands.Length; i++)
+            {
+                if (i < 2 && TryVectorInput(call.Arguments[i], out operands[i])) { continue; }
+                operands[i] = await EvaluateAsync(call.Arguments[i], document, group, nested).ConfigureAwait(false);
+            }
+            return InvokeScalar((DocumentScalarFunction)function, operands);
+        }
         var values = (await EvaluateArgumentsAsync(call.Arguments, document, group, nested).ConfigureAwait(false));
-        return InvokeScalar((DocumentScalarFunction)function, values);
+        return DocumentPlanarShape.IsFunction(call.Name) ? DynamicPlanar(call, values)
+            : InvokeScalar((DocumentScalarFunction)function, values);
     }
 
     private async ValueTask<object?> AggregateAsync(OqlCallExpression call, DocumentAggregateFunction function, IReadOnlyList<DocumentEvaluationContext> group, DocumentNestedExecutionContext nested)

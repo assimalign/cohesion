@@ -21,11 +21,11 @@ internal static partial class DocumentPlanExecutor
     private static async ValueTask<DatabaseResult> ExecuteUpdateAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentUpdatePlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken, DocumentNestedExecutionContext? nested = null)
     {
-        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null ? null : operation, nested: nested);
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested).ConfigureAwait(false);
+        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasSpatialShapes && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
+        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested, evaluator).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
-        if (plan.Access is DocumentSearchPath)
+        if (plan.Access is DocumentSearchPath or DocumentSpatialRangePath)
         {
             pendingMemory.Charge(128L + candidates.Count * 128L);
             foreach (var entry in candidates) { pendingMemory.Retain(entry.Id); }
@@ -67,7 +67,7 @@ internal static partial class DocumentPlanExecutor
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
             var stored = await collection.WriteAsync(operation.Context, document.Id, document.Content, null,
-                insertOnly: false, cancellationToken, versions?[index]).ConfigureAwait(false);
+                insertOnly: false, cancellationToken, versions?[index], operation.RemainingStatementMemory).ConfigureAwait(false);
             if (returning is not null && versions is null) { await returning.AddAsync(stored, nested).ConfigureAwait(false); }
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -77,11 +77,11 @@ internal static partial class DocumentPlanExecutor
     private static async ValueTask<DatabaseResult> ExecuteDeleteAsync(DocumentDatabase database, DocumentOperation operation,
         DocumentDeletePlan plan, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken, DocumentNestedExecutionContext? nested = null)
     {
-        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null ? null : operation, nested: nested);
-        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested).ConfigureAwait(false);
+        var evaluator = new DocumentExpressionEvaluator(DocumentSourceName.Of(plan.Statement.Collection, plan.Statement.Alias), parameters, cancellationToken, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasSpatialShapes && plan.Access is not DocumentSpatialRangePath ? null : operation, nested: nested);
+        var candidates = await ReadCandidatesAsync(database, operation, plan.Collection, plan.Access, cancellationToken, nested, evaluator).ConfigureAwait(false);
         using var returning = plan.Returning is null ? null : new ReturningRows(database, operation, plan.Returning, parameters, cancellationToken, nested);
         using var pendingMemory = operation.GetStatementMemory(cancellationToken).Reserve();
-        if (plan.Access is DocumentSearchPath)
+        if (plan.Access is DocumentSearchPath or DocumentSpatialRangePath)
         {
             pendingMemory.Charge(128L + candidates.Count * 128L);
             foreach (var entry in candidates) { pendingMemory.Retain(entry.Id); }
@@ -110,7 +110,7 @@ internal static partial class DocumentPlanExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
             operation.EnsureActive();
-            if (await collection.DeleteAsync(operation.Context, id, null, cancellationToken).ConfigureAwait(false)) { affected++; }
+            if (await collection.DeleteAsync(operation.Context, id, null, cancellationToken, operation.RemainingStatementMemory).ConfigureAwait(false)) { affected++; }
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (affected != pending.Count) { throw new InvalidOperationException(ErrorMessages.DeleteCountMismatch); }
@@ -156,7 +156,7 @@ internal static partial class DocumentPlanExecutor
         }
         else
         {
-            var evaluator = new DocumentExpressionEvaluator(null, parameters, cancellationToken, writeVerb: verb, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null ? null : operation, nested: nested);
+            var evaluator = new DocumentExpressionEvaluator(null, parameters, cancellationToken, writeVerb: verb, transactionStart: operation.TransactionStart, functions: database.Engine.Functions, databaseName: database.Name, operation: nested is null && !operation.HasSpatialShapes ? null : operation, nested: nested);
             foreach (var pair in values)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -181,7 +181,7 @@ internal static partial class DocumentPlanExecutor
             var document = pending[index];
             operation.EnsureActive();
             var stored = await collection.WriteAsync(operation.Context, document.Id, document.Content, null,
-                insertOnly, cancellationToken, versions?[index]).ConfigureAwait(false);
+                insertOnly, cancellationToken, versions?[index], operation.RemainingStatementMemory).ConfigureAwait(false);
             if (returning is not null && versions is null) { await returning.AddAsync(stored, nested).ConfigureAwait(false); }
         }
         cancellationToken.ThrowIfCancellationRequested();

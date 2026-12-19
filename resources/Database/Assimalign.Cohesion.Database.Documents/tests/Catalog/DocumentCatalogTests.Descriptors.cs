@@ -14,7 +14,7 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
 
 public sealed partial class DocumentCatalogTests
 {
-    [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - V5 descriptor decoding rejects malformed keys and bounded predicates (#1530)")]
+    [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - V8 descriptor decoding rejects malformed keys and bounded predicates (#1530)")]
     [InlineData("key-kind")]
     [InlineData("predicate-kind")]
     [InlineData("required-child")]
@@ -28,10 +28,10 @@ public sealed partial class DocumentCatalogTests
     [InlineData("trailing")]
     public void Decode_MalformedArrayDescriptor_ShouldFailClosed(string damage)
     {
-        // Arrange: write v5 independently of the production encoder.
+        // Arrange: write v8 independently of the production encoder.
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, new UTF8Encoding(false, true), leaveOpen: true);
-        writer.Write(1UL); writer.Write(0UL); writer.Write((byte)4); writer.Write((byte)5);
+        writer.Write(1UL); writer.Write(0UL); writer.Write((byte)4); writer.Write((byte)8);
         writer.Write(Guid.NewGuid().ToByteArray());
         writer.Write(2); writer.Write("ix"u8);
         writer.Write(1); // One array key.
@@ -59,6 +59,54 @@ public sealed partial class DocumentCatalogTests
         var failure = Should.Throw<DocumentCatalogException>(() => DocumentCatalogCodec.Decode(stream.ToArray()));
 
         // Assert: current-format damage is never mistaken for a legacy-format refusal or schema error.
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
+        failure.IsFormatRefusal.ShouldBeFalse();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Unknown index bits and conflicting GEO flags are corruption")]
+    [InlineData(128, 1)]
+    [InlineData(65, 1)]
+    [InlineData(66, 1)]
+    [InlineData(96, 1)]
+    [InlineData(64, 2)]
+    public void Decode_InvalidIndexFlags_ShouldFailClosed(int flags, int paths)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, new UTF8Encoding(false, true), leaveOpen: true);
+        writer.Write(1UL); writer.Write(0UL); writer.Write((byte)4); writer.Write((byte)8);
+        writer.Write(Guid.NewGuid().ToByteArray());
+        writer.Write(2); writer.Write("ix"u8);
+        writer.Write(paths);
+        writer.Write((byte)0); writer.Write(1); writer.Write("p"u8);
+        if (paths == 2) { writer.Write((byte)0); writer.Write(1); writer.Write("q"u8); }
+        writer.Write((byte)flags);
+        writer.Write(10UL);
+
+        var failure = Should.Throw<DocumentCatalogException>(() => DocumentCatalogCodec.Decode(stream.ToArray()));
+
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
+        failure.IsFormatRefusal.ShouldBeFalse();
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Documents.Catalog] - Planar bounds and levels are checked during decode")]
+    [InlineData(-180, 180, 0)]
+    [InlineData(-180, 180, 31)]
+    [InlineData(1, 1, 26)]
+    [InlineData(1, -1, 26)]
+    [InlineData(double.NaN, 180, 26)]
+    [InlineData(-180, double.PositiveInfinity, 26)]
+    public void Decode_MalformedPlanarDescriptor_ShouldFailClosed(double min, double max, int bits)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, new UTF8Encoding(false, true), leaveOpen: true);
+        writer.Write(1UL); writer.Write(0UL); writer.Write((byte)4); writer.Write((byte)8);
+        writer.Write(Guid.NewGuid().ToByteArray());
+        writer.Write(2); writer.Write("ix"u8);
+        writer.Write(1); writer.Write((byte)0); writer.Write(1); writer.Write("p"u8);
+        writer.Write((byte)32); writer.Write(min); writer.Write(max); writer.Write((byte)bits);
+        writer.Write(10UL);
+
+        var failure = Should.Throw<DocumentCatalogException>(() => DocumentCatalogCodec.Decode(stream.ToArray()));
         failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06105");
         failure.IsFormatRefusal.ShouldBeFalse();
     }

@@ -29,7 +29,6 @@ internal sealed class GraphOperation
     private readonly TransactionContext _context;
     private readonly SemaphoreSlim _completionGate = new(1, 1);
     private TransactionContext? _snapshotPin;
-    private TransactionSavepoint? _statementStart;
     private int _finished;
     private static readonly object _mergeEnded = new();
     private object? _merge;
@@ -122,12 +121,6 @@ internal sealed class GraphOperation
 
     internal async ValueTask InitializeAsync(CancellationToken cancellationToken)
     {
-        // A single statement can commit several physical brackets. A private
-        // scope protects the earlier statements if a later bracket hits the cap.
-        if (_transaction is not null)
-        {
-            _statementStart = await Database.Coordinator.CreateSavepointAsync(_context, cancellationToken).ConfigureAwait(false);
-        }
         if (_context.IsolationLevel == IsolationLevel.ReadCommitted)
         {
             // Capture the pin before the statement snapshot. An earlier writer
@@ -179,10 +172,6 @@ internal sealed class GraphOperation
                     await Database.Coordinator.CommitAsync(_context).ConfigureAwait(false);
                     committed = true;
                 }
-                else if (_statementStart is not null)
-                {
-                    await Database.Coordinator.ReleaseSavepointAsync(_context, _statementStart).ConfigureAwait(false);
-                }
             }
             finally
             {
@@ -198,7 +187,7 @@ internal sealed class GraphOperation
         finally { _completionGate.Release(); }
     }
 
-    /// <summary>Rolls back a refused ledger suffix or aborts the failed operation's transaction.</summary>
+    /// <summary>Ends a failed or abandoned operation, rolling back the transaction it ran in.</summary>
     /// <param name="cause">The failure the caller observed, or why the operation was abandoned.</param>
     internal async ValueTask AbortAsync(Exception cause)
     {
@@ -212,21 +201,10 @@ internal sealed class GraphOperation
             {
                 if (_transaction is not null)
                 {
-                    if (cause is GraphPlanningException { IsUndoLedgerLimit: true } && _statementStart is not null)
-                    {
-                        try
-                        {
-                            await Database.Coordinator.RollbackToSavepointAsync(_context, _statementStart).ConfigureAwait(false);
-                            await Database.Coordinator.ReleaseSavepointAsync(_context, _statementStart).ConfigureAwait(false);
-                        }
-                        catch (Exception failure)
-                        {
-                            // A failed repair must never leave an apparently usable transaction.
-                            await _transaction.AbortForFailedStatementAsync(failure).ConfigureAwait(false);
-                            throw;
-                        }
-                    }
-                    else { await _transaction.AbortForFailedStatementAsync(cause).ConfigureAwait(false); }
+                    // Graph storage cannot undo one statement of a transaction, so a failed
+                    // statement aborts its whole explicit transaction, which records the cause
+                    // and refuses later statements until the caller rolls back (#1188).
+                    await _transaction.AbortForFailedStatementAsync(cause).ConfigureAwait(false);
                 }
                 else if (Context.State == TransactionState.Active && !Database.IsOffline)
                 {

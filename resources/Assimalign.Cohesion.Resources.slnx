@@ -84,6 +84,9 @@
 		<File Path="Database/Assimalign.Cohesion.Database.Testing/docs/DESIGN.md" />
 		<File Path="Database/Assimalign.Cohesion.Database.Testing/docs/OVERVIEW.md" />
 	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost/">
+		<Project Path="Database/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost/Assimalign.Cohesion.Database.SampleHost.csproj" />
+	</Folder>
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Testing/src/">
 		<Project Path="Database/Assimalign.Cohesion.Database.Testing/src/Assimalign.Cohesion.Database.Testing.csproj" />
 	</Folder>
@@ -217,6 +220,9 @@
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph/docs/">
 		<File Path="Database/Assimalign.Cohesion.Database.Graph/docs/DESIGN.md" />
 		<File Path="Database/Assimalign.Cohesion.Database.Graph/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/">
+		<Project Path="Database/Assimalign.Cohesion.Database.Graph/fixtures/Assimalign.Cohesion.Database.Graph.RecoveryFixture/Assimalign.Cohesion.Database.Graph.RecoveryFixture.csproj" />
 	</Folder>
 	<Folder Name="/resources/Database/Assimalign.Cohesion.Database.Graph/src/">
 		<Project Path="Database/Assimalign.Cohesion.Database.Graph/src/Assimalign.Cohesion.Database.Graph.csproj" />

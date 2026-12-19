@@ -8,11 +8,13 @@ The codec reserves `byte[]` for binary data. Stored properties and
 index keys accept scalars only. A list expression can supply an individual
 scalar property through a subscript.
 
-Graph refuses `DatabaseType.Array` and `DatabaseType.Vector` declarations and
-rejects either scalar tag in a parameter with `CG03003`, including inside a list
-or map. A vector returned by an application function fails with `CG05021`.
-Direct `GraphStore` callers receive `CG03003` in `ArgumentException.Data["Code"]`
-for vector or array properties and lookup keys.
+Graph accepts `DatabaseVector` and `GraphPoint` in expressions, parameters, results and
+stored properties. Graph uses the shared vector codec and a point with a shared
+`DatabaseCoordinate` plus SRID and optional Z. The shared geometry API represents XY
+only. Closed types and property type constraints admit VECTOR and POINT. Exact property
+indexes refuse either kind during build, write or key lookup with `CG03003` (also in
+`ArgumentException.Data["Code"]` at the store boundary). Text indexes skip nonstrings.
+SQL arrays, arbitrary geometry and geography remain unsupported.
 
 ## Engine root permissions (owner decisions 115 and 121)
 
@@ -66,18 +68,364 @@ The existing Graph event source reports each successful tightening exactly once:
 |---|---|---|---|
 | 19 | EngineRootPermissionsTightened | Warning | path, oldMode (octal), newMode (0700) |
 
+## Point indexes
+
+Catalog format 9 assigns method 4 to a named point index on one label or type and
+one property. The physical kind-3 definition has revision 4, the index name in
+the label field and an empty property key. Its object ID identifies one B-tree
+generation with a kind-4 root registration. Graph entity format stays 6 and
+the B-tree stays at 3. Earlier catalogs fail with CG06019 on the recovered
+read-only view before any write. There is no migration or legacy reader.
+Invalid bounds fail decoding with CG06006. SHOW INDEXES gives POINT and
+NULL for analyzer, dimension and similarity. It omits the extent.
+
+The engine references `Database.Types.Spatial`. It translates the GQL options
+into catalog coordinates, computes member keys for Storage through a callback,
+and opens ordinary B-tree cursors for query ranges. Catalog and Storage
+remain independent of the parser and the spatial library.
+
+### Key and extent
+
+Each matching version of a node or relationship with a GraphPoint value owns
+one entry. The 20-byte key concatenates a four-byte nonnegative SRID, an
+unsigned eight-byte [Spatial cell](../../Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md#cell-index)
+and an unsigned eight-byte element identity, all big-endian. The suffix
+separates duplicate positions even through leaf splits. The entry reference
+packs the version's page and slot. The key uses horizontal coordinates only.
+The prefix separates 0, 7203 and 9157 on the plane and 4326 and 4979 on the
+cube. The latter share one geographic projection with unit radius.
+
+Graph fixes cell format 1 and level 30. Each planar axis has 1,073,741,824
+cells. With the default extent [−1,000,000, 1,000,000] on each axis a cell
+spans 0.00186264514923095703125 units per side. The optional Cartesian extent
+applies to all planar SRIDs. Clamp each coordinate before `CellAt`, and clamp
+both ends of a query rectangle independently. Clamping is monotone. A matching
+point therefore stays in the projected interval even when the whole interval
+lies beyond a boundary. The stored property remains unchanged. Geographic
+coordinates use six cube faces with common rays at the antimeridian and poles.
+
+### Planning and covers
+
+An earlier binding wins first. The ordinary planner compares exact seeks,
+label and type scans by the existing estimates, with exact seeks winning ties
+and a row-dependent MERGE seek retaining its priority. A usable trigram can
+replace the winning label scan. A point seek then replaces a remaining
+single label or type scan at that position with the same estimate, provided
+the pattern requires that owner. Consider positive top-level AND conjuncts
+in source order and choose the ordinally first point index on a matching
+property. No intersection or scoring is involved. The bounds must be available
+before the path is expanded. Execution evaluates them for each input binding.
+
+* Equality seeks the single `CellAt` leaf, with identity bounds zero through
+  UInt64.MaxValue. Signed zero and horizontal duplicates remain candidates.
+* A planar box uses the envelope of its clamped diagonal. Distance uses an
+  enclosing square widened by one binary64 step on the radius and outwards
+  on each endpoint before clipping. A collapsed rectangle needs one leaf.
+* Geographic distance uses `Cover` on the centre with an angular buffer.
+  For 4326 divide metres by 6,378,140. For 4979 a hit must have absolute
+  height difference at most r. Thus the magnitude of its mean sphere radius
+  is at least `abs(6378140 + centreHeight) − r/2`. Subtract a rounding
+  allowance of `1e-14 × (6378140 + abs(centreHeight) + r)` before dividing.
+  A nonpositive or unusable lower bound selects a scan.
+* For a geographic box take the midpoint along the eastward longitude interval
+  and the latitude midpoint. Half the sum of the longitude span and latitude
+  span in radians bounds the central angle to every point. A route along a
+  meridian then a parallel proves this even across 180° or at a pole.
+  Increment the angle before `Cover`, which adds its own angular rounding guard.
+
+Spatial coarsens conservatively within 16 cells. Only leaves are stored, so
+the disjoint inclusive `LeafRange` intervals suffice. The singleton ancestors
+added by the general `Ranges` API cannot match. Each interval has the query
+SRID prefix and the complete range of identity suffixes. A full-domain cover
+or a spherical angle at least π/2 uses the original scan. Unusable operands or
+an unavailable tree also retain ordinary evaluation. NULL, negative distance
+bounds, mixed box SRIDs and reversed non-wrapping axes yield no candidates.
+An absent SRID range is empty. OR, NOT, lower bounds on distance, unbound
+operands, post-selection filters and ordering alone supply no point seek.
+
+Read entry references under the statement snapshot. Replace pending identities
+with the statement's current versions, sort by identity and expand the usual
+edge orientations. The complete WHERE applies to each resulting binding.
+It checks unmodified coordinates, including Z for the 3D references, and
+distinguishes strict and inclusive comparisons. Cell overlap never proves a hit.
+
+The planner checks literal and direct parameter kinds in both spatial calls
+and uses the same test when binding the seek. A non-point in either position
+of `point.distance` or any position of `point.withinBBox` at run time yields
+NULL, including values read from variables and computed expressions. This keeps
+a scan over mixed properties consistent with the tree that omits non-points.
+A non-point equality operand can still match an ordinary property, so it
+requires a scan. Nonnumeric distance bounds retain ordinary comparison rules.
+
+### Maintenance, recovery and grants
+
+Under the writer reservation, create the catalog rule and discover tokens.
+Read label or type postings at the build snapshot and precharge each visit
+and each qualifying insertion. Stage keys with the original creator and
+version reference. The exact-index build loop creates a registered root,
+applies at most 64 entries per checkpoint-admitted durable bracket and
+publishes the physical definition last. A registration alone supplies no
+query or maintenance access. Both definitions require logical commit for
+other transactions to see them.
+
+Writes resolve the generation by physical owner and the matching snapshot
+before using its catalog name. Every replacement deletes the old entry and
+inserts the new entry independently, including label, property and SRID
+changes. Missing and non-point properties contribute nothing. Delete and
+detach delete tombstone the same entries. The statement bracket, version
+undo, savepoints and aborted-writer scrub are the exact tree's. Snapshot
+writers maintain both pinned and current generations. Drop by name or
+owner tombstones both definitions. The safe horizon protects old readers.
+Negative retirement receipts, bounded page reclamation and recovery of
+abandoned owners use the ordinary B-tree path. Storage can retain pages
+allocated by an aborted bracket under their original owner.
+
+A seek reserves 16 KiB for covering and cursor workspace, charges one unit
+per visible posting and pending element examined, and charges retained identities before growing the
+sort buffer. Backfill also reserves the entry buffer and chunk workspace.
+Maintenance charges each changed entry and reserves 256 bytes for key and
+undo state. CG05004 and CG05020 fail the statement atomically. Ordinary
+queries without point indexes allocate no point planning or covering state.
+
+## Vector indexes
+
+Catalog format 9 assigns method 3 to kind 4. One definition names a single label or
+relationship type, a property, the dimension and the metric. The same owner and
+property can occur under several index names. A separate kind-3 physical definition
+has revision 3, the name in the label field, an empty key and a fresh unsigned owner
+ID for each generation. Both records participate in logical commit. Graph uses
+[the shared HNSW graph](../../Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md#model-format-gate-and-graph-format-2)
+with its reference dictionary and no change to entity format 6.
+
+### Membership and undo
+
+The unsigned reference encodes the page and slot of one element version. The catalog
+callback checks the stable label or type ID and reads the property from that record.
+Only a DatabaseVector of the declared dimension qualifies. Cosine skips zero norm.
+Other values and missing properties contribute nothing. A replacement removes the
+old reference and inserts the new one even for a change to an unrelated property.
+Each side qualifies independently. This covers SET, REMOVE, label changes, delete
+and detach delete for both nodes and relationships.
+
+The shared statement bracket changes the element, token and adjacency entries and
+each affected vector graph. After each InsertAsync or DeleteAsync Graph records the
+HnswUndo receipt with the coordinator's version store before proceeding. Statement
+failure, savepoint rollback and transaction rollback restore element and index
+visibility together. Physical navigation links can survive a logical rollback.
+The shared maintenance directory handles these tombstones and uses the coordinator's
+prune bound to protect versions a live snapshot can read.
+
+### Build and recovery
+
+A database writer reservation covers discovery, backfill, publication and logical
+commit. Concurrent writers queue, refresh their writer view and maintain the newly
+published generation. Readers keep their snapshots. Under checkpoint admission
+a private HnswIndexManager creates the graph and writes a negative kind-6 root
+registration. Graph streams the label or type postings at the build snapshot and
+inserts at most 64 qualifying versions per admitted storage transaction. One owner
+receipt covers all those transactions. No reader can resolve that generation yet.
+
+Publication changes the signed root to positive and writes the physical definition
+in one bracket. OpenIndexes attaches positive vector registrations to the same
+maintenance directory as the other indexes. A snapshot predating the definition
+gets CG01026. Failed or cancelled builds retire committed owners. Storage can retain
+pages allocated in an aborted bracket under their original owner. Graph makes no
+allocation repairs.
+
+Open checks the entity and registration formats and the positive tree, posting and
+vector roots, including the vector reference dictionary. The catalog gate requires
+format 9 (CG06019) before writes, using the recovered read-only view for a dirty
+file. The catalog decoder reports invalid dimension or metric bytes with CG06006.
+On open this diagnostic accompanies CK06003 and CG06018. Recovery scrubs uncommitted
+creators and restores uncommitted deletions, including vector entries through
+PurgeWritersAsync. Abandoned registrations and generations with no remaining
+visible definition enter normal owner retirement. Dropping the index or its single
+schema owner tombstones both definitions. Pinned readers can still resolve the
+old generation after drop and name reuse. Snapshot writers maintain the union of
+their pinned generations and the current generations.
+
+### Scan and exact completion
+
+One statement snapshot governs planning, definition lookup, HnswScan, element
+reads and exact completion, including the issuing transaction's own writes.
+Graph consumes up to 64 ordered matches at a time with ReadBatchAsync. Its
+candidate filter rechecks membership, tests pattern labels or type and evaluates
+the inner WHERE against the referenced element before counting a hit. Rejected
+candidates leave the scan open for more matches. When endpoints have labels, the
+relationship needs one matching orientation to qualify. The selected relationship
+then expands to all matching orientations. An outer WHERE runs on the resulting page. The executor keeps the best k by descending Float64 score and
+ascending element ID, reading through score ties because slot order differs from
+ID order. Cosine distance d maps to `1 - d / 2` and L2 distance d to
+`1 / (1 + d²)`. Both exact functions use the same VectorDistance kernels.
+
+The visit ceiling is 20,000. A bound reached with an incomplete page or unresolved
+tie triggers a fresh exact ranking of the qualifying token stream. A short exhausted
+scan also takes this path because a strictly ordered scan can omit late discoveries.
+The exact path clears the heap and applies the same predicate and score ordering.
+It retains k entries and shares the statement's remaining grant. EXPLAIN cannot
+predict whether completion will be needed.
+
+### Work and memory grants
+
+Build and maintenance charge membership checks and one work unit per indexed
+component in addition to ordinary token and element work. They reserve 1.5 MiB
+for insertion workspace. Build also reserves the definition and 64 entries of
+128 + 4d bytes for dimension d. Incremental edits reserve 512 bytes per undo
+receipt. A nonempty search precharges the visit ceiling per input row, then
+charges candidates and any exact traversal, including each ranked component.
+The scan reserves 2 MiB. The page and query reserve 1,024 + 96k + 4d bytes
+in addition to row, filter and cursor charges.
+
+GraphVectorBudgetTests measures these boundaries with eight two-component nodes,
+one cosine index, replacement of all eight vectors and a page of eight. The grants
+shown succeed. One less work unit (CG05004) or byte (CG05020) fails atomically.
+
+| Operation | Minimum work units | Minimum bytes |
+| --- | ---: | ---: |
+| Build | 34 | 1,590,566 |
+| Replace | 56 | 1,597,122 |
+| Search | 20,008 | 2,099,784 |
+
+At dimension 2,000 with identical nonzero vectors, the default 1,000,000 units
+admit 499 nodes for build, 249 for replacement and 489 for a search requesting
+501 hits with exact completion. The first refused counts are 500, 250 and 490
+respectively. Data shape, predicates and page size affect these boundaries.
+
+## Full-text indexes
+
+A full-text index has one versioned kind-4 catalog definition under its first label or
+relationship type. Secondary owner IDs route to the same name. A lookup rechecks the
+visible definition and all its IDs, including after a name is reused. Before dropping
+a label or relationship type, both GQL and GraphSchema check all its visible indexes.
+A shared full-text index blocks the drop (CG03003) until the caller drops the index.
+An index with a single owner retires with that owner.
+
+Discovery of labels, types and keys has the same schema-write
+authority as exact indexes, including in a CLOSED graph. Data writes still enforce the
+graph type. The [dialect](../../Assimalign.Cohesion.Database.Graph.Language/docs/DIALECT.md#full-text-indexes-and-search)
+describes the syntax and the expanded SHOW INDEXES rows.
+
+### Membership, postings and undo
+
+A full-text index covers string properties. A property holding any other value
+contributes nothing. Graph does not store list property values. An element qualifies
+when it matches any of the definition's stable owner IDs and has at least one indexed
+string property. Even if analysis yields no terms, the element has a document-length
+entry. A nonmember has no entry.
+
+Graph uses the shared version-1 simple or English analyzer without accent folding.
+For two or more properties the normalized lexeme begins with the one-byte field number
+1 through 127 in declaration order. Query operands, including prefixes, get the same
+byte. The executor expands a phrase as a whole per field and combines alternatives
+with OR. Boolean children keep their own alternatives, so a conjunction can span
+properties. A single property uses the untagged encoding. See
+[the posting contract](../../Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md)
+for payloads, positions, length and ranking.
+
+Each unsigned posting reference packs the record page and slot of one element
+version. A replacement deletes that reference and its length and indexes the new
+version, even when the indexed properties are unchanged. The old and new records are
+tested independently for membership. SET, REMOVE, label changes, delete and detach
+delete use the same maintenance path. Relationship maintenance shares the bracket
+that changes adjacency and the relationship-type posting. Each posting operation
+records its PostingUndo receipt in the coordinator's version store before the next
+operation. Statement failure, savepoint rollback and transaction rollback restore
+postings alongside the other physical mutations. The analyzer callback keeps catalog
+lookups out of the storage layer.
+
+### Build, recovery and retirement
+
+A database writer reservation spans discovery, backfill and logical commit. Other
+writers queue, refresh their writer view when admitted and maintain the new index.
+Readers can still run. A fresh physical owner identifies a generation independently
+of its name. The build stages length markers in reference order and encoded postings
+in term and reference order. A private PostingIndexManager creates a root under a
+negative kind-5 registration. Each advance of PostingIndex.BulkBuild takes checkpoint
+admission and processes at most 64 input records per storage transaction. The writer
+keeps the reservation while admission waits between transactions.
+
+Publication flips the registration root positive and inserts the kind-3 physical
+definition in one durable bracket. Revision 2 identifies a posting index, the label
+slot holds its catalog name and the key is empty. The creator stamp of the definition
+and catalog controls first use. A root alone cannot make an index searchable.
+At open Graph checks the entity, registration, B-tree and posting formats and then
+catalog format 9 through the recovered read-only view when replay is needed.
+Positive posting registrations attach to the same maintenance directory as the
+B-trees. Recovery scrubs uncommitted creators and restores uncommitted deletions.
+A failed publication, cancellation or interrupted build leaves committed owners
+eligible for retirement. Storage can retain pages allocated by an aborted bracket
+under their original owner. Graph only reclaims owners for which it can establish
+retirement. It never tries to repair Storage allocation accounting.
+
+DROP tombstones the catalog and physical definitions. The posting tree stays attached
+while an older statement or transaction can use it. Writers maintain the union of
+the latest and pinned physical generations, resolving each analyzer and property list
+against its own definition. Index pruning uses the coordinator's common safe bound.
+The existing retirement queue detaches a safe generation by negating its registration,
+frees at most 64 owner pages at a time and removes the receipt last. Reopen can resume
+from each of these steps. GraphFullTextRecoveryTests takes journal and page images
+during creation, publication, maintenance, drop and retirement and compares two
+successive reopens with a fresh build.
+
+### Planning, ordering and limits
+
+GraphSearchPlan retains the index family, expression, target binding, score alias
+and inner limit. The planner resolves the expression against earlier bindings before
+introducing pattern variables. Its one statement snapshot controls name lookup,
+physical generation, OpenScan, FindTopK, record reads and relationship endpoints.
+CG01026 covers absent, wrong-kind and too-new definitions. SEARCH uses the shared
+rank with default weights and no normalization. It counts exact visible hits before
+reserving the ranking heap. A physical-reference tie can differ from an element-ID
+tie, so the executor ranks every hit and orders by decreasing score and increasing
+element ID before applying an inner limit. WHERE and subsequent clauses operate on
+that page. With H hits this takes O(H) retained hit space and O(H log H) ordering
+work even for small pages.
+
+Builds charge owner and key discovery, candidate visits, an analysis high-water
+mark, 192 KiB for build workspace, 64 bytes per length marker and 192 bytes plus
+encoded key and payload per posting. Maintenance charges each analyzed value,
+including old versions, and its lexemes and positions. Work includes Unicode scalar
+visits and term and marker processing. Search charges query scalars, field expansion,
+each visible match on both passes and relationship endpoint reads. Each posting pass
+owns the remaining statement grant temporarily. A stopped scan or ranking pass
+fails without returning a partial page. The query and result records have separate
+retained charges. Ordinary graphs without a full-text index retain their existing
+allocation pins.
+
+GraphFullTextBudgetTests grows a graph one `(:N {k:i,p:'red'})` at a time. The
+single-field index is dropped after each successful build. Each successful replacement
+is rolled back before adding the next node. Search consumes all rows with key and
+score. These are the first refused sizes under explicit request limits. The other
+limit stays at the default of 1,000,000 units or 256 MiB.
+
+| Operation | Work grant | First CG05004 | Memory grant in bytes | First CG05020 |
+| --- | ---: | ---: | ---: | ---: |
+| Build on N.p | 80 | 12 | 217,088 | 39 |
+| Replace red with blue | 120 | 9 | 65,536 | 15 |
+| Search for red | 32 | 15 | 17,408 | 2 |
+
+With the default 1,000,000 work units and 256 MiB, the first refusals below use CG05004.
+The single-property fixture pads each value and the query with trailing spaces to the
+specified character count. Each test executes both adjacent sizes and checks rollback.
+
+| Operation | Value length | Query length | Last success | First refusal |
+| --- | ---: | ---: | ---: | ---: |
+| CREATE FULLTEXT INDEX on N.p containing red | 3,996 | — | 249 | 250 |
+| SET n.p from red to blue | 3,996 each | — | 125 | 126 |
+| SEARCH red returning key and score | 3,996 | 999,750 | 125 | 126 |
+
 ## Trigram text indexes (#1644, IX-R1)
 
 CREATE TEXT INDEX [name] [IF NOT EXISTS] FOR (n:Label) ON (n.property) shares schema
-autocommit, ordinal names and token discovery with exact indexes. GraphIndexMetadata.IsText
-and its v4 kind-4 payload byte (0 exact, 1 text) identify the kind; malformed bytes use existing
-CG06006. Catalog v5 and earlier are refused with CG06019 through the recovered read-only gate, including
+autocommit, ordinal names and token discovery with exact indexes. GraphIndexMetadata.Kind
+and the kind-4 payload byte (0 exact, 1 text, 2 full-text, 3 vector, 4 point) identify the method. Malformed bytes use
+CG06006. Catalog v8 and earlier are refused with CG06019 through the recovered read-only gate, including
 WAL-only records, preserving every file. No legacy reader is present. The mutually exclusive catalog definition slot holds a shared
-text-kind tag in memory, preserving ordinary CatalogRecord size. Physical kind-3 index
+boxed index description in memory, preserving ordinary CatalogRecord size. Physical kind-3 index
 definitions reuse their existing revision word as the immutable discriminator (0 exact,
-1 text). Their layout and entity format 5 do not change. The catalog fence admits the new
+1 text, 2 full-text, 3 vector, 4 point). Their layout remains unchanged in entity format 6. The catalog fence admits the new
 semantics before writable open. The read-only gate validates the physical definition revision
-(0 exact, 1 text), the catalog kind byte and signed registration-root discriminators before
+(0 exact, 1 text, 2 full-text, 3 vector, 4 point), the catalog kind byte and signed registration-root discriminators before
 AnalyzeAndScrub can append to the journal. Exact and text indexes on one pair have separate tree ids.
 
 CREATE TEXT INDEX and DROP INDEX wait for journal admission outside catalog/directory monitors;
@@ -216,8 +564,7 @@ now yields before each candidate/page batch to size/interval checkpoints, pendin
 signals and admission pauses. Maintenance owns the coordinator apply gate already; the shared
 physical freeing helper does not recursively acquire it. The registry/rebuild lock order,
 read-only discriminator/liveness preflight and receipt validation remain unchanged.
-Graph catalog format 6, record format 5 and B-tree format 3 are current. The index lifecycle
-changes introduce no new persisted discriminator; graph-type modes require catalog v6. Start/stop events 16/17 carry database, physical
+Graph catalog format 9, record format 6 and B-tree format 3 are current. Start/stop events 16/17 carry database, physical
 objectId and succeeded on stop; PagesReclaimed (18, #1842) reports each committed owner-page
 batch. No indexed value is emitted and no diagnostic identity is added.
 With 8 nodes each contributing 1,022 distinct trigrams (8,176 postings) and a 64 KiB checkpoint trigger, the controlled whole-bracket
@@ -413,18 +760,27 @@ buffer, so an oversized declaration does not first allocate its encoded bytes. O
 definitions and graph-type variants share one object slot, keeping property/index records from
 growing for the new variants. Allocation measurement children pin DOTNET_TieredCompilation=0
 to keep background tiering from shifting INSERT measurements by 144 bytes during injected controls.
-With packed undo, ordinary INSERT/SET/DELETE minima are 38,352/65,656/49,384 bytes per statement.
-Typed-label minima are 39,696/66,984/49,384 bytes. Exact index minima are
-42,064/71,152/53,088 bytes, or 43,568/72,688/53,928 with an unrelated text index.
+With packed undo, ordinary INSERT/SET/DELETE minima are 38,336/65,640/49,368 bytes per statement.
+Typed-label minima are 39,680/66,968/49,368 bytes. Exact index minima are
+42,048/71,136/53,072 bytes, or 43,552/72,672/53,912 with an unrelated text index.
 Each ceiling allows exactly 128 bytes above the measured minimum. The regression
 controls inject 129 bytes or 1 KiB. Closed-type INSERT and SET use exact equality
-at 39,000 and 66,328 bytes. The untyped MATCH (a:U) REMOVE a:Extra guard uses 62,896 bytes
+at 38,984 and 66,312 bytes. The untyped MATCH (a:U) REMOVE a:Extra guard uses 62,880 bytes
 plus the same 128 bytes, with injected 129-byte and 1-KiB regression controls.
 Typed, indexed and untyped label-removal measurement children reserve and verify a no-GC window so pool trimming cannot
 discard a single minimum sample; production execution retains its normal GC policy.
 The packed-undo minima were measured on win-arm64. Typed writes have their
 own allocation guard and injected control. Child measurement processes use the testhost's
 runtime root and assert the matching architecture, including under --arch x64.
+
+The Graph recovery fixture measures the same ordinary INSERT both synchronously and while a
+second session holds the writer lock with a SET. Each of 500 measured INSERTs must return
+incomplete before the holder commits and affect one entity after it resumes. The synchronous
+counter is thread-local. The suspended measurement uses the precise process-wide allocation
+counter across the wait and subtracts the holder's synchronous commit work on the calling
+thread. The observed minima are 38,336 and 40,864 bytes respectively, each with 128 bytes
+of headroom.
+
 Publication reserves 512 bytes for the singleton type route and
 1 KiB before discovering each new label, relationship type or property token, covering catalog
 directory and transaction-version entries. Each token lookup and selective DROP name consumes work; duplicate or
@@ -436,12 +792,13 @@ those discoveries. Failed operations roll all new tokens back. The defaults rema
 work units and 256 MiB retained memory. Every grant unwinds on success, cancellation or failure.
 
 Catalog v3 introduced kind 6 (current-type marker), 7 (node declaration) and 8 (edge declaration).
-Catalog v5 enforced kind-8 records. Catalog v6 stores the mode on kind 6 and refuses earlier versions.
+Catalog v5 enforced kind-8 records. Catalog v6 added the mode on kind 6. Catalog v7 introduced full-text definitions.
+Catalog v8 introduced vector definitions. Catalog v9 adds point definitions and refuses earlier versions.
 The storage adapter captures an owner-zero record before deletion and notifies the catalog only
 after deletion succeeds, including when the last slot frees its page and clears the owner tag.
 Equal entity/catalog version numbers therefore cannot misclassify an entity rollback as a catalog mutation.
 The private fixed GUID 672bf6e9-3491-4306-a153-2a0f4c0370ed routes only these kinds; it is never
-a graph token identity. Membership remains label-derived and graph entity format stays 5.
+a graph token identity. Membership remains label-derived and graph entity format stays 6.
 Only changed or removed kind-7/8 records are tombstoned; only new or changed declarations are
 inserted through the existing physical apply brackets in one logical transaction. Structural
 comparison covers every encoded field. Changing mode or editing closed declarations also replaces the kind-6 marker.
@@ -457,14 +814,14 @@ logical commit. Recovery scrubs every abandoned creator and restores its deleter
 replacement publishes the complete type. The marker and all changed declarations share this commit. Crash-image tests interrupt after tombstones, marker and each element publication,
 and check exact state on two successive reopens; the fault-injecting storage also supplies
 images at the logical commit record before flush confirmation and after confirmed replacement
-and drop. Version 5 and earlier, including journal-only images, refuse with CG06019 through the
+and drop. Catalog versions through 8, including journal-only images, refuse with CG06019 through the
 existing recovered read-only gate before any write. No upgrade or legacy reader is added.
 
 GraphTypeTests and GraphTypeDdlTests cover typed and text schema changes, node and edge writes,
 rollback state and lease release. GraphTypeTextRecoveryTests interrupts same-name text edge ALTER
 at tombstones, edge publication and logical commit, checks exact state twice after reopen, and
 cancels edge validation. GraphTypeWireTests verifies node and edge refusals and continued session
-use over InMemory and TCP. Catalog-format tests pin v6 for every record kind and byte-preserving
+use over InMemory and TCP. Catalog-format tests pin v9 for every record kind and byte-preserving
 earlier-version refusal. The NativeAOT sample exercises all five schema verbs, text DDL, canonical
 SHOW, and node and edge enforcement. No new interface, assembly reference, wire message
 or EventSource is introduced. This follows the concrete-first Database rule (database-area.md).
@@ -482,19 +839,20 @@ fragment replacement/default rules above define Cohesion's typed API contract.
 | CG03012 | A node write omits a required implied label |
 | CG03013 | A relationship or endpoint-label write violates declared source/target membership |
 | CG03014 | A closed data write needs a new token, lacks a declared node or edge type, or leaves a label or property outside its matching declarations |
+| CG03015 | Unknown full-text analyzer |
 | CG04025 | A schema mutation is attempted inside an explicit transaction |
 | CG05004 / CG05020 | Schema work / retained-memory budget is exhausted |
-| CG06019 | A catalog record version differs from v6 |
+| CG06019 | A catalog record version differs from v9 |
 
 ## Refused opens preserve every file (#1744)
 
 GraphStore.EnsureIndexFormat and GraphCatalog.EnsureFormat read graph headers, physical index
-definition revisions, signed index registrations and roots, and catalog v6 records including
+definition revisions, signed index registrations and roots, and catalog v9 records including
 index-kind bytes. Receipt checks use read-only lifecycle classification to determine recovered liveness. The engine validates these through Storage's recovered read-only
 view before acquiring writable file handles.
 The graph entity/registration and B-tree gates precede the catalog gate. An image with both
-catalog v3 and B-tree page format 2 therefore reports only CK06101, in its existing message-only
-carrier, before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
+catalog v3 and B-tree page format 2 therefore reports only CK06101 in `Diagnostics`
+before CG06019 could be reached. Clean and abruptly stopped images retain every byte;
 repeated opens preserve that order (FormatOrderIntegrationTests, #1809, #1644).
 A refusal preserves data, journals, backups, catalog files and sidecars byte for byte, including
 committed and uncommitted crash records. Acceptance discards the probe, opens the original files
@@ -656,7 +1014,7 @@ a named rule into an unnamed declaration. CreateConstraintAsync validates names,
 owner identities and supported types before statement admission, leaving an explicit transaction
 usable after a bad argument. D2 applies this order to the remaining schema mutations. Oversized encoded constraint metadata reports DatabaseException with CG02009.
 
-The catalog record codec is v6 for every kind (1 label, 2 relationship type, 3 property, 4 index,
+The catalog record codec is v9 for every kind (1 label, 2 relationship type, 3 property, 4 index,
 5 constraint, 6 current-type marker, 7 node type, 8 edge type). Its prefix remains writer/deleter u64 stamps, kind byte, version byte, GUID and
 length-prefixed UTF-8 name. Constraint payload is a length-prefixed UTF-8 property key followed
 by one type byte (255 for existence). Kind 6 stores the current mode after its name. Earlier or future
@@ -665,7 +1023,7 @@ When replay is needed, the refusal happens through Storage's recovered read-only
 applicable journal pages the writable open gates before any write (#1744). CG06019 names the database,
 including for uncheckpointed v1 images.
 
-The graph entity/tree format remains 5. Internal record variants reuse the existing payload
+The graph entity/tree format remains 6. Internal record variants reuse the existing payload
 slots, and constraint-free property reads skip constraint-list allocation. This keeps ordinary
 INSERT/SET/DELETE within the unchanged allocation guards. The NativeAOT guard checks named creation, discovery,
 enforcement and independent drops. Catalog SaveIndexAsync retains same-record upsert semantics;
@@ -681,7 +1039,7 @@ records to refuse. No wire bytes, public interface or assembly boundary changes 
 | CG03009 | Duplicate constraint kind or incompatible property type rules |
 | CG03010 | Existing data violates a new named constraint |
 | CG04025 | Schema DDL inside an explicit transaction (Cohesion policy) |
-| CG06019 | Unsupported catalog record format; only v6 is admitted |
+| CG06019 | Unsupported catalog record format; only v9 is admitted |
 
 ## Schema text coordination (#1738, GQ-D2; #1249)
 
@@ -877,7 +1235,7 @@ The dependency direction remains engine → Catalog → Storage → shared kerne
 
 ## String comparison and collation (#1025)
 
-Graph remains ordinal-only. String property predicates use case-sensitive .NET
+Full-text analysis affects only the indexed tokens and query operands. Ordinary string property predicates use case-sensitive .NET
 ordinal (UTF-16 code-unit) comparison; property index keys encode the same order.
 Labels, edge types, property keys, and query variable bindings retain ordinal,
 case-sensitive identity. Administrative database lookup remains
@@ -932,8 +1290,9 @@ Each logical database owns `graph.dat`, `graph.log` and `graph.bak`, in the dire
 `<RootPath>/<storage name>` when it is file-backed (see "Database names and directories" below).
 All records start with the
 shared 16-byte little-endian writer/deleter transaction stamp. The graph payload's byte 16 is the
-kind, byte 17 is format version 5, bytes 18–25 are a nonzero unsigned 64-bit identity and bytes
-26–33 hold the entity's increasing revision (or the immutable 0 exact / 1 text discriminator for kind 3). Formats 1, 2, 3 and 4 are refused before logical recovery scrub,
+kind, byte 17 is format version 6, bytes 18–25 are a nonzero unsigned 64-bit identity and bytes
+26–33 hold the entity's increasing revision or the kind-3 method (0 exact, 1 text,
+2 full-text, 3 vector, 4 point). Formats 1 through 5 are refused before logical recovery scrub,
 with CG06017 and the remedy to recreate the database; no upgrade path exists. Graph
 identities are reserved from the shared storage sequence allocator, so rollback does not recycle
 an identity. Database-local IDs must always be paired with the correct session.
@@ -943,16 +1302,18 @@ an identity. Database-local IDs must always be paired with the correct session.
 | Owner 0, catalog | Catalog-specific version, discriminant and encoded definition; see Graph.Catalog's format |
 | Owner 2, kind 1 | Common graph header, label count and (string, catalog GUID) pairs, then scalar property map |
 | Owner 2, kind 2 | Common graph header, source ID, target ID, catalog type GUID, type string, scalar property map |
-| Owner 2, kind 3 | Common graph header, indexed label and property key |
-| Owner 1, kind 4 | Zero stamps, kind/version, tree object ID, signed root page (negative while retiring); 34 bytes total |
+| Owner 2, kinds 1 and 2, overflow | Common header, endpoints for relationships, overflow marker, byte count and head location |
+| Owner 2⁶³, kinds 1 and 2 | Version header, remaining byte count, next location and immutable payload |
+| Owner 2, kind 3 | Common graph header, indexed label and property key or the name of a full-text, vector or point index and an empty key |
+| Owner 1, kinds 4, 5 and 6 | Zero stamps, kind/version, tree object ID and signed root page. A negative root marks construction or retirement. Each registration uses 34 bytes |
 
 Counts and fixed integers are little-endian. Strings use BinaryWriter's UTF-8 encoding with a
 7-bit encoded byte-length prefix. Property maps are ordered by ordinal key and preserve scalar
 type tags. The exact tag table and index tuple encodings live in
 [Graph.Storage DESIGN.md](DESIGN.md#storage-component), which
 is the format reference for another reader. Properties support null, Boolean, string, integral,
-decimal and finite floating point values. Records fit one shared slotted page; oversized records
-are rejected before publication. Large graph properties/chunking are deferred.
+decimal, finite floating point, point and vector values. Large entity payloads use the
+overflow chain described in the storage component.
 
 The adjacency B+Tree keys (node ID, direction, catalog type GUID, relationship ID), pointing
 to the relationship's packed record location (page ID << 16) | slot. A relationship has outgoing
@@ -1139,9 +1500,10 @@ and relabel: the committed label ranges and properties survive, while partial po
 The process fixture exits after page write-back with both operations still uncommitted and
 checks the same committed label membership after recovery and a second reopen.
 
-The Database solution includes `Graph.RecoveryFixture` so solution builds keep the fixture in
-the selected configuration. The Graph test build copies that configuration's outputs beside the
-test assembly, allowing `dotnet test --no-build` after a Debug or Release solution build.
+Each fixture must belong to every solution that includes its test project, and the build fails
+if the fixture output is missing for the selected configuration. The Graph test build copies
+`Graph.RecoveryFixture` outputs beside the test assembly, allowing `dotnet test --no-build`
+after a Debug or Release solution build.
 
 ### Whole-pattern MERGE execution (#1735, GQ-M2)
 
@@ -1363,17 +1725,11 @@ Graph validates the finished ON CREATE row before publication.
 
 ### Failed statements in explicit transactions (#1188)
 
-The transaction undo ledger has a shared 64 MiB limit. Crossing it raises
-CG05020 with a message advising smaller transactions. Each explicit operation
-opens a private savepoint because one statement can publish several physical
-brackets. On this refusal the current bracket rolls back and undo restores the
-operation's earlier brackets, including directory before-images and MERGE lock
-state. The session can continue and commit or roll back the earlier statements.
-The private savepoint is released on success or after repair. Failed repair
-falls back to transaction abort.
-
-Other statement failures abort the whole explicit transaction. Graph writes
-can span separate physical brackets. The owner retained this full-abort rule with named savepoints
+A failed statement aborts the whole explicit transaction. This includes a write
+that would exceed the 64 MiB undo ledger limit. Graph reports CG05020 with the
+charged byte count and advises committing in smaller transactions. An auto-commit
+failure leaves no writes. Only a live undo marker needs directory before-images.
+Graph writes can span separate physical brackets. The owner retained this full-abort rule with named savepoints
 (#1726, 2026-10-25): ROLLBACK TO does not recover ordinary failed statements. The session
 continues to follow the existing Neo4j-style failure contract:
 
@@ -2045,16 +2401,13 @@ terminal statement rejection before the first path also keeps Graph.Client's con
 Failures after path output still discard the connection. Planner messages quote at
 most 256 UTF-16 code units of a label expression, cut so that no surrogate pair is split.
 
-Two storage limits remain, recorded here rather than hidden behind the language. A node's labels
-and properties, or a relationship's type and properties, share one graph record of at most 8,092
-bytes (`GraphRecordCodec`), so the number of distinct labels one node can carry is bounded by their
-encoded size, and an indexed property value must fit the 1,016-byte index key. Past either limit the
-store throws `GraphElementTooLargeException` before it writes anything for the element, and the
-engine fails the statement with `CG02009`, element too large: the operation aborts like any other
-statement failure (an explicit transaction is aborted until the caller rolls back) and the session, in process and over the
-wire, stays open. A search for a value too long for its index matches nothing, since no write can
-store one. Neo4j instead spills labels to dynamic label records and long properties to property
-chains, which this store's format does not yet have. Catalog discovery uses identity and parent
+Labels, type names, property keys, scalar values from format 5 and the fixed fields
+share a budget of 8,092 bytes. Format 6 adds overflow storage for vectors and points
+up to a total logical record size of 16 MiB. An exact property index key allows
+1,016 bytes for the encoded value. Exceeding a size limit raises
+`GraphElementTooLargeException` before publication and reports `CG02009` to the
+statement. The session stays open. An oversized lookup key matches nothing.
+Catalog discovery uses identity and parent
 directories (#1229), so introducing N definitions takes O(N log N) catalog work or better,
 including property discovery. Neither physical size limit counts expression length.
 
@@ -2505,8 +2858,9 @@ is the spelling/signature record. Immutable function and CAST AST nodes particip
 expression walk, projection/entity shape proof, structural grouping key and EXPLAIN rendering.
 Static enum metadata still describes native signatures and shapes; engine-registered function adapters now drive their common invocation pipeline without runtime code generation.
 Parsed scalar arity shares aggregates' CG00002 rule; hand-built invalid calls are CG05001.
-Provably incompatible kinds (including group lists) fail planning with CG03003 naming the
-function; dynamic wrong kinds and conversion/domain failures use CG02013. Unknown calls
+In general, provably incompatible kinds (including group lists) fail planning with CG03003 naming the
+function. Dynamic wrong kinds and conversion/domain failures use CG02013.
+The [point predicates](#planning-and-covers) apply their own NULL rule. Unknown calls
 retain CG00010 after deferred engine resolution as well as standalone parsing. Strict NULL arguments return NULL before kind/domain checks. The main walk
 checks each reference once, carrying the enclosing function; evaluation uses borrowed inline argument storage for native calls and formats function names only on errors. KnownFunctionKind proves non-integral
 toBoolean arguments, Boolean numeric CAST and temporal MATCH/INSERT properties incompatible
@@ -2758,6 +3112,7 @@ with both count fields null in T1.
 | `Match`, `OptionalMatch` below the root | Ordered matching clauses when there are several clauses or an optional; details include the local filter, unsatisfiable flag and new bindings null-extended on optional failure |
 | `ExpandPath` | One chosen finite MATCH pattern |
 | `NodeScan`, `LabelScan`, `IndexSeek` | Its actual anchor node ordinal, label, property and equality value; a seek reports the catalog index name (or physical label/property identity if catalog metadata is absent) |
+| `PointIndexSeek` | Selected node label or relationship type, index name, property and predicate kind (distance, box or equality). Execution checks the bound cover and retains the WHERE residual |
 | `RelationshipTypeScan` | Its anchor edge ordinal, direction and selected type names; postings tuple, union combination and physical/viable counting rules; no adjacency expansion for the posting edge |
 | `Expand` | One relationship expansion, in executor order: right of the anchor, then left; includes edge ordinal, direction and type/label expression |
 | `InsertPath`, `InsertNode`, `InsertRelationship` | Intended insertion shapes and labels/types; a pure insertion has no read anchor |
@@ -2809,14 +3164,18 @@ are GUIDs, and `IS_REQUIRED` and `IS_UNIQUE` are Booleans.
 | `SHOW LABELS` | `DATABASE_NAME`, `LABEL_ID`, `LABEL_NAME` |
 | `SHOW RELATIONSHIP TYPES` | `DATABASE_NAME`, `RELATIONSHIP_TYPE_ID`, `RELATIONSHIP_TYPE_NAME` |
 | `SHOW PROPERTY KEYS` | `DATABASE_NAME`, `DEFINITION_TYPE`, `DEFINITION_ID`, `DEFINITION_NAME`, `PROPERTY_KEY`, `DATA_TYPE`, `IS_REQUIRED` |
-| `SHOW INDEXES` | `DATABASE_NAME`, `LABEL_ID`, `LABEL_NAME`, `INDEX_NAME`, `PROPERTY_KEY`, `IS_UNIQUE` |
+| `SHOW INDEXES` | `DATABASE_NAME`, `LABEL_ID`, `LABEL_NAME`, `INDEX_NAME`, `PROPERTY_KEY`, `IS_UNIQUE`, `INDEX_KIND`, `ELEMENT_KIND`, `ANALYZER`, `DIMENSION`, `SIMILARITY` |
 | `SHOW CURRENT GRAPH TYPE` | `DATABASE_NAME`, `MODE`, `DEFINITION` (all STRING, non-nullable; OPEN or CLOSED and canonical SET DDL with CLOSED appended for a closed type; no row for an absent type) |
 | `SHOW OBJECT OWNERSHIP` | `DATABASE_NAME`, `DEFINITION_TYPE`, `DEFINITION_ID`, `DEFINITION_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` |
 
 `DEFINITION_TYPE` distinguishes `LABEL` from `RELATIONSHIP TYPE`, including when both have the same
 name. `DATA_TYPE` is the declared shared `DatabaseType` name, or null for an unconstrained key;
-observed property values do not invent a declared type. Current node-property indexes are nonunique,
-so `IS_UNIQUE` is false. Storage pages and physical index registrations stay internal. Definition
+observed property values do not invent a declared type. All four index methods are nonunique,
+so `IS_UNIQUE` is false. Each label or relationship type and property combination has a row.
+The label columns identify the type for a relationship index. INDEX_KIND reports EXACT, TEXT,
+FULLTEXT, VECTOR or POINT. ELEMENT_KIND reports NODE or RELATIONSHIP. ANALYZER is present
+only for full-text indexes. DIMENSION (Int32) and SIMILARITY (lowercase string)
+are present only for vector indexes. Storage pages and physical index registrations stay internal. Definition
 names and their child names retain the catalog's ordinal ordering; label definitions precede
 relationship-type definitions. Definitions remain discoverable when the last graph element is gone.
 
@@ -2877,20 +3236,21 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG04007` | A retryable catalog conflict, or the session's explicit transaction is aborted by a failed statement: a statement, BEGIN or COMMIT is refused until a rollback completes; the message and `InnerException` name the original failure |
 | `CG04024` | MERGE: retryable Snapshot match-or-create decision invalidated by a committed entity replacement/deletion or a new matching pattern |
 | `CG05008` | Statement too complex: parsing, planning or evaluating it needs more stack than the executing thread has left (ISO SQLSTATE 54001). The statement fails and the session stays open; Graph.Client retains the connection after a terminal rejection before path output |
-| `CG02009` | Element too large: catalog metadata, a node's labels and properties, or a relationship's type and properties, exceed the 8,092-byte graph record, or an indexed property value exceeds the 1,016-byte index key. Nothing is written for the element; the statement fails and the session stays open |
+| `CG02009` | Element too large: catalog metadata or ordinary fields exceed the 8,092-byte slot, the logical record exceeds 16 MiB, or an indexed property value exceeds the 1,016-byte index key. Nothing is written for the element; the statement fails and the session stays open |
 | `CG01010` | **Warning**, not a failure: a read-only statement or `GetIndexesAsync` names a label the database does not have at the statement's snapshot. No node carries it, so the read returns the rows the expression still matches (none for a required label), reports this `DiagnosticSeverity.Warning` diagnostic in `DatabaseResult.Diagnostics` or `GraphSchemaResult<T>.Diagnostics`, and leaves an explicit transaction active. Neo4j's `UnknownLabelWarning`, GQLSTATUS 01N50 |
 | `CG01011` | **Warning**, not a failure: the same for a relationship type the database does not have; no relationship has it. Neo4j's `UnknownRelationshipTypeWarning`, GQLSTATUS 01N51 |
 | `CG06012` | The database is offline (#1243): a durable flush of its journal or data file failed. Every operation is refused with `DatabaseOfflineException` until `OpenDatabaseAsync` reopens it; `Unavailable` on the wire. The storage's `StorageOfflineException` (`CK06002`) is the inner exception ("Storage operations") |
-| `CG02013` | Value error (#1140): non-Boolean conditions, invalid arithmetic, concatenation, container, index or field types, invalid paging counts, function/CAST kind or value failures, unsupported computed property values, zero divisor, overflow or non-finite result. Reused by #1142, #1146, #1147 and #1148; structured Diagnostic, code-free Message |
+| `CG02013` | Value error including invalid point coordinates or CRS, invalid vectors, vector inequalities, non-Boolean conditions, invalid arithmetic, concatenation, container, index or field types, invalid paging counts, function/CAST kind or value failures, unsupported computed property values, zero divisor, overflow or non-finite result. Reused by #1142, #1146, #1147 and #1148; structured Diagnostic, code-free Message |
 | `CG01014` | Multiple map keys normalize to the same bare parameter name |
 | `CG01015` | Duplicate final result column name, implicit or explicit, under ordinal case-sensitive comparison; rejected during planning before execution |
-| `CG01016` | A path search prefilter, with or without an explicit selector, references a variable introduced by a peer path in the same MATCH; located at the offending reference. Its own path bindings (including quantified singletons) and the scope entering MATCH are allowed |
+| `CG01016` | A path search prefilter, with or without an explicit selector, references a variable introduced by a peer path in the same MATCH; located at the offending reference. Its own path bindings (including quantified singletons) and the scope entering MATCH are allowed. An inner vector SEARCH predicate referring to a different binding also receives this code |
 | `CG01017` | A hand-built list comprehension omits its iterator name |
 | `CG01018` | Reduce/list-predicate iterator declaration is missing/empty, or a reduce accumulator is missing/empty or equals its iterator |
 | `CG01019` | Binding/names — outer binding has a proven incompatible correlated pattern kind |
 | `CG01020` | Composite operand column names, order or count differ |
 | `CG01024` | A CALL result name is already declared in the outer scope, including imported names and RETURN * |
 | `CG01025` | OPTIONAL on a unit CALL is redundant (warning) |
+| `CG01026` | SEARCH requires a visible index of the requested family and element kind |
 | `CG05033` | A composite operand contains a writing CALL, or a CALL body combines a composite query with a write |
 | `CG00012` | List slice omits both bounds; refused during planning, including EXPLAIN |
 | `CG00013` | Language/syntax — EXISTS omits its nonempty braced pattern |
@@ -2901,7 +3261,9 @@ to exercise that enforcement path; compiled provisioning is not included.
 | `CG02015` | Reduce/list-predicate source is neither a list nor NULL; known incompatible kinds fail planning |
 | `CG02016` | Values/types — runtime correlated argument has an incompatible entity kind |
 | `CG02017` | Composite operand result shapes are incompatible |
-| `CG06017` | Unsupported graph record or tree-registration format, including formats 1–4: opening is refused before logical recovery scrub with the remedy to recreate the database. Graph.Storage retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
+| `CG02018` | Unsupported or malformed Lucene query string with a UTF-16 offset |
+| `CG02019` | Full-text prefix expansion exceeded its dictionary bound |
+| `CG06017` | Unsupported graph record or tree-registration format, including formats 1–5: opening is refused before logical recovery scrub with the remedy to recreate the database. Graph.Storage retains the code in its StorageCorruptionException cause's Diagnostics; the engine retains it as an additional Error diagnostic beside CG06018 under DatabaseCorruptionException / CK06003. No upgrade path exists |
 | `CG06018` | Missing or unrecoverable files; preserve the complete file set for recovery and restore missing sidecars from backup |
 | `CG09019` | The database or a resource used by a statement was disposed. ExecutionFailure on the wire; the session remains ready. Pre-statement direct-API lifetime guards retain ObjectDisposedException |
 | `CG05020` | Accounted retained execution memory exceeds the statement limit; no partial result escapes and every owned cursor/lease is released |
@@ -3108,7 +3470,8 @@ transaction's undo deferred behind a bracket that holds every page, and asserts 
 checkpointer's failure ends and the engine runs again (before the checkpointer's skip it stayed
 `Faulted` for the test's 30 seconds).
 
-GetDatabasesAsync opens stored databases through recovery; health uses OpenDatabases instead.
+GetDatabasesAsync opens stored databases through recovery, skipping only names whose open throws
+DatabaseNotFoundException, while health reads the OpenDatabases snapshot without recovery.
 Health never opens, reopens or waits for a database and takes no engine lock. A stored database
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens, including when GetDatabasesAsync attempted
@@ -3345,6 +3708,10 @@ disposes the transport and completes/removes the registry entry. ObjectDisposedE
 draining input means the transport closed, including a TLS reader closed by output completion;
 it is not SessionCleanupFailed.
 
+From the moment a session appears in `Sessions`, its `Completion` task belongs to that
+session's pump. Both `Completion` and `DisposeAsync` wait for teardown, including rollback
+of any open transaction, removal from `Sessions` and the `SessionClosed` event.
+
 StopCoreAsync intentionally joins all session and rejection completions after hard abort,
 without another timeout. Abort must release transport I/O, and teardown must join that I/O
 before disposing its token sources, transport and engine session. Abandoning the final join
@@ -3381,7 +3748,9 @@ followed by those bytes. There is no padding.
 | 69 (`Path`) | Server → client | Ordered node and relationship sequences in the format below |
 | 70 (`PathsComplete`) | Server → client | Exactly eight bytes: nonnegative `int64` count of Path frames in this exchange |
 
-GraphValueCodec frames each parameter. Unmarked scalar result columns use DatabaseValueCodec. The precise scalar tags,
+GraphValueCodec frames each parameter. It uses tags 8 and 9 for vectors and points.
+Marked result columns wrap these components with row tag 1. The payloads match path tags 15
+and 16 below. Unmarked scalar result columns use DatabaseValueCodec. The precise scalar tags,
 numeric transforms and variable-length escaping are specified in
 [the unchanged SQL scalar wire encoding](../../Assimalign.Cohesion.Database.Sql/docs/WIRE-PROTOCOL.md).
 The catalog response is Header, zero or more Row frames, Complete; command responses may have only
@@ -3464,6 +3833,8 @@ from the shared catalog tuple codec. Their precise payloads are:
 | 12 | Single | Four-byte IEEE-754 binary32 bit pattern |
 | 13 | Double | Eight-byte IEEE-754 binary64 bit pattern |
 | 14 | Decimal | Four 32-bit words: low, middle, high 96-bit unsigned coefficient limbs, then flags |
+| 15 | Vector | Little-endian Int32 length and a shared vector component of 9–64,005 bytes |
+| 16 | Point | Little-endian Int32 SRID, dimension byte, then two or three little-endian Float64 coordinates |
 
 For Decimal, flags bit 31 is the sign, bits 16–23 hold the scale 0–28, and all other bits must be
 zero. Its value is `(-1)^sign × coefficient / 10^scale`. Each word is big-endian; limb order is low,
@@ -3662,25 +4033,29 @@ four servers.
 | --- | --- | --- | --- | --- |
 | 14 | TerminalDrainTimedOut | Warning | — | sessionId, drainTimeoutMilliseconds, suppressedCount |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
-| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions` |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created) |
+| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
-| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters) |
+| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
 | 8 | `SessionCleanupFailed` | Warning | — | `sessionId`, `exceptionType`, `exceptionMessage` |
 | 9 | `SessionsAborted` | Warning | — | `engineName`, `sessions`, `drainTimeoutMilliseconds` |
 | 10 | `IndexRecoveryStart` | Informational | — | `database`, `abortedWriters` (the writers the journal's analysis found aborted) |
 | 11 | `IndexRecoveryStop` | Informational | — | `database`, `status` (`Success`, or `Error` for a recovery that threw), `durationMilliseconds` (written when the recovery ends, whatever ended it) |
-| 12 | `StatementParseFailed` | Error | — | `sessionId`, `database`, `code` (first Error diagnostic, otherwise the first diagnostic; empty when absent), `exceptionType` |
+| 12 | `StatementParseFailed` | Error | — | `sessionId`, `database`, `code` (first Error diagnostic, otherwise the first diagnostic; empty when absent), `exceptionType`, `suppressedCount` (int) |
 | 13 | `StatementCleanupFailed` | Warning | — | `database`, `exceptionType`; snapshot-pin cleanup failed after a successful autocommit |
 | 15 | `PathPhaseCompleted` | Verbose | `Sessions` | `sessionId`, `phase`, `durationMilliseconds` |
 | 16 | `IndexBuildBegan` | Informational | — | `database`, `objectId` |
 | 17 | `IndexBuildEnded` | Informational | — | `database`, `objectId`, `succeeded` |
 | 18 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
 
-`StatementParseFailed` (12) reports each enabled failure before root execution. Rate limiting
-this wire-path event remains open (#1576).
+The source reports `SessionRejected` (2), `HandshakeRefused` (3), `HandshakeTimedOut` (4),
+`SessionProtocolViolation` (6) and `StatementParseFailed` (12)
+at most once per second per event, with the suppressed count on the next report.
+Each event has its own `DatabaseEventThrottle` across all sessions. The final
+`suppressedCount` field saturates at `int.MaxValue`. The totals count every occurrence,
+including suppressed reports and failures while nobody listens.
 
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
@@ -3720,15 +4095,17 @@ root's failed open reports the failure itself.
 `StatementParseFailed` closes the gap the root's statement events leave on the wire path: the
 server parses a statement inside the delegate it hands `ExecuteStatementAsync`, before the root
 session sees a request, so a statement that fails to parse or validate there (a GQL syntax
-error or an empty statement) is written here once and
-propagates unchanged. The delegates catch only `DatabaseException` and `DatabaseTypeException`,
+error or an empty statement) counts here and propagates unchanged. The delegates catch
+only `DatabaseException` and `DatabaseTypeException`,
 the failures the session answers as statement failures; any other exception is an unexpected
 fault, which the pump reports once, as `SessionFaulted`. The in-process text path parses inside
 the root call, so the root's `StatementFailed` reports it and this event does not.
 
-Session counters, maintained whether or not anyone listens and updated on accept, rejection and close: `current-server-sessions` (gauge: up when the accept loop
-registers a session, down when the session's completion removes it), `total-server-sessions`,
-`total-rejected-sessions`.
+**Counters.** `current-server-sessions` rises on registration and falls on removal.
+`total-server-sessions` counts accepted sessions. Events 2, 3, 4 and 6 increment
+`total-rejected-sessions`, `total-refused-handshakes`, `total-handshake-timeouts` and
+`total-protocol-violations`, respectively. The source also publishes
+`total-statement-parse-failures` and `total-terminal-drain-timeouts`.
 
 Path execute, encode and send counters and event 15 are documented under Bounded path delivery.
 
@@ -3864,9 +4241,11 @@ schema provisioning. Data writes that use a label do not alter its definition.
 
 Property metadata supports an optional shared `DatabaseType` and a required flag. The engine
 uses these declarations for schema checks; the catalog does not inspect node content.
-Indexes carry a name and property key, and are nonunique. The physical tree identity and
-registration stay entirely in Graph.Storage. A catalog index save cannot silently retarget an
-existing name to another property or index kind.
+Indexes are nonunique. Exact and trigram indexes name one label and one property.
+Full-text indexes name one or more labels or relationship types and one or more properties.
+Vector indexes name one label or type and one property, with a fixed dimension and metric.
+The physical tree identity and registration stay entirely in Graph.Storage. A catalog
+index save cannot silently retarget an existing name to another property or index kind.
 
 #### Catalog: On-disk format
 
@@ -3881,20 +4260,29 @@ The payload begins at byte 16:
 | Offset / order | Encoding | Meaning |
 | --- | --- | --- |
 | 16 | byte | Kind: 1 label, 2 relationship type, 3 property key, 4 named index, 5 named constraint, 6 current graph type, 7 node type, 8 edge type |
-| 17 | byte | Format version 6 for every kind; earlier versions refuse with CG06019 before any write |
+| 17 | byte | Format version 9 for every kind; earlier versions refuse with CG06019 before any write |
 | 18 | 16 bytes | CLR `Guid.ToByteArray()` representation: definition ID for kinds 1/2, parent ID for kinds 3/4/5, private current-type GUID for kinds 6/7/8 |
 | 34 | string | Definition name, property key, or index name |
 | Following name, kinds 1/2 | byte, string | `DatabaseObjectOwner` value and owning schema |
 | Following name, kind 3 | byte, byte | Shared `DatabaseType` value (255 means unconstrained), required flag (0 or 1) |
-| Following name, kind 4 | string + byte | Indexed property key, then kind (0 exact, 1 text) |
+| Following name, kind 4 | string + byte | First property key, then kind (0 exact, 1 text, 2 full-text, 3 vector, 4 point) |
+| Following kind 4 method 2 | byte, string, int32, GUIDs, int32, strings | Element kind (0 node, 1 relationship), analyzer, additional owner count and IDs, additional property count and keys |
+| Following kind 4 method 3 | byte, int32, byte | Element kind (0 node, 1 relationship), dimension (1–2,000), similarity (1 cosine, 2 euclidean) |
+| Following kind 4 method 4 | byte, four binary64 values | Element kind (0 node, 1 relationship), Cartesian min X, min Y, max X, max Y |
 | Following name, kind 5 | string, byte | Constrained property key and type (255 means existence) |
 | Following name, kind 6 | empty or byte 1 | CURRENT with no payload means OPEN. Exactly one byte 1 means CLOSED. An absent marker means no type |
 | Following name, kind 7 | int32, strings, properties | Implied-label count and labels, then property declarations |
 | Following name, kind 8 | string, string, properties | Source and target node identifying labels, then property declarations |
 | Properties in kinds 7/8 | int32, repeated (string, byte, byte) | Property count, then name, DatabaseType and NOT NULL flag (0 or 1) |
 
-The v6 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
-refuses earlier format versions with CG06019 before any write. There is no upgrade path. Graph entity format remains 5.
+For kind 4, the parent ID and first key count toward the index totals. Both additional
+counts must fit the remaining payload. The decoder rejects unknown methods, element
+kinds or analyzers, empty or repeated owner IDs, blank or repeated keys, and more than
+127 properties as catalog corruption (CG06006). Vector records require a valid element kind, dimension and similarity and have no additional owners or properties.
+
+Point records require one owner, one property and a finite, strictly increasing extent on each axis (CG06006).
+The v9 decoder rejects any other CURRENT payload with CG06006. The recovered read-only gate
+refuses earlier format versions with CG06019 before any write. There is no upgrade path. Graph entity format remains 6.
 
 All fixed-width numeric values are little-endian. Strings use a signed 32-bit little-endian
 UTF-8 byte length followed by exactly that many strict UTF-8 bytes. Length -1 represents
@@ -4030,19 +4418,19 @@ protection against a duplicate-key lower-bound seek starting in a later leaf aft
 shared B+Tree split. A regression creates 240 incident edges, forces splits, reopens the
 file set, and checks all edges. There is no kernel change.
 
-#### Storage: Version 5 record format
+#### Storage: Version 6 record format
 
 All multibyte fixed-width values below are little-endian unless a key explicitly says
 otherwise. Every slotted record starts with the shared 16-byte stamp prefix: writer
 sequence at offsets 0-7, deleter sequence at offsets 8-15. Zero deleter means live.
-Graph records have kind at offset 16, format version `5` at offset 17 and a nonzero
+Graph records have kind at offset 16, format version `6` at offset 17 and a nonzero
 64-bit logical identity at offsets 18-25 and a UInt64 revision at offsets 26-33. Revision starts at zero and increases with each replacement. The remaining payload is:
 
 | Kind | Meaning | Payload after identity |
 | --- | --- | --- |
 | 1 | Node | Int32 label count, (label string, 16-byte catalog GUID in Guid.ToByteArray order) pairs, property map |
 | 2 | Relationship | UInt64 source, UInt64 target, 16-byte catalog type GUID (Guid.ToByteArray order), type string, property map |
-| 3 | Property index definition | Label string, property-key string |
+| 3 | Index definition | Label and property key for revisions 0 and 1, index name and empty key for revisions 2 (full-text), 3 (vector) and 4 (point) |
 
 A property map is an Int32 count followed by ordinally sorted `(key string, scalar)`
 pairs. Counts must be nonnegative and bounded by the maximum record size. Strings use
@@ -4061,39 +4449,82 @@ The explicit scalar encoding is:
 | 9, 10 | Int64, UInt64 |
 | 11 | Decimal, BinaryWriter's four Int32 words |
 | 12, 13 | Finite IEEE-754 Float64, Float32 |
+| 14 | Int32 component length, then exactly one shared `DatabaseType.Vector` component with 1–16,000 finite Float32 coordinates |
+| 15 | Int32 SRID, dimension byte (2 or 3), then finite Float64 X, Y and optional Z |
 
-Record length is limited to the shared `SlottedPage.MaxRecordSize` (8,092 bytes).
-Unsupported CLR objects, empty or whitespace names and non-finite floating values fail
-with `ArgumentException`, a caller error, before insertion. An oversized record fails
-with the public `GraphElementTooLargeException`, a `StorageException`, before anything
-is written: the size is the element's, not a store fault, so the Graph engine reports it
-as the statement failure `CG02009` and keeps the session. This version does not define
-arrays, nested objects or overflow chains; Neo4j spills large label sets to dynamic label
-records and long values to property chains, and an overflow-record format is a follow-up. Nodes and
-relationships are immutable versions. UpdateNodeAsync replaces labels and properties;
+The component length for a vector of dimension D is 5 + 4D bytes, at most 64,005.
+The largest vector field including the tag and length is 64,010 bytes. A point uses
+22 or 30 bytes including the tag. SRID 0 allows either dimension. SRIDs 4326 and
+7203 require two coordinates, 4979 and 9157 require three. WGS-84 longitude and
+latitude on disk must lie within ±180 and ±90 respectively.
+
+**Overflow chains**
+
+The complete encoding stays inline through `SlottedPage.MaxRecordSize` (8,092 bytes).
+Only tags 14 and 15 can extend the record. Subtracting their tagged fields must
+leave at most one slot, including all keys. Long strings, binary data and label
+sets receive no new capacity. The logical record may occupy up to 16 MiB. Exceeding
+either limit fails before insertion with `CG02009`. Arrays and nested objects cannot
+be stored. The statement grant accounts for retained vector coordinates, points,
+entity maps and results. Exhaustion raises `CG05020`.
+
+A larger record keeps a short root in owner 2. A node keeps its first 34 bytes and
+writes Int32 −1 in place of the label count. A relationship keeps its first 50
+bytes including both endpoints and writes an empty GUID in place of its type ID.
+Both append the Int32 length of the displaced suffix and its UInt64 head location.
+The resulting roots are 50 and 78 bytes. Each location packs a page number above a
+16-bit slot number. Zero terminates the chain.
+
+Chunks use owner 2⁶³ and share pages when tails fit. Each carries the first 34 bytes
+of its own version, an Int32 remaining length including this chunk, a UInt64 next
+location and up to 8,046 payload bytes. All except the final chunk are full. A read
+checks the owner, writer, kind, format, identity, revision, remaining length, exact
+chunk size and termination. A missing, cyclic, truncated or mismatched chain is
+storage corruption. The fixed length bounds the walk even for corrupted pointers.
+
+The writer inserts chunks from tail to head and publishes the root last in the same
+journaled physical statement. Replacement always builds a separate chain. Removal
+marks the root and chunks with the same deleter. Visibility comes from the root,
+so a pinned snapshot can still read its immutable payload. Each created slot and
+tombstone participates in the ordinary version ledger. Reverse undo removes the
+abandoned version and clears prior deleters for savepoint or transaction rollback.
+Purge releases obsolete chunks only past the snapshot low watermark. The final
+deleted slot returns its page to the free pool.
+
+A statement that fails after allocating overflow pages rolls its storage bracket
+back, and Storage returns those pages to the free pool (#2143). The overflow owner
+holds no page the failed statement allocated.
+
+Recovery applies committed physical brackets and scrubs aborted logical writers
+through the same stamps on all owners. Reopen skips dead roots because an interrupted
+purge can already have removed some of their chunks. The remaining tombstones can
+be purged independently. The preflight checks the recovered view of owner 1 and 2
+before any write, including an unclean format 5 image.
+
+Nodes and relationships are immutable versions. UpdateNodeAsync replaces labels and properties;
 UpdateRelationshipAsync replaces properties and preserves endpoints and type. Both publish a
 replacement even when the supplied values equal the visible version. The engine filters entities
 whose assignments were all no-ops; a changed-then-restored entity retains its write conflict. Creation accepts complete StoredGraphNode/StoredGraphRelationship
 records whose nonzero identities the caller reserves from the backing storage's durable sequence;
 duplicate identities are refused. Reserving identities before insertion lets the engine stage all
-changes before first publication. Formats 1, 2, 3 and 4 are refused before logical recovery scrub with CG06017
+changes before first publication. Formats 1 through 5 are refused before logical recovery scrub with CG06017
 and the remedy to recreate the database; no legacy reader or upgrade path exists. The existing
 StorageCorruptionException retains the code in its internal format-refusal cause's Diagnostics; the engine retains it in DatabaseCorruptionException.Diagnostics beside CK06003 and CG06018.
-The graph record and tree-registration version is 5; catalog and B-tree page formats are unchanged.
+Graph uses record and tree-registration version 6, catalog version 9 and B-tree page format 3.
 GraphRecordCodec.FormatVersion is the single fence used by pre-recovery validation and open.
 Format 3 shipped with #1532's typed adjacency and entity revisions. Format 4 (#1534) adds a
 catalog GUID after each node label and a label-postings tree. Format 5 (#1633) requires
-a persisted relationship-type postings tree; format-4 databases must also be recreated.
+a persisted relationship-type postings tree; format 6 adds the two typed fields and chain layout.
 The version fence refuses the old labeled-node layout with CG06017 before any write, using the
 recovered preflight when replay is needed and leaving clean and crashed file sets byte-identical (#1744). There is no backfill, upgrade path or legacy reader.
 Open reconstructs label-name/token and relationship-type-name/token mappings
 and advisory label posting counts from retained records and attaches persisted trees.
 
 Owner-one physical registration records are exactly 34 bytes: a zero stamp prefix,
-kind `4`, version `5`, UInt64 object ID, and Int64 root page ID. Every tree is named
+kind `4` (B-tree), `5` (posting) or `6` (vector), version `6`, UInt64 object ID and Int64 root page ID. Every tree is named
 `graph`; its object ID distinguishes it. A tree's root page stays fixed through splits
-(#1159), so a registration changes only when a tree is created; every mutation bracket
-still saves changed registrations as a backstop, and registrations are reloaded after
+(#1159). A registration changes during initial build, publication and retirement. Every mutation bracket
+saves changed registrations as a backstop. Registrations are reloaded after
 physical statement rollback. They are physical
 infrastructure, so logical rollback leaves an unused tree available for recovery;
 logical property-index definitions remain stamped and determine visibility.
@@ -4124,6 +4555,10 @@ they cannot silently remove the cached reference as though the slot held a valid
 A well-formed different identity still invalidates the old reference. The two damaged-header
 tests returned absence before the fix and now report damage; repairing the bytes restores the
 same cached lookup. A separate valid-replacement control still returns absence.
+
+Graph records use strict UTF-8 for labels, property names and string values.
+Malformed text raises `CK06003` with the record's page and slot and retains the
+decoder failure. Exact string index keys use a separate binary ordering.
 
 Neo4j likewise checks decode errors after its cursor retry and before verifying record use:
 `community/record-storage-engine/src/main/java/org/neo4j/kernel/impl/store/CommonAbstractStore.java:785-792`,
@@ -4514,12 +4949,12 @@ unprefixed exception message and no statement span. Existing coded interrupted-c
 and original causes are retained. No ownership, file mutation, lifecycle ordering, format or
 protocol message-kind change accompanies these diagnostics.
 
-## Model failure producer completion
+## Engine failure diagnostics
 
-Previously uncoded engine refusals now attach an Error diagnostic at their producer. Exception
-types and message detail are preserved; the code stays in Diagnostics. These refusals have no
-statement span, so Start and End remain absent. Existing argument, disposal and cancellation
-exceptions retain their identity, and transaction disposal retains its original abort cause.
+The engine attaches an Error diagnostic to each of the following failures. The code lives
+in `Diagnostics`. These failures have no statement span, so `Start` and `End` are absent.
+Argument, disposal and cancellation exceptions retain their identity. Transaction disposal
+retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |

@@ -285,7 +285,7 @@ internal static partial class DocumentPlanExecutor
         }
         var select = (DocumentPlan)plan;
         var access = select.Access is DocumentOrderingPath ordering ? ordering.Input : select.Access;
-        var candidates = await ReadCandidatesAsync(database, operation, select.Collection, access, cancellationToken, nested).ConfigureAwait(false);
+        var candidates = await ReadCandidatesAsync(database, operation, select.Collection, access, cancellationToken, nested, evaluator).ConfigureAwait(false);
         using var candidatesMemory = evaluator.Memory.Reserve();
         candidatesMemory.Charge(128L + candidates.Count * 128L);
         foreach (var entry in candidates) { candidatesMemory.Retain(entry.Id); }

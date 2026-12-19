@@ -743,6 +743,10 @@ disposes the transport and completes/removes the registry entry. ObjectDisposedE
 draining input means the transport closed, including a TLS reader closed by output completion;
 it is not SessionCleanupFailed.
 
+From the moment a session appears in `Sessions`, its `Completion` task belongs to that
+session's pump. Both `Completion` and `DisposeAsync` wait for teardown, including rollback
+of any open transaction, removal from `Sessions` and the `SessionClosed` event.
+
 StopCoreAsync intentionally joins all session and rejection completions after hard abort,
 without another timeout. Abort must release transport I/O, and teardown must join that I/O
 before disposing its token sources, transport and engine session. Abandoning the final join
@@ -902,7 +906,10 @@ and a transient failure under the window does not (the window starts again once 
 finishes). The suite's other engines set the minimum of passes and the journal cap out of
 reach, since they keep a database failing on purpose.
 
-GetDatabasesAsync enumerates open instances; health uses the lock-free OpenDatabases snapshot instead.
+GetDatabasesAsync combines open and stored names, removing duplicates and sorting in ordinal
+order with case ignored. It calls OpenDatabaseAsync for each name, so every stored database goes
+through recovery and reports its original spelling. It skips a name only when the open throws
+DatabaseNotFoundException. Health uses the lock-free OpenDatabases snapshot of open instances.
 Health never opens, reopens or waits for a database and takes no engine lock. A stored database
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens. Successful open/create/drop, absence or
@@ -919,10 +926,10 @@ its entries too: `InMemoryKeyValueStorageStrategy` keeps both file sets' streams
 engine's disposal releases them (`DatabaseMemoryFiles`, `InMemoryKeyValueStorageStrategy.Release`),
 and the open copies the closed streams' bytes and runs the same
 recovery over them without the open's checkpoint (#1272); before #1272 an in-memory reopen got
-empty storage. While the close runs, an open waits for it (the root
-`DatabaseEngine.OpenDatabaseAsync`), `TryGetDatabase` and `GetDatabasesAsync` do not report the
-database, a create of its name is refused as existing, and a drop or the engine's disposal waits
-for the close, so nothing reuses the files under it. Before decision 33 `OpenDatabaseAsync`,
+empty storage. While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
+and `GetDatabasesAsync` wait for the close and reopen the database. A create of its name is refused
+as existing, and a drop or the engine's disposal waits for the close, so nothing reuses the files
+under it. Before decision 33 `OpenDatabaseAsync`,
 `TryGetDatabase` and `GetDatabasesAsync` returned the closed instance, which refused a new session
 with `ObjectDisposedException`, until the database was dropped or the engine recreated. The
 forget reads the engine's lock-free instance snapshot and takes the engine's lock only through a
@@ -1452,25 +1459,29 @@ bounded peer-sent names) are in the area's
 | 14 | `IndexBuildEnded` | Informational | — | `database`, `objectId`, `succeeded` |
 | 15 | `PagesReclaimed` | Informational | — | `database`, `objectId`, `pages` |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
-| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions` |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created) |
+| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
-| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters) |
+| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
 | 8 | `SessionCleanupFailed` | Warning | — | `sessionId`, `exceptionType`, `exceptionMessage` |
 | 9 | `SessionsAborted` | Warning | — | `engineName`, `sessions`, `drainTimeoutMilliseconds` |
 | 10 | `StatementParseFailed` | Error | — | `sessionId`, `database`, `code`, `exceptionType`, `suppressedCount` (int) |
 | 11 | `TransactionCleanupFailed` | Warning | — | `transactionId`, `exceptionType`, `exceptionMessage` (bounded to 1024 characters) |
 
+The source reports `SessionRejected` (2), `HandshakeRefused` (3), `HandshakeTimedOut` (4),
+`SessionProtocolViolation` (6) and `StatementParseFailed` (10)
+at most once per second per event, with the suppressed count on the next report.
+Each event has its own `DatabaseEventThrottle` across all sessions. The final
+`suppressedCount` field saturates at `int.MaxValue`. The totals count every occurrence,
+including suppressed reports and failures while nobody listens.
+
 Event 10 reports a wire command that failed to parse before the typed execution member ran.
-It writes only the exception type and code, never command text or the parse message. It is
-throttled across all sessions to at most one event per second, with the count suppressed since
-the preceding report (saturated at `int.MaxValue`, as Tcp's `AcceptBackoff` payload is).
-The `total-statement-parse-failures` counter is exact: every occurrence increments it, including
-suppressed reports and failures while nobody listens. A parse failure returns `ParseFailure`
-and leaves the connection ready. Offline and transaction refusals happen before parsing and
-produce no parse-failure event or root statement event.
+It writes only the exception type and code, never command text or the parse message.
+A parse failure returns `ParseFailure` and leaves the connection ready. Offline and
+transaction refusals happen before parsing and produce no parse-failure event or root
+statement event.
 
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
@@ -1500,10 +1511,11 @@ failure other than `OutOfMemoryException` and attempts the remaining releases. I
 notifies the server. Only a successful removal frees the slot and records `SessionClosed`,
 so the session is counted out once even when disposal throws.
 
-Counters are maintained whether or not anyone listens, on accept, rejection, close and command
-parse failure, never per row: `current-server-sessions` (gauge: up when the accept loop
-registers a session, down when the session's completion removes it), `total-server-sessions`,
-`total-rejected-sessions`, and `total-statement-parse-failures`.
+**Counters.** `current-server-sessions` rises on registration and falls on removal.
+`total-server-sessions` counts accepted sessions. Events 2, 3, 4 and 6 increment
+`total-rejected-sessions`, `total-refused-handshakes`, `total-handshake-timeouts` and
+`total-protocol-violations`, respectively. The source also publishes
+`total-statement-parse-failures` and `total-terminal-drain-timeouts`.
 
 Every write sits behind `IsEnabled(level, keywords)`, and a session reads its start timestamp
 only while `SessionClosed` is on. No payload carries command text, keys, values or
@@ -1778,6 +1790,10 @@ DatabaseTypeException as its location-bearing corruption cause. Catalog Load rep
 invalid record kinds and key-reader failures with the physical page and slot, preserving
 KeyValueCatalogException. Iterator I/O stays outside the decoding catch.
 
+Invalid UTF-8 in a stored index registration name follows this path. The catalog
+reports `CV06105`, with the page and slot on `CK06003` and the original `CK02016`
+as its cause. User keys and values are binary and accept arbitrary bytes.
+
 Reference consulted, without copying code: Neo4j
 community/record-storage-engine/src/main/java/org/neo4j/kernel/impl/store/CommonAbstractStore.java:785–792
 retries the page cursor before checking decoding errors; :861–865 checks bounds and cursor errors.
@@ -1882,12 +1898,12 @@ A directly opened missing physical data/catalog set carries CK06005. In-memory a
 strategies share the same condition identities. The orphan-directory format text is resourced
 through this assembly's existing Engine binding; no new public helper or reference is required.
 
-## Model failure producer completion
+## Engine failure diagnostics
 
-Previously uncoded engine refusals now attach an Error diagnostic at their producer. Exception
-types and message detail are preserved; the code stays in Diagnostics. These refusals have no
-statement span, so Start and End remain absent. Existing argument, disposal and cancellation
-exceptions retain their identity, and transaction disposal retains its original abort cause.
+The engine attaches an Error diagnostic to each of the following failures. The code lives
+in `Diagnostics`. These failures have no statement span, so `Start` and `End` are absent.
+Argument, disposal and cancellation exceptions retain their identity. Transaction disposal
+retains the original abort cause.
 
 | Code | Failure |
 | --- | --- |

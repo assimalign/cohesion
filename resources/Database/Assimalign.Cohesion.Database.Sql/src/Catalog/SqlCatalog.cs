@@ -973,6 +973,11 @@ public sealed partial class SqlCatalog
             foreach (string column in index.Dependencies)
             {
                 var field = table.FindColumn(column);
+                if (field is not null && SqlSpatialModifier.IsSpatial(field.Type.Type) &&
+                    index.ColumnNames.Contains(column, StringComparer.OrdinalIgnoreCase))
+                {
+                    throw new SqlCatalogException("CS05057", ErrorMessages.SpatialComparison);
+                }
                 if (field is { IsVirtual: true })
                 {
                     throw new SqlCatalogException("CS03090", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.VirtualKey, column));
@@ -1050,12 +1055,15 @@ public sealed partial class SqlCatalog
         return DropIndexCoreAsync(tableObjectId, name, registrations, cancellationToken, publication);
     }
 
-    private ValueTask DropIndexCoreAsync(
+    internal Action<BTreeIndexRegistration>? DetachIndex { get; set; }
+
+    internal ValueTask DropIndexCoreAsync(
         ulong tableObjectId,
         string name,
         IReadOnlyList<BTreeIndexRegistration> registrations,
         CancellationToken cancellationToken,
-        SqlCatalogScriptPublication? publication)
+        SqlCatalogScriptPublication? publication,
+        bool sessionDrop = false)
     {
         ArgumentNullException.ThrowIfNull(registrations);
         cancellationToken.ThrowIfCancellationRequested();
@@ -1074,6 +1082,7 @@ public sealed partial class SqlCatalog
             }
 
             var table = FindTableByObjectId(tableObjectId)!;
+            var registration = _registrations[(tableObjectId, slot.Index.Name)].Registration;
             using var checkpointAdmission6 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)tableObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using (var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)tableObjectId)))
             {
@@ -1084,6 +1093,10 @@ public sealed partial class SqlCatalog
             }
 
             RemoveIndexSlot((tableObjectId, name));
+            // A session removes the physical directory with its transaction after commit.
+            // A direct caller has no such step. Keep the name live through rollback and
+            // detach it under the catalog monitor before a replacement can be published.
+            if (!sessionDrop) { DetachIndex?.Invoke(registration); }
         }
         IndexReclamationRequested?.Invoke();
         return default;
@@ -1667,6 +1680,13 @@ public sealed partial class SqlCatalog
         {
             foreach (var pk in primaryKeyColumns)
             {
+                for (int i = 0; i < columns.Count; i++)
+                {
+                    if (SqlSpatialModifier.IsSpatial(columns[i].Type.Type) && string.Equals(columns[i].Name, pk, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new SqlCatalogException("CS05057", ErrorMessages.SpatialComparison);
+                    }
+                }
                 if (!seen.Contains(pk))
                 {
                     throw new SqlCatalogException("CS01015", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogValidateColumnsSqlCatalog2, pk, schema, name));
@@ -1811,8 +1831,29 @@ public sealed partial class SqlCatalog
         {
             AppendOptionalString(ref writer, column.MissingValueLiteral);
             writer.AppendBoolean(column.RecastDefault);
+            if (SqlSpatialModifier.IsSpatial(column.Type.Type))
+            {
+                writer.AppendBoolean(column.Spatial is not null);
+                if (column.Spatial is { } modifier)
+                {
+                    writer.AppendInt32((int)modifier.Kind).AppendInt32(modifier.Srid ?? -1);
+                }
+            }
         }
         return writer.ToArray();
+    }
+
+    private static SqlSpatialModifier ReadSpatialModifier(ref DatabaseKeyReader reader, DatabaseType family)
+    {
+        int kind = reader.ReadInt32();
+        int srid = reader.ReadInt32();
+        // Kind zero accepts any shape. Only a planar subtype can omit the SRID.
+        if (kind < 0 || kind > (int)DatabaseGeometryKind.GeometryCollection || srid < -1 ||
+            family == DatabaseType.Geography && srid != 4326)
+        {
+            throw new SqlCatalogException("CS06059", ErrorMessages.InvalidSpatialDeclaration);
+        }
+        return new SqlSpatialModifier((DatabaseGeometryKind)kind, srid == -1 ? null : srid);
     }
 
     // Consecutive repeated identities share one tuple while the decoded vector still records every call.
@@ -2044,7 +2085,13 @@ public sealed partial class SqlCatalog
             var column = columns[index];
             columns[index] = new SqlCatalogColumn(column.Name, column.Type, column.IsNullable,
                 column.DefaultLiteral, column.Collation, column.DomainName, column.DefaultFunctionCalls, column.Identity,
-                ReadOptionalString(ref reader)) { RecastDefault = reader.ReadBoolean(), Generation = column.Generation };
+                ReadOptionalString(ref reader))
+            {
+                RecastDefault = reader.ReadBoolean(),
+                Generation = column.Generation,
+                Spatial = SqlSpatialModifier.IsSpatial(column.Type.Type) && reader.ReadBoolean()
+                    ? ReadSpatialModifier(ref reader, column.Type.Type) : null,
+            };
             if (column.Generation is not null && (columns[index].MissingValueLiteral is not null || columns[index].RecastDefault))
             {
                 throw new SqlCatalogException("CS06059", ErrorMessages.GeneratedMetadataInvalid);

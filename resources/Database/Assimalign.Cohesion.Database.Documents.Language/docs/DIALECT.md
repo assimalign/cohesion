@@ -1286,6 +1286,274 @@ carry structured diagnostics. OQL index DDL is autocommit-only; an explicit tran
 it with CD04105 before catalog access. After a failed autocommit statement the next can run immediately.
 PATHS in COHESION_SCHEMA.INDEXES is the ordered array, PATH is its first entry, and IS_UNIQUE is real.
 
+### Geospatial indexes and queries
+
+```sql
+CREATE INDEX [IF NOT EXISTS] name ON collection (path) USING GEO
+DROP INDEX [IF EXISTS] name ON collection
+
+CREATE INDEX places ON shops (address.location) USING GEO
+SELECT META(s).id AS id, GEO_DISTANCE(s.address.location, @here) AS metres
+FROM shops s
+WHERE s.open = TRUE AND GEO_WITHIN_DISTANCE(s.address.location, @here, 5000)
+ORDER BY GEO_DISTANCE(s.address.location, @here) ASC NULLS LAST LIMIT 10 OFFSET 5
+
+SELECT META().id FROM shops
+WHERE GEO_INTERSECTS(address.location, {type:'Point', coordinates:[179.5,10]})
+```
+
+`GEO` is contextual. The four function names remain identifiers outside calls.
+Use one path, with no UNIQUE, INCLUDE MISSING, array projection, second key,
+WITH options or trailing WHERE (CD03029). Normal conditional DDL, autocommit,
+ownership and DROP rules apply. `COHESION_SCHEMA.INDEXES` reports
+`INDEX_KIND = 'GEO'` with NULL MIN, MAX and BITS.
+
+#### Values and topology
+
+Use one GeoJSON geometry object at the path and an OQL object literal or JSON
+object parameter for the query. A query object accepts single- or double-quoted
+strings. Repeated names in a query literal reach the reader in source order.
+The shared GeoJSON reader and spherical validity check govern both operands.
+The case-sensitive `type` is Point, LineString, Polygon, MultiPoint, MultiLineString,
+MultiPolygon or GeometryCollection. Supply `coordinates`, or `geometries` for a
+collection. A position is exactly two finite numbers in WGS84 degrees, longitude
+in [−180,180] followed by latitude in [−90,90]. A third ordinate is refused.
+
+The reader rejects `features`, `geometry`, `properties`, `crs`, duplicate recognized
+members, the wrong payload and malformed arrays. An optional `bbox` must contain
+four finite numbers. It skips foreign members as RFC 7946 §6.1 permits.
+For Polygon and MultiPolygon, `cohesion:reversedRings` lists strictly increasing
+zero-based ring numbers to reverse when restoring their original order.
+
+Edges follow minor great-circle arcs across the antimeridian and over poles.
+An antipodal pair cannot define an edge. A polygon has a closed simple shell
+followed by holes. Either winding selects each ring's smaller side. An exact
+hemisphere is ambiguous and invalid, and reversing a ring cannot write a polygon
+larger than a hemisphere. See the [spherical validity rules](../../Assimalign.Cohesion.Database.Types.Spatial/docs/DESIGN.md#edges-boundaries-and-validity).
+
+Missing, NULL, malformed and invalid stored values contribute no key and all four
+functions return NULL. This includes Feature and FeatureCollection, out-of-range
+positions, refused members and invalid rings. A valid empty geometry such as
+`{type:'Point',coordinates:[]}` also contributes no key. With either operand
+empty, distance is NULL and all three relations are false for valid operands.
+An invalid query geometry or negative or nonfinite metre threshold raises
+CD02034 during binding, even over an empty collection.
+
+| Expression | Exact result |
+|---|---|
+| `GEO_DISTANCE(path, geojson)` | Minimum great-circle distance as a decimal in metres, on a sphere of radius 6,378,100 metres. |
+| `GEO_WITHIN(path, geojson)` | The query geometry covers every point of the stored geometry, including its boundary. |
+| `GEO_INTERSECTS(path, geojson)` | Shared spherical intersection, including contact and gaps of at most ten micrometres on the shared PostGIS sphere. |
+| `GEO_WITHIN_DISTANCE(path, geojson, metres)` | The minimum distance on the same sphere as GEO_DISTANCE is at most the finite nonnegative threshold, including equality. No intersection tolerance is added. |
+
+#### Access and paging
+
+The functions give the same exact results without an index. A required WHERE
+term (alone or under AND) using one of the three predicates with literal or
+parameter arguments on the indexed path can drive `GeoRangeScan`. It scans the
+query covering, buffered by the metre threshold for GEO_WITHIN_DISTANCE,
+removes duplicate documents and checks the original predicate.
+
+`GeoNearest` requires a single ascending GEO_DISTANCE key, a nonempty Point
+origin and LIMIT with **LIMIT + OFFSET ≤ 4,096**. Stored shapes may be of any
+supported kind. The full WHERE runs before ranking. Ties use ascending ordinal
+document ID. NULL distances sort first by default. Use NULLS LAST or a distance
+IS NOT NULL predicate to keep them off a full page. When NULLs can contribute,
+the executor checks the same catalog snapshot for unindexed values. When column
+types depend on data, inference must see all matches before paging, as
+`paging_reason=result_type_inference` indicates. EXPLAIN gives the reason for
+`ExactGeo`, including non-point origins, descending or additional sort keys,
+a missing index or LIMIT, and a larger window.
+
+#### Differences from MongoDB 2dsphere
+
+- MongoDB declares a `2dsphere` key, including compound and partial definitions. Cohesion uses one path with USING GEO and no options or partial filter.
+- MongoDB also indexes legacy coordinate pairs and arrays of locations. Cohesion requires one geometry object, with multipart values expressed as GeoJSON.
+- MongoDB can ignore ordinates after longitude and latitude in a GeoJSON point. Cohesion rejects a third ordinate.
+- MongoDB rejects malformed indexed geometries on write. Cohesion accepts the document, omits its key and returns NULL for that value.
+- MongoDB skips empty field arrays but rejects an indexed GeoJSON Point with empty coordinates. Cohesion accepts a valid empty geometry and returns NULL distance and false relations.
+- MongoDB can use a custom strict-winding CRS for a large single-ring polygon in `$geoWithin` and `$geoIntersects`. Cohesion refuses `crs` and always takes the smaller side.
+- MongoDB's `$geoWithin` uses an enclosing region and does not guarantee inclusion along shared boundaries. Cohesion uses boundary-inclusive coverage for any supported query geometry.
+- MongoDB's `$geoIntersects` does not guarantee edge-only or vertex-only matches. Cohesion includes those contacts and uses the shared ten-micrometre tolerance.
+- MongoDB's GeoJSON `$near` and `$nearSphere` require an index and a point and return matching locations in proximity order. Cohesion can sort any shapes without an index, orders equal distances by ID and retains NULL distances.
+- MongoDB expresses near-distance bounds through operator options, with radians for legacy spherical pairs. Cohesion exposes decimal metres and an inclusive metre predicate for any query geometry.
+
+#### Differences from Azure Cosmos DB for NoSQL
+
+- Cosmos DB configures spatial paths and types through an indexing policy. Cohesion declares a named index in OQL and accepts all seven geometry kinds on its path.
+- Cosmos DB uses polygon winding to distinguish the intended geography from its complement. Cohesion takes the smaller side in either winding.
+- Cosmos DB can skip invalid spatial data and yield undefined. Cohesion returns NULL for invalid stored values and raises CD02034 for invalid query operands.
+- Cosmos DB offers geography and planar geometry modes for `ST_DISTANCE`. Cohesion's GEO_DISTANCE always uses the specified sphere in metres and GEO_WITHIN_DISTANCE compares metres inclusively.
+- Cosmos DB's `ST_WITHIN` requires interior overlap. Cohesion includes a point lying solely on an edge or vertex.
+- Cosmos DB's `ST_INTERSECTS` tests spatial intersection. Cohesion also accepts gaps within the shared spherical tolerance.
+
+### Planar indexes and queries
+
+```sql
+CREATE INDEX [IF NOT EXISTS] name ON collection (path)
+    USING PLANAR [WITH {"min": n, "max": n, "bits": n}]
+DROP INDEX [IF EXISTS] name ON collection
+
+CREATE INDEX places ON shops (address.xy) USING PLANAR
+    WITH {"min": -500, "max": 500, "bits": 20}
+
+SELECT META(s).id AS id, PLANAR_DISTANCE(s.address.xy, @origin) AS distance
+FROM shops s
+WHERE PLANAR_WITHIN_BOX(s.address.xy, [-20,-10], [20,10]) AND s.open = TRUE
+ORDER BY PLANAR_DISTANCE(s.address.xy, @origin) ASC NULLS LAST LIMIT 10 OFFSET 5
+```
+
+Documents without a valid point have a NULL distance. Like other NULLs, these
+sort first in ascending order. `NULLS LAST` keeps them off the page when enough
+valid points fill it. To exclude them from every page, use
+`WHERE PLANAR_DISTANCE(s.address.xy, @origin) IS NOT NULL`.
+
+The key is a single document path. `PLANAR` is contextual. The four function names
+remain identifiers outside calls. UNIQUE, INCLUDE MISSING, array projections, a
+second key and a trailing WHERE conflict with this method (CD03029).
+Conditional DDL, autocommit, collection ownership and ordinary DROP rules apply.
+
+| Option | Default | Accepted values |
+|---|---|---|
+| `min` | −180 | Finite inclusive lower bound on both axes |
+| `max` | 180 | Finite exclusive upper bound on both axes, strictly greater than min |
+| `bits` | 26 | Integer from 1 through 30, one grid level per bit per axis |
+
+Supply any subset once, in any order. Invalid, repeated and unknown options
+raise CD02029. `COHESION_SCHEMA.INDEXES` reports `INDEX_KIND = 'PLANAR'`,
+`MIN`, `MAX` and `BITS`. The three settings are NULL for other kinds.
+
+A point is a JSON array of exactly two finite numbers `[x,y]`. The index maps
+each axis onto the closed grid [min, max] and checks **min ≤ coordinate < max**
+before assignment. The lower bound and the largest representable number below
+max belong to the grid. A number below min or at or above max on either axis
+raises CD02032. A refused INSERT, UPDATE, UPSERT or put leaves no change.
+CREATE checks the existing documents before building the tree. Missing, NULL
+and malformed values have no spatial key. All four functions return NULL for
+them. Query shapes can extend beyond the index extent.
+
+| Expression | Exact result |
+|---|---|
+| `PLANAR_WITHIN_BOX(path, [x1,y1], [x2,y2])` | Inside the axis-aligned box between opposite corners, including all edges and corners. A collapsed dimension gives a segment or point. |
+| `PLANAR_WITHIN_CIRCLE(path, [x,y], radius)` | At most the nonnegative finite radius from the center, including the circumference. Radius zero matches the center. |
+| `PLANAR_WITHIN_POLYGON(path, [[x,y], ...])` | Inside one simple polygon, including edges and vertices. Supply at least three vertices in either winding. Closing the ring explicitly is optional. |
+| `PLANAR_DISTANCE(path, [x,y])` | Euclidean distance in coordinate units, returned as an OQL decimal. |
+
+Both the planar family and GEO_WITHIN include points on polygon edges and vertices.
+
+Malformed shape arguments raise CD02033, including self-intersecting polygons.
+Literal and parameter shapes are checked even for an empty collection. The closed
+ring may contain up to 65,536 positions. Use JSON array parameters for points and
+rings and a number for the radius.
+
+A mandatory WHERE predicate (alone or under AND) over a matching path with
+literal or parameter arguments can drive `PlanarRangeScan`. Every candidate
+passes through the original exact predicate. A single ascending distance key
+with LIMIT and **LIMIT + OFFSET ≤ 4,096** can drive `PlanarNearest`. The search
+checks the entire WHERE before ranking, including another shape on the same path.
+Equal distances use ascending ordinal document ID. NULL distances come first by
+default and last with NULLS LAST, including when a page cuts through a tie.
+When a projection's type depends on the data, a nearest query still reads every
+matching document because OQL infers column types from the full result before
+paging. `EXPLAIN` shows `paging_reason=result_type_inference` on `PlanarNearest`.
+The same exact functions apply with or without an index. EXPLAIN reports
+`ExactPlanar` with the reason when a spatial access cannot be used, including
+a larger window, descending order or an origin outside the closed grid.
+
+#### Differences from MongoDB 2d
+
+- **Syntax.** MongoDB uses a `2d` key and `$box`, `$center`, `$polygon` and `$near`. Cohesion uses USING PLANAR and the four OQL functions above.
+- **Embedded objects.** MongoDB accepts the first two fields of an embedded object as coordinates. Cohesion accepts only the two-number array.
+- **Malformed locations.** MongoDB rejects malformed locations in a 2d-indexed field. Cohesion skips them and returns NULL for the location.
+- **Multiple locations.** MongoDB can index several coordinate pairs in one field. Cohesion indexes one pair at the path.
+- **Index definition.** MongoDB supports a compound 2d index with a secondary field and partial index filters. Cohesion accepts one path and no partial WHERE.
+- **Resolution.** MongoDB accepts up to 32 bits per axis. Cohesion supports up to 30, the shared grid's maximum level.
+- **Nearest rows.** MongoDB requires a geospatial index for `$near` and returns locations. Cohesion can sort without an index and includes rows with NULL distance according to OQL null placement.
+- **Spherical operators.** MongoDB permits `$nearSphere` and `$centerSphere` with legacy coordinates. Cohesion's planar functions use Cartesian coordinates only.
+
+### Vector indexes and nearest neighbors
+
+```sql
+CREATE VECTOR INDEX [IF NOT EXISTS] name ON collection (path VECTOR)
+    WITH {"dimension": n, "similarity": "metric"}
+DROP VECTOR INDEX [IF EXISTS] name ON collection
+
+CREATE VECTOR INDEX articles_vector ON articles (embedding VECTOR)
+    WITH {"dimension": 3, "similarity": "COSINE"}
+
+SELECT META(a).id AS id, VECTOR_DISTANCE(a.embedding, @q, "COSINE") AS distance
+FROM articles a WHERE a.visible = TRUE
+ORDER BY APPROX_VECTOR_DISTANCE(a.embedding, @q, "COSINE") ASC LIMIT 10 OFFSET 5
+```
+
+The key is one document path. `dimension` is a required integer from 1 through 2,000.
+`similarity` defaults to `L2_SQUARED`, as specified by the WITH clause that
+[createvectorindex.adoc:166](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createvectorindex.adoc#L166) includes from [createindex.adoc:487-509](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createindex.adoc#L487-L509).
+`VECTOR` is contextual. The four function names remain available as identifiers outside calls.
+`DROP VECTOR INDEX` and `DROP INDEX` are synonyms for every kind of index
+([dropvectorindex.adoc:20-22](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/dropvectorindex.adoc#L20-L22)). The ordinary conditional DDL, ownership and
+autocommit rules apply. `COHESION_SCHEMA.INDEXES` reports `INDEX_KIND = 'VECTOR'`, the
+`DIMENSION` and canonical `SIMILARITY`, a NULL `ANALYZER` and two false flags.
+The two vector columns are NULL for other kinds.
+
+`VECTOR_DISTANCE(vec, queryvec, metric)` and its alias `KNN_DISTANCE` compare exactly.
+`APPROX_VECTOR_DISTANCE(vec, queryvec, metric)` and its alias `ANN_DISTANCE` can select
+approximate neighbors. Every projected distance is computed from the document and
+query coordinates, including after an approximate scan. See [vectorfun.adoc:18-45](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L18-L45),
+[vectorfun.adoc:539-572](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L539-L572) and [vectorfun.adoc:665-668](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L665-L668).
+
+| Metric (case-insensitive) | Distance, smaller first |
+| --- | --- |
+| `COSINE` | One minus cosine similarity |
+| `DOT` | Negative inner product |
+| `L2`, `EUCLIDEAN` | Euclidean distance |
+| `L2_SQUARED`, `EUCLIDEAN_SQUARED` | Square of the Euclidean distance, using L2 graph order |
+
+The spellings follow [distance-metric-list.adoc:4-7](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/partials/distance-metric-list.adoc#L4-L7) and the metrics in
+[vectors-and-indexes-overview.adoc:109-215](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/pages/vectors-and-indexes-overview.adoc#L109-L215).
+Use nonempty JSON arrays of numbers of equal length. Each OQL decimal converts to
+binary32 by the .NET decimal-to-Single conversion (nearest, ties to even at the final
+binary32 rounding). A coordinate outside the accepted decimal domain in a query
+array or nonfinite after narrowing invalidates the vector. Ordinary document writes
+still validate all JSON numbers against the OQL decimal domain. Scalar comparison
+supports up to 16,000 coordinates. A zero norm makes cosine undefined.
+For either function MISSING, NULL, an invalid operand or unequal dimensions give NULL,
+including a string stored on a document path. A string literal or parameter supplied
+as a vector is refused with CD02008. An unknown metric gives CD02029.
+
+The first ordering key must be an ascending approximate call on the collection
+alias and indexed path, with a literal array or JSON array parameter and a literal
+metric matching the index. Dimensions must agree. `EXPLAIN` reports `HnswScan` with
+the index, page demand and breadth, or `ExactVectorDistance` with the reason for
+ordinary evaluation, including DESC, an earlier sort key, no LIMIT, a different
+metric or dimension, or no matching index. Exact functions always compare exactly.
+The scan requests LIMIT plus OFFSET, at most 4,096 total. A larger page uses exact
+evaluation. Search breadth (`ef_search`) is the greater of that demand and 200
+without WHERE or 4,096 with WHERE. The scan checks the predicate on each visible
+candidate and continues until enough qualify. It can make 20,000 visits, including
+upper levels, invisible versions and repair revisits. If exploration ends short,
+the statement recomputes the page exactly at the same snapshot. Insufficient
+statement memory gives CD05018.
+
+A companion tree records documents without a usable vector for this index.
+These rows participate in filtering, ordinary NULL ordering (first for ascending
+order unless NULLS LAST), tie breaking and OFFSET. Use a secondary key to order ties.
+Only the choice among valid vectors can be approximate.
+
+#### Differences from Couchbase SQL++
+
+- Couchbase accepts qualified keyspaces, backtick names and conditional clauses on either side of the name; Cohesion uses OQL identifiers, a collection, prefix conditions and the `name ON collection` form ([ddl.ebnf:100-105](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/grammar/ddl.ebnf#L100-L105), [ddl.ebnf:209-221](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/grammar/ddl.ebnf#L209-L221)).
+- Couchbase supports Composite Vector indexes in CREATE INDEX; Cohesion requires CREATE VECTOR INDEX and rejects composite and UNIQUE forms with CD03029 ([ddl.ebnf:94-126](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/partials/grammar/ddl.ebnf#L94-L126)).
+- Couchbase supports ALL ARRAY and vector decoding expressions; Cohesion requires a single document path with VECTOR ([createvectorindex.adoc:116-127](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createvectorindex.adoc#L116-L127)).
+- Couchbase supports INCLUDE, PARTITION BY, partial WHERE and USING; Cohesion refuses these clauses with CD03029 ([createvectorindex.adoc:68-79](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createvectorindex.adoc#L68-L79)).
+- Couchbase can filter using included scalars before distance evaluation; Cohesion evaluates WHERE on snapshot-visible documents during incremental exploration ([hyperscale-filter.adoc:14-24](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/pages/hyperscale-filter.adoc#L14-L24), [hyperscale-idx-examples.sqlpp:51-54](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/examples/hyperscale-idx-examples.sqlpp#L51-L54)).
+- Couchbase uses IVF and can quantize vectors; Cohesion uses HNSW over full float32 coordinates with a 2,000-dimension index limit ([vectors-and-indexes-overview.adoc:237-261](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/pages/vectors-and-indexes-overview.adoc#L237-L261), [index-algorithm-settings.adoc:2-15](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/partials/index-algorithm-settings.adoc#L2-L15)).
+- Couchbase accepts algorithm, storage and deployment options; Cohesion refuses every WITH key except `dimension` and `similarity` with CD02029, including `description`, `scan_nprobes`, `train_list` and `persist_full_vector` ([createindex.adoc:511-555](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/createindex.adoc#L511-L555), [hyperscale-idx-examples.sqlpp:2-4](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/examples/hyperscale-idx-examples.sqlpp#L2-L4), [hyperscale-idx-examples.sqlpp:70-74](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/vector-index/examples/hyperscale-idx-examples.sqlpp#L70-L74)).
+- Couchbase accepts base64 vectors; Cohesion accepts only numeric arrays and applies the NULL and explicit-string rules above ([vectorfun.adoc:42-45](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L42-L45)).
+- Couchbase accepts `nprobes`, `rerank` and `topNScan`; Cohesion requires exactly three arguments and reports CD00006 for additional ones ([vectorfun.adoc:56-75](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L56-L75)).
+- Couchbase describes index selection by field, metric and dimension; Cohesion additionally requires a bounded leading ascending order in a simple collection query, uses exact fallback and returns exact projected distances ([vectorfun.adoc:24-38](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L24-L38)).
+- Couchbase provides `ISVECTOR`, `NORMALIZE_VECTOR`, `ENCODE_VECTOR`, `DECODE_VECTOR` and aliases; Cohesion leaves them unknown (CD00008, [vectorfun.adoc:291-293](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L291-L293), [vectorfun.adoc:349-351](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L349-L351), [vectorfun.adoc:398](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L398), [vectorfun.adoc:478-480](https://github.com/couchbaselabs/docs-devex/blob/c3bb1549af4887019b9983e371d9e8b4f569052c/modules/n1ql/pages/n1ql-language-reference/vectorfun.adoc#L478-L480)).
+
 ### Full-text indexes and search
 
 ```sql
@@ -1314,8 +1582,8 @@ adjacent phrase cannot bridge that gap. Each indexed path has its own term names
 The case-sensitive analyzer names are `simple` (default) and `english`. Both use the core's
 Unicode word analysis with accents preserved. English removes stop words and stems terms.
 The analyzer processes both indexed values and query terms, including prefixes.
-`COHESION_SCHEMA.INDEXES` adds `INDEX_KIND` (`FTS` or `BTREE`) and `ANALYZER` (the analyzer
-name or NULL for a B-tree). `PATH` is still the first rendered path, `PATHS` the ordered array.
+`COHESION_SCHEMA.INDEXES` reports `INDEX_KIND` (`FTS`, `BTREE`, `VECTOR`, `PLANAR` or `GEO`) and `ANALYZER` (the analyzer
+name or NULL for other kinds). `PATH` is still the first rendered path, `PATHS` the ordered array.
 Both flags are false for FTS. Normal ownership, conditional DDL, DROP and autocommit rules apply.
 
 `SEARCH(alias[.path], query [, {"index":"name"}])` is a boolean predicate in SELECT, UPDATE
@@ -1436,8 +1704,8 @@ per row, so key swaps may fail. A failed explicit transaction requires RollbackA
 The wire uses ExecutionFailure (6) without a protocol change and keeps the connection usable.
 The path-count cap reports CD00009 at the 33rd key (CD03022 for a directly constructed AST). Duplicate/empty keys, expressions, wildcards, ASC/DESC, partial
 WHERE receive CD00002. ALL array keys get one CK00001 at ALL.
-The catalog uses v5 index records and refuses v1/v2/v3/v4 indexes before recovery writes;
-there is no upgrade path or legacy reader. Composite seeks support a leading equality prefix
+The catalog uses v8 index records and refuses v1/v2/v3/v4/v5/v6/v7 indexes before recovery writes.
+There is no upgrade path or legacy reader. Composite seeks support a leading equality prefix
 and one range on the next path. Bounded snapshot-visible probes rank candidate cost first;
 ties use prefix length, range, UNIQUE, then ordinal name. Comparable complete inputs may
 intersect document identities before JSON reads. The full predicate always filters candidates.

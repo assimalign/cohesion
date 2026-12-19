@@ -227,15 +227,4 @@ public sealed class DatabaseJournalAdmissionHealthTests
             new StorageStream(new MemoryStream()), new StorageStream(new MemoryStream()))
         { ConfigureCommitDurability(StorageCommitDurability.None, "health-pause"); InitializeNew((Name)"health-pause"); }
     }
-
-    private sealed class HealthDatabase : DatabaseInstance
-    {
-        internal HealthDatabase(DatabaseEngine engine) : base("paused", engine) { }
-        internal void HoldSchema() => SetProvisioningProgress(new DatabaseProvisioningProgress("SchemaHeld", "items", 1, 1,
-            false, failureCode: "CS03105", detail: "DropColumn 'items.Added' refused"));
-        protected override ValueTask<DatabaseSession> CreateSessionCoreAsync(CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        protected override void DisposeCore() { }
-        protected override ValueTask DisposeAsyncCore() => ValueTask.CompletedTask;
-    }
 }

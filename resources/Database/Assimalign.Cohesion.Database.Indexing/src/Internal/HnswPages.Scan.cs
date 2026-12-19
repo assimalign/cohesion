@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Storage;
@@ -65,13 +66,35 @@ internal sealed partial class HnswPages
         }
     }
 
+    // Rollback returns a newly allocated page to Storage. Another owner can
+    // release it again between the map check and the pin. Our graph's latch
+    // keeps its own membership stable throughout this check.
+    private StoragePageHandle? PinScanPage(long page)
+    {
+        if (!IsAllocated(_storage, page)) { return null; }
+        try { return _storage.PageManager.GetPage((PageId)page); }
+        catch (StorageIOException) when (!OwnsScanPage(page)) { return null; }
+    }
+
+    // Consult the directory only on the exceptional path. A bad owner tag on
+    // a page still registered to this graph must surface as corruption.
+    private bool OwnsScanPage(long page)
+        => _storage.GetOwnerIndexPages(Registration.OwnerId).Contains((PageId)page);
+
     // Only a previously observed physical position may become a vacancy. Fresh
     // graph edges still go through GetRecord, which requires an initialized HE slot.
     internal bool MatchesScanSlot(long id, ulong reference, ulong writer)
     {
-        using var pin = Read(GetPageId(id));
+        long page = GetPageId(id);
+        using var pin = PinScanPage(page);
+        if (pin is null) { return false; }
+        if (!IsOwnedBy(pin, Registration.OwnerId))
+        {
+            if (pin.Page.OwnerId != Registration.OwnerId && !OwnsScanPage(page)) { return false; }
+            throw ReportCorruption(page);
+        }
         var body = pin.Page.AsBodySpan();
-        if (!IsOwnedBy(pin, Registration.OwnerId) || body.Length != bodyBytes) { throw ReportCorruption((long)pin.Id); }
+        if (body.Length != bodyBytes) { throw ReportCorruption(page); }
         if (body[..2].SequenceEqual("HF"u8))
         {
             if (body[2] != Version) { throw ReportCorruption((long)pin.Id, body[2]); }
@@ -82,9 +105,10 @@ internal sealed partial class HnswPages
             ReadSideHeader(pin);
             return false;
         }
-        // Rollback of an HE allocated by an uncommitted physical statement
-        // restores the owned, empty Index-page pre-image.
-        if (body[0] == 0 && body.IndexOfAnyExcept((byte)0) < 0) { return false; }
+        // This index can reuse a returned page for its reference dictionary.
+        // Reissuing an element slot invalidates the queued candidate before
+        // the new record is written, even when both stamps match.
+        if (BTreeNode.IsCurrentFormat(body)) { return false; }
         int slot = GetSlot(id);
         if (slot >= GetElementBody(pin)[3]) { return false; }
         var record = body.Slice(elementHeaderSize + slot * _recordBytes, _recordBytes);

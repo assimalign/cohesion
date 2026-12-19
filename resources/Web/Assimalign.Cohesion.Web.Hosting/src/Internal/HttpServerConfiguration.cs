@@ -7,7 +7,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 using Assimalign.Cohesion.Configuration;
-using Assimalign.Cohesion.Connections.Tcp;
 using Assimalign.Cohesion.Connections.Security;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
@@ -95,6 +94,13 @@ internal static class HttpServerConfiguration
     public const string DefaultSectionKey = "Http";
 
     /// <summary>
+    /// Only an explicit Boolean false disables Local development files. An unrecognized value leaves
+    /// discovery enabled, just as it does for Database programs.
+    /// </summary>
+    internal static bool IsDevelopmentFilesEnabled(IConfiguration configuration)
+        => !bool.TryParse(configuration["Cohesion:DevelopmentFiles"], out bool enabled) || enabled;
+
+    /// <summary>
     /// The endpoint an entry-point application (<c>WebApplication.CreateBuilder(args)</c>) binds
     /// when neither its code nor its configuration declares a listener: HTTP/1.1 on
     /// <c>127.0.0.1:5000</c>, loopback only, so an unconfigured application is never exposed
@@ -140,7 +146,7 @@ internal static class HttpServerConfiguration
         }
 
         options.UseHttp1(
-            () => TcpConnectionListener.Create(tcp => tcp.EndPoint = developmentEndPoint),
+            () => WebHostingExtensions.CreateTcpListener(options, tcp => tcp.EndPoint = developmentEndPoint),
             http1 => CopyHttp1Limits(limits.Http1, http1.Limits));
     }
 
@@ -424,12 +430,12 @@ internal static class HttpServerConfiguration
         {
             case EndpointProtocol.Http1:
                 options.UseHttp1(
-                    () => TcpConnectionListener.Create(tcp => tcp.EndPoint = bindEndPoint),
+                    () => WebHostingExtensions.CreateTcpListener(options, tcp => tcp.EndPoint = bindEndPoint),
                     http1 => CopyHttp1Limits(limits.Http1, http1.Limits));
                 break;
             case EndpointProtocol.Http2:
                 options.UseHttp2(
-                    () => TcpConnectionListener.Create(tcp => tcp.EndPoint = bindEndPoint),
+                    () => WebHostingExtensions.CreateTcpListener(options, tcp => tcp.EndPoint = bindEndPoint),
                     http2 => CopyHttp2Limits(limits, http2.Limits));
                 break;
             case EndpointProtocol.Https:

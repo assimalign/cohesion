@@ -139,6 +139,16 @@ public sealed partial class GqlQueryParser
             Unsupported(Current.Text.ToUpperInvariant(), Current);
             return new GqlLiteralExpression(null, Span(start, start));
         }
+        // Recognize only complete built-in calls. Ordinary member access keeps its grammar.
+        if (Is("POINT") && _position + 3 < _tokens.Count && _tokens[_position + 1].Type == TokenType.Dot &&
+            (IsWordAt(_position + 2, "DISTANCE") || IsWordAt(_position + 2, "WITHINBBOX")) &&
+            _tokens[_position + 3].Type == TokenType.LeftParen)
+        { return ParseFunction("point." + _tokens[_position + 2].Text); }
+        if (Is("VECTOR") && _position + 5 < _tokens.Count && _tokens[_position + 1].Type == TokenType.Dot &&
+            IsWordAt(_position + 2, "SIMILARITY") && _tokens[_position + 3].Type == TokenType.Dot &&
+            (IsWordAt(_position + 4, "COSINE") || IsWordAt(_position + 4, "EUCLIDEAN")) &&
+            _tokens[_position + 5].Type == TokenType.LeftParen)
+        { return ParseFunction("vector.similarity." + _tokens[_position + 4].Text); }
         if (Current.Type == TokenType.Function && _tokens[_position + 1].Type == TokenType.LeftParen)
         {
             if (start.Text.ToUpperInvariant() is "COUNT" or "SUM" or "AVG" or "MIN" or "MAX" or "COLLECT_LIST" or "COLLECT")
@@ -154,7 +164,9 @@ public sealed partial class GqlQueryParser
             string variable = Identifier();
             if (!Take(TokenType.Dot)) { return new GqlVariableExpression(variable, Span(start, Previous)); }
             string property = Identifier(allowKeyword: true);
-            if (!Failed && Current.Type == TokenType.Dot) { Unsupported("NESTED PROPERTY ACCESS", Current); }
+            if (!Failed && Current.Type == TokenType.Dot &&
+                _tokens[_position + 1].Text is not ("x" or "y" or "z" or "longitude" or "latitude" or "height" or "crs" or "srid"))
+            { Unsupported("NESTED PROPERTY ACCESS", Current); }
             return new GqlPropertyExpression(variable, property, Span(start, Previous));
         }
         return ParseScalar();

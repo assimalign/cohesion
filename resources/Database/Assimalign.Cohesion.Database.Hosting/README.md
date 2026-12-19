@@ -3,9 +3,18 @@
 The Database area's runtime composition root. `DatabaseApplication` hosts the
 registered database servers and additional host services.
 
-When the builder resolves a health endpoint, the internal `DatabaseAdminEndpointService` serves
-Web.Health's `/healthz`, `/readyz`, and `/livez`. Other paths return 404.
-Configure it with `AddHealthEndpoint(Uri)`. See the [hosting design](docs/DESIGN.md#http-health-listener).
+Enable the HTTP listener with `AddHealthEndpoint(Uri)`. Configure the orchestrator to
+**restart on `/livez` and route traffic on `/readyz`**.
+
+- `/readyz` combines engine and database health (`database`) with the host's startup gate
+  (`database.accepting`). An offline database or failed open returns 503.
+- `/livez` runs only `database.process`. It stays Healthy through startup and orderly shutdown
+  and fails only if the outer host fails or finishes disposal. It does not track worker progress.
+- `/healthz` reports all three checks with their diagnostic details. Other paths return 404.
+
+A restart cannot repair a damaged file and discards the in-memory offline record. Using
+readiness for restarts can therefore cause a restart loop. See the
+[hosting design](docs/DESIGN.md#http-health-listener).
 
 The module provisions nothing and knows no schema. A model's engine builder declares
 the databases its engine owns (`sql.AddDatabase("orders", ...)` inside `AddSql`), and
@@ -49,7 +58,7 @@ While the application runs, its own reopen service (owner decision 22) reopens a
 database an engine reports offline through the engine's `OpenDatabaseAsync`, with
 exponential backoff and jitter (`Options.ReopenInitialDelay`, one second, up to
 `Options.ReopenMaximumDelay`, one minute; `Options.ReopenOfflineDatabases = false`
-turns it off). Health stays unhealthy, naming each offline database with its cause
+turns it off). The `database` check stays Unhealthy, naming each offline database with its cause
 and its failed reopen attempts, until the reopen succeeds; a dropped database is
 never reopened, and Stop never waits for an attempt. Databases are reopened side by
 side, and one that goes offline again soon after its reopen keeps its backoff:

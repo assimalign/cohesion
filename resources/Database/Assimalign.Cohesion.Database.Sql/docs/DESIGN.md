@@ -1,6 +1,62 @@
 # Assimalign.Cohesion.Database.Sql — Design
 
-## Full-text indexes in format 48
+## Spatial values in format 49
+
+The engine uses `DatabaseGeometry` and `DatabaseGeography` as immutable row,
+parameter, expression and result values. The existing shared components are
+one byte (22 for geometry, 23 for geography) followed by self-delimiting
+little-endian EWKB with the SRID. The row walker must parse a component
+before measuring it. Embedded zero bytes are ordinary coordinate data.
+A single LineString occupies 16 bytes of MVCC stamps, 9 bytes for the table
+identifier, 1 byte for the component tag, 13 bytes of EWKB header and 16
+bytes per point. At 8092 bytes per record this admits 503 points. Other
+columns and additional parts consume space from that same limit. An
+oversized row fails with CS05042 before heap mutation.
+
+Format 49 adds these component types. After each spatial column's
+default-recast flag, a Boolean records whether it has modifiers. When true,
+two Int32 fields carry the kind (zero means any) and SRID. Only a planar
+modifier can omit the SRID, encoded as -1. Every geography modifier stores
+4326. Any other stored geography modifier SRID fails catalog open with
+CS06059. Bare GEOGRAPHY has no modifier record. SQL modifiers never occupy
+a shared scalar length or precision field. Older markers including 48 fail
+the read-only open probe. The same catalog and row transactions protect
+spatial writes and the persisted expressions in defaults, checks, views
+and SQL functions. The result header and Execute components reuse the
+same wire identifiers in both transports. Temporary rows use a separate
+length-delimited component because the private tags 22 and 23 already
+denote unsigned integers.
+
+The catalog records a domain name independently of the spatial modifier.
+The in-memory column shares its existing type metadata slot between a plain
+modifier, a domain name and a pair containing both. A spatial domain inherits
+its base modifier and applies it before any parent and child checks. The same
+conversion handles function parameters, results and defaults. Derived output
+and `CREATE TABLE AS` carry modifiers from column references and declared
+casts. A computed expression with no declared modifier stays unconstrained.
+
+SQL normalizes geography SRID 0 to 4326 at input boundaries, including
+parameters, casts and defaults. Relabeling covers every part of a collection
+and leaves the caller's value unchanged. Row reads return the stored value
+directly. Planar SRID 0 retains its original meaning.
+
+Geometry operations call `PlanarGeometry`. For nonempty valid sets A and B,
+A covers B exactly when the collection of A and B is within A. The copy of
+A supplies common interior and every position of B must still be covered.
+For a point B, intersection alone suffices. Geography topology calls
+`SphericalGeography`. Measures call `Wgs84Geography` unless the caller
+explicitly requests the PostGIS sphere. No geographic envelope implementation
+is available for lines or polygons. The point case uses geographic position
+identity including the pole and antimeridian aliases.
+
+SQL refuses equality and ordering for both families. The planner also
+rejects spatial window partition keys with CS05057 before reading rows. Structural identity
+would make vertex order significant and would need an agreed hash and
+comparison contract across joins, grouping, set operations and spills.
+The existing CLR value objects retain their structural equality. SQL callers
+can choose explicit output bytes when they need representation identity.
+
+## Full-text indexes in format 49
 
 Each index has one kind-16 registration. A posting index uses extension 5
 of the kind-5 description for the ordered list of independently analyzed
@@ -1588,7 +1644,7 @@ storage type. Non-NULL ascending values keep their previous bytes, except floati
 zero and NaN: SQL canonicalizes signed zeros and moves NaN below negative infinity to match
 SqlValueComparer. The shared Indexing/Types encodings and page layouts are unchanged, so their
 format versions do not change. Row storage retains the original values. SQL catalog/record-space
-format 36 introduced the default key order (#1787); current format 48 retains index
+format 36 introduced the default key order (#1787); current format 49 retains index
 extension 4 for B-tree indexes with a required included-column count. Compiled
 schema v13 carries the same effective orders. All three enums use AscendingNullsFirst = 0,
 AscendingNullsLast = 1, DescendingNullsFirst = 2 and DescendingNullsLast = 3; bit 0 means NULLS
@@ -1690,7 +1746,7 @@ order vectors, explicit NULL placements, equality prefixes, collation ties and p
 an unindexed forced-sort table. Work counters demonstrate 1,024 -> 10 heap visits and 10 -> 0
 retained sort rows for LIMIT 7 OFFSET 3. Counter-driven nonparallel readers overlap committing key
 changes and physical rollback in both directions under Snapshot and READ COMMITTED. InMemory and
-TCP carry the same descriptions and rows. SQL format 48 and compiled schema v13 agree on the default key order.
+TCP carry the same descriptions and rows. SQL format 49 and compiled schema v13 agree on the default key order.
 
 ## Anonymous savepoint adapters (#1726, XT-3)
 
@@ -1715,7 +1771,7 @@ and fresh READ COMMITTED transactions, with deterministic monitor-entry counters
 
 CREATE [UNIQUE] INDEX accepts WHERE with an immutable Boolean row predicate. The engine
 stores canonical text, column dependencies and exact function-call identities in index
-extension 4. SQL format 48 requires a count of included columns, including zero.
+extension 4. SQL format 49 requires a count of included columns, including zero.
 Compiled schema v13 records `CompiledSchemaIndex.Predicate`.
 No upgrade reader or wire change is introduced. Defaults remain unconditional indexes and
 no predicate. FALSE and UNKNOWN rows have no entry. A partial UNIQUE index permits repeated
@@ -5019,7 +5075,8 @@ flowchart LR
   and returns BOOLEAN, the rule E2 holds a CHECK's functions to (decision 64). A native registration's
   name is an ASCII identifier, the rule the typed schema, `Sdk.Database` and the DDL renderer apply, that is
   not a keyword, a built-in type name or alias, or a pseudo-type's name, since a built-in name
-  resolves first. A domain over a domain is refused in this iteration. A
+  resolves first. Native registrations require a built-in base. SQL also
+  permits a domain over an enum or a constrained spatial domain. A
   function parameter or result of a domain type is its base type for resolution and signature
   identity, as `func_get_detail` reduces one. SQL-defined domains also admit delimited names with
   punctuation. Function type text retains its quotes until resolution, so separators inside a
@@ -5168,10 +5225,9 @@ flowchart LR
 
 **E3 scope.** E4 subsequently added SQL `CREATE DOMAIN`, domain `NOT NULL` and literal
 `DEFAULT`, and the `COHESION_SCHEMA.TYPES` and `DOMAINS` views. The remaining exclusions are
-a domain over a domain; registered application casts in assignment coercion or overload
-resolution; a volatility on `SqlCast`, which a phase that runs casts
-in a CHECK, an index or a generated expression, or applies `Implicit` contexts, needs first;
-a `COHESION_SCHEMA` view of casts. JSON scalar conversions are specified below (#1722).
+general domain nesting outside the enum and constrained spatial cases,
+registered application casts in assignment coercion or overload resolution,
+volatility declarations on `SqlCast` and a `COHESION_SCHEMA` view of casts. JSON scalar conversions are specified below (#1722).
 
 ### Open questions
 
@@ -5763,19 +5819,28 @@ those identifier forms. The mapper uses the same retained names, so its quoted
 DML binds the objects deployed by this renderer without another naming convention.
 
 Each DDL request remains self-committing under the catalog's established rule.
-Apply and Verify first attempt the provisioner's semaphore with a zero timeout. Contention throws
-the existing `DatabaseObjectLockedException`, with the database/schema name and `APPLY SCHEMA`
-or `VERIFY SCHEMA` operation, before any catalog work or wait. The same reservation covers a
-deferred migration: Build transfers it to the worker, which releases it only after lock cleanup.
-Even an equal-schema imperative apply is refused while another apply or its worker is active.
-The internal deferred-open path may return the already scheduled target without waiting.
+Apply and Verify attempt the database's provisioner semaphore with a zero timeout. Apply
+also takes the `SqlDdlInterlock` apply lease, which excludes session DDL during planning.
+Contention at either gate throws `DatabaseObjectLockedException` immediately. Even an
+equal-schema imperative apply is refused while another apply or its worker owns admission.
+A caller may own a transaction the migration needs, so it must never queue at either gate.
 
-Every apply holds the database's DDL admission interlock from its initial catalog check
-through publication/discard and lock cleanup. Session DDL naming a touched table first waits
-on the joint reservation, then binds and runs against the published schema. Unrelated session
-DDL is refused with `DatabaseObjectLockedException` while apply admission is held. An apply
-likewise refuses if ordinary DDL already owns admission. This fail-fast admission excludes
-unrelated definition DDL to protect names without identities and keep planning stable.
+The gates have different release points. Public `ApplySchemaAsync` always runs inline.
+
+| Path | DDL apply lease | Provisioner semaphore |
+|---|---|---|
+| Already applied or held by policy | Released in `ApplyAsync` before return | Released after trace cleanup, before return |
+| Inline execution | Released with the metadata lease after publication or discard, before rollback wakes table waiters | Released after reservation, preparation and trace cleanup, before the caller observes completion |
+| Refusal, failure or cancellation | Released at inline cleanup if execution started, otherwise in `ApplyAsync` before the exception escapes | Released before the exception escapes, including after cleanup of a rejected enqueue |
+| Deferred Build | Released by the producer before enqueue | Transferred to the worker, which releases it after lock and metadata cleanup, possibly after Build returns |
+
+Early validation and admission failures release only what that attempt acquired. The
+internal deferred-open path can return an already scheduled target without taking either gate.
+For a deferred job the worker retains a separate metadata lease that excludes definition DDL.
+Unrelated table DDL remains available. Session DDL naming a touched table waits in the lock
+manager before binding. An inline apply must release DDL admission before waking that waiter
+because it can reach `EnterStatement` while the apply is still finishing. Once the caller
+observes inline completion, its next DDL and the next apply can both enter.
 
 A read-only coordinator context reserves owned sequences and every touched table X, in ascending
 identity order, before intent publication. Both plain readers and writers naming these tables
@@ -5833,8 +5898,8 @@ Every synchronization wait reached by these paths has the following owner and te
 
 | Wait or retry | Apply and worker rule |
 |---|---|
-| Provisioner semaphore | Apply and Verify use `WaitAsync(0, token)` and refuse contention. The worker inherits ownership and never reacquires it. Publication/discard stays inside its owner's reservation. |
-| DDL admission monitor | Its critical section only checks/updates the schema name and statement count. Ownership contention throws immediately. Apply keeps admission through publication/discard and cleanup; metadata admission transfers with the worker reservation. Definition DDL never waits for transaction locks while holding that lease. |
+| Provisioner semaphore | Apply and Verify use `Wait(0, token)` and refuse contention. A checkpoint pause temporarily returns the permit with `_migrationWaiting` set, preserving exclusive admission until the owner reacquires it. |
+| DDL admission monitor | Apply and statement admission check the schema name and statement count under the monitor and refuse contention immediately. Inline execution releases the apply lease before table unlock. Deferred execution inherits the metadata lease. Definition DDL never waits for transaction locks while holding that lease. |
 | Table, referenced-parent, row and index-key locks | Real waits use `LockManager.AcquireAsync` with a live transaction sequence, so the wait-for graph and cycle detector see them. Apply keeps one read-only reservation owner through the joint job; configured LockTimeout bounds reservation acquisition. Handoff reserves pending tables and FK parents in object-id order before publication; the worker reuses that owner. Caller/worker cancellation and database-offline abandonment also end waits. |
 | Coordinator statement gate | Acquired after transaction-lock pre-acquisition, with cancellation. Its holder performs one physical bracket; the lock manager rejects a request that would wait while that gate is held. Worker index population releases it after each batch of at most 64 versions. Table reclamation takes the same gate for batches of at most 32 retired pages, then releases it before awaiting commit durability. RunMigrationsInline and imperative copy work can scale with table size; the gate is not a wall-clock deadline. |
 | Catalog, index and storage metadata/page monitors; journal durability | Internal critical sections perform finite local work and do not await SQL transaction locks. Physical page ownership conflicts fail immediately. Group commit waits at most its configured batching window before flushing itself; journal durability failures take the database offline. Synchronous filesystem I/O has no hard completion deadline, so cancellation does not promise an OS-I/O timeout. |
@@ -6417,7 +6482,7 @@ still precede the precheck; every lock wait remains outside the apply gate.
 In MERGE's row-concurrency path, CS04064 identifies a failed target recheck or an apply-phase
 EnsureLatestVersion check on a row being modified. Cascade snapshot crosschecks
 (EnsureSnapshotSeesCascadeRow) and matched-parent EnsureLatestVersion checks retain plain
-DML's uncoded transaction-abort contract, as do host-ended transactions and abandoned lock owners.
+DML's CS04005 transaction-abort diagnostic, as do host-ended transactions and abandoned lock owners.
 A MERGE-only constraint-state subtype and call-site filtering preserve ordinary DML object
 sizes and the existing Release allocation budgets.
 SET NULL/DEFAULT refreshes only added or changed final rows. Mutable constraint projections
@@ -6733,7 +6798,7 @@ project reference or InternalsVisibleTo change is required.
   key on.
 - **Format rule (data-storage format version, catalog-persisted): exactly one
   format, no upgrade path.** The catalog stores the format version of the whole
-  data file set in a single kind-8 record. The engine requires format 48.
+  data file set in a single kind-8 record. The engine requires format 49.
   Tables use physical column layouts in extension 10 and stamped rows in per-object
   page chains. Index registrations use kind 16 and B-tree pages use format 3.
   Creation commits the optional default collation, then dbo, then the format marker.
@@ -6786,7 +6851,7 @@ project reference or InternalsVisibleTo change is required.
   registrations, before recovery's scrub or checkpoint writes anything. A marker
   that does not describe its trees — a damaged root, or pages another engine build
   wrote — fails the open with `SqlDataStorageFormatException` ("uses data-storage
-  format 48, but one of its index trees does not: CK06101: …", the index manager's
+  format 49, but one of its index trees does not: CK06101: …", the index manager's
   `IndexFormatException` as its inner exception), and the files are left
   byte-identical. `SqlDataStorageFormatTests` pins both refusals with real format-1
   index pages. **Below the gate, each file set has its own storage format (#1251).**
@@ -7374,7 +7439,7 @@ running platform.
 
 ## Per-index owners and bounded builds (#1808)
 
-SQL record-space format 48 and catalog registration kind 16 require a separate owner for every
+SQL record-space format 49 and catalog registration kind 16 require a separate owner for every
 physical index, including first Build and ordinary constraint trees. Each registration persists
 logical table id, name/kind/uniqueness, fixed root and physical owner id. Root headers must agree
 with that map; owners cannot alias a table, sequence, retired owner or another live tree. The
@@ -7424,7 +7489,7 @@ contain indexed values. No new diagnostic identity or wire format is introduced.
 
 ## Included index columns (#1739)
 
-SQL data-storage format 48 stores the ordered names of included columns in catalog index
+SQL data-storage format 49 stores the ordered names of included columns in catalog index
 extension 4. After the key order vector, the record carries a nonnegative count and that
 many binary-collation names. A key-only index has a zero count and an empty leaf payload.
 The catalog marker gates open before writable data recovery. B-tree page format 3 stores
@@ -7559,7 +7624,7 @@ fetch. An ordinary heap-fetching seek keeps IndexSeek or OrderedIndexScan, inclu
 finds no candidates.
 The statement metrics expose IndexEntriesRead and BaseRowsFetched for a top-level single-table
 SELECT. Access selection is transient. Views store query text, and compiled-schema v13 has no
-physical scan field. SQL format 48, B-tree index extension 4, B-tree page format 3,
+physical scan field. SQL format 49, B-tree index extension 4, B-tree page format 3,
 ResultHeader starts with the column count. The eight EXPLAIN columns
 carry the new operator and counters in the existing Operator and Detail cells.
 
@@ -7912,10 +7977,10 @@ file sets' streams for the engine's lifetime (`DatabaseMemoryFiles`), and the op
 closed streams' bytes and runs the same recovery over them (#1272); before #1272 an in-memory
 reopen got empty storage and silently lost every row. The engine's disposal releases the bytes
 (`InMemorySqlStorageStrategy.Release`), so a disposed engine still referenced holds none of its
-databases. While the close runs, an open waits for it
-(the root `DatabaseEngine.OpenDatabaseAsync`, which honors its token), `TryGetDatabase` and the
-enumeration do not report the database, a create of its name is refused as existing, and a drop
-or the engine's disposal waits for the close, so nothing reuses the files under it. A drop and an
+databases. While the close runs, `TryGetDatabase` omits the database. Both `OpenDatabaseAsync`
+and `GetDatabasesAsync` wait for the close and reopen the database, honoring the caller's token.
+A create of its name is refused as existing, and a drop or the engine's disposal waits for the
+close, so nothing reuses the files under it. A drop and an
 offline reopen wait while holding the engine's lock, as the drop's own close always did, so a
 holder's close that stalls (a data fsync that does not answer) stalls every create, open, drop,
 lookup, enumeration and handshake of the engine until it ends, and the drop's token is not
@@ -7933,7 +7998,10 @@ them), and the window: with the close held in its shutdown checkpoint by a data 
 not answer, every worker's pass succeeds and skips the database, the lookup misses it, a create
 is refused, an open waits and then reopens it, and a drop waits and then drops it.
 
-GetDatabasesAsync enumerates open instances; health uses the lock-free OpenDatabases snapshot instead.
+GetDatabasesAsync combines open and stored names, removing duplicates and sorting in ordinal
+order with case ignored. It calls OpenDatabaseAsync for each name, so every stored database goes
+through recovery and reports its original spelling. It skips a name only when the open throws
+DatabaseNotFoundException. Health uses the lock-free OpenDatabases snapshot of open instances.
 Health never opens, reopens or waits for a database and takes no engine lock. A stored database
 never attempted by this process is absent from health. A failed stored open contributes an
 Unhealthy component from DatabaseEngine.FailedOpens. Successful open/create/drop, absence or
@@ -8015,7 +8083,7 @@ writes the operating system already dropped. The engine stops the database, not 
   (`RecordTransactionCommit`, `src/backend/access/transam/xact.c:1470-1583`, `XLogFlush` at
   `:1544`); an error before it aborts the transaction.
 - Every later operation on the database is refused with `DatabaseOfflineException`, code
-  `CS04004` (`Diagnostics` and the existing `Code` getter), carrying the storage's
+  `CS04004` in `Diagnostics[0].Code`, carrying the storage's
   `StorageOfflineException`: a new session, every statement on an existing one, BEGIN, and the
   COMMIT or ROLLBACK of a transaction that was open at the failure. A statement already
   running fails with the same error when it next reaches the storage.
@@ -8195,6 +8263,10 @@ linked-token creation and CancelAfter, is inside its cleanup boundary: setup fai
 disposes the transport and completes/removes the registry entry. ObjectDisposedException while
 draining input means the transport closed, including a TLS reader closed by output completion;
 it is not SessionCleanupFailed.
+
+From the moment a session appears in `Sessions`, its `Completion` task belongs to that
+session's pump. Both `Completion` and `DisposeAsync` wait for teardown, including rollback
+of any open transaction, removal from `Sessions` and the `SessionClosed` event.
 
 StopCoreAsync intentionally joins all session and rejection completions after hard abort,
 without another timeout. Abort must release transport I/O, and teardown must join that I/O
@@ -9333,10 +9405,10 @@ narrowing and #1232. A hosting-aware factory configures the same sealed builder 
 
 ## Diagnostics carrier and executable functions (#1103)
 
-`DatabaseException.Diagnostics` is a non-null, read-only snapshot of the complete diagnostic
-list, ordered stably by start offset (unlocated entries follow located entries). Legacy
-constructors supply an empty list. `Diagnostic`, its severity and location enum remain plain
-data in `Database.Types`; no reflection or runtime discovery is involved.
+Every `DatabaseException` carries at least one diagnostic. Each diagnostic must have a
+nonblank code from the [error registry](../../Assimalign.Cohesion.Database/docs/ERROR-CODES.md).
+`Diagnostics` is a read-only snapshot, ordered stably by start offset with unlocated entries
+last. The diagnostic, severity and location types live in `Database.Types`.
 
 SQL, OQL and GQL text factories, including `GraphPathsQueryRequest.FromGql`, retain their
 first-error Message and carry every diagnostic on `DatabaseParseException`. A session rejects
@@ -9361,7 +9433,7 @@ MigrationLowering owns ALTER COLUMN phase order, rewrite classification and stat
 this engine and SDK Tasks, and type/identifier rendering for all engine DDL. ALTER DEFAULT
 admission shares scalar-carrier parsing, literal-only and persisted-sequence refusals. The engine
 binding keeps its exception carriers, diagnostics and literal tree round trip. The SDK binding
-raises DatabaseException without structured CS diagnostics and requires a render fixed point after ceiling
+raises `DatabaseException` with the same SQL diagnostic codes and requires a render fixed point after ceiling
 reparsing. Both consumers parse forward and rollback statements at the ceiling. SDK files contain
 forward statements only and a joint-publication header, without an engine reference.
 The golden corpus pins forward/compensation SQL and refusals, including domains, DEFAULT-only
@@ -9377,9 +9449,10 @@ SqlExecutionException covers cardinality, store assignment, DDL admission, persi
 damage and executor invariants; scalar evaluation keeps SqlEvaluationException. CS02046–CS02067
 and their PostgreSQL SQLSTATE mappings are listed in the SQL dialect. Invalid store text reuses
 CS02022, numeric overflow keeps CS02002, and NOT NULL keeps CS03024. Catalog DDL
-guards use the same codes without depending on engine-layer types. An otherwise uncoded catalog
-or plain DatabaseException escaping statement execution receives CS05060 (XX000); ownership
-refusals receive CS03066 (42501), preserving DatabaseObjectLockedException metadata.
+guards use the same codes without depending on engine-layer types. Each producer supplies
+its diagnostics. Internal execution failures carry CS05060 (XX000). SQL ownership guards
+supply CS03066 (42501), and shared ownership checks default to CK03003. Both preserve
+DatabaseObjectLockedException metadata.
 The session uses its existing catch slot to attach the enclosing statement span to unlocated
 diagnostics, retaining a more precise current-statement expression span and concrete constraint/catalog/ownership
 exception types. Already translated storage failures and aborted-transaction refusals retain
@@ -9983,16 +10056,16 @@ bounded peer-sent names) are in the area's
 | Id | Event | Level | Keyword | Payload |
 | --- | --- | --- | --- | --- |
 | 1 | `SessionAccepted` | Verbose | `Sessions` | `engineName`, `sessionId`, `activeSessions` (this one included, as the accept loop counted them) |
-| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions` |
-| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters) |
-| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created) |
+| 2 | `SessionRejected` | Warning | — | `engineName`, `reason` (`SessionLimit`), `activeSessions`, `maxSessions`, `suppressedCount` (int) |
+| 3 | `HandshakeRefused` | Warning | — | `sessionId`, `database` and `principal` (as the startup named them, cut to 256 characters; empty before it was read), `code` (the `ProtocolErrorCode` name), `detail` (the error frame's message, cut to 1024 characters), `suppressedCount` (int) |
+| 4 | `HandshakeTimedOut` | Warning | — | `sessionId`, `timeoutMilliseconds` (the timeout lapsed anywhere in the handshake: at a read, or while the database opened, a frame was written, the authenticator ran or the session was created), `suppressedCount` (int) |
 | 5 | `SessionClosed` | Verbose | `Sessions` | `sessionId`, `reason`, `durationMilliseconds` (zero for a session accepted while the event was off) |
-| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters) |
+| 6 | `SessionProtocolViolation` | Warning | — | `sessionId`, `exceptionMessage` (cut to 1024 characters), `suppressedCount` (int) |
 | 7 | `SessionFaulted` | Error | — | `sessionId`, `exceptionType` (full name), `exceptionMessage` |
 | 8 | `SessionCleanupFailed` | Warning | — | `sessionId`, `exceptionType`, `exceptionMessage` |
 | 9 | `SessionsAborted` | Warning | — | `engineName`, `sessions`, `drainTimeoutMilliseconds` |
 | 10 | `StatementPlanned` | Verbose | `Statements` | `database`, `accessPath` (cut to 256 characters), `recordsExamined` |
-| 11 | `StatementTooComplex` | Warning | — | `database`, `depth` (-1 when an execution stack backstop has no measured depth) |
+| 11 | `StatementTooComplex` | Warning | — | `database`, `depth` (-1 when an execution stack backstop has no measured depth), `suppressedCount` (int) |
 | 12 | `DdlSelfCommitted` | Verbose | `Statements` | `database`, `commandType` |
 | 13 | `ProvisioningStart` | Informational | — | `engineName`, `database`, `schema`, `schemaHash`, `mode` (`Apply`/`Verify`/`Resume`/`Replan`), `stepCount` (-1 before planning) |
 | 14 | `ProvisioningStop` | Informational | — | `engineName`, `database`, `schema`, `schemaHash`, `stepCount`, `outcome` (`Applied`, `Skipped`, `Deferred`, `Verified`, `Restarted`, `Discarded`, `Held`, `Error`, `Cancelled`), `durationMilliseconds` |
@@ -10012,6 +10085,13 @@ bounded peer-sent names) are in the area's
 | 28 | `IndexBuildEnded` | Informational | — | `engineName`, `database`, `objectId`, `succeeded` (publication true; failure, cancellation or abandonment false) |
 | 29 | `PagesReclaimed` | Informational | — | `engineName`, `database`, `objectId` (physical owner), `pages` |
 | 30 | `EngineRootPermissionsTightened` | Warning | — | `path`, `oldMode`, `newMode` (octal) |
+
+The source reports `SessionRejected` (2), `HandshakeRefused` (3), `HandshakeTimedOut` (4),
+`SessionProtocolViolation` (6) and `StatementTooComplex` (11)
+at most once per second per event, with the suppressed count on the next report.
+Each event has its own `DatabaseEventThrottle` across all sessions. The final
+`suppressedCount` field saturates at `int.MaxValue`. The totals count every occurrence,
+including suppressed reports and failures while nobody listens.
 
 `Sessions = 0x1`; `Statements = 0x2`. Provisioning has no keyword.
 
@@ -10105,14 +10185,13 @@ total allocations prove that no historical byte count is pinned. It covers
 `ExecuteRequestAsync`, its `finally`, and event argument evaluation as well as the guarded helpers.
 
 `StatementTooComplex` reports the text parser's nesting/stack diagnostic, the typed request's
-nesting refusal, or the execution stack backstop, once, with no SQL text or exception message.
+nesting refusal, or the execution stack backstop, with no SQL text or exception message.
 Depth is the parser's deepest level reached (it stops before entering a forbidden level), or -1
 for an execution stack failure. `ExtensionRegistered` follows a successful registry insertion,
 including built-in scalar and aggregate overloads, types and casts and schema-declared domains.
 A rejected duplicate or a schema domain already present writes nothing. The shared standard
 catalogs register once when first initialized; a builder's collections register their own entries.
 Index registrations publish with the index DDL that event 12 reports.
-No new counters.
 
 `SessionClosed`'s `reason` is `PeerClosed`, `Terminated`, `IdleTimeout`, `Shutdown` (the
 graceful drain closed it at a frame boundary), `HandshakeTimedOut`, `HandshakeRefused`,
@@ -10143,10 +10222,11 @@ failure other than `OutOfMemoryException` and attempts the remaining releases. I
 notifies the server. Only a successful removal frees the slot and records `SessionClosed`,
 so the session is counted out once even when disposal throws.
 
-Counters, maintained whether or not anyone listens and updated on accept, rejection and close
-only, never per frame or row: `current-server-sessions` (gauge: up when the accept loop
-registers a session, down when the session's completion removes it), `total-server-sessions`,
-`total-rejected-sessions`.
+**Counters.** `current-server-sessions` rises on registration and falls on removal.
+`total-server-sessions` counts accepted sessions. Events 2, 3, 4 and 6 increment
+`total-rejected-sessions`, `total-refused-handshakes`, `total-handshake-timeouts` and
+`total-protocol-violations`, respectively. The source also publishes
+`total-statement-complexity-refusals` and `total-terminal-drain-timeouts`.
 
 Every write sits behind `IsEnabled(level, keywords)`, and a session reads its start timestamp
 only while `SessionClosed` is on. No payload carries statement text, parameter values or
@@ -10307,7 +10387,7 @@ the child even when the planner can see the whole SELECT.
 
 ### Function replacement and publication
 
-SQL catalog format 48 retains this layout. Record kind 10 already stores canonical body text,
+SQL catalog format 49 retains this layout. Record kind 10 already stores canonical body text,
 resolved calls and dependency keys. Its signature combines the normalized name with
 input storage types. A new signature adds an overload. An existing signature retains
 its identity and owner. Changing its return type, a named input or an input type within
@@ -10473,7 +10553,7 @@ and 1 MiB bounds include the notice. See [wire policy](WIRE-PROTOCOL.md#statemen
 
 ## JSONB storage and comparison
 
-SQL record-space format 48 stores canonical JSONB UTF-8 in the ordinary variable-length
+SQL record-space format 49 stores canonical JSONB UTF-8 in the ordinary variable-length
 heap component. The existing catalog gate returns CS06041 for earlier or newer formats
 before writable data recovery. Format 41 stored raw bytes in both rows and indexes.
 A database must be created with the current engine.
@@ -11020,7 +11100,7 @@ two questions for the planner: *what objects exist* (with stable identities) and
 #### Catalog: Standalone sequences and shared allocation (#1717, SQ-S1)
 
 SQL format **28** introduced kind **18** sequence definitions and kind **19** reservations;
-format **29** introduced kind 18 ownership; current format **48** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
+format **29** introduced kind 18 ownership; current format **49** retains it and refuses earlier files. Kind 18 stores object id, SQL namespace, relation name, integer type, START,
 INCREMENT, MINVALUE, MAXVALUE, CACHE and CYCLE as a typed tuple. Kind 4 stores object id,
 durable endpoint and a called flag; a false flag persists an explicit restart before first use.
 Earlier database formats are refused by the existing format gate; compiled-schema v13 is current.
@@ -11348,7 +11428,7 @@ Typed-schema worker handoff and joint crash/wire convergence are described in SQ
 CS02064 identifies a missing assignment cast for an old value, USING result or default (42804).
 Existing constraint, conversion, view, locking and storage codes retain their conditions.
 SQL format 27 introduced table extension 7's RecastDefault Boolean beside each missing-value literal
-(format 28 added sequence records; the current format is 48); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
+(format 28 added sequence records; the current format is 49); earlier SQL files are refused without an upgrade reader. Compiled-schema v11, dense row encoding,
 replacement markers and reclamation intents are unchanged. The language assembly
 adds the public sealed SqlAlterColumnTypeAction leaf and SqlExpressionRenderer.Render(SqlAlterTableExpression)
 overload; canonical rendering quotes the AST's decoded domain name, including names whose actual
@@ -11401,7 +11481,7 @@ Implicit CREATE TABLE / ADD COLUMN identity-sequence candidates skip pending joi
 including suffixed candidates. PostgreSQL similarly checks its shared relation
 namespace before creation (src/backend/catalog/heap.c:1191-1198) and rename
 (src/backend/commands/tablecmds.c:4362-4367); SQL retains its own table/view/sequence namespace.
-Permanent portable-policy and binding/dependency/type/collation/key refusals use CS03105 in the thrown diagnostic before an intent is saved. Refusals that reach the planning boundary without a diagnostic (schema name and unsupported shapes, catalog ownership, planner policy) and script-generation refusals are re-coded CS03105 and also report Provisioning; refusals that already carry a diagnostic (declared binding failures such as a non-literal compiled DEFAULT, and the explicit-apply rollback refusal) leave Provisioning unset. A reservation timeout throws CS03402 with its lock-manager cause. Imperative interruption clears
+Permanent portable-policy and binding/dependency/type/collation/key refusals use CS03105 in the thrown diagnostic before an intent is saved. Schema name, unsupported shape, catalog ownership, planner policy and script-generation refusals also report CS03105 through Provisioning. Declared binding failures such as a non-literal compiled DEFAULT and explicit-apply rollback refusals leave Provisioning unset. A reservation timeout throws CS03402 with its lock-manager cause. Imperative interruption clears
 Provisioning; a deferred job's failure remains sticky.
 
 Space admission uses the boundary after database open/recovery and object reservations, before the kind-9 write.
@@ -11517,6 +11597,16 @@ narrow rewrite, kept-owner fallback, wide-copy and reclamation-backlog tests. J 
 job's copy-owned WAL through publication; it does not bound post-publication reclamation or
 unrelated writers. Reclamation after publication uses the ordinary engine checkpoint budget
 and reserve E below; its later sampled peak is diagnostic only.
+
+The crash-capture strategy used to observe these peaks keeps write-through data in
+fixed-size chunks. A journal that requires a flush retains the original contents of
+overwritten or truncated chunks until flush. Only an explicit crash snapshot copies
+the entire file. Growth and flush therefore avoid a file-sized allocation at each
+checkpoint. A deferred preparation failure can report CS03402 even with ample volume
+space. Event 20 (`DeferredStepFailed`) names the underlying exception type. An
+`OutOfMemoryException` indicates managed allocation failure. A space refusal gives
+the needed and available bytes in the migration exception.
+
 Engine-disabled narrow keyless and keyed rewrites, including one keyed run with an injected
 checkpoint above 8 MiB, assert H plus the largest observed bracket. The injected run requires
 one observed truncation and further forced checkpoints, binding the retained journal length.
@@ -11677,7 +11767,7 @@ domain conversions require opt-in because application casts are unknown to the s
 existing metadata-only gating stays unchanged.
 
 Kind 9 identifies joint jobs with Joint/ step kinds; kind 6 and kind 14 keep their encodings.
-SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 48
+SQL catalog/record-space format 34 introduced this kind-9 meaning (#1152). Current format 49
 also fences the separate tree owners and classification steps described below; every earlier
 format is refused by the existing read-only gate, with no upgrade reader.
 Compiled-schema v13 stays current. There is no new public interface, reference or wire message.
@@ -11916,8 +12006,8 @@ the existing conservative worker classification even when their missing-value ch
 uses Joint/Schema in the existing kind-9 envelope and one progress position; no format changes.
 An empty reservation set uses object-lock resource zero (never a catalog identity) as the
 new-name admission rendezvous. It precedes positive sequence/table locks. Inline execution
-retains apply admission through preparation and trace cleanup; only an accepted worker handoff
-transfers its release. All paths retain the existing lock/latch order documented at reservation.
+retains the provisioner semaphore through preparation and trace cleanup. Only an accepted worker
+handoff transfers its release. All paths retain the lock order documented at reservation.
 
 A keep promises that while writers can run, every old constraint or every new constraint is
 enforced. Plan targets hold X from reservation through validation and publication. A writer
@@ -12104,7 +12194,7 @@ The #1443 review kept record-space format 11 unchanged. #1437 advances it to 12 
 
 #### Catalog: Applied-schema history and held declarations (#1779, SQ-A7)
 
-SQL format 48 stores applied-schema history in kind 3 and the current state in kind 6.
+SQL format 49 stores applied-schema history in kind 3 and the current state in kind 6.
 Each hash-only history entry stores ContentHash, FirstAppliedGeneration and LastAppliedGeneration.
 Entries are never evicted: forgetting one could let an old opted-in declaration delete newer data.
 A chunk holds at most 32 entries. With 64-character SHA-256 hashes each entry is 86 encoded bytes;
@@ -12226,7 +12316,7 @@ would tell every caller the value is changeable and then guard that promise at
 runtime.
 
 Table metadata extension version 2 introduced one collation identifier per column
-after the existing constraints. Current format 48 requires the complete table extension 10 record,
+after the existing constraints. Current format 49 requires the complete table extension 10 record,
 including resolved-call vectors, identity facets and frozen missing-value literals described below. Column additions,
 drops, and restart preserve explicit overrides. An index inherits its key
 columns' effective collations; the SQL engine verifies index eligibility and
@@ -12304,7 +12394,7 @@ codec, the key encoding and every comparison read, so they do not consult the do
   column (the primary key's implicit NOT NULL).
 - **Persistence: table extension version 4** (data-storage format 7). After the dropped
   ordinals, one optional string per live column, NULL for a column of a built-in type,
-  which this catalog always writes. Current format 48 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
+  which this catalog always writes. Current format 49 also requires extension 10's foreign-key timing byte and extension 8's OnUpdate byte, alongside call vectors, identity facets and the missing-value literals and TYPE default-assignment flags introduced in extension 7;
   the format gate refuses earlier databases rather than loading their definitions. A persisted blank
   name fails the load with `SqlCatalogException`, as does a blank `domainName` at the
   column's constructor (`ArgumentException`).
@@ -12384,7 +12474,7 @@ explicitly create non-dbo namespaces and import. Table extension version 6 is un
   first. Dropping an included column retires its index subject to foreign-key dependencies.
 
 - **Record-space format.** A single kind-8 record (`RecordSpaceFormatVersion`)
-  identifies SQL format 48. The engine stamps it during creation and refuses
+  identifies SQL format 49. The engine stamps it during creation and refuses
   existing databases with a missing or different marker before writable open.
   A zero in memory indicates an unstamped catalog. Indexing also checks the
   page format of each tree.
@@ -12571,7 +12661,7 @@ metadata, alongside the catalog's table, column, and index mutations.
 B-tree index extension 4 carries `IsPrimaryKey`. This identifies the physical index enforcing
 primary-key metadata, allowing schema reconciliation to distinguish it from a separately
 declared unique index on the same columns. Extension 4 appends the included column count and
-names. The marker gates SQL format 48 before opening the data files.
+names. The marker gates SQL format 49 before opening the data files.
 
 #### Catalog: Persisted SQL expressions are canonical text
 
@@ -13014,6 +13104,12 @@ its location-bearing corruption cause. The existing marker probe still distingui
 older/newer format refusals from a damaged marker-free/current-format catalog. Format tests
 require this common corruption classification, retained causes and unchanged files; the
 six superseded exception-type assertions are strengthened to this contract, not bypassed.
+
+Invalid UTF-8 in a typed string raises `CK02016` in the component reader. Heap rows,
+script data receipts and covered index keys or included values report `CK06003`
+with the row location and retain the type exception. Catalog reads follow the
+same located corruption path as other malformed components. Index separators
+and range bounds are compared as bytes and never decoded as row values.
 
 ## Cascade lock retries (#1420, D2)
 
@@ -13776,14 +13872,12 @@ data. Existing message text, codes and source-span policy are preserved for thes
 Handshake refusal prose uses these resources too, preserving its numeric protocol categories and
 current-culture formatting.
 
-Owned catalog producers no longer depend on the public message-only SqlCatalogException
-constructor. Malformed persisted catalog metadata reports CS06059 (SQLSTATE XX001); unsupported
-catalog metadata formats/versions report CS06060 (0A000). Table/index declaration, stale identity,
+`SqlCatalogException` carries a diagnostic for each catalog refusal. Malformed persisted
+catalog metadata reports CS06059 (SQLSTATE XX001). Unsupported catalog metadata formats
+or versions report CS06060 (0A000). Table/index declaration, stale identity,
 identity range/type and script-state refusals use their existing specific identities. A truncated
 typed decode receives CS06059 at the catalog boundary while retaining the same SqlCatalogException,
-StorageCorruptionException, original cause, page and slot. Existing authored carriers remain intact.
-The public legacy constructor, refusal behavior, storage versions and lack of upgrade readers are
-unchanged. Runtime regressions pin the new carriers alongside existing message/location checks.
+StorageCorruptionException, original cause, page and slot.
 
 ## Shared lifecycle diagnostic completion
 
@@ -13822,7 +13916,11 @@ metrics state stays hidden rather than being promoted to a public debugger proje
 Index reclamation events 22 and 23 fire once per reclaimed physical owner, whether table or index. Indexing IndexCreated/IndexDropped objectId identifies SQL's physical index owner. Events 27–29 carry engineName, database and the physical objectId; build success fires only after catalog publication.
 
 Index publication refuses CS05060 before catalog persistence when the resolved physical owner equals the table identity, is absent from the live owner directory, or has an unprepared pending intent. A dropped registration cannot be republished. Prepared owners remain valid for KeepOwner, provisioning, TRUNCATE and rewrite. Every index owner is reserved before entering the data apply bracket, so admission retries are idempotent and perform no catalog I/O under that gate. Chunked builds wait for admission outside gates and retry, including ordinary CREATE INDEX and constraints. An ordinary build decodes the heap once; only a progress consumer requests the counting pass. DROP and abandon request reclamation themselves. Prepared owners do not keep the purge worker polling; abandonment requests discovery again.
-A catalog-only DROP can leave a stale manager handle until reopen. Pruning reads an immutable retiring-owner set published by the catalog at commit and abandonment, without taking the catalog monitor under the data apply gate. Open-time writer purge visits registered live owners; its former retirement/empty-owner skips were unreachable. Detached undo/read handles remain protected by their existing context and statement fences.
+After a catalog-only DROP INDEX commits, the catalog detaches the matching root from the live
+directory under the metadata lock. The name is immediately reusable even while the old owner's
+pages await reclamation. A rolled-back catalog transaction leaves the name and tree attached.
+Session DROP INDEX retains its own post-commit directory cleanup under the table lock.
+Pruning reads an immutable retiring-owner set published by the catalog at commit and abandonment, without taking the catalog monitor under the data apply gate. Open-time writer purge visits registered live owners; its former retirement/empty-owner skips were unreachable. Detached undo/read handles remain protected by their existing context and statement fences.
 
 Ordinary index builds retain the initial data-allocation admission refusal (CK04014). Later roots in the same constraint statement and all chunk retries wait outside the apply gate; an unrelated constrained CREATE TABLE therefore still refuses while a CTAS checkpoint is parked, without trapping its caller behind that pause.
 

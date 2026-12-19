@@ -95,6 +95,9 @@ public sealed class BlobDatabaseServer : DatabaseServer
     /// </summary>
     internal BlobDatabaseServerOptions ServerOptions => _options;
 
+    // Tests can pause after publication and before the pump takes its first step.
+    internal Func<BlobDatabaseServerSession, Task>? BeforeSessionPump { get; set; }
+
     /// <inheritdoc />
     public override IReadOnlyCollection<DatabaseServerSession> Sessions => [.. _sessions.Values];
 
@@ -296,16 +299,17 @@ public sealed class BlobDatabaseServer : DatabaseServer
             }
 
             var session = new BlobDatabaseServerSession(this, connection, _options, _engine, _authenticator);
-
-            // The server-session gauge follows the registry exactly: up once here, down once when
-            // OnSessionCompleted removes the session.
-            if (_sessions.TryAdd(session.Id, session))
-            {
-                BlobDatabaseEventSource.Log.SessionAccepted(_engine, session, activeSessions + 1);
-            }
-
-            session.Start(softStop, hardAbort);
+            await session.StartAsync(activeSessions + 1, softStop, hardAbort).ConfigureAwait(false);
         }
+    }
+
+    internal bool TryRegisterSession(BlobDatabaseServerSession session, int activeSessions)
+    {
+        if (!_sessions.TryAdd(session.Id, session)) { return false; }
+
+        // OnSessionCompleted balances the gauge only for the session we added.
+        BlobDatabaseEventSource.Log.SessionAccepted(_engine, session, activeSessions);
+        return true;
     }
 
     /// <summary>
@@ -370,7 +374,7 @@ public sealed class BlobDatabaseServer : DatabaseServer
 
     internal void OnSessionCompleted(BlobDatabaseServerSession session)
     {
-        if (_sessions.TryRemove(session.Id, out _))
+        if (_sessions.TryRemove(new KeyValuePair<Guid, BlobDatabaseServerSession>(session.Id, session)))
         {
             BlobDatabaseEventSource.Log.SessionClosed(session, session.CloseReason, session.AcceptedTimestamp);
         }

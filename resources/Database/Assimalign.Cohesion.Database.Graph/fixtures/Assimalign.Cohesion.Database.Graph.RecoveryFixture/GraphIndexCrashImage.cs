@@ -55,7 +55,7 @@ internal static class GraphIndexCrashImage
         else
         {
             var index = catalog.FindIndex("t", context.Snapshot) ?? throw new InvalidOperationException("Expected seeded index.");
-            await catalog.DeleteIndexAsync(index.LabelId, "t", context, CancellationToken.None);
+            await catalog.DeleteIndexAsync(index.DefinitionIds[0], "t", context, CancellationToken.None);
             if (!text) { await store.DropIndexAsync("N", "p", context, CancellationToken.None); }
             else
             {

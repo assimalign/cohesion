@@ -47,7 +47,7 @@ internal sealed partial class DatabaseWorkspace
                     break;
                 case "oql":
                     var documents = await _catalog.GetDocumentsAsync(cancellationToken).ConfigureAwait(false);
-                    if (documents.HasMetadata && collection is not null && documents.Collections.Any(item => item.Name == collection))
+                    if (collection is not null && documents.Collections.Any(item => item.Name == collection))
                     {
                         await _catalog.GetDocumentFieldsAsync(collection, cancellationToken).ConfigureAwait(false);
                     }
@@ -61,7 +61,7 @@ internal sealed partial class DatabaseWorkspace
             }
             return catalog;
         }
-        catch (Exception error) when (WireSession.IsFailure(error) || language == "oql" && error is FormatException)
+        catch (Exception error) when (_session.IsFailure(error) || language == "oql" && error is FormatException)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return _catalog.Snapshot(relation, collection, incomplete: true);

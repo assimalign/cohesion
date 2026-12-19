@@ -16,9 +16,8 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
 {
     private readonly DatabaseApplicationContext _context;
     private readonly DatabaseApplicationOwnership _ownership;
-    private readonly ConnectionFilePublisher? _connectionFile;
+    private readonly DatabaseDevelopmentFilePublisher? _developmentFiles;
     private readonly object _disposeGate = new();
-    private Task? _disposeTask;
     private bool _startAttempted;
     private long _startingTimestamp;
     private long _stoppingTimestamp;
@@ -27,7 +26,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
     {
         _context = composition.Context;
         _ownership = composition.Ownership;
-        _connectionFile = composition.ConnectionFile;
+        _developmentFiles = composition.DevelopmentFiles;
         var services = new List<IHostService>(composition.Services);
         foreach (DatabaseServer server in composition.Context.Servers)
         {
@@ -65,7 +64,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
     /// <inheritdoc />
     protected override Task OnStartingAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposeTask is not null)
+        if (_context.DisposeTask is not null)
         {
             throw new ObjectDisposedException(nameof(DatabaseApplication));
         }
@@ -84,7 +83,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
     /// <inheritdoc />
     protected override Task OnStartedAsync(CancellationToken cancellationToken = default)
     {
-        _connectionFile?.Publish(_context);
+        _developmentFiles?.Publish(_context);
         DatabaseHostingEventSource.Log.ApplicationStarted(_context, _startingTimestamp);
         return Task.CompletedTask;
     }
@@ -100,7 +99,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
     protected override Task OnStoppingAsync(CancellationToken cancellationToken = default)
     {
         _stoppingTimestamp = DatabaseHostingEventSource.Log.LifecycleTimestamp();
-        _connectionFile?.Remove();
+        _developmentFiles?.Remove();
         return Task.CompletedTask;
     }
 
@@ -121,8 +120,7 @@ public sealed class DatabaseApplication : Host<DatabaseApplicationContext>, IDat
 
         lock (_disposeGate)
         {
-            _disposeTask ??= DisposeCoreAsync();
-            return new ValueTask(_disposeTask);
+            return new ValueTask(_context.DisposeTask ??= DisposeCoreAsync());
         }
     }
 

@@ -45,11 +45,12 @@ public sealed class DocumentOrdinaryWriteAllocationTests
         text.ShouldContain("architecture=" + RuntimeInformation.ProcessArchitecture, Case.Sensitive);
         var bytes = text.Split(';')[0]["allocations=".Length..].Split(',').Select(value => long.Parse(value, CultureInfo.InvariantCulture)).ToArray();
 
-        // Assert
-        // The packed ledger lowers the unindexed minima by 40 bytes. Keep 128
-        // bytes of headroom so the injected 129-byte array still trips the guard.
-        long putCeiling = (indexed ? 35792L : 23080L) + 128;
-        long deleteCeiling = (indexed ? 26616L : 14024L) + 128;
+        // The options reference adds 8 bytes per metadata slot on 64-bit runtimes.
+        // Each operation allocates one slot without an index and 20 with an index.
+        // Packed undo lowers these minima by 56 bytes without an index and 16 with one.
+        // Keep the 128-byte allowance and the 129-byte injection check.
+        long putCeiling = (indexed ? 35936L : 23072L) + 128;
+        long deleteCeiling = (indexed ? 26760L : 14016L) + 128;
         void Check() { bytes[0].ShouldBeLessThanOrEqualTo(putCeiling); bytes[1].ShouldBeLessThanOrEqualTo(deleteCeiling); }
         if (injectedBytes == 0) { Check(); }
         else { Should.Throw<ShouldAssertException>(Check); }

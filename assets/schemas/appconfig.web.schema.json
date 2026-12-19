@@ -9,6 +9,16 @@
       "type": "string",
       "description": "The schema that describes this file."
     },
+    "Cohesion": {
+      "type": "object",
+      "properties": {
+        "DevelopmentFiles": {
+          "type": "boolean",
+          "default": true,
+          "description": "Set to false to disable development files in Local for a WebApplication.CreateBuilder(args) entry point."
+        }
+      }
+    },
     "Http": {
       "allOf": [{ "$ref": "#/definitions/http" }],
       "description": "The HTTP server. WebApplication.CreateBuilder(args) binds this section when the application configures no listener in code, and Server.UseConfiguration(configuration) binds it on request. A value that is present but cannot be parsed fails the build of the application."
@@ -17,6 +27,7 @@
   "additionalProperties": true,
   "examples": [
     {
+      "Cohesion": { "DevelopmentFiles": false },
       "Http": {
         "Endpoints": {
           "Public": {

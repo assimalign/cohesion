@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -23,12 +24,17 @@ namespace Assimalign.Cohesion.Database.Documents.Catalog;
 
 public sealed partial class DocumentCatalog
 {
+    // The engine supplies the spatial operation, as it supplies the text analyzer.
+    internal Func<DocumentPlanarOptions, Types.DatabaseCoordinate, ulong>? PlanarCellAt { get; set; }
+    internal Func<JsonElement, Action<long>, CancellationToken, HashSet<IndexKey>>? GeoKeys { get; set; }
+
     internal Action? BeforeIndexRegistrationInsert { get; set; }
     private readonly Dictionary<(Guid CollectionId, string Name), Versions> _indexDefinitions = new();
     private readonly Dictionary<ulong, (PageId Page, int Slot, long Root)> _registrations = new();
     private readonly Dictionary<ulong, bool> _uniqueIndexes = new();
     private BTreeIndexManager _indexes = null!;
     private PostingIndexManager _postings = null!;
+    private HnswIndexManager _graphs = null!;
     internal Action<ulong>? IndexBuildStarted { get; set; }
     internal Action<ulong, bool>? IndexBuildStopped { get; set; }
     internal Action<ulong, int>? IndexPagesReclaimed { get; set; }
@@ -138,7 +144,8 @@ public sealed partial class DocumentCatalog
         => await CreateIndexAsync(collectionId, name, keys, isUnique, includeMissing, 0, context, cancellationToken).ConfigureAwait(false);
 
     internal async ValueTask<DocumentIndexMetadata> CreateIndexAsync(Guid collectionId, string name, IReadOnlyList<DocumentIndexKey> keys,
-        bool isUnique, bool includeMissing, byte analyzerId, TransactionContext context, CancellationToken cancellationToken)
+        bool isUnique, bool includeMissing, byte analyzerId, TransactionContext context, CancellationToken cancellationToken,
+        ushort dimension = 0, DocumentSimilarity similarity = default, DocumentSpatialIndexOptions? spatial = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(keys);
@@ -152,7 +159,7 @@ public sealed partial class DocumentCatalog
         }
         // Snapshot every caller-owned list before asynchronous work begins.
         var metadata = new DocumentIndexMetadata(collectionId, name, keys, isUnique, includeMissing,
-            (ulong)_storage.ReserveTransactionSequence()) { AnalyzerId = analyzerId };
+            (ulong)_storage.ReserveTransactionSequence()) { AnalyzerId = analyzerId, Dimension = dimension, Similarity = similarity, Spatial = spatial };
         if (!GetCollections(context.Snapshot).Any(collection => collection.Id == collectionId))
         {
             throw new DocumentCatalogException("CD01002", ErrorMessages.CreateIndexAsyncDocumentCatalog);
@@ -167,8 +174,7 @@ public sealed partial class DocumentCatalog
         var encoded = DocumentCatalogCodec.Encode(new CatalogRecord(null, null, metadata), context.Sequence);
         if (encoded.Length > SlottedPage.MaxRecordSize)
         { throw new DocumentCatalogException("CD03026", ErrorMessages.IndexDefinitionTooLarge); }
-        var memory = new IndexBuildBudget(IndexBuildMemoryBudget, cancellationToken, limit =>
-            new DocumentCatalogException("CD05018", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, limit)));
+        var memory = CreateIndexBudget(cancellationToken);
         memory.Charge(128L + encoded.Length + 8L * metadata.Keys.Count);
         string[] names;
         lock (_sync)
@@ -188,6 +194,19 @@ public sealed partial class DocumentCatalog
         }
         Array.Sort(names, StringComparer.Ordinal);
         IndexBuildStateCaptured?.Invoke("names", names, 24L + 8L * names.Length);
+        // Validate all existing points at this snapshot before creating any pages.
+        // Revisit them in the ordinary bounded build instead of retaining every key.
+        if (metadata.Planar.HasValue)
+        {
+            foreach (string id in names)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var check = memory.Reserve();
+                check.Charge(128L + id.Length * 2L);
+                if (FindDocument(collectionId, id, context.Snapshot) is { } entry)
+                { KeysFor(entry, metadata, out _, cancellationToken, check.Charge); }
+            }
+        }
         bool buildSucceeded = false;
         try
         {
@@ -197,6 +216,13 @@ public sealed partial class DocumentCatalog
             // after failure, retirement can progress without another user statement.
             await AdvanceIndexOwnerHorizonAsync(cancellationToken).ConfigureAwait(false);
             ScheduleIndexRetirement(metadata.ObjectId);
+            if (dimension != 0)
+            {
+                ScheduleIndexRetirement(metadata.NullOwner);
+                await BuildVectorAsync(metadata, names, memory, encoded, context, cancellationToken).ConfigureAwait(false);
+                buildSucceeded = true;
+                return metadata;
+            }
             if (analyzerId != 0)
             {
                 await BuildFullTextAsync(metadata, names, memory, encoded, context, cancellationToken).ConfigureAwait(false);
@@ -212,6 +238,7 @@ public sealed partial class DocumentCatalog
             }, cancellationToken).ConfigureAwait(false);
             AfterIndexRetirementMutation?.Invoke("build-root");
             int applied = 0;
+            ExceptionDispatchInfo? invalidKey = null;
             IEnumerable<(Reference Reference, IndexKey Key)> Entries()
             {
                 const int documentChunkSize = 16;
@@ -239,7 +266,16 @@ public sealed partial class DocumentCatalog
                     {
                         if (reference is null) { continue; }
                         using var extraction = memory.Reserve();
-                        var keys = KeysFor(document, metadata, out _, cancellationToken, extraction.Charge);
+                        HashSet<IndexKey> keys;
+                        try { keys = KeysFor(document, metadata, out _, cancellationToken, extraction.Charge); }
+                        catch (Exception error) when (isUnique && error is
+                            DocumentConstraintViolationException { Path: not null } or DocumentCatalogException { Code: "CD02026" })
+                        {
+                            // Keep the first key refusal in scan order. The remaining valid
+                            // entries can still prove a duplicate before publication.
+                            invalidKey ??= ExceptionDispatchInfo.Capture(error);
+                            continue;
+                        }
                         IndexBuildStateCaptured?.Invoke("keys", keys, extraction.Bytes);
                         IndexBuildPostingsBuffered?.Invoke(keys.Count);
                         foreach (var key in keys) { yield return (reference, key); }
@@ -275,6 +311,7 @@ public sealed partial class DocumentCatalog
                 AfterIndexRetirementMutation?.Invoke("build-chunk");
             }, async token =>
             {
+                (ulong Previous, ulong Current)? conflict = null;
                 if (isUnique)
                 {
                     // Cursor entries, owned batch keys, continuation, and the
@@ -286,6 +323,7 @@ public sealed partial class DocumentCatalog
                     // key, rather than a collection-wide UNIQUE preflight hash set.
                     await using var cursor = index.OpenCursor(context.Snapshot, IndexKeyRange.All, cancellationToken: token);
                     IndexKey? previous = null;
+                    ulong previousReference = 0;
                     while (await cursor.MoveNextAsync(token).ConfigureAwait(false))
                     {
                         var key = cursor.CurrentKey;
@@ -295,10 +333,25 @@ public sealed partial class DocumentCatalog
                             int offset = component == 0 ? 0 : DocumentIndexKeys.OrderPrefix(key, component).Length;
                             if (key.Encoded.Span[offset] is 0 or 1) { unknown = true; break; }
                         }
-                        if (!unknown && previous is { } last && last.Equals(key)) { throw Duplicate(metadata, context.Snapshot); }
+                        if (!unknown && previous is { } last && last.Equals(key))
+                        {
+                            conflict = (previousReference, cursor.CurrentEntryReference);
+                            break;
+                        }
                         previous = unknown ? null : key;
+                        previousReference = cursor.CurrentEntryReference;
                     }
                 }
+                // Release the cursor and its grant before admitting the duplicate's content.
+                if (conflict is { } pair)
+                {
+                    var holder = IndexDocument(metadata, pair.Previous, context.Snapshot);
+                    var duplicate = IndexDocument(metadata, pair.Current, context.Snapshot);
+                    // Restore ordinal scan order for entries tied by physical reference.
+                    if (string.CompareOrdinal(holder.Id, duplicate.Id) > 0) { (holder, duplicate) = (duplicate, holder); }
+                    throw Duplicate(metadata, context.Snapshot, holder, duplicate, memory, token);
+                }
+                invalidKey?.Throw();
                 var location = await ApplyAsync(context, bracket =>
                 {
                     var inserted = _storage.InsertEntry(bracket, encoded);
@@ -362,7 +415,9 @@ public sealed partial class DocumentCatalog
             throw new DocumentCatalogException("CD01025", string.Format(CultureInfo.CurrentCulture, ErrorMessages.IndexDoesNotExist, name));
         }
         await DeleteAsync(previous, context, cancellationToken).ConfigureAwait(false);
-        ScheduleIndexRetirement(previous.Value.Record.Index!.Value.ObjectId);
+        var definition = previous.Value.Record.Index!.Value;
+        ScheduleIndexRetirement(definition.ObjectId);
+        if (definition.Dimension != 0) { ScheduleIndexRetirement(definition.NullOwner); }
     }
 
     /// <summary>Seeks a scalar key range and returns visible documents in ordinal identity order.</summary>
@@ -498,11 +553,14 @@ public sealed partial class DocumentCatalog
             var key = DocumentIndexKeys.EncodePrefix(equalityPrefix, upper);
             end = includeUpper ? DocumentIndexKeys.Successor(key) : key;
         }
+        // A direct catalog search can name a spatial tree with no upper
+        // bound. Keep that range below the two nearest-only prefixes too.
+        if (end is null && definition.Spatial is not null) { end = DocumentSpatialKeys.MissingRange.Start; }
         return new IndexKeyRange(start, end, true, false);
     }
 
     /// <summary>
-    /// Removes abandoned writers from B+Trees and full-text indexes before recovery checkpointing.
+    /// Removes abandoned writers from B+Trees, including spatial, full-text and vector indexes before recovery checkpointing.
     /// </summary>
     /// <param name="writers">The uncommitted writers identified by shared recovery.</param>
     /// <param name="cancellationToken">Cancels the scrub.</param>
@@ -527,7 +585,7 @@ public sealed partial class DocumentCatalog
     }
 
     private List<IndexChange> PrepareIndexChanges(DocumentCatalogEntry? document, Found? previous, TransactionSnapshot snapshot,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, long remainingMemory)
     {
         var priorDocument = previous?.Record.Document;
         if (document is null && priorDocument is null)
@@ -536,8 +594,36 @@ public sealed partial class DocumentCatalog
         }
         var collectionId = document?.CollectionId ?? priorDocument!.Value.CollectionId;
         var result = new List<IndexChange>();
+        IndexBuildBudget? maintenance = null;
+        long workspace = 0;
         foreach (var metadata in GetIndexes(collectionId, snapshot))
         {
+            if (metadata.Dimension != 0 || metadata.Spatial is not null)
+            {
+                maintenance ??= new IndexBuildBudget(Math.Min(remainingMemory, IndexBuildMemoryBudget),
+                    cancellationToken, static limit => new DocumentCatalogException("CD05018",
+                        string.Format(CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, limit)));
+                if (metadata.Spatial is not null)
+                {
+                    // Hold both key sets and undo receipts until application. The
+                    // content and DOM lease is released between extractions.
+                    maintenance.Charge(metadata.IsGeo ? 2048L * DocumentSpatialIndexOptions.GeoCoveringLimit : 2048L);
+                    result.Add(new IndexChange(metadata,
+                        SpatialKeys(priorDocument, metadata, maintenance, cancellationToken),
+                        SpatialKeys(document, metadata, maintenance, cancellationToken),
+                        previous is { } item ? DocumentStorage.PackLocation(item.Reference.PageId, item.Reference.SlotIndex) : 0,
+                        false));
+                    continue;
+                }
+                long required = VectorWorkspace(metadata.Dimension);
+                if (required > workspace)
+                {
+                    maintenance.Charge(required - workspace);
+                    workspace = required;
+                }
+                result.Add(PrepareVectorChange(metadata, previous, document, maintenance, cancellationToken));
+                continue;
+            }
             if (metadata.AnalyzerId != 0)
             {
                 result.Add(new IndexChange(metadata,
@@ -557,6 +643,21 @@ public sealed partial class DocumentCatalog
         return result;
     }
 
+    private HashSet<IndexKey> SpatialKeys(DocumentCatalogEntry? document, DocumentIndexMetadata metadata,
+        IndexBuildBudget memory, CancellationToken token)
+    {
+        if (document is not { } entry) { return []; }
+        using var extraction = memory.Reserve();
+        var keys = KeysFor(entry, metadata, out _, token, extraction.Charge);
+        // The fixed per-cell allowance covers eight-byte keys. Keep the
+        // variable identity suffix and its undo copy admitted after extraction.
+        foreach (var key in keys)
+        {
+            if (key.Length > sizeof(ulong)) { memory.Charge(2L * (key.Length - sizeof(ulong))); }
+        }
+        return keys;
+    }
+
     private HashSet<IndexKey> KeysFor(DocumentCatalogEntry document, DocumentIndexMetadata metadata, out bool distinct,
         CancellationToken cancellationToken, Action<long>? reserve = null)
     {
@@ -567,7 +668,7 @@ public sealed partial class DocumentCatalog
         try
         {
             return DocumentIndexKeys.Read(reserve is null ? _storage.ReadContent(reference) : _storage.ReadContentForTraversal(reference),
-                metadata, out distinct, cancellationToken, reserve);
+                metadata, out distinct, cancellationToken, reserve, cellAt: PlanarCellAt, geoKeys: GeoKeys, documentId: document.Id);
         }
         catch (Exception error) when (error is System.Text.Json.JsonException or FormatException)
         {
@@ -576,11 +677,30 @@ public sealed partial class DocumentCatalog
         }
     }
 
-    private DocumentConstraintViolationException Duplicate(DocumentIndexMetadata metadata, TransactionSnapshot snapshot)
-        => DocumentConstraintViolationException.Duplicate(metadata.Name,
-            GetCollections(snapshot).First(collection => collection.Id == metadata.CollectionId).Name);
+    private IndexBuildBudget CreateIndexBudget(CancellationToken cancellationToken)
+        => new(IndexBuildMemoryBudget, cancellationToken, limit =>
+            new DocumentCatalogException("CD05018", string.Format(CultureInfo.CurrentCulture, ErrorMessages.AggregateMemoryExceeded, limit)));
 
-    private async ValueTask CheckUniqueAsync(List<IndexChange> changes,
+    private DocumentCatalogEntry IndexDocument(DocumentIndexMetadata metadata, ulong reference, TransactionSnapshot snapshot)
+        => PostingDocument(metadata.CollectionId, reference, snapshot)
+            ?? throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid);
+
+    private DocumentConstraintViolationException Duplicate(DocumentIndexMetadata metadata, TransactionSnapshot snapshot,
+        DocumentCatalogEntry holder, DocumentCatalogEntry duplicate, IndexBuildBudget memory, CancellationToken cancellationToken)
+    {
+        // The metadata lookup also supplied the immutable content reference. Read only
+        // the duplicate's chain, under the same bounds as build key extraction.
+        using var grant = memory.Reserve();
+        grant.Charge(32L + duplicate.Length);
+        var reference = new DocumentContentReference(duplicate.HeadLocation, duplicate.Length, duplicate.Checksum);
+        var content = _storage.ReadContentForTraversal(reference);
+        string values = DocumentUniqueKeyFormatter.Values(content, metadata.Paths, grant.Charge, cancellationToken);
+        return DocumentConstraintViolationException.Duplicate(metadata.Name,
+            GetCollections(snapshot).First(collection => collection.Id == metadata.CollectionId).Name,
+            string.Join(", ", metadata.Paths), values, holder.Id, duplicate.Id);
+    }
+
+    private async ValueTask CheckUniqueAsync(List<IndexChange> changes, DocumentCatalogEntry document,
         TransactionContext context, CancellationToken cancellationToken)
     {
         TransactionSnapshot? latest = null;
@@ -595,7 +715,11 @@ public sealed partial class DocumentCatalog
             await using var cursor = ResolveIndex(change.Metadata).OpenCursor(latest, new IndexKeyRange(key, key, true, true), cancellationToken: cancellationToken);
             while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (cursor.CurrentEntryReference != change.OldLocation) { throw Duplicate(change.Metadata, latest); }
+                if (cursor.CurrentEntryReference != change.OldLocation)
+                {
+                    var holder = IndexDocument(change.Metadata, cursor.CurrentEntryReference, latest);
+                    throw Duplicate(change.Metadata, latest, holder, document, CreateIndexBudget(cancellationToken), cancellationToken);
+                }
             }
         }
     }
@@ -606,6 +730,21 @@ public sealed partial class DocumentCatalog
         int applied = 0;
         foreach (var change in changes)
         {
+            if (change.Metadata.Dimension != 0)
+            {
+                if (change.Before is not null)
+                {
+                    await ApplyVectorChangeAsync(change.Metadata, change.Before, change.OldLocation, false, context, cancellationToken).ConfigureAwait(false);
+                    AfterIndexPostingApplied?.Invoke(++applied);
+                }
+                if (change.After is not null)
+                {
+                    await ApplyVectorChangeAsync(change.Metadata, change.After, DocumentStorage.PackLocation(inserted.PageId, inserted.SlotIndex),
+                        true, context, cancellationToken).ConfigureAwait(false);
+                    AfterIndexPostingApplied?.Invoke(++applied);
+                }
+                continue;
+            }
             if (change.Metadata.AnalyzerId != 0)
             {
                 var postings = ResolvePostings(change.Metadata);
@@ -643,7 +782,7 @@ public sealed partial class DocumentCatalog
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    private BTreeIndex ResolveIndex(DocumentIndexMetadata metadata)
+    internal BTreeIndex ResolveIndex(DocumentIndexMetadata metadata)
         => _indexes.TryGetIndex(metadata.ObjectId, metadata.Name, out var index)
             ? index : throw new DocumentCatalogException("CD06105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.CatalogResolveIndexDocumentCatalog, metadata.Name));
 
@@ -651,10 +790,10 @@ public sealed partial class DocumentCatalog
         Func<StorageTransaction, ValueTask<T>> apply, CancellationToken cancellationToken)
     {
         // Lock/latch order: caller's database writer lock -> coordinator apply
-        // gate -> B-tree latch -> storage page latch. Key preparation may take
+        // gate -> index latch -> storage page latch. Key preparation may take
         // the catalog monitor before storage latches, but never spans an await.
         // No catalog monitor is held while entering apply, undo or index cursors;
-        // cursors release their tree latch before we read catalog/content pages.
+        // cursors release their index latch before we read catalog/content pages.
         try
         {
             return await _coordinator.ApplyStatementAsync(context, apply, durable: false, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -705,6 +844,7 @@ public sealed partial class DocumentCatalog
             _uniqueIndexes.Clear();
             var registrations = new List<BTreeIndexRegistration>();
             var postings = new List<PostingIndexRegistration>();
+            var graphs = new List<HnswIndexRegistration>();
             foreach (var (registration, page, slot, isUnique) in ReadRegistrations(_storage))
             {
                 if (registration.RootPageId < 0 && IndexRetirementStatus(registration.ObjectId, _coordinator.PruneBound, true) == 0)
@@ -712,6 +852,7 @@ public sealed partial class DocumentCatalog
                 if (registration.RootPageId > 0)
                 {
                     if (registration.Definition.Kind == IndexKind.Posting) { postings.Add(PostingRegistration(registration)); }
+                    else if (registration.Definition.Kind == IndexKind.Hnsw) { graphs.Add(GraphRegistration(registration)); }
                     else { registrations.Add(registration); }
                 }
                 _uniqueIndexes.Add(registration.ObjectId, isUnique);
@@ -721,6 +862,7 @@ public sealed partial class DocumentCatalog
                 { ScheduleIndexRetirement(registration.ObjectId); }
             }
             PostingIndexManager.EnsureFormat(_storage, postings);
+            HnswIndexManager.EnsureFormat(_storage, graphs);
             _indexes = BTreeIndexManager.Create(new BTreeIndexManagerOptions
             {
                 Storage = _storage,
@@ -729,6 +871,7 @@ public sealed partial class DocumentCatalog
                 ExistingIndexes = registrations
             });
             _postings = PostingIndexManager.Create(_indexes, postings);
+            _graphs = HnswIndexManager.Create(_indexes, graphs);
         }
     }
 
@@ -753,7 +896,7 @@ public sealed partial class DocumentCatalog
                 long root = reader.ReadInt64();
                 string name = DocumentCatalogCodec.ReadString(reader) ?? throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationNameMissing);
                 byte flags = reader.ReadByte();
-                if (flags > 2 || objectId <= 1 || root == 0 || root == long.MinValue || stream.Position != stream.Length || !objectIds.Add(objectId))
+                if (flags > 3 || objectId <= 1 || objectId == DocumentStorage.ContentOwner || root == 0 || root == long.MinValue || stream.Position != stream.Length || !objectIds.Add(objectId))
                 {
                     throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid);
                 }
@@ -763,7 +906,7 @@ public sealed partial class DocumentCatalog
                     if (page.Page.OwnerId != objectId) { throw new DocumentCatalogException("CD06105", ErrorMessages.PhysicalRegistrationInvalid); }
                 }
                 registrations.Add((new BTreeIndexRegistration(objectId, new IndexDefinition(name,
-                    flags == 2 ? IndexKind.Posting : IndexKind.BTree), root), unit.PageId, unit.SlotIndex, flags == 1));
+                    flags switch { 3 => IndexKind.Hnsw, 2 => IndexKind.Posting, _ => IndexKind.BTree }), root), unit.PageId, unit.SlotIndex, flags == 1));
             }
             catch (Exception error) when (error is DocumentCatalogException or IOException or ArgumentException or OverflowException)
             {
@@ -816,7 +959,8 @@ public sealed partial class DocumentCatalog
     }
 
     // A tree carries key sets. A posting index carries complete analyzed documents,
-    // including a length marker even for a document with no terms.
+    // including a length marker even for a document with no terms. A vector
+    // change carries the narrowed point or the companion tree marker.
     private readonly record struct IndexChange(DocumentIndexMetadata Metadata, object? Before,
         object? After, ulong OldLocation, bool CheckUnique)
     {
@@ -854,13 +998,15 @@ public sealed partial class DocumentCatalog
         public override bool Equals(object? obj) => obj is IndexUndo other && ReferenceEquals(_catalog, other._catalog) && _metadata.ObjectId == other._metadata.ObjectId;
         public override int GetHashCode() => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_catalog), _metadata.ObjectId);
 
+        private BTreeIndex Tree => _metadata.Dimension == 0 ? _catalog.ResolveIndex(_metadata) : _catalog.ResolveNulls(_metadata);
+
         protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
             TransactionSequence writer, CancellationToken cancellationToken)
-            => _catalog.ResolveIndex(_metadata).EraseAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken);
+            => Tree.EraseAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken);
 
         protected override ValueTask ClearDeleterCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
             TransactionSequence writer, CancellationToken cancellationToken)
-            => _catalog.ResolveIndex(_metadata).ClearDeleterAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken);
+            => Tree.ClearDeleterAsync(transaction, new IndexKey(key), entryReference, writer, cancellationToken);
 
         private sealed class DebugView
         {

@@ -35,7 +35,103 @@ namespace Assimalign.Cohesion.Database.Tests;
 [Collection(nameof(DatabaseEventSourceCollection))]
 public sealed class DatabaseEventSourceTests
 {
+    public DatabaseEventSourceTests()
+    {
+        // A previous test may have reported any of these process-wide events.
+        DatabaseEventSource.Log.ResetThrottlesForTest();
+    }
+
     private static readonly TimeSpan _wait = TimeSpan.FromSeconds(30);
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Statement and commit failures have independent intervals and exact totals")]
+    public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
+    {
+        var source = DatabaseEventSource.Log;
+        await using var engine = new TestEngine("events");
+        await using var session = new TestSession(new TestDatabase("db", engine));
+        await using var transaction = new TestTransaction();
+        var failure = new DatabaseException("failure", [new Types.Diagnostic { Code = "CS05060", Severity = Types.DiagnosticSeverity.Error }]);
+        var result = new DiagnosedResult();
+        int calls = 0;
+
+        EventThrottleAssertions.Verify(source, 28, EventLevel.Error, () => source.TotalFailedStatements,
+            timestamp =>
+            {
+                bool returned = calls++ % 2 == 0;
+                source.StatementCompleted(session, null, returned ? result : null, returned ? null : failure,
+                    startWritten: false, startTimestamp: 1, timestamp);
+            }, countWhenDisabled: false);
+        EventThrottleAssertions.Verify(source, 33, EventLevel.Error, () => source.TotalFailedCommits,
+            timestamp => source.TransactionCommitFailed(transaction, failure, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - Suppressing a failure preserves each statement stop and its error status")]
+    public async Task StatementFailed_SuppressedFailure_ShouldStillWriteVerboseStop()
+    {
+        var source = DatabaseEventSource.Log;
+        await using var engine = new TestEngine("events");
+        await using var session = new TestSession(new TestDatabase("db", engine));
+        using var recorder = new Assimalign.Cohesion.Testing.EventSourceRecorder(source, EventLevel.Verbose);
+
+        source.StatementStart(session, null).ShouldBeTrue();
+        source.StatementCompleted(session, null, new DiagnosedResult(), null, true, 1, 2);
+        source.StatementStart(session, null).ShouldBeTrue();
+        source.StatementCompleted(session, null, null, new DatabaseException("failure", [new Types.Diagnostic { Code = "CS05060", Severity = Types.DiagnosticSeverity.Error }]), true, 1, 2);
+
+        recorder.Events.Where(e => Equals(Payload(e, "sessionNumber"), session.SessionNumber))
+            .Select(e => e.EventId).ShouldBe([25, 28, 26, 25, 26]);
+        recorder.Events.Where(e => e.EventId == 26 && Equals(Payload(e, "sessionNumber"), session.SessionNumber))
+            .Select(e => Payload(e, "status")).ShouldBe(["Error", "Error"]);
+        recorder.Events.ShouldNotContain(e => e.EventId == 0);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Database] - An untraced statement returns the core's task and leaves the failure total unchanged")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_NoListener_ShouldReturnCoreTaskAndLeaveFailureTotalUnchanged(bool text)
+    {
+        var source = DatabaseEventSource.Log;
+        source.IsEnabled().ShouldBeFalse();
+        await using var engine = new TestEngine("events");
+        await using var session = new TestSession(new TestDatabase("db", engine));
+        var pending = new TaskCompletionSource<DatabaseResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.ExecutionTask = pending.Task;
+        var failure = new DatabaseException("failure", [new Types.Diagnostic { Code = "CS05060", Severity = Types.DiagnosticSeverity.Error }]);
+        long before = source.TotalFailedStatements;
+
+        var execution = text ? session.ExecuteAsync("statement") : session.ExecuteAsync(new TestRequest());
+        var task = execution.AsTask();
+        pending.SetException(failure);
+
+        task.ShouldBeSameAs(pending.Task);
+        (await Should.ThrowAsync<DatabaseException>(() => task)).ShouldBeSameAs(failure);
+        source.TotalFailedStatements.ShouldBe(before);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database] - An Error listener counts every failed execution including suppressed reports")]
+    public async Task ExecuteAsync_ErrorListener_ShouldCountSuppressedFailures()
+    {
+        const int occurrences = 32;
+        var source = DatabaseEventSource.Log;
+        await using var engine = new TestEngine("events");
+        await using var session = new TestSession(new TestDatabase("db", engine));
+        using var recorder = new Assimalign.Cohesion.Testing.EventSourceRecorder(source, EventLevel.Error);
+        long before = source.TotalFailedStatements;
+        var request = new TestRequest();
+        session.Result = new DiagnosedResult();
+
+        for (int i = 0; i < occurrences; i++)
+        {
+            var result = i % 2 == 0 ? await session.ExecuteAsync(request) : await session.ExecuteAsync("statement");
+            result.Status.ShouldBe(DatabaseResultStatus.Error);
+        }
+
+        source.TotalFailedStatements.ShouldBe(before + occurrences);
+        int written = recorder.Events.Count(e => e.EventId == 28);
+        written.ShouldBeGreaterThan(0);
+        written.ShouldBeLessThan(occurrences);
+        recorder.Events.ShouldNotContain(e => e.EventId == 0);
+    }
 
     [Theory(DisplayName = "Cohesion Test [Database] - DatabaseCreated: Should report every SQL creation path and its failure exactly once")]
     [InlineData("Base")]
@@ -455,6 +551,7 @@ public sealed class DatabaseEventSourceTests
         // back transaction; a commit of the rolled back one; then the session's close.
         var succeeded = await session.ExecuteAsync("CREATE TABLE items (id INT NOT NULL)");
         var parseFailure = await Record.ExceptionAsync(async () => await session.ExecuteAsync("SELEC 1"));
+        DatabaseEventSource.Log.ResetThrottlesForTest();
         var failed = await session.ExecuteAsync("COMMIT");
         var committed = await session.BeginTransactionAsync();
         await session.ExecuteAsync("INSERT INTO items (id) VALUES (1)");
@@ -520,7 +617,7 @@ public sealed class DatabaseEventSourceTests
         var thrown = sessionEvents[5];
         thrown.EventId.ShouldBe(28);
         thrown.Level.ShouldBe(EventLevel.Error);
-        thrown.PayloadNames.ShouldBe(["database", "sessionNumber", "requestKind", "code", "exceptionType", "durationMilliseconds"]);
+        thrown.PayloadNames.ShouldBe(["database", "sessionNumber", "requestKind", "code", "exceptionType", "durationMilliseconds", "suppressedCount"]);
         Payload(thrown, "exceptionType").ShouldBe(typeof(DatabaseParseException).FullName);
         Payload(thrown, "code").ShouldBe(((DatabaseException)parseFailure!).Diagnostics.First(d => d.Severity == DiagnosticSeverity.Error).Code);
         Payload(thrown, "requestKind").ShouldBe(DatabaseEventSource.TextRequestKind);
@@ -561,8 +658,8 @@ public sealed class DatabaseEventSourceTests
         rolledBackEvents[1].Payload.ShouldBe([rolledBack.Id.ToString(), "Rollback"]);
         rolledBackEvents[2].EventId.ShouldBe(33);
         rolledBackEvents[2].Level.ShouldBe(EventLevel.Error);
-        rolledBackEvents[2].PayloadNames.ShouldBe(["transactionId", "exceptionType"]);
-        rolledBackEvents[2].Payload.ShouldBe([rolledBack.Id.ToString(), refusal.GetType().FullName]);
+        rolledBackEvents[2].PayloadNames.ShouldBe(["transactionId", "exceptionType", "suppressedCount"]);
+        rolledBackEvents[2].Payload.ShouldBe([rolledBack.Id.ToString(), refusal.GetType().FullName, 0]);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database] - DatabaseEventSource: Should report a statement whose core threw, and leave the exception as it was")]
@@ -573,7 +670,7 @@ public sealed class DatabaseEventSourceTests
         await using var engine = new TestEngine(engineName);
         var database = new TestDatabase("thrown", engine);
         await using var session = new TestSession(database);
-        var failure = new DatabaseException("the statement failed");
+        var failure = DatabaseException.CreateRootFailure("CS05060", "the statement failed");
         using var recorder = new DatabaseEventRecorder(EventLevel.Verbose);
 
         // Act: a failed statement, then a cancelled one.
@@ -592,7 +689,8 @@ public sealed class DatabaseEventSourceTests
         var events = recorder.Events.Where(e => Equals(Payload(e, "sessionNumber"), session.SessionNumber) && e.EventName!.Contains("Statement", StringComparison.Ordinal)).ToArray();
         events.Select(e => e.EventName).ShouldBe(["StatementStart", "StatementFailed", "StatementStop", "StatementStart", "StatementStop"]);
         events[0].Payload.ShouldBe(["thrown", session.SessionNumber, nameof(TestRequest)]);
-        events[1].PayloadNames.ShouldBe(["database", "sessionNumber", "requestKind", "code", "exceptionType", "durationMilliseconds"]);
+        events[1].PayloadNames.ShouldBe(["database", "sessionNumber", "requestKind", "code", "exceptionType", "durationMilliseconds", "suppressedCount"]);
+        Payload(events[1], "code").ShouldBe("CS05060");
         Payload(events[1], "requestKind").ShouldBe(nameof(TestRequest));
         Payload(events[1], "exceptionType").ShouldBe(typeof(DatabaseException).FullName);
         events[1].Payload!.ShouldNotContain("the statement failed");
@@ -660,6 +758,7 @@ public sealed class DatabaseEventSourceTests
             new Diagnostic("TESTW001", "a warning first", 0, 0, DiagnosticSeverity.Warning),
             new Diagnostic("TESTE001", "the error", 0, 0, DiagnosticSeverity.Error));
         await session.ExecuteAsync(new TestRequest());
+        DatabaseEventSource.Log.ResetThrottlesForTest();
         session.Result = new DiagnosedResult();
         await session.ExecuteAsync(new TestRequest());
 
@@ -699,7 +798,7 @@ public sealed class DatabaseEventSourceTests
         await using var engine = new TestEngine("event-source-" + Guid.NewGuid().ToString("N"));
         await engine.CreateDatabaseAsync("existing");
         await using var session = new TestSession(new TestDatabase("synchronous", engine));
-        var failure = new DatabaseException("the statement failed");
+        var failure = DatabaseException.CreateRootFailure("CS05060", "the statement failed");
         session.ExecuteFailure = failure;
 
         // Act and assert: the same delivery untraced and traced (event-source.md, rule 12).
@@ -713,6 +812,7 @@ public sealed class DatabaseEventSourceTests
         void AssertThrowsFromTheCall()
         {
             Should.Throw<DatabaseException>(() => { _ = session.ExecuteAsync(new TestRequest()); }).ShouldBeSameAs(failure);
+            DatabaseEventSource.Log.ResetThrottlesForTest();
             Should.Throw<DatabaseException>(() => { _ = session.ExecuteAsync("SELECT 1"); }).ShouldBeSameAs(failure);
             Should.Throw<DatabaseException>(() => { _ = engine.CreateDatabaseAsync("existing"); });
             Should.Throw<DatabaseNotFoundException>(() => { _ = engine.DropDatabaseAsync("missing"); });
@@ -725,7 +825,7 @@ public sealed class DatabaseEventSourceTests
         // Arrange
         await using var engine = new TestEngine("event-source-" + Guid.NewGuid().ToString("N"));
         await using var session = new TestSession(new TestDatabase("pending", engine));
-        var failure = new DatabaseException("the statement failed");
+        var failure = DatabaseException.CreateRootFailure("CS05060", "the statement failed");
         using var recorder = new DatabaseEventRecorder(EventLevel.Verbose);
 
         // Act: a core still running when the call returns, which then succeeds; another that then
@@ -748,6 +848,7 @@ public sealed class DatabaseEventSourceTests
 
         session.ExecuteBarrier = null;
         session.ExecuteFailureAsynchronously = true;
+        DatabaseEventSource.Log.ResetThrottlesForTest();
         var faulted = session.ExecuteAsync(new TestRequest());
         bool faultedAtReturn = faulted.IsFaulted;
         var thrownFaulted = await Record.ExceptionAsync(async () => await faulted);
@@ -783,7 +884,7 @@ public sealed class DatabaseEventSourceTests
         string engineName = "event-source-" + Guid.NewGuid().ToString("N");
         await using var engine = new TestEngine(engineName);
         await engine.CreateDatabaseAsync("existing");
-        await using var session = new TestSession(new TestDatabase("locked", engine)) { ExecuteFailure = new DatabaseException("the statement failed") };
+        await using var session = new TestSession(new TestDatabase("locked", engine)) { ExecuteFailure = DatabaseException.CreateRootFailure("CS05060", "the statement failed") };
         long sessionNumber = session.SessionNumber;
         var heldDuringWrite = new ConcurrentQueue<(int EventId, bool Held)>();
         using var recorder = new DatabaseEventRecorder(EventLevel.Error)
@@ -945,8 +1046,8 @@ public sealed class DatabaseEventSourceTests
 
         // Act: an operation's failure aborts the transaction (twice: the second changes nothing),
         // its caller rolls it back and tries a commit; then a session closes with its transaction.
-        await aborted.Abort(new DatabaseException("the operation failed near 'hunter2-secret'"));
-        await aborted.Abort(new DatabaseException("a later failure"));
+        await aborted.Abort(DatabaseException.CreateRootFailure("CS05060", "the operation failed near 'hunter2-secret'"));
+        await aborted.Abort(DatabaseException.CreateRootFailure("CS05060", "a later failure"));
         await aborted.RollbackAsync();
         var refusal = await Should.ThrowAsync<DatabaseException>(async () => await aborted.CommitAsync());
         var open = await session.BeginTransactionAsync();
@@ -961,8 +1062,8 @@ public sealed class DatabaseEventSourceTests
         abortedEvents[0].PayloadNames.ShouldBe(["transactionId", "exceptionType"]);
         abortedEvents[0].Payload.ShouldBe([aborted.Id.ToString(), typeof(DatabaseException).FullName]);
         abortedEvents[1].EventId.ShouldBe(33);
-        abortedEvents[1].PayloadNames.ShouldBe(["transactionId", "exceptionType"]);
-        abortedEvents[1].Payload.ShouldBe([aborted.Id.ToString(), refusal.GetType().FullName]);
+        abortedEvents[1].PayloadNames.ShouldBe(["transactionId", "exceptionType", "suppressedCount"]);
+        abortedEvents[1].Payload.ShouldBe([aborted.Id.ToString(), refusal.GetType().FullName, 0]);
 
         var openEvents = recorder.Events.Where(e => Equals(Payload(e, "transactionId"), open.Id.ToString())).ToArray();
         openEvents.Select(e => e.EventName).ShouldBe(["TransactionBegun", "TransactionRolledBack"]);
@@ -1152,6 +1253,7 @@ public sealed class DatabaseEventSourceTests
         // Act
         DatabaseEventSource.Log.StatementThrew(session, null, new InvalidOperationException("boom"), startWritten: false, Stopwatch.GetTimestamp());
         DatabaseEventSource.Log.StatementCompleted(session, null, result: null, startWritten: false, Stopwatch.GetTimestamp());
+        DatabaseEventSource.Log.ResetThrottlesForTest();
         DatabaseEventSource.Log.StatementThrew(session, null, new InvalidOperationException("boom"), startWritten: true, Stopwatch.GetTimestamp());
 
         // Assert: the failure is written either way; a stop only for the statement that started.
@@ -1275,6 +1377,8 @@ public sealed class DatabaseEventSourceTests
         var second = new TestSession(database);
         long open = DatabaseEventSource.Log.CurrentSessions;
         await recorder.WaitForCounterAsync("current-sessions");
+        await recorder.WaitForCounterAsync("total-failed-statements");
+        await recorder.WaitForCounterAsync("total-failed-commits");
         await first.DisposeAsync();
         await first.DisposeAsync();
         await second.DisposeAsync();

@@ -14,6 +14,7 @@ namespace Assimalign.Cohesion.Database.Documents.Language;
 public sealed partial class OqlQueryParser : QueryParser
 {
     private readonly bool _allowUnregisteredFunctions;
+    private bool _geoObject;
     private string _source = string.Empty;
     private readonly List<Lexeme> _tokens = [];
     private readonly List<Diagnostic> _diagnostics = [];
@@ -270,6 +271,8 @@ public sealed partial class OqlQueryParser : QueryParser
         int openQuantifiers = 0;
         var expressionScopes = new Stack<bool>();
         HashSet<int>? existsBindings = null;
+        // The vector grammar owns the entire option object and all unsupported suffixes.
+        if (IsVectorIndex("CREATE") || IsVectorIndex("DROP")) { return result; }
         var (indexKeyStart, indexKeyEnd) = FindIndexKeyRange();
         for (int index = 0; index < _tokens.Count; index++)
         {
@@ -332,9 +335,15 @@ public sealed partial class OqlQueryParser : QueryParser
             // Only a recognized clause head owns the next word; a path or alias does not.
             if (value == "FIRST" && index == fetchHead + 1 || value == "ALL" && index == pagingHead + 1) { continue; }
 
+            // Let the DDL parser locate a composite VECTOR marker before
+            // rejecting any trailing IVF options as a generic WITH clause.
+            if (value == "VECTOR" && indexKeyStart >= 0 && index > indexKeyStart + 1 && index < indexKeyEnd && index + 1 < _tokens.Count &&
+                _tokens[index - 1].Type != TokenType.Comma && _tokens[index + 1].Type is TokenType.RightParen or TokenType.Comma)
+            { return result; }
+
             // The DDL parser owns array-key quantifiers and the comprehension binding words.
             if (value == "WITH" && indexKeyStart >= 0 && index == indexKeyEnd + 3 &&
-                IsWord(_tokens[index - 2], "USING") && IsWord(_tokens[index - 1], "FTS")) { continue; }
+                IsWord(_tokens[index - 2], "USING") && IsIndexMethod(_tokens[index - 1])) { continue; }
             if (value is ("ALL" or "DISTINCT" or "ARRAY" or "FOR" or "IN" or "END") && indexKeyStart >= 0 && index > indexKeyStart && index < indexKeyEnd) { continue; }
             if (value == "UNIQUE" && index == 1 && IsIndexStatement("CREATE")) { continue; }
 
@@ -734,7 +743,7 @@ public sealed partial class OqlQueryParser : QueryParser
             TokenType.String or TokenType.Keyword or TokenType.Function;
 
     private OqlSelectExpression EmptyExpression() => new(string.Empty, null, [], null, [], null, [], false, false, null, null, Span(Current, Current));
-    private bool IsIndexStatement(string verb) => IsDdlStatement(verb, "INDEX") || verb == "CREATE" &&
+    private bool IsIndexStatement(string verb) => IsDdlStatement(verb, "INDEX") || IsVectorIndex(verb) || verb == "CREATE" &&
         IsDdlStatement("CREATE", "UNIQUE") && _position + 2 < _tokens.Count && IsWord(_tokens[_position + 2], "INDEX");
     private bool IsDdlStatement(string verb, string kind) => Is(verb) && _position + 1 < _tokens.Count &&
         IsWord(_tokens[_position + 1], kind);

@@ -10,6 +10,10 @@ internal class FakeLanguageTool : FakeTool, ILanguageTool
     public override IReadOnlyList<QueryLanguage> Languages { get; } =
         [new("sql", "SQL", "Sql"), new("gql", "GQL", "Graph"), new("oql", "OQL", "Documents")];
 
+    public virtual ValueTask<IReadOnlyList<LanguageToken>> ClassifyAsync(LanguageDocument document,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult<IReadOnlyList<LanguageToken>>([]);
+
     public ValueTask<IReadOnlyList<LanguageDiagnostic>> AnalyzeAsync(LanguageDocument document,
         CancellationToken cancellationToken = default) =>
         ValueTask.FromResult<IReadOnlyList<LanguageDiagnostic>>(document.Text == "ok" ? [] :

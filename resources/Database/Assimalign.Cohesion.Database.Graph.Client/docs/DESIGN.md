@@ -4,10 +4,22 @@ The client sends a CLR array such as
 `new[] { 1, 2, 3 }` as a GQL list with the same bytes as a `List<int>`.
 This rule also applies inside lists and maps. The wire format carries element
 tags and omits the CLR collection type. A GUID inside a composite parameter
-raises `CG03003`. The codec handles `byte[]` as binary. A connection without
-composite support refuses lists locally.
-A vector parameter produces a recoverable `CG03003` statement failure.
-A SQL array tag in a result header or cell is a protocol violation.
+raises `CG03003`. The codec handles `byte[]` as binary.
+
+## Typed properties and parameters
+
+Use `DatabaseVector.Create([1f, 2f])` and `GraphPoint.Create(4979, 12, 51, 6)`
+as values in the existing parameter dictionary. The same immutable types appear
+in result cells, nested lists and maps, and path properties. A CLR float array
+on its own remains a list. `GraphPoint` exposes a shared XY `DatabaseCoordinate`,
+SRID, CRS name and optional Z. The shared geometry types have no third ordinate.
+
+A result column with type `DatabaseType.Geometry` holds a `GraphPoint`, and
+`DatabaseType.Vector` denotes a `DatabaseVector`. Graph does not support general
+geometry. A marked column carries either value under row tag 1. See the
+[wire layout](../../Assimalign.Cohesion.Database.Graph.Protocol/docs/DESIGN.md)
+for lengths and coordinate encoding. A SQL array tag in a result header or cell
+is a protocol violation.
 
 ## Savepoint lifecycle conformance (#1726, XT-5)
 
@@ -62,6 +74,21 @@ composite bodies, optional NULLs, entity delivery through ExecutePaths and CG010
 CALL regressions pin Int64 result-header types for both required values and optional NULL rows
 on InMemory and TCP. The current header contains only names and type bytes; it carries no
 nullability field. Static column nullability remains an in-process engine metadata contract.
+
+## Index definitions and ranked search results
+
+The client sends CREATE POINT INDEX, CREATE FULLTEXT INDEX, CREATE VECTOR INDEX, SEARCH and DROP INDEX as ordinary GQL.
+Full-text queries take strings. Vector queries accept a DatabaseVector or numeric
+array parameter, including a CLR float array. SCORE AS returns a Float64 column
+through the existing result encoding on InMemory and TCP. SHOW INDEXES appends
+INDEX_KIND, ELEMENT_KIND, ANALYZER, DIMENSION and SIMILARITY to DATABASE_NAME, LABEL_ID, LABEL_NAME,
+INDEX_NAME, PROPERTY_KEY and IS_UNIQUE. Each label or type and property pair
+occupies one row. The label columns identify the type for RELATIONSHIP rows.
+ANALYZER applies only to FULLTEXT. VECTOR supplies DIMENSION (Int32) and
+SIMILARITY (String, cosine or euclidean). Other kinds return NULL in both columns.
+POINT has NULL for ANALYZER, DIMENSION and SIMILARITY. Its extent stays in the
+engine catalog. The existing GraphPoint parameter tag, Float64 distance and
+Boolean box result use ordinary row framing over InMemory and TCP.
 
 ## Trigram text indexes (#1644)
 

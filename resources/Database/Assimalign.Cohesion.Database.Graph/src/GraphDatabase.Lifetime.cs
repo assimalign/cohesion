@@ -115,13 +115,16 @@ public sealed partial class GraphDatabase
     internal Exception TranslateKernelFailure(Exception error) => error switch
     {
         _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
+        _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
+            new GraphPlanningException("CG05020",
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes), innerException: error),
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,
         GraphUnsupportedPropertyException => new DatabaseException(error.Message, [new Types.Diagnostic
             { Code = GraphUnsupportedPropertyException.Code, Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
-        TransactionDeadlockException => new DatabaseTransactionDeadlockException(error.Message, error),
-        TransactionAbortedException => new DatabaseTransactionAbortedException(error.Message, error),
+        TransactionDeadlockException => DatabaseTransactionDeadlockException.CreateEngineDeadlock(error),
+        TransactionAbortedException => DatabaseTransactionAbortedException.CreateEngineAbort("CG04007", error),
         TransactionCommitUnconfirmedException unconfirmed => DatabaseTransactionCommitUnconfirmedException.Create(OfflineCode, Name, unconfirmed),
         // An element whose record or index key outgrows storage fails its statement; the store
         // wrote nothing for it. It derives from StorageException, so it is matched first.

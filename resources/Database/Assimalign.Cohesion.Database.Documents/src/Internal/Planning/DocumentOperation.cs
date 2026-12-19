@@ -24,7 +24,6 @@ internal sealed class DocumentOperation
     private readonly TransactionContext _context;
     private readonly SemaphoreSlim _completionGate = new(1, 1);
     private TransactionContext? _snapshotPin;
-    private TransactionSavepoint? _statementStart;
     private int _finished;
     private DocumentAggregateMemory? _statementMemory;
 
@@ -48,6 +47,12 @@ internal sealed class DocumentOperation
 
     internal DocumentDatabaseSession Session => _session;
 
+    internal bool HasSpatialShapes => _statementMemory?.SpatialShapes is not null;
+
+    // Forward the unused statement grant to index maintenance without
+    // allocating an evaluator or exposing engine types to the catalog.
+    internal long RemainingStatementMemory => _statementMemory?.Remaining ?? _database.Engine.EngineOptions.StatementMemoryBudget;
+
     internal DocumentAggregateMemory GetStatementMemory(CancellationToken cancellationToken)
         => _statementMemory ??= new DocumentAggregateMemory(_database.Engine.EngineOptions.StatementMemoryBudget, cancellationToken);
 
@@ -57,12 +62,6 @@ internal sealed class DocumentOperation
 
     internal async ValueTask InitializeAsync(CancellationToken cancellationToken)
     {
-        // A single statement can commit several physical brackets. A private
-        // scope protects the earlier statements if a later bracket hits the cap.
-        if (_transaction is not null)
-        {
-            _statementStart = await _database.Coordinator.CreateSavepointAsync(_context, cancellationToken).ConfigureAwait(false);
-        }
         if (_transaction?.IsolationLevel == IsolationLevel.ReadCommitted)
         {
             // Capture the pin before the statement snapshot. An earlier writer
@@ -98,10 +97,6 @@ internal sealed class DocumentOperation
                     await _database.Coordinator.CommitAsync(_context).ConfigureAwait(false);
                     committed = true;
                 }
-                else if (_statementStart is not null)
-                {
-                    await _database.Coordinator.ReleaseSavepointAsync(_context, _statementStart).ConfigureAwait(false);
-                }
             }
             finally
             {
@@ -116,7 +111,7 @@ internal sealed class DocumentOperation
         finally { _completionGate.Release(); }
     }
 
-    /// <summary>Rolls back a refused ledger suffix or aborts the failed operation's transaction.</summary>
+    /// <summary>Ends a failed or abandoned operation, rolling back the transaction it ran in.</summary>
     /// <param name="cause">The failure the caller observed, or why the operation was abandoned.</param>
     internal async ValueTask AbortAsync(Exception cause)
     {
@@ -130,21 +125,10 @@ internal sealed class DocumentOperation
             {
                 if (_transaction is not null)
                 {
-                    if (cause is DocumentPlanningException { IsUndoLedgerLimit: true } && _statementStart is not null)
-                    {
-                        try
-                        {
-                            await _database.Coordinator.RollbackToSavepointAsync(_context, _statementStart).ConfigureAwait(false);
-                            await _database.Coordinator.ReleaseSavepointAsync(_context, _statementStart).ConfigureAwait(false);
-                        }
-                        catch (Exception failure)
-                        {
-                            // A failed repair must never leave an apparently usable transaction.
-                            await _transaction.AbortForFailedStatementAsync(failure).ConfigureAwait(false);
-                            throw;
-                        }
-                    }
-                    else { await _transaction.AbortForFailedStatementAsync(cause).ConfigureAwait(false); }
+                    // Document storage cannot undo one statement of a transaction, so a failed
+                    // statement aborts its whole explicit transaction, which records the cause
+                    // and refuses later statements until the caller rolls back (#1225).
+                    await _transaction.AbortForFailedStatementAsync(cause).ConfigureAwait(false);
                 }
                 else if (Context.State == TransactionState.Active && !_database.IsOffline)
                 {

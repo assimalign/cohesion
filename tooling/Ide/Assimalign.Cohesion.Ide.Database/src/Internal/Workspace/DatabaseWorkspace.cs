@@ -22,7 +22,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
     private readonly Action<ToolNodeId> _catalogChanged;
     private readonly QueryLanguage? _language;
     private readonly ToolNode _database;
-    private readonly ToolNode? _systemFolder;
+    private readonly ToolNode _systemFolder;
     private readonly DatabaseCatalogCache _catalog;
     private readonly BlobBrowser _blobs = new();
     private readonly Dictionary<ToolNodeId, IReadOnlyList<ToolNode>> _catalogChildren = [];
@@ -50,13 +50,9 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
             DatabaseModel.KeyValue => new("database.key.browse", "Browse keys", "key", true),
             _ => new("database.query.new", $"New {_language!.Title} query", "database", true, InvokesCommand: true),
         };
-        bool expandable = _session.Model is DatabaseModel.Sql or DatabaseModel.Graph or DatabaseModel.Documents or DatabaseModel.Blob;
-        _database = new ToolNode(id, _session.Database, "database", expandable, "database", [action],
+        _database = new ToolNode(id, _session.Database, "database", true, "database", [action],
             ReloadOnExpand: _session.Model == DatabaseModel.Blob);
-        if (_session.Model is DatabaseModel.Sql or DatabaseModel.Documents or DatabaseModel.Graph)
-        {
-            _systemFolder = new ToolNode($"{id}/system", "System", "folder", true, "folder", []);
-        }
+        _systemFolder = new ToolNode($"{id}/system", "System", "folder", true, "folder", []);
     }
 
     public ToolNode Parent { get; }
@@ -103,10 +99,11 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                     DatabaseModel.Sql => await GetSqlChildrenAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Graph => await GetGraphChildrenAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Documents => await GetCollectionsAsync(cancellationToken).ConfigureAwait(false),
+                    DatabaseModel.KeyValue => await GetKeySpacesAsync(cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Blob => await GetBlobChildrenAsync(cancellationToken).ConfigureAwait(false),
                     _ => [],
                 };
-                return new(_systemFolder is { } system ? [.. databaseChildren, system] : databaseChildren);
+                return new([.. databaseChildren, _systemFolder]);
             }
 
             if (_catalogChildren.TryGetValue(node, out var children))
@@ -114,16 +111,26 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                 return new(children);
             }
 
-            if (_systemFolder?.Id == node)
+            if (_systemFolder.Id == node)
             {
                 children = _session.Model switch
                 {
                     DatabaseModel.Sql => await GetSqlSystemChildrenAsync(node, cancellationToken).ConfigureAwait(false),
                     DatabaseModel.Documents => GetDocumentSystemChildren(node),
                     DatabaseModel.Graph => GetGraphSystemChildren(node),
+                    DatabaseModel.KeyValue => [KeyValueFunctionsFolder(node),
+                        await GetKeyValueStatisticsAsync(node, cancellationToken).ConfigureAwait(false)],
+                    DatabaseModel.Blob => [BlobStatisticsNode(node)],
                     _ => [],
                 };
-                _catalogChildren.Add(node, children);
+                CacheCatalogChildren(node, children);
+                return new(children);
+            }
+
+            if (node == _keyValueFunctionsFolder)
+            {
+                children = await GetKeyValueFunctionsAsync(node, cancellationToken).ConfigureAwait(false);
+                CacheCatalogChildren(node, children);
                 return new(children);
             }
 
@@ -157,19 +164,18 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 
             throw ToolException.Create(ToolErrorCode.UnknownNode, ErrorMessages.NodeUnknown);
         }
-        catch (Exception exception) when (WireSession.IsFailure(exception) || _session.Model == DatabaseModel.Documents && exception is FormatException)
+        catch (Exception exception) when (_session.IsFailure(exception) || _session.Model == DatabaseModel.Documents && exception is FormatException)
         {
             var error = new ToolNode($"{node}/error", "Catalog unavailable", "lock", false, "error", [], WireSession.Describe(exception));
             if (node == _database.Id)
             {
-                if (_systemFolder is { } system)
-                {
-                    return new([error, system]);
-                }
-                if (_session.Model == DatabaseModel.Blob)
-                {
-                    return new([error, .. GetUnlistedOpenedContainers()]);
-                }
+                return _session.Model == DatabaseModel.Blob
+                    ? new([error, .. GetUnlistedOpenedContainers(), _systemFolder])
+                    : new([error, _systemFolder]);
+            }
+            if (node == _systemFolder.Id && _session.Model == DatabaseModel.KeyValue)
+            {
+                return new([KeyValueFunctionsFolder(node), error]);
             }
             return new([error]);
         }
@@ -205,12 +211,14 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                     return await KeyBrowser.ScanAsync(_session, id, cancellationToken: cancellationToken).ConfigureAwait(false);
                 case "database.blob.browse" when FindContainer(node) is { } container:
                     return await BlobBrowser.ListAsync(_session, container.Label, id, cancellationToken: cancellationToken).ConfigureAwait(false);
+                case blobStatisticsAction when node == _blobStatisticsNode:
+                    return await GetBlobStatisticsAsync(id, cancellationToken).ConfigureAwait(false);
                 default:
                     ValidateNode(node);
                     throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.ActionInvalid);
             }
         }
-        catch (Exception exception) when (WireSession.IsFailure(exception))
+        catch (Exception exception) when (_session.IsFailure(exception))
         {
             return new ToolPanel(id, _session.Database,
                 [new MessagesView([new(ToolMessageSeverity.Error, WireSession.Describe(exception))])]);
@@ -251,7 +259,7 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
             ValidateNode(node);
             throw ToolException.Create(ToolErrorCode.InvalidParams, ErrorMessages.ActionInvalid);
         }
-        catch (Exception exception) when (WireSession.IsFailure(exception) || exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (_session.IsFailure(exception) || exception is IOException or UnauthorizedAccessException)
         {
             return new ToolCommandResult(Message: new ToolMessage(ToolMessageSeverity.Error, WireSession.Describe(exception)));
         }
@@ -287,7 +295,8 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 
     private void ValidateNode(ToolNodeId node)
     {
-        if (node != Parent.Id && node != _database.Id && node != _systemFolder?.Id && !_previews.ContainsKey(node)
+        if (node != Parent.Id && node != _database.Id && node != _systemFolder.Id && node != _keyValueFunctionsFolder
+            && !_previews.ContainsKey(node)
             && FindContainer(node) is null && !_catalogChildren.ContainsKey(node)
             && !_tables.ContainsKey(node) && !_views.ContainsKey(node) && !_documentCollections.ContainsKey(node)
             && FindDocumentFieldNode(node) is null)
@@ -304,6 +313,8 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
         _views.Clear();
         _documentCollections.Clear();
         _documentFieldFolders.Clear();
+        _keyValueFunctionsFolder = null;
+        _blobStatisticsNode = null;
         _previews.Clear();
         _listedContainers.Clear();
     }
@@ -338,6 +349,12 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
 
     private ToolNode CatalogFolder(ToolNodeId id, string label, string context, IReadOnlyList<ToolNode> children)
     {
+        CacheCatalogChildren(id, children);
+        return new ToolNode(id, label, "folder", children.Count != 0, context, [], Number(children.Count));
+    }
+
+    private void CacheCatalogChildren(ToolNodeId id, IReadOnlyList<ToolNode> children)
+    {
         _catalogChildren[id] = children;
         foreach (ToolNode child in children)
         {
@@ -346,14 +363,19 @@ internal sealed partial class DatabaseWorkspace : IAsyncDisposable
                 _catalogChildren.TryAdd(child.Id, []);
             }
         }
-
-        return new ToolNode(id, label, "folder", children.Count != 0, context, [], Number(children.Count));
     }
 
     private static IReadOnlyList<ToolProperty> Properties(params (string Name, string? Value)[] items)
         => [.. items.Where(item => item.Value is not null).Select(item => new ToolProperty(item.Name, item.Value!))];
 
     private static string? Number(long? number) => number?.ToString(CultureInfo.InvariantCulture);
+
+    private static string DisplayIndexKind(string kind) => kind switch
+    {
+        "BTREE" => "b-tree",
+        "FTS" or "FULLTEXT" => "full-text",
+        _ => kind.ToLowerInvariant(),
+    };
 
     private static string YesNo(bool value) => value ? "Yes" : "No";
 }

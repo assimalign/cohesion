@@ -4,6 +4,9 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="ClientError" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="ClientErrorWithKind" xml:space="preserve"><value>{0}/{1}: {2}</value></data>
+  <data name="ClientErrorWithMore" xml:space="preserve"><value>{0}: {1} (+{2} more)</value></data>
   <data name="UploadFilesTitle" xml:space="preserve"><value>Upload files</value></data>
   <data name="UploadConflicts" xml:space="preserve"><value>{0} of {1} blobs already exist in {2}: {3}</value></data>
   <data name="UploadMoreConflicts" xml:space="preserve"><value>{0} and {1} more</value></data>

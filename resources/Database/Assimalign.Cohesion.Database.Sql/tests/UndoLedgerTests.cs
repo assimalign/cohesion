@@ -10,6 +10,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -115,6 +116,12 @@ public sealed class UndoLedgerTests
         failure.Diagnostics[0].Code.ShouldBe("CS05067");
         failure.Message.ShouldContain("transaction undo ledger limit");
         failure.Message.ShouldContain("Commit in smaller transactions");
+        var limit = failure.InnerException.ShouldBeOfType<TransactionUndoLimitException>();
+        failure.Message.ShouldContain($"{limit.ChargedBytes} bytes charged");
+        var wrapped = new AggregateException(new InvalidOperationException("wrapped", limit));
+        var translated = database.TranslateFailure(wrapped).ShouldBeAssignableTo<DatabaseException>();
+        translated.Diagnostics[0].Code.ShouldBe("CS05067");
+        translated.InnerException.ShouldBeSameAs(wrapped);
         (await ScanAsync(session)).ShouldBe(prefix);
         await session.ExecuteAsync("INSERT INTO items VALUES (1,'green')", cancellationToken: CancellationToken.None);
         string continued = await ScanAsync(session);

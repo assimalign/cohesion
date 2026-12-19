@@ -84,6 +84,8 @@
   <data name="StorageTupleFromBytesArgument2" xml:space="preserve"><value>Tuple field count cannot be negative.</value></data>
   <data name="StorageTupleFromBytesArgument3" xml:space="preserve"><value>Tuple payload is truncated while reading field name length.</value></data>
   <data name="StorageTupleFromBytesArgument4" xml:space="preserve"><value>Tuple payload contains an invalid field name length.</value></data>
+  <data name="DatabaseNameUtf8Invalid" xml:space="preserve"><value>The database name in the identity block contains invalid UTF-8.</value></data>
+  <data name="TupleNameUtf8Invalid" xml:space="preserve"><value>A tuple field name contains invalid UTF-8.</value></data>
   <data name="StorageTupleFromBytesArgument5" xml:space="preserve"><value>Tuple payload is truncated while reading field value length.</value></data>
   <data name="StorageTupleFromBytesArgument6" xml:space="preserve"><value>Tuple payload contains an invalid field value length.</value></data>
   <data name="StorageTupleFromBytesArgument7" xml:space="preserve"><value>Tuple payload contains trailing bytes.</value></data>
@@ -111,6 +113,12 @@
   <data name="SlottedPageTryCompactFailure" xml:space="preserve"><value>slot {0} overlaps the record that ends at {1}</value></data>
   <data name="PageEnsureWritableLayoutFailure" xml:space="preserve"><value>the free-data end {0} lies outside the record area {1}..{2}</value></data>
   <data name="ConsistencyCheckCheckWriteBackFailure" xml:space="preserve"><value>it is written back with LSN {0}, at or below the redo point {1}, so it was changed outside a storage transaction since the last checkpoint, and no journal record holds the change</value></data>
+  <data name="ConsistencyReplayUnavailable" xml:space="preserve"><value>cannot replay its journal image and changes (invariant P). {0}</value></data>
+  <data name="ConsistencyTouchDifference" xml:space="preserve"><value>was changed outside a storage transaction since its last journal record</value></data>
+  <data name="ConsistencyUnchangedDifference" xml:space="preserve"><value>was left unchanged by its committed transaction, yet differs from what recovery rebuilds</value></data>
+  <data name="ConsistencyRollbackDifference" xml:space="preserve"><value>differs after its rollback from what recovery rebuilds</value></data>
+  <data name="ConsistencyCommitDifference" xml:space="preserve"><value>differs from what recovery rebuilds from its {0} at LSN {1}</value></data>
+  <data name="ConsistencyCheckpointDifference" xml:space="preserve"><value>differs at the checkpoint from what recovery rebuilds</value></data>
   <data name="CheckCommitRecordJournaledFailure" xml:space="preserve"><value>its {0} at LSN {1} follows LSN {2}, but recovery would rebuild the page at LSN {3}</value></data>
   <data name="StorageConsistencyCheckRebuildFailure" xml:space="preserve"><value>its committed {0} at LSN {1} has no full page image before it in the journal</value></data>
   <data name="StorageConsistencyCheckRebuildFailure2" xml:space="preserve"><value>its committed {0} at LSN {1} follows LSN {2}, but the journal rebuilds the page at LSN {3}</value></data>

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Schema;
 
@@ -17,14 +20,13 @@ public sealed class SqlSchemaValidationException : DatabaseException
     internal SqlSchemaValidationException(
         IReadOnlyList<SqlSchemaValidationError> errors,
         Exception? innerException)
-        : base(CreateMessage(errors), innerException)
-    {
-        ArgumentNullException.ThrowIfNull(errors);
-        if (errors.Count == 0)
+        : base(CreateMessage(errors), errors.Select(error => new Diagnostic
         {
-            throw new ArgumentException(ErrorMessages.SqlSchemaValidationExceptionArgument, nameof(errors));
-        }
-
+            Code = "CS03101",
+            Message = Format(error),
+            Severity = DiagnosticSeverity.Error,
+        }), innerException)
+    {
         Errors = Array.AsReadOnly(errors.ToArray());
     }
 
@@ -34,8 +36,13 @@ public sealed class SqlSchemaValidationException : DatabaseException
     private static string CreateMessage(IReadOnlyList<SqlSchemaValidationError> errors)
     {
         ArgumentNullException.ThrowIfNull(errors);
-        return errors.Count == 0
-            ? ErrorMessages.ExceptionCreateMessageDatabase
-            : string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ExceptionCreateMessageDatabase2, errors[0].Declaration, errors[0].Message);
+        if (errors.Count == 0)
+        {
+            throw new ArgumentException(ErrorMessages.SqlSchemaValidationExceptionArgument, nameof(errors));
+        }
+        return Format(errors[0]);
     }
+
+    private static string Format(SqlSchemaValidationError error)
+        => string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExceptionCreateMessageDatabase2, error.Declaration, error.Message);
 }

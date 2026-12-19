@@ -43,25 +43,24 @@ public sealed class SqlRowCodecTests
     /// <summary>the re-added note dropped too: (id, amount, token) at physical 0, 2, 3.</summary>
     private static readonly SqlCatalogTable _bothDropped = new(objectId, "dbo", "t", [_id, _amount, _token], droppedColumnOrdinals: [4, 1]);
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Spatial cells cannot enter SQL storage or its component length walk")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Spatial cells round-trip and their length stops before the next field")]
     [InlineData(DatabaseType.Geometry)]
     [InlineData(DatabaseType.Geography)]
-    public void ReadValue_SpatialCell_ShouldRefuseStorage(DatabaseType type)
+    public void ReadValue_SpatialCell_ShouldRoundTrip(DatabaseType type)
     {
         object value = type == DatabaseType.Geometry
             ? DatabaseGeometry.Parse("POINT(1 2)")
             : DatabaseGeography.Parse("POINT(1 2)");
         var bytes = DatabaseValueCodec.EncodeComponent(value);
 
-        Should.Throw<DatabaseException>(() => SqlRowCodec.ComponentLength(bytes))
-            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
-        Should.Throw<DatabaseException>(() => SqlRowCodec.AppendValue(new DatabaseKeyWriter(), type, value))
-            .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
-        Should.Throw<DatabaseException>(() =>
-        {
-            var reader = new DatabaseKeyReader(bytes);
-            SqlRowCodec.ReadValue(ref reader, type);
-        }).Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+        var writer = new DatabaseKeyWriter();
+        SqlRowCodec.AppendValue(writer, type, value);
+        writer.AppendInt32(123);
+        var row = writer.ToArray();
+        SqlRowCodec.ComponentLength(row).ShouldBe(bytes.Length);
+        var reader = new DatabaseKeyReader(row);
+        SqlRowCodec.ReadValue(ref reader, type).ShouldBe(value);
+        reader.ReadInt32().ShouldBe(123);
     }
 
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Row codec: a dropped column keeps its physical ordinal and a re-added name takes a new one")]

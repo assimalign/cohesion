@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Assimalign.Cohesion.Database.Graph.RecoveryFixture;
 
@@ -60,6 +61,11 @@ internal static class GraphWriteAllocations
             }
             finally { if (stablePools) { GC.EndNoGCRegion(); } }
             if (stablePools) { Console.WriteLine($"ALLOCATION_WINDOW|bytes={GC.GetAllocatedBytesForCurrentThread() - windowStart}|gc=none"); }
+            if (!stablePools && injectedKind < 0)
+            {
+                long suspended = MeasureSuspendedInsertsAsync(database, session, queries, CancellationToken.None).GetAwaiter().GetResult();
+                return [.. minima, suspended];
+            }
             return minima;
 
             void Round(bool measure)
@@ -89,5 +95,44 @@ internal static class GraphWriteAllocations
             session.DisposeAsync().GetAwaiter().GetResult();
             engine.DisposeAsync().GetAwaiter().GetResult();
         }
+    }
+
+    private static async Task<long> MeasureSuspendedInsertsAsync(GraphDatabase database, GraphDatabaseSession session,
+        string[] queries, CancellationToken cancellationToken = default)
+    {
+        const int warmups = 100;
+        const int samples = 500;
+        long minimum = long.MaxValue;
+        int suspended = 0;
+        await using var holder = await database.CreateSessionAsync(cancellationToken);
+        for (int i = 0; i < warmups + samples; i++)
+        {
+            await using var transaction = await holder.BeginTransactionAsync(cancellationToken);
+            await holder.ExecuteAsync(queries[1], cancellationToken: cancellationToken);
+
+            // The SET holds the database writer lock until commit. Include the INSERT's
+            // initial async state and its continuation, which can run on a different thread.
+            long before = GC.GetTotalAllocatedBytes(precise: true);
+            var pending = session.ExecuteAsync(queries[0], cancellationToken: cancellationToken);
+            if (pending.IsCompleted) { throw new InvalidOperationException(ErrorMessages.InsertDidNotSuspend); }
+
+            // The lock manager queues waiters asynchronously. Exclude the synchronous
+            // part of the holder's commit on this thread, even if the INSERT has resumed.
+            long releaseStart = GC.GetAllocatedBytesForCurrentThread();
+            var release = transaction.CommitAsync(cancellationToken);
+            long releaseBytes = GC.GetAllocatedBytesForCurrentThread() - releaseStart;
+            await release;
+            var result = await pending;
+            long bytes = GC.GetTotalAllocatedBytes(precise: true) - before - releaseBytes;
+            if (result.AffectedCount != 1) { throw new InvalidOperationException(ErrorMessages.InsertCountInvalid); }
+            if (i >= warmups)
+            {
+                suspended++;
+                minimum = Math.Min(minimum, bytes);
+            }
+            await session.ExecuteAsync(queries[2], cancellationToken: cancellationToken);
+        }
+        Console.WriteLine($"suspended-inserts={suspended}");
+        return minimum;
     }
 }

@@ -37,8 +37,6 @@ internal sealed class DocumentPlanningException : DatabaseException
         Line = location?.StartLine ?? 1,
     };
 
-    internal bool IsUndoLedgerLimit { get; init; }
-
     internal DocumentPlanningException At(Location? location) => Diagnostics[0].Start is not null || location is null
-        ? this : new(Diagnostics[0].Code!, Message, location, InnerException) { IsUndoLedgerLimit = IsUndoLedgerLimit };
+        ? this : new(Diagnostics[0].Code!, Message, location, InnerException);
 }

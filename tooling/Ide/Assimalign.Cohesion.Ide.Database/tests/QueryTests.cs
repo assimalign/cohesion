@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Documents;
 using Assimalign.Cohesion.Database.Graph;
 using Assimalign.Cohesion.Database.Sql;
+using Assimalign.Cohesion.Ide.Database.Internal;
 
 namespace Assimalign.Cohesion.Ide.Database.Tests;
 
@@ -18,6 +19,23 @@ namespace Assimalign.Cohesion.Ide.Database.Tests;
 /// </summary>
 public sealed class QueryTests
 {
+    /// <summary>
+    /// Checks the editor caret convention across statement boundaries.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Tooling.Ide.Database] - Split: A caret should execute the full script")]
+    public void Split_EmptySelection_ShouldMatchOmittedSelection()
+    {
+        // Arrange
+        var request = new QueryRequest("sql", "SELECT 1; SELECT 2;", "db");
+
+        // Act
+        var statements = ScriptSplitter.Split(request with { SelectionStart = 12, SelectionEnd = 12 });
+
+        // Assert
+        statements.Count.ShouldBe(2);
+        statements.ShouldBe(ScriptSplitter.Split(request));
+    }
+
     /// <summary>
     /// Checks typed SQL rows, transaction state and both catalog folders.
     /// </summary>
@@ -286,6 +304,7 @@ public sealed class QueryTests
 
         // Act
         var results = await ide.ExecuteAsync(new("gql", script, document.TargetNodeId), token);
+        var rejected = await ide.ExecuteAsync(new("gql", "CREATE (n:Person)", database.Id), token);
         var continuation = await ide.ExecuteAsync(new("gql", arrows, database.Id, ContinueOnError: true), token);
 
         // Assert
@@ -295,6 +314,8 @@ public sealed class QueryTests
         string path = tables[1].Rows.Single().Last();
         path.ShouldContain("WireB", Case.Sensitive);
         path.ShouldContain("LINKS", Case.Sensitive);
+        rejected.Views.OfType<MessagesView>().Single().Items[0].Text
+            .ShouldBe("Statement 1 failed. CG00002: Use INSERT to add nodes and relationships.");
         var messages = continuation.Views.OfType<MessagesView>().Single().Items;
         messages.ShouldContain(item => item.Severity == ToolMessageSeverity.Error && item.Range != null && item.Range.Start == 2);
         messages.ShouldContain(item => item.Range == new TextRange(arrows.Length - "RETURN 1;".Length, arrows.Length));

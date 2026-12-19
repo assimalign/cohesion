@@ -39,7 +39,7 @@ internal static partial class GraphPlanExecutor
             // Catalog requests have no parameter operands, but the shared contract still rejects
             // ambiguous normalized keys, including unused ones, on every execution.
             ParameterBindings.Normalize(parameters, name => new GraphPlanningException("CG01014",
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), statement.GqlExpression.Location), GraphCompositeValues.RefuseVectorParameter);
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ParameterCollision, name), statement.GqlExpression.Location), GraphCompositeValues.ValidateParameterTypes);
             return GraphCatalogIntrospection.Execute(database, operation, statement.GqlExpression, surface, token);
         }
         var plan = new GraphPlanner(database, operation.Context.Snapshot).Plan(statement.GqlExpression, parameters, paths, token);
@@ -197,7 +197,11 @@ internal static partial class GraphPlanExecutor
             if (operation.Updates.FindRelationship(id.Value) is not null) { affected++; }
             else if (operation.QueryBudget?.CallEffects is not null) { continue; }
             if (!operation.Updates.IsCreated(false, id.Value))
-            { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token).ConfigureAwait(false); }
+            {
+                if (database.Store.HasSearchIndexes)
+                { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token, operation.EnsureQueryBudget().Consume, operation.Updates.Charge).ConfigureAwait(false); }
+                else { await database.Store.DeleteRelationshipAsync(id.Value, operation.Context, token).ConfigureAwait(false); }
+            }
             operation.Updates.DeletedRelationship(id.Value);
         }
         foreach (var id in nodes)
@@ -210,7 +214,7 @@ internal static partial class GraphPlanExecutor
             foreach (var edge in incident) { operation.Updates.DeletedRelationship(edge.Id); }
             if (!operation.Updates.IsCreated(true, id.Value))
             {
-                if (database.Store.HasTextIndexes)
+                if (database.Store.HasBudgetedIndexes)
                 { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token, operation.EnsureQueryBudget().Consume, operation.Updates.Charge).ConfigureAwait(false); }
                 else { await database.Store.DeleteNodeAsync(id.Value, deletion.Detach, operation.Context, token).ConfigureAwait(false); }
             }
@@ -387,13 +391,19 @@ internal static partial class GraphPlanExecutor
             if (_physical >= WorkLimit)
             { throw new GraphPlanningException("CG05004", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExpansionLimitExceeded, Physical, Viable, WorkLimit)); }
         }
-        internal void Consume()
+
+        internal void Consume() => Consume(1);
+
+        internal void Consume(int count)
         {
-            bool overflow = _physical == long.MaxValue;
-            long next = overflow ? long.MaxValue : _physical + 1;
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            if (count == 0) { return; }
+            // Match successive unit charges, including the first refused unit and saturation.
+            bool refused = count > WorkLimit - _physical;
+            long next = refused ? (WorkLimit == long.MaxValue ? long.MaxValue : WorkLimit + 1) : _physical + count;
             OnConsume?.Invoke((int)Math.Min(next, int.MaxValue));
             _physical = next;
-            if (overflow || _physical > WorkLimit)
+            if (refused)
             { throw new GraphPlanningException("CG05004", string.Format(CultureInfo.CurrentCulture, ErrorMessages.ExpansionLimitExceeded, Physical, Viable, WorkLimit)); }
         }
 

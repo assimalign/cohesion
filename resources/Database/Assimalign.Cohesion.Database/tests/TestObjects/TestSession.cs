@@ -82,6 +82,9 @@ internal sealed class TestSession : DatabaseLanguageSession<TestRequest>
     /// </summary>
     public Task? ExecuteBarrier { get; set; }
 
+    /// <summary>Gets or sets the exact task the core should return to the caller.</summary>
+    internal Task<DatabaseResult>? ExecutionTask { get; set; }
+
     /// <summary>
     /// Gets the lock a synchronous core holds while it throws <see cref="ExecuteFailure"/>, as a
     /// leaf that fails under its own lock does.
@@ -166,6 +169,11 @@ internal sealed class TestSession : DatabaseLanguageSession<TestRequest>
     // returned faulted; after ExecuteBarrier when one is set.
     private ValueTask<DatabaseResult> Complete()
     {
+        if (ExecutionTask is { } task)
+        {
+            return new ValueTask<DatabaseResult>(task);
+        }
+
         if (ExecuteBarrier is { } barrier)
         {
             return CompleteAfterAsync(barrier, ExecuteFailure);

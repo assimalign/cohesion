@@ -6,8 +6,10 @@ The JSON schemas in this folder describe files that Cohesion applications and to
 
 | Schema | Describes | Published at |
 | --- | --- | --- |
-| `appconfig.web.schema.json` | `appconfig.json` and `appconfig.{Environment}.json` of an `Assimalign.Cohesion.Sdk.Web` application: every key the Web host reads (the `Http` section) | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json` |
-| `cohesion.run.json` | The connection file a Database program writes to `~/.cohesion/run/` while it runs in the `Local` environment, so the IDE Database tool lists it under **Running locally** ([design](../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#local-connection-file)) | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/cohesion.run.json` |
+| `appconfig.web.schema.json` | `appconfig.json` and `appconfig.{Environment}.json` of an `Assimalign.Cohesion.Sdk.Web` application: the `Http` section and `Cohesion:DevelopmentFiles` | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/appconfig.web.schema.json` |
+| `development.database.schema.json` | The engines and open databases in [database.json](../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md#development-files). | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/development.database.schema.json` |
+| `development.manifest.schema.json` | The process, host and files listed in [manifest.json](../../libraries/Hosting/Assimalign.Cohesion.Hosting/docs/DESIGN.md#development-files) in each Local host folder under `~/.cohesion/run/`. | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/development.manifest.schema.json` |
+| `development.web.schema.json` | The listeners, routes and OpenAPI document locations in [web.json](../../resources/Web/Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#development-files). | `https://raw.githubusercontent.com/assimalign/cohesion/schemas/development.web.schema.json` |
 
 ## Using a schema
 

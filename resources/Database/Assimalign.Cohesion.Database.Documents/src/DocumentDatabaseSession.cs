@@ -343,9 +343,6 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
     /// <returns>A task that completes once the transaction is aborted, or at once.</returns>
     internal async ValueTask AbortTransactionAsync(Exception cause)
     {
-        // The operation already restored this statement. A surrounding protocol
-        // failure handler must preserve the repaired transaction too.
-        if (cause is DocumentPlanningException { IsUndoLedgerLimit: true }) { return; }
         if (CurrentTransaction is not { } transaction ||
             (!transaction.AcceptsStatements && !Assimalign.Cohesion.Database.Internal.DatabaseFailure.IsCorruption(cause)))
         {
@@ -453,12 +450,12 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
             {
                 operation.EnsureActive();
                 cancellationToken.ThrowIfCancellationRequested();
-                new DocumentExpressionEvaluator(null, parameters, cancellationToken).ValidateInputs(explain.Statement);
+                new DocumentExpressionEvaluator(null, parameters, cancellationToken, operation: operation).ValidateInputs(explain.Statement);
                 var plan = new DocumentPlanner(_database.Catalog, operation.Context.Snapshot, parameters, cancellationToken,
-                    estimateSinglePath: true, functions: _database.Engine.Functions).Plan((OqlExpression)explain.Statement, explain.Text);
+                    estimateSinglePath: true, functions: _database.Engine.Functions).Plan((OqlExpression)explain.Statement, explain.Text, operation);
                 return ValueTask.FromResult<DatabaseResult>(DocumentPlanner.Describe(plan, request.Statement.Diagnostics));
             }
-            new DocumentExpressionEvaluator(null, parameters, cancellationToken).ValidateInputs(request.Statement.OqlExpression);
+            new DocumentExpressionEvaluator(null, parameters, cancellationToken, operation: operation).ValidateInputs(request.Statement.OqlExpression);
             return DocumentPlanExecutor.ExecuteAsync(_database, operation, request.Statement, parameters, cancellationToken);
         }, cancellationToken);
     }
@@ -560,7 +557,7 @@ public sealed class DocumentDatabaseSession : DatabaseLanguageSession<DocumentQu
 
         if (operation is not null)
         {
-            await operation.AbortAsync(new DatabaseException(ErrorMessages.SessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
+            await operation.AbortAsync(DatabaseException.CreateEngineFailure("CK07004", ErrorMessages.SessionDisposeAsyncCoreDatabase)).ConfigureAwait(false);
         }
     }
 

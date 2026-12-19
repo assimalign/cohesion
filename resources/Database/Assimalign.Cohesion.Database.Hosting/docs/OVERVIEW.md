@@ -3,9 +3,9 @@
 `DatabaseApplication.CreateBuilder(args)` composes a complete Database host through dependency-free model intent, one-shot Build, then ordinary engine access or the Hosting Run extensions. Engines are operational at Build; optional nested servers begin listening at Start.
 
 In `Local`, a program with an IP listener appears in the IDE under **Running locally**.
-Hosting writes a [connection file](DESIGN.md#local-connection-file) in `~/.cohesion/run/`
-after the servers bind and removes it on stop. To opt out, set `Cohesion:ConnectionFile`
-to `false` or use `COHESION_CONFIG__Cohesion__ConnectionFile=false` with the default sources.
+Hosting writes [database.json](DESIGN.md#development-files) and `manifest.json` in a folder
+under `~/.cohesion/run/` after the servers bind and removes the folder on stop. To opt out, set `Cohesion:DevelopmentFiles`
+to `false` or use `COHESION_CONFIG__Cohesion__DevelopmentFiles=false` with the default sources.
 
 ```csharp
 using Assimalign.Cohesion.Database;                      // GetEngine<TEngine>
@@ -65,7 +65,18 @@ The concrete builder's `AddHealthEndpoint(Uri)` configures an owned HTTP health 
 last call supplies the bind address. The listener binds before model servers start and stays
 available until they drain. Each model server requires its own configured listener.
 
-The health listener serves only `/healthz`, `/readyz` and `/livez`. Other paths return 404.
+Use `/healthz` for the full report. Web.Health selects the two Ready checks for `/readyz` and the
+one Live check for `/livez`. Other paths return 404.
+
+- `database` aggregates engine and database health. `database.accepting` requires the outer host
+  to reach `Started` after every server binds. The lower of the two statuses determines readiness.
+- `database.process` reports Unhealthy only if the outer host has failed or completed disposal
+  while HTTP still answers. It stays Healthy during startup and orderly drain. Liveness does
+  not measure worker progress.
+
+Configure the orchestrator to restart on `/livez` and route traffic on `/readyz`. A restart
+discards the in-memory offline record and cannot repair a damaged file, so the next open can
+fail again. See the [HTTP health listener](DESIGN.md#http-health-listener).
 
 The model server options take `IDuplexConnectionListener`; client composition supplies an `IDuplexConnectionFactory` for the shared database pool.
 

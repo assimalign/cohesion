@@ -274,7 +274,7 @@ public sealed class GraphIndexSecondFixTests
         try
         {
             store.GetIndexes(context.Snapshot).ShouldHaveSingleItem().IsText.ShouldBe(text);
-            Catalog.GraphCatalog.Open(storage, coordinator).FindIndex("t", context.Snapshot).ShouldNotBeNull().IsText.ShouldBe(text);
+            (Catalog.GraphCatalog.Open(storage, coordinator).FindIndex("t", context.Snapshot).ShouldNotBeNull().Kind == Catalog.GraphIndexKind.Text).ShouldBe(text);
             store.StreamLabels(["Other"], context.Snapshot, token).ShouldHaveSingleItem().Properties["p"].ShouldBe("keep");
             if (text)
             {

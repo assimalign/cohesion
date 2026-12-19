@@ -284,6 +284,17 @@ public sealed class SqlEnumCatalogTests
             "TS_RANK" or "TS_RANK_CD" => function.Parameters.Select(p =>
                 p == SqlType.RankWeights ? "ARRAY[0.1,0.2,0.4,1]::real[]" :
                 p == SqlType.TsVector ? "to_tsvector('sad')" : p == SqlType.TsQuery ? "to_tsquery('sad')" : "1").ToArray(),
+            // The shared model only has XY positions. NULL exercises the strict
+            // three-argument overload without requesting a Z coordinate.
+            "ST_MAKEPOINT" when count == 3 => ["1", "2", "NULL"],
+            "ST_GEOMFROMGEOJSON" => ["ST_AsGeoJSON(ST_Point(1,2))"],
+            _ when function.Name.StartsWith("ST_", StringComparison.Ordinal) => function.Parameters.Select((p, i) =>
+                p == SqlType.Geometry ? "ST_Point(1,2,4326)" :
+                p == SqlType.Geography ? "ST_GeogFromText('POINT(1 2)')" :
+                p == SqlType.Binary ? "ST_AsEWKB(ST_Point(1,2,4326))" :
+                p == SqlType.Text ? "'POINT(1 2)'" :
+                p == SqlType.Boolean ? "true" :
+                p == SqlType.Integer ? "4326" : (i + 1).ToString(CultureInfo.InvariantCulture)).ToArray(),
             "ENUM_FIRST" or "ENUM_LAST" => ["NULL::mood"],
             "SETVAL" => count == 2 ? ["'sad'", "1"] : ["'sad'", "1", "TRUE"],
             "DATE_TRUNC" => ["'day'", "TIMESTAMP '2000-01-01 00:00:00'"],

@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Hosting.Internal;
+using Assimalign.Cohesion.Hosting.Internal;
 
 namespace Assimalign.Cohesion.Ide.Database.Internal;
 
@@ -64,11 +65,11 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
             }
 
             var next = new Snapshot();
-            foreach ((string id, ConnectionFile file) in programs)
+            foreach ((string id, LocalProgram snapshot) in programs)
             {
                 try
                 {
-                    AddProgram(next, previous, id, file);
+                    AddProgram(next, previous, id, snapshot);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
@@ -137,20 +138,13 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
             .ConfigureAwait(false);
     }
 
-    private static Dictionary<string, ConnectionFile> ReadPrograms(string directory, CancellationToken cancellationToken = default)
+    private static Dictionary<string, LocalProgram> ReadPrograms(string directory, CancellationToken cancellationToken = default)
     {
-        var programs = new Dictionary<string, ConnectionFile>(StringComparer.Ordinal);
+        var programs = new Dictionary<string, LocalProgram>(StringComparer.Ordinal);
         string[] paths;
         try
         {
-            // Never follow a redirected run directory when sweeping stale files.
-            var folder = new DirectoryInfo(directory);
-            if (!folder.Exists || folder.LinkTarget is not null)
-            {
-                return programs;
-            }
-
-            paths = Directory.GetFiles(directory, "*.json");
+            paths = DevelopmentDirectory.EnumerateFolders(directory).Order(StringComparer.Ordinal).ToArray();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -158,30 +152,26 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
             return programs;
         }
 
-        foreach (string path in paths.Order(StringComparer.Ordinal))
+        foreach (string path in paths)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                if (!ConnectionFile.TryRead(path, out var file, requirePrivateWrite: true))
+                if (!DevelopmentDirectory.TryReadFile(path, DatabaseDevelopmentFile.FileName, requireLive: true,
+                    out var manifest, out var bytes) || !DatabaseDevelopmentFile.TryParse(bytes, out var file)
+                    || file.Engines.Length == 0)
                 {
                     continue;
                 }
 
-                if (!ConnectionFile.IsLive(file.ProcessId, file.ProcessStartTime))
-                {
-                    File.Delete(path);
-                    continue;
-                }
-
-                if (file.Resources.Length == 0)
-                {
-                    continue;
-                }
-
-                string stem = Uri.EscapeDataString(Path.GetFileNameWithoutExtension(path));
-                string id = FormattableString.Invariant($"local:{stem}:{file.ProcessStartTime.Ticks}");
-                programs.TryAdd(id, file);
+                // The binding includes the sanitized application and optional instance
+                // sequence. The host suffix only distinguishes folders on disk.
+                const string marker = ".database";
+                string name = Path.GetFileName(path);
+                int index = name.LastIndexOf(marker, StringComparison.Ordinal);
+                string stem = Uri.EscapeDataString(index < 0 ? name : name.Remove(index, marker.Length));
+                string id = FormattableString.Invariant($"local:{stem}:{manifest.ProcessStartTime.Ticks}");
+                programs.TryAdd(id, new LocalProgram(manifest, file));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
             {
@@ -192,16 +182,16 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
         return programs;
     }
 
-    private void AddProgram(Snapshot next, Snapshot previous, string id, ConnectionFile file)
+    private void AddProgram(Snapshot next, Snapshot previous, string id, LocalProgram snapshot)
     {
         // Stage all nodes for this file before making any of them visible in the next snapshot.
         List<ToolNode> engines = [];
         var children = new Dictionary<ToolNodeId, List<ToolNode>> { [id] = engines };
         var workspaces = new Dictionary<string, DatabaseWorkspace>(StringComparer.Ordinal);
-        foreach (ConnectionResource resource in file.Resources)
+        foreach (DatabaseEngineEntry resource in snapshot.File.Engines)
         {
             DnsEndPoint? server = resource.Endpoints.Select(WireSession.ParseLocalEndPoint).FirstOrDefault(item => item is not null);
-            string engineId = $"{id}:{Uri.EscapeDataString(resource.Engine)}";
+            string engineId = $"{id}:{Uri.EscapeDataString(resource.Name)}";
             if (server is null || children.ContainsKey(engineId))
             {
                 continue;
@@ -212,11 +202,11 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
                 "Sql" => DatabaseModel.Sql,
                 "Document" => DatabaseModel.Documents,
                 "Graph" => DatabaseModel.Graph,
-                "KeyValueStore" => DatabaseModel.KeyValue,
+                "KeyValuePair" => DatabaseModel.KeyValue,
                 "Blob" => DatabaseModel.Blob,
                 _ => null,
             };
-            var engine = new ToolNode(engineId, resource.Engine, DatabaseModelIcons.GetIcon(model), true, "engine", [], resource.Model);
+            var engine = new ToolNode(engineId, resource.Name, DatabaseModelIcons.GetIcon(model), true, "engine", [], resource.Model);
             engines.Add(engine);
             List<ToolNode> databases = [];
             children[engineId] = databases;
@@ -258,9 +248,9 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
             }
         }
 
-        var program = new ToolNode(id, file.Application, "running", engines.Count != 0,
-            "program", [], $"PID {file.ProcessId}");
-        next.Programs.Add(id, file);
+        var program = new ToolNode(id, snapshot.Manifest.Application, "running", engines.Count != 0,
+            "program", [], $"PID {snapshot.Manifest.ProcessId}");
+        next.Programs.Add(id, snapshot);
         next.Children[Root.Id].Add(program);
         foreach (var entry in children)
         {
@@ -272,13 +262,19 @@ internal sealed class LocalDatabaseTree : IAsyncDisposable
         }
     }
 
+    private sealed record LocalProgram(DevelopmentManifest Manifest, DatabaseDevelopmentFile File)
+    {
+        internal bool HasSameContent(LocalProgram other)
+            => Manifest.HasSameContent(other.Manifest) && File.HasSameContent(other.File);
+    }
+
     private sealed class Snapshot
     {
-        internal Dictionary<string, ConnectionFile> Programs { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<string, LocalProgram> Programs { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, DatabaseWorkspace> Workspaces { get; } = new(StringComparer.Ordinal);
         internal Dictionary<ToolNodeId, List<ToolNode>> Children { get; } = new() { [Root.Id] = [] };
 
-        internal bool Matches(Dictionary<string, ConnectionFile> programs)
+        internal bool Matches(Dictionary<string, LocalProgram> programs)
             => Programs.Count == programs.Count && programs.All(item =>
                 Programs.TryGetValue(item.Key, out var old) && old.HasSameContent(item.Value));
     }

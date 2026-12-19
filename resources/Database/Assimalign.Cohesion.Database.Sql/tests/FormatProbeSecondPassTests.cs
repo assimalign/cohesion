@@ -41,7 +41,7 @@ public sealed class FormatProbeSecondPassTests
                         await engine.OpenDatabaseAsync("probe", CancellationToken.None));
                     failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06041");
                     failure.Message.ShouldContain($"uses data-storage format {format}", Case.Sensitive);
-                    failure.Message.ShouldContain("supports only format 48", Case.Sensitive);
+                    failure.Message.ShouldContain("supports only format 49", Case.Sensitive);
                 }
                 FormatProbeCrash.AssertUnchanged(root, before);
             }
@@ -70,7 +70,7 @@ public sealed class FormatProbeSecondPassTests
                     // Assert: physical-owner attachment would report corruption instead.
                     failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS06041");
                     failure.Message.ShouldContain("34", Case.Sensitive);
-                    failure.Message.ShouldContain("supports only format 48", Case.Sensitive);
+                    failure.Message.ShouldContain("supports only format 49", Case.Sensitive);
                 }
                 FormatProbeCrash.AssertUnchanged(root, before);
             }
@@ -151,5 +151,6 @@ public sealed class FormatProbeSecondPassTests
             => _inner.OpenStorage(databaseName, catalog, cancellationToken, readOnly);
         public override void DropStorage(string databaseName) => _inner.DropStorage(databaseName);
         public override bool StorageExists(string databaseName, bool catalog) => _inner.StorageExists(databaseName, catalog);
+        internal override IEnumerable<DatabaseName> GetDatabaseNames() => _inner.GetDatabaseNames();
     }
 }

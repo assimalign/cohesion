@@ -21,17 +21,15 @@ internal sealed class UndoLedger : IDisposable
     private const int indexHeaderSize = rowHeaderSize + sizeof(byte);
     private readonly ArrayPool<byte> _pool;
     private readonly int _limit;
-    private readonly Func<long, Exception>? _refuse;
     // Start small for a single write against one index. Grow only on demand.
     private readonly List<byte[]> _chunks = new(1);
     private List<(int Position, RecordVersionIndex Index)>? _adapters;
     private List<(int Position, RecordVersionIndex Index)>? _side;
     private int _capacity;
 
-    internal UndoLedger(int limit, Func<long, Exception>? refuse, ArrayPool<byte> pool)
+    internal UndoLedger(int limit, ArrayPool<byte> pool)
     {
         _limit = limit;
-        _refuse = refuse;
         _pool = pool;
     }
 
@@ -186,7 +184,7 @@ internal sealed class UndoLedger : IDisposable
         return false;
     }
 
-    private Exception Refusal() => _refuse?.Invoke(Bytes) ?? new InvalidOperationException(ErrorMessages.UndoLedgerLimit);
+    private TransactionUndoLimitException Refusal() => new(_limit, Bytes);
 
     private static int ChunksFor(int length) => length == 0 ? 0 : 1 + (length - 1) / ChunkSize;
 

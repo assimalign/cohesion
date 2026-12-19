@@ -17,7 +17,7 @@ internal sealed class LocalDatabaseProgram : IDisposable
     {
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions { Environment = environment })
         {
-            ConnectionFileDirectory = RunDirectory,
+            DevelopmentFilesDirectory = RunDirectory,
         };
 
         // Supply the listener directly because Listen(Uri) requires a positive port.

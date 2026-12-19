@@ -17,8 +17,8 @@ public sealed class SqlRecoveryHealthTests
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Inventory: cancellation is observed while a reopen holds the recovery monitor")]
     public async Task GetDatabasesAsync_CanceledDuringReopen_ShouldCancelWithoutWaitingForRecovery()
     {
-        // Arrange: obtain the base sequence health enumerates, then cancel its token while an
-        // actual reopen holds the monitor. Cancellation must work even with no published database.
+        // Arrange the enumeration through the base engine while a reopen holds the recovery
+        // monitor. Cancellation before the first open must not wait for that monitor.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var canceled = new CancellationTokenSource();
         using var release = new ManualResetEventSlim();

@@ -19,12 +19,12 @@ Index DDL defaults to ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY (#1
 Typed declarations of deferrable foreign keys are not available yet.
 
 Default nullable indexes can remove sorts in both directions. When key orders are
-omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 48 stores the ordered
+omitted, SQL and compiled schema v13 both use ASC NULLS FIRST. SQL format 49 stores the ordered
 columns of an INCLUDE index. A single-table SELECT whose filter, projection and ordering are
 covered can read the versioned index alone. EXPLAIN ANALYZE reports the entries read and base
 rows fetched on IndexOnlyScan.
 
-CREATE INDEX supports USING FULLTEXT on character columns. Format 48 stores
+CREATE INDEX supports USING FULLTEXT on character columns. Format 49 stores
 posting roots and versioned analyzer descriptions. A matching to_tsvector
 expression can use the index for @@ and descending rank queries with LIMIT.
 See the [SQL dialect](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#full-text-search)
@@ -581,14 +581,12 @@ data. Existing message text, codes and source-span policy are preserved for thes
 Handshake refusal prose uses these resources too, preserving its numeric protocol categories and
 current-culture formatting.
 
-Owned catalog producers no longer depend on the public message-only SqlCatalogException
-constructor. Malformed persisted catalog metadata reports CS06059 (SQLSTATE XX001); unsupported
-catalog metadata formats/versions report CS06060 (0A000). Table/index declaration, stale identity,
+`SqlCatalogException` carries a diagnostic for each catalog refusal. Malformed persisted
+catalog metadata reports CS06059 (SQLSTATE XX001). Unsupported catalog metadata formats
+or versions report CS06060 (0A000). Table/index declaration, stale identity,
 identity range/type and script-state refusals use their existing specific identities. A truncated
 typed decode receives CS06059 at the catalog boundary while retaining the same SqlCatalogException,
-StorageCorruptionException, original cause, page and slot. Existing authored carriers remain intact.
-The public legacy constructor, refusal behavior, storage versions and lack of upgrade readers are
-unchanged. Runtime regressions pin the new carriers alongside existing message/location checks.
+StorageCorruptionException, original cause, page and slot.
 
 ## Shared lifecycle diagnostic completion
 

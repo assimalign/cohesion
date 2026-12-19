@@ -10,4 +10,6 @@
   <data name="LabelSnapshotChanged" xml:space="preserve"><value>The committed label scan changed during an uncommitted write or its recovery.</value></data>
   <data name="UncommittedRelabelSurvived" xml:space="preserve"><value>An uncommitted relabel survived recovery.</value></data>
   <data name="CallRecoveryMismatch" xml:space="preserve"><value>Recovered CALL rows differ from the committed indexed values.</value></data>
+  <data name="InsertDidNotSuspend" xml:space="preserve"><value>INSERT completed while another session held the writer lock.</value></data>
+  <data name="InsertCountInvalid" xml:space="preserve"><value>The suspended INSERT must affect one entity.</value></data>
 </root>

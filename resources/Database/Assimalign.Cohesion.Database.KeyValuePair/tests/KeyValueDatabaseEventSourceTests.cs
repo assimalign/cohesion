@@ -35,6 +35,48 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 [Collection(nameof(KeyValueDatabaseEventSourceCollection))]
 public sealed class KeyValueDatabaseEventSourceTests
 {
+    public KeyValueDatabaseEventSourceTests()
+    {
+        // A previous test may have reported any of these process-wide events.
+        KeyValueDatabaseEventSource.Log.ResetThrottlesForTest();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Each repeatable event has its own interval and exact total")]
+    public async Task RepeatableEvents_SameTimestamp_ShouldThrottleIndependentlyAndCountEveryOccurrence()
+    {
+        var source = KeyValueDatabaseEventSource.Log;
+        await using var engine = KeyValueDatabaseEngine.Create(UniqueEngineName(), new KeyValueDatabaseEngineOptions());
+        var session = new StubServerSession();
+        var database = new DatabaseName("db");
+        var failure = new DatabaseParseException("syntax", [new Types.Diagnostic { Code = "CV00003", Severity = Types.DiagnosticSeverity.Error }]);
+
+        EventThrottleAssertions.Verify(source, 2, EventLevel.Warning, () => source.TotalRejectedSessions,
+            timestamp => source.SessionRejected(engine, "SessionLimit", 1, 1, timestamp));
+        EventThrottleAssertions.Verify(source, 3, EventLevel.Warning, () => source.TotalRefusedHandshakes,
+            timestamp => source.HandshakeRefused(session, "db", "user", ProtocolErrorCode.AuthenticationFailed, "refused", timestamp));
+        EventThrottleAssertions.Verify(source, 4, EventLevel.Warning, () => source.TotalHandshakeTimeouts,
+            timestamp => source.HandshakeTimedOut(session, TimeSpan.FromSeconds(1), timestamp));
+        EventThrottleAssertions.Verify(source, 6, EventLevel.Warning, () => source.TotalProtocolViolations,
+            timestamp => source.SessionProtocolViolation(session, "violation", timestamp));
+        EventThrottleAssertions.Verify(source, 10, EventLevel.Error, () => source.TotalStatementParseFailures,
+            timestamp => source.StatementParseFailed(session, database, failure, timestamp));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Each unexpected session fault remains visible")]
+    public void SessionFaulted_RepeatedFault_ShouldReportBothOccurrences()
+    {
+        var source = KeyValueDatabaseEventSource.Log;
+        var session = new StubServerSession();
+        var failure = new InvalidOperationException("failure");
+        using var recorder = new EventSourceRecorder(source, EventLevel.Error);
+
+        source.SessionFaulted(session, failure);
+        source.SessionFaulted(session, failure);
+
+        recorder.Events.Count(e => e.EventId == 7 && Equals(e.Payload![0], session.Id)).ShouldBe(2);
+        recorder.Events.ShouldNotContain(e => e.EventId == 0);
+    }
+
     [Fact(DisplayName = "Cohesion Test [KeyValuePair] - A failed primary bootstrap emits one unsuccessful end (#1808)")]
     public async Task CreateDatabaseAsync_FailedBootstrap_ShouldEndBuildOnce()
     {
@@ -281,8 +323,8 @@ public sealed class KeyValueDatabaseEventSourceTests
         recorder.Events.Where(e => e.EventId == 2 && Equals(e.Payload![0], engineName)).ShouldHaveSingleItem();
         rejected.EventName.ShouldBe("SessionRejected");
         rejected.Level.ShouldBe(EventLevel.Warning);
-        rejected.PayloadNames.ShouldBe(["engineName", "reason", "activeSessions", "maxSessions"]);
-        rejected.Payload.ShouldBe([engineName, "SessionLimit", 1, 1]);
+        rejected.PayloadNames.ShouldBe(["engineName", "reason", "activeSessions", "maxSessions", "suppressedCount"]);
+        rejected.Payload.ShouldBe([engineName, "SessionLimit", 1, 1, 0]);
         KeyValueDatabaseEventSource.Log.TotalRejectedSessions.ShouldBe(rejectedBefore + 1);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
@@ -340,7 +382,7 @@ public sealed class KeyValueDatabaseEventSourceTests
         var refused = recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem();
         refused.EventName.ShouldBe("HandshakeRefused");
         refused.Level.ShouldBe(EventLevel.Warning);
-        refused.PayloadNames.ShouldBe(["sessionId", "database", "principal", "code", "detail"]);
+        refused.PayloadNames.ShouldBe(["sessionId", "database", "principal", "code", "detail", "suppressedCount"]);
         refused.Payload![1].ShouldBe(refusal == "StartupExpected" ? string.Empty : database);
         refused.Payload[2].ShouldBe(refusal == "StartupExpected" ? string.Empty : "mallory");
         refused.Payload[3].ShouldBe(code);
@@ -368,7 +410,7 @@ public sealed class KeyValueDatabaseEventSourceTests
         var timedOut = recorder.Events.Where(e => IsFor(e, 4, sessionId)).ShouldHaveSingleItem();
         timedOut.EventName.ShouldBe("HandshakeTimedOut");
         timedOut.Level.ShouldBe(EventLevel.Warning);
-        timedOut.PayloadNames.ShouldBe(["sessionId", "timeoutMilliseconds"]);
+        timedOut.PayloadNames.ShouldBe(["sessionId", "timeoutMilliseconds", "suppressedCount"]);
         timedOut.Payload![1].ShouldBe(200d);
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("HandshakeTimedOut");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -425,7 +467,7 @@ public sealed class KeyValueDatabaseEventSourceTests
 
         // Assert
         var refused = recorder.Events.Where(e => IsFor(e, 3, sessionId)).ShouldHaveSingleItem();
-        refused.Payload.ShouldBe([sessionId, new string('d', 256) + "...", new string('p', 256) + "...", nameof(ProtocolErrorCode.UnsupportedVersion), error.Message]);
+        refused.Payload.ShouldBe([sessionId, new string('d', 256) + "...", new string('p', 256) + "...", nameof(ProtocolErrorCode.UnsupportedVersion), error.Message, 0]);
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
     }
 
@@ -484,7 +526,7 @@ public sealed class KeyValueDatabaseEventSourceTests
         var violation = recorder.Events.Where(e => IsFor(e, 6, sessionId)).ShouldHaveSingleItem();
         violation.EventName.ShouldBe("SessionProtocolViolation");
         violation.Level.ShouldBe(EventLevel.Warning);
-        violation.PayloadNames.ShouldBe(["sessionId", "exceptionMessage"]);
+        violation.PayloadNames.ShouldBe(["sessionId", "exceptionMessage", "suppressedCount"]);
         violation.Payload![1].ShouldBe(error.Message);
         recorder.Events.Where(e => IsFor(e, 5, sessionId)).ShouldHaveSingleItem().Payload![1].ShouldBe("ProtocolViolation");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
@@ -571,21 +613,9 @@ public sealed class KeyValueDatabaseEventSourceTests
 
         using var root = new EventSourceRecorder(EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database"), EventLevel.Verbose);
 
-        // Act: drive invalid commands until the process-wide throttle reports this session.
-        // A previous test may have used the current interval; every attempt still gets its frame.
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        ProtocolErrorMessage error;
-        do
-        {
-            cancellation.Token.ThrowIfCancellationRequested();
-            await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("FROB @k", new Dictionary<string, byte[]>()).Encode());
-            error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
-            error.Code.ShouldBe(ProtocolErrorCode.ParseFailure);
-            if (!recorder.Events.Any(e => e.EventId == 10 && Equals(e.Payload![0], sessionId)))
-            {
-                await Task.Delay(10, cancellation.Token);
-            }
-        } while (!recorder.Events.Any(e => e.EventId == 10 && Equals(e.Payload![0], sessionId)));
+        // Act
+        await client.SendAsync((ProtocolMessageType)KeyValueProtocolMessageType.Execute, new ProtocolExecuteMessage("FROB @k", new Dictionary<string, byte[]>()).Encode());
+        var error = ProtocolErrorMessage.Decode((await client.ExpectAsync(ProtocolMessageType.Error)).Payload.Span);
         await client.SendAsync(ProtocolMessageType.Ping);
         await client.ExpectAsync(ProtocolMessageType.Pong);
 
@@ -596,7 +626,7 @@ public sealed class KeyValueDatabaseEventSourceTests
         failed.Level.ShouldBe(EventLevel.Error);
         failed.PayloadNames.ShouldBe(["sessionId", "database", "code", "exceptionType", "suppressedCount"]);
         failed.Payload!.Take(4).ShouldBe([sessionId, KeyValueServerHarness.DatabaseName, "CV00003", typeof(DatabaseParseException).FullName]);
-        failed.Payload![4].ShouldBeOfType<int>().ShouldBeGreaterThanOrEqualTo(0);
+        failed.Payload![4].ShouldBeOfType<int>().ShouldBe(0);
         failed.Payload!.OfType<string>().ShouldNotContain(error.Message, "A parse error quotes the command; the event writes its type only.");
         recorder.Events.ShouldNotContain(e => e.EventId == 0);
 
@@ -610,13 +640,16 @@ public sealed class KeyValueDatabaseEventSourceTests
     public async Task Counters_EnabledWithInterval_ShouldPublishServerSessionCounters()
     {
         // Arrange
-        string[] counters = ["current-server-sessions", "total-server-sessions", "total-rejected-sessions", "total-statement-parse-failures"];
+        string[] counters = ["current-server-sessions", "total-server-sessions", "total-rejected-sessions",
+            "total-refused-handshakes", "total-handshake-timeouts", "total-protocol-violations", "total-statement-parse-failures"];
 
         // Act
         using var recorder = new EventSourceRecorder(KeyValueDatabaseEventSource.Log, EventLevel.LogAlways, counterInterval: TimeSpan.FromMilliseconds(100));
 
         // Assert
         await recorder.WaitForCountersAsync(counters, TestTimeout.Token(30));
+        var sample = await recorder.WaitForCounterAsync("total-statement-parse-failures", recorder.CounterSequence, TestTimeout.Token(30));
+        sample.Value.ShouldBe((double)KeyValueDatabaseEventSource.Log.TotalStatementParseFailures);
     }
 
     [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - KeyValueDatabaseEventSource: Should allocate nothing on any write while nobody listens")]
@@ -650,62 +683,6 @@ public sealed class KeyValueDatabaseEventSourceTests
         allocated.ShouldBe(0);
         timestamp.ShouldBe(0);
     }
-
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - Parse failures: Should throttle events while counting every occurrence")]
-    public async Task StatementParseFailed_RepeatedFailures_ShouldCarrySuppressionAndKeepAnExactCounter()
-    {
-        // Arrange — wait for observed reports, never for a fixed sleep window. The source is
-        // process-wide, so another test may have used the beginning of its current interval.
-        var source = KeyValueDatabaseEventSource.Log;
-        var session = new StubServerSession();
-        var failure = new DatabaseParseException("test syntax");
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var recorder = new EventSourceRecorder(source, EventLevel.Error, TimeSpan.FromMilliseconds(100));
-        long before = source.TotalStatementParseFailures;
-        int attempts = 0;
-        while (!recorder.Events.Any(e => e.EventId == 10))
-        {
-            cancellation.Token.ThrowIfCancellationRequested();
-            source.StatementParseFailed(session, new DatabaseName("kv"), failure);
-            attempts++;
-            if (!recorder.Events.Any(e => e.EventId == 10))
-            {
-                await Task.Delay(10, cancellation.Token);
-            }
-        }
-        int atFirst = attempts;
-
-        // Act — keep driving until the next interval actually reports. This exercises both
-        // suppression and its publication; the timestamp-only unit test pins the exact boundary.
-        while (recorder.Events.Count(e => e.EventId == 10) < 2)
-        {
-            cancellation.Token.ThrowIfCancellationRequested();
-            source.StatementParseFailed(session, new DatabaseName("kv"), failure);
-            attempts++;
-            if (recorder.Events.Count(e => e.EventId == 10) < 2)
-            {
-                await Task.Delay(10, cancellation.Token);
-            }
-        }
-
-        // Assert
-        var reports = recorder.Events.Where(e => e.EventId == 10).ToArray();
-        reports.Length.ShouldBe(2);
-        reports[1].PayloadNames.ShouldBe(["sessionId", "database", "code", "exceptionType", "suppressedCount"]);
-        reports[1].Payload![4].ShouldBe(attempts - atFirst - 1);
-        (attempts - atFirst - 1).ShouldBeGreaterThan(0);
-        source.TotalStatementParseFailures.ShouldBe(before + attempts);
-        recorder.Events.ShouldNotContain(e => e.EventId == 0);
-
-        long sequence = recorder.CounterSequence;
-        var sample = await recorder.WaitForCounterAsync("total-statement-parse-failures", sequence, cancellation.Token);
-        sample.Value.ShouldBe((double)(before + attempts));
-        recorder.DisableEvents(source);
-        source.StatementParseFailed(session, new DatabaseName("kv"), failure);
-        source.TotalStatementParseFailures.ShouldBe(before + attempts + 1);
-        recorder.Events.Count(e => e.EventId == 10).ShouldBe(2);
-    }
-
 
     private static long WriteEveryEvent(DatabaseEngine engine, DatabaseServerSession session, Exception failure)
     {

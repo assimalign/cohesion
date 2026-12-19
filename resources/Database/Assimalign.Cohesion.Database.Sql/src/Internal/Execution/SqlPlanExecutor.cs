@@ -1595,8 +1595,7 @@ internal sealed partial class SqlPlanExecutor
         {
             Storage = _storage,
             ExistingIndexes = [registration with { ObjectId = _indexManager.PageOwner(registration) }],
-            TransactionSource = context => coordinator.TryGetStorageTransaction(context, out var bracket) ? bracket
-                : throw new DatabaseException(string.Format(CultureInfo.CurrentCulture, ErrorMessages.ResolveStatementBracketDatabase, context.Sequence)),
+            TransactionSource = context => SqlDatabase.ResolveStatementBracket(coordinator, context),
         });
         manager.TryGetIndex(_indexManager.PageOwner(registration), name, out var index);
         return index!;
@@ -2062,9 +2061,8 @@ internal sealed partial class SqlPlanExecutor
         EnsureSameIdentity(plan.Table, currentTable);
 
         // DROP uses the current catalog slot under its publication lock.
-        await SelfCommitAsync(statement, statement.ScriptReceipt is null
-            ? _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [], cancellationToken)
-            : _catalog.DropIndexAsync(plan.Table.ObjectId, metadata.Name, [], statement.ScriptReceipt, cancellationToken)).ConfigureAwait(false);
+        await SelfCommitAsync(statement, _catalog.DropIndexCoreAsync(plan.Table.ObjectId, metadata.Name, [],
+            cancellationToken, statement.ScriptReceipt, sessionDrop: true)).ConfigureAwait(false);
 
         await RemoveDroppedIndexesAsync(statement, [metadata], cancellationToken: CancellationToken.None).ConfigureAwait(false);
 
@@ -2318,6 +2316,10 @@ internal sealed partial class SqlPlanExecutor
             if (value is SqlEnumValue && column.Type.Type is not (DatabaseType.String or DatabaseType.Character))
             {
                 throw SqlEnumOperations.Mismatch();
+            }
+            if (SqlSpatialModifier.IsSpatial(column.Type.Type))
+            {
+                return SqlSpatial.Input(value, column.Type.Type, column.Spatial, column.Name);
             }
             if (column.Type.Type == DatabaseType.Array) { return SqlArray.ConvertTo(value, column.Type, explicitCast); }
             if (value is SqlArray) { throw SqlArray.Invalid(); }

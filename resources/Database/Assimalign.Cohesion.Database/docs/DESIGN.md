@@ -7,8 +7,10 @@ abstract core. Every model supplies its existing published GetInstanceSnapshot. 
 it to a new read-only list, excludes closing instances as TryGetDatabase does, retains offline
 open instances, and returns empty after disposal. It takes no engine lock, does no I/O and never
 opens, reopens or waits for a database. OfflineDatabases still names offline open instances.
-GetDatabasesAsync retains model enumeration semantics: Documents, Graph and Blob open stored
-databases through recovery; SQL and KeyValue enumerate open instances. Health reads OpenDatabases,
+GetDatabasesAsync has one rule in every model (#1091): it opens every stored database through
+recovery, skips only a name whose open throws DatabaseNotFoundException, and returns each database
+once in ordinal name order ignoring case. Any other open failure propagates and is recorded in
+FailedOpens. Health reads OpenDatabases,
 pending reopens and FailedOpens in every model. A stored database never attempted by this process
 is absent; a failed open of stored data remains Unhealthy until successful open/create/drop,
 DatabaseNotFoundException or engine disposal clears its record (#1790).
@@ -506,7 +508,9 @@ carried: `DatabaseEngine` and `DatabaseInstance` are `IAsyncDisposable` and `IDi
   stop. Blob's server differed on one path until its phase-4 PR moved it onto the base (below).
 - **Server session identity.** The base creates the ID on accept. Protected one-shot setters
   record the version negotiated during the handshake and the principal authenticated by the
-  server (owner decision 30, 2026-10-06).
+  server (owner decision 30, 2026-10-06). Each session visible in `DatabaseServer.Sessions` already
+  exposes its own pump's completion to the model. Disposing the session waits for the pump
+  to finish teardown, including removal from the registry and the `SessionClosed` event.
 - **Shared lifecycle behavior.** The following checks and outcomes apply across the models.
   - the messages above, the session-disposal shape (always an `AggregateException` named "The
     session failed to close.": Graph, Documents and Blob change only the message, while SQL and
@@ -689,6 +693,15 @@ ordinary storage transaction contention is retried as busy.
   lane remain owed and wake the pump promptly after collection. Collected WAL flushes recheck
   later registrations in that pass, including provisional file sets, before the group window.
   Disposal waits for active and parked runners before storage close.
+- **Storage errors and memory exhaustion on worker threads.** A page write that throws
+  leaves its page dirty. The write-back lane returns the exception to the pump, which
+  reports it against that database and applies the failure window. The worker keeps
+  serving its other databases. A storage safety failure such as a failed durable flush
+  still takes the affected storage offline immediately.
+  An `OutOfMemoryException` that reaches the pump or a dedicated maintenance lane
+  deliberately escapes the thread and terminates the process. The runtime
+  may be unable to allocate even the failure record or queue the offline transition,
+  and memory exhaustion cannot safely be attributed to one database's device.
 - **Lane-worker pass observations (#1284, #1279).**
   The opt-in internal record describes visits, after lane cleanup and before the root's
   `SettlePass` failure settlement. `PassThrew` means non-cancellation pass work threw; a database
@@ -1103,16 +1116,13 @@ ordinary storage transaction contention is retried as busy.
 
 ## Diagnostics carrier and executable functions (#1103)
 
-`DatabaseException.Diagnostics` is a non-null, read-only snapshot of the complete diagnostic
-list, ordered stably by start offset (unlocated entries follow located entries). Legacy
-constructors supply an empty list. `Diagnostic`, its severity and location enum remain plain
-data in `Database.Types`; no reflection or runtime discovery is involved.
+Every `DatabaseException` carries at least one diagnostic. Each diagnostic must have a
+nonblank code from the [error registry](ERROR-CODES.md).
+`Diagnostics` is a read-only snapshot, ordered stably by start offset with unlocated entries
+last. The diagnostic, severity and location types live in `Database.Types`.
 
-The existing `DatabaseObjectLockedException` constructors accept optional diagnostic metadata.
-They snapshot it through the same carrier, supplying the refusal's text and Error severity when
-those fields are absent. Models can therefore code ownership refusals with their own vocabulary
-and source locations while preserving the sealed ownership exception and its message. No new
-exception subtype, public method, interface, reference or visibility grant is needed.
+`DatabaseObjectLockedException` supplies CK03003, the refusal text and Error severity
+when the model omits these fields. Models can supply their own codes and source locations.
 
 SQL, OQL and GQL text factories, including `GraphPathsQueryRequest.FromGql`, retain their
 first-error Message and carry every diagnostic on `DatabaseParseException`. A session rejects
@@ -1136,9 +1146,9 @@ remain available for the existing variant families.
 
 `DatabaseException` (inherits `Exception` per the area-scoped exception rule) is
 the root for **the contract root and everything built *above* it**: the model
-engines and their satellites (`SqlCatalogException`, engine-thrown
-`DatabaseException`s), the client core (`DatabaseClientException`,
-`SqlClientException`), the server, and `Database.Embedded`.
+engines and their satellites (including `SqlCatalogException` and `KeyValueCatalogException`),
+the server, and `Database.Embedded`. Client exceptions derive directly from `Exception`
+and expose a protocol error code and a separate diagnostics collection.
 The root defines semantic subtypes, each because the distinction is part
 of a public contract: `DatabaseNotFoundException` is the exact absence signal
 from `DatabaseEngine.OpenDatabaseAsync` (so provisioning and server binding do
@@ -1158,7 +1168,7 @@ or data files: the storage stopped writing (the storage's `StorageOfflineExcepti
 `CK06002`, is its inner exception), and the database refuses everything until
 `DatabaseEngine.OpenDatabaseAsync` reopens it and recovery decides the unconfirmed
 commit — PostgreSQL's `PANIC` on a failed WAL fsync, scoped to one database instead of
-the process. Its `Diagnostics` carry the model code (also exposed by the existing `Code` getter): `CS04004`,
+the process. Its diagnostic carries the model code in `Diagnostics[0].Code`, one of `CS04004`,
 `CV06102`, `CD06102`, `CG06012`, `CB06002`. Every wire server reports it as
 `Unavailable`. `DatabaseOfflineException.Create` builds it from the storage error, and its
 message names what failed from the storage's typed `StorageOfflineException.Cause`
@@ -1179,8 +1189,7 @@ an operation that met the offline storage ("… went offline while the operation
 …"), and `Create(code, database, TransactionCommitUnconfirmedException)` for a transaction whose
 commit record the kernel wrote but could not make durable ("… went offline while a transaction
 was committing …"), the explicit commit and an automatic statement's own commit alike, with the
-kernel's exception as the inner exception. Until #1272 the kernel path carried the kernel's
-message alone, without a code.
+kernel's exception as the inner exception.
 
 **Child roots own independent exception roots** — `StorageException`,
 `DatabaseTypeException`, `ProtocolException`,
@@ -1296,7 +1305,7 @@ lifetimes that cross flows use `Created`/`Opened`/`Closed`/`Begun` (rule 8).
 
 **Keywords.** Each family of high-volume `Verbose` events has one, so a tool can take one family
 without the rest: `Workers` = `0x1`, `Sessions` = `0x2`, `Statements` = `0x4`, `Transactions` =
-`0x8`. Events without a keyword (every `Informational`, `Warning` and `Error` event) are written
+`0x8`. Events without a keyword (every `Informational`, `Warning` and `Error` event) are eligible
 whenever the level is enabled. The in-process forwarder enables every keyword of a source it
 forwards, so keywords scope out-of-process tools only.
 
@@ -1327,14 +1336,14 @@ forwards, so keywords scope out-of-process tools only.
 | 23 | `SessionOpened` | Verbose | `Sessions` | `engineName`, `database`, `sessionNumber` | the `DatabaseSession` constructor |
 | 24 | `SessionClosed` | Verbose | `Sessions` | `database`, `sessionNumber`, `failed` | `DatabaseSession.DisposeAsync`, its first call |
 | 25 | `StatementStart` | Verbose | `Statements` | `database`, `sessionNumber`, `requestKind` (the request type's name, or `Text`) | `DatabaseExecutionSession<TRequest>.ExecuteAsync` and `DatabaseLanguageSession<TRequest>.ExecuteAsync`, outermost call only; KeyValuePair wire requests use the parsed verb request type |
-| 26 | `StatementStop` | Verbose | `Statements` | `database`, `sessionNumber`, `status` (`DatabaseResultStatus` name; `Error` or `Cancelled` for a core that threw), `affectedCount` (`-1` for a core that threw), `durationMilliseconds` | the same, only for a statement whose `StatementStart` was written (`System.Net.Http`'s `RequestStop` shape); events 27 and 28 are written either way |
+| 26 | `StatementStop` | Verbose | `Statements` | `database`, `sessionNumber`, `status` (`DatabaseResultStatus` name; `Error` or `Cancelled` for a core that threw), `affectedCount` (`-1` for a core that threw), `durationMilliseconds` | the same, only for a statement whose `StatementStart` was written (`System.Net.Http`'s `RequestStop` shape); events 27 and 28 are independent of the start |
 | 27 | `SlowStatement` | Warning | — | `engineName`, `model`, `database`, `sessionNumber`, `requestKind`, `status`, `durationMilliseconds`, `thresholdMilliseconds` | the same, when the statement ran at least `SlowStatementThresholdMs` |
-| 28 | `StatementFailed` | Error | — | `database`, `sessionNumber`, `requestKind`, `code`, `exceptionType`, `durationMilliseconds` | the same: for an `Error` result, `code` is its first error diagnostic's code (its first diagnostic's when it holds no error; empty when it holds none) and `exceptionType` is empty; for a core that threw, `exceptionType` is the exception's full type name and `code` is selected from `DatabaseException.Diagnostics` by the same first-error rule, empty when absent; never the message, which can quote the statement; never for a cancellation |
+| 28 | `StatementFailed` | Error | — | `database`, `sessionNumber`, `requestKind`, `code`, `exceptionType`, `durationMilliseconds`, `suppressedCount` (int) | the same: for an `Error` result, `code` is its first error diagnostic's code (its first diagnostic's when it holds no error; empty when it holds none) and `exceptionType` is empty; for a core that threw, `exceptionType` is the exception's full type name and `code` is selected from `DatabaseException.Diagnostics` by the same first-error rule, empty when absent; never the message, which can quote the statement; never for a cancellation |
 | 29 | `TransactionBegun` | Verbose | `Transactions` | `database`, `sessionNumber`, `transactionId`, `isolationLevel` | `DatabaseSession.BeginTransactionAsync`, once the transaction is the session's |
 | 30 | `TransactionCommitted` | Verbose | `Transactions` | `transactionId`, `durationMilliseconds` (the commit's own) | `DatabaseTransaction.CommitAsync` |
 | 31 | `TransactionRolledBack` | Verbose | `Transactions` | `transactionId`, `cause` (`Rollback`, `Dispose`, `SessionClosed`) | `RollbackAsync`, `DisposeAsync` and the session's teardown, when a kernel rollback ran |
 | 32 | `TransactionAborted` | Verbose | `Transactions` | `transactionId`, `exceptionType` (the cause's; not its message, which can quote the statement) | `AbortAsync`, for the failure that aborted the transaction (the statement's own failure is event 28) |
-| 33 | `TransactionCommitFailed` | Error | — | `transactionId`, `exceptionType` (never the message: a commit is an operation, and the model's refusal of an aborted transaction's commit repeats the operation's message) | `CommitAsync`: an offline refusal, a refused or aborted commit, a kernel commit that threw; never for a cancellation before the commit started |
+| 33 | `TransactionCommitFailed` | Error | — | `transactionId`, `exceptionType` (never the message: a commit is an operation, and the model's refusal of an aborted transaction's commit repeats the operation's message), `suppressedCount` (int) | `CommitAsync`: an offline refusal, a refused or aborted commit, a kernel commit that threw; never for a cancellation before the commit started |
 | 34 | `EngineDisposeFailed` | Error | — | `engineName`, `model`, `failureCount`, `exceptionType`, `exceptionMessage` (the first failure collected) | `DatabaseEngine.DisposeAsync`, before event 7 |
 | 35 | `WorkerLaneDelayed` | Warning | — | `workerName`, `workerKind`, `database`, `reason`, `elapsedSeconds` | Stuck admission slot or capacity deferral; at most once per second per database |
 | 36 | `WorkerLaneDisposalWaiting` | Warning | — | `workerName`, `workerKind`, `database`, `elapsedSeconds` | Once per second for each running lane while disposal joins it |
@@ -1363,7 +1372,7 @@ and `TransactionCommitFailed` their exception's type. Lifecycle and infrastructu
 
 **Endings.** Every `Stop` here carries `status`, a `DatabaseResultStatus` name, and is written on every
 path that leaves its work: `StatementStop` (the returned `DatabaseResultStatus`, including `Timeout`; an exception
-becomes `Error` after `StatementFailed` or `Cancelled`), `WorkerPassStop` (`Success`, `Error`, or `Cancelled` for a pass the engine's stop
+becomes `Error` or `Cancelled`), `WorkerPassStop` (`Success`, `Error`, or `Cancelled` for a pass the engine's stop
 cancelled) and `EngineDisposeStop` (`Success`, or `Error` after `EngineDisposeFailed`), the last two
 from a `finally`.
 
@@ -1381,8 +1390,21 @@ before parsing write no root statement event. Event 10 is throttled to one per s
 with `suppressedCount`; its occurrence counter includes suppressed and disabled reports.
 Blob has no execute member; its operations use kernel, server and client events.
 
-`StatementFailed` (28) reports every enabled failure, including caller errors (#1343 Q1).
-Rate limiting this event remains open (#1576).
+The source reports `StatementFailed` (28) and `TransactionCommitFailed` (33)
+at most once per second per event, with the suppressed count on the next report.
+The final `suppressedCount` field saturates at `int.MaxValue`. Failed results and thrown
+failures share event 28's interval. When the source is enabled at Error or a more verbose
+level at completion, `total-failed-statements` includes both reported and suppressed
+failures. The disabled source neither observes nor counts statement failures.
+With the `Statements` keyword enabled at Verbose throughout the statement, each
+suppressed failure is still visible in `StatementStop`
+(26) with status `Error`. Suppression leaves `SlowStatement` (27) independent.
+
+**Shared throttle.** The root, Graph, Sql, Blob and KeyValuePair each compile the root's
+`shared/EventThrottle` module. Each source owns one `DatabaseEventThrottle` per throttled
+event id. Shared source keeps the timestamp comparison and count reset consistent while
+keeping the helper internal. Instances stay in their assembly, so the helper needs no
+public API and each source retains its own identity and counters.
 
 **Cost while nobody listens** (rule 9; #1343 D5). Every write is behind
 `IsEnabled(level, keywords)`, and every string a payload needs is computed inside that check. The
@@ -1413,12 +1435,19 @@ restores the default, so a brief tool session's threshold never outlives it; ano
 set its own loses it then too. The in-process forwarder passes no arguments and gets the default:
 `dotnet-trace collect --providers "Assimalign.Cohesion.Database:0x4:4:SlowStatementThresholdMs=250"`.
 
-**Counter.** `current-sessions` ("Current Sessions", a gauge): sessions constructed and not yet
+**Counters.** `current-sessions` ("Current Sessions", a gauge): sessions constructed and not yet
 closed, process-wide. The `DatabaseSession` constructor counts a session in and its one close
 transition counts it out, whether or not anyone listens, so a tool that attaches late reads the exact
-value. It is created on the first enable command. No per-statement counter is kept (#1343 D6,
+value. Counters are created on the first enable command. No per-statement counter is kept (#1343 D6,
 a process-global `Interlocked` on every statement is a contention point); throughput is the kernel's
 `transactions-per-second`, since every autocommit statement is one kernel transaction.
+
+`total-failed-statements` counts every failed statement that completes while the source
+is enabled at Error or a more verbose level, even if event 28 is suppressed. While the source
+is disabled, it neither observes nor counts statement failures. The failed-statement total
+costs one interlocked increment on failure and nothing on success.
+`total-failed-commits` counts every failed explicit commit with or without a listener,
+including failures whose event 33 was suppressed. Cancellations increment neither total.
 
 A worker's counts are on the worker (`FailureCount`, `ConsecutiveFailures`), and the hosting health
 aggregate reports them. The health output names a failing worker and the type of its failure only,
@@ -1482,6 +1511,11 @@ The root test project owns the stateless ModelArchitecture helper, linked into t
 
 The guard checks owner.ContainingAssembly against per-layer external allowlists seeded with git show from the retired satellite csprojs at a64426436. Storage permits Database.Storage, Transactions and Indexing; Catalog also permits the Database root and Types. The BCL allowance is the exact assembly-name set in the compiler's Microsoft.NETCore.App reference-pack inputs, never a System.* wildcard. Graph Storage additionally permits Types for index-key encoding, already in its old Indexing reference closure. Protocol assemblies remain disallowed in both constrained layers; the current Protocol imports in Documents Catalog resolve no used types. Current model symbol checks validate these limits; engine code is unrestricted. The seed Storage projects referenced shared Storage (all five), Transactions (Blob/Documents/Graph) and Indexing (Graph); Catalog referenced the root and model/shared Storage, plus Transactions (Blob/Documents/Graph), Types (Sql/KeyValuePair/Documents/Graph) and Indexing (Sql/KeyValuePair/Documents). The layer-wide sets preserve this kernel vocabulary without admitting the root's other transitive dependencies.
 
+The guard checks the linked `Database.Storage/shared/JournalFormat/Crc32C.cs` file as
+Storage, including its own dependencies. Journal recovery code in the same module uses
+FileSystem and stays in the engine layer. A negative probe verifies that a call from the
+checksum file into journal recovery fails the check.
+
 Engine-owned strategies and catalog-aware persistence composition live under Internal/Engine/Storage. Every TransactionRecordSpace implementation and physical location-packing helper belongs to Storage, including nested adapters; the test enforces adapter and strategy placement. Resource accessors and assembly metadata are common infrastructure. Negative probes cover aliases, generic arguments, inheritance, member calls, a disallowed external assembly with a System namespace in both constrained layers, unrestricted engine usage, and misplaced adapters/strategies. This is test-only support and adds no model dependency to the shipped root assembly.
 
 ## Structured failure-event codes (#1350)
@@ -1496,8 +1530,7 @@ text (`src/backend/utils/error/elog.c:875-884`, local reference clone); no code 
 
 Offline refusals and both unconfirmed-commit factories populate the existing carrier with
 an Error diagnostic. Their Message is unprefixed detail from root resx resources, and their
-original inner exception survives. The existing `DatabaseOfflineException.Code` getter stays;
-no nullable Code property is added to DatabaseException and no public signature changes.
+original inner exception survives. Callers read the model code from `Diagnostics[0].Code`.
 Servers send structured diagnostics and plain error messages. The model codes remain
 CS04004, CV06102, CD06102, CG06012 and CB06002. SQL division by zero remains
 CS02001 / SQLSTATE 22012; Graph syntax remains CG00008. Error locations come from the
@@ -1606,13 +1639,10 @@ A model's coded abort, original cause and disposal abort-reason instance remain 
 normal session-teardown reason reuses a cached resource string. Successful operations gain no
 allocation, counter or process-wide atomic.
 
-The precise absence exception adds
-`DatabaseNotFoundException(string message, IEnumerable<Diagnostic> diagnostics, Exception? innerException)`.
-The third argument is required, so the existing `(message, null)` call remains unambiguous.
-Both legacy constructors keep their contracts. The new overload copies and orders diagnostics
-through DatabaseException and preserves the actual cause, including null; no artificial wrapper
-is introduced. Shared Engine extensions are internal to each model assembly and operate on
-foreign root-owned exception types. The root does not compile that module itself.
+`DatabaseNotFoundException` takes a message, the absence diagnostics and an explicit cause
+that may be null. When an incomplete file set signals absence, the engine passes the original
+failure's diagnostics and retains the failure as the cause. Shared Engine extensions are
+internal to each model assembly.
 
 All models attach CK03001 to duplicate logical database/storage creation and CK03002 to ordinary
 logical absence. SQL and KeyValuePair attach CK06004 to orphan-directory creation refusal and

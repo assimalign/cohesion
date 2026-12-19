@@ -72,7 +72,9 @@ public sealed class SqlMigrationLoweringTests
         }
         foreach (DatabaseType type in Enum.GetValues<DatabaseType>().Append((DatabaseType)byte.MaxValue))
         {
-            SqlMigrationLowering.DiagnosticTypeName(type).ShouldBe(SqlType.NameOf(type));
+            // Typed migrations still reject both spatial families before resolving a declaration.
+            SqlMigrationLowering.DiagnosticTypeName(type).ShouldBe(
+                type is DatabaseType.Geometry or DatabaseType.Geography ? "unknown" : SqlType.NameOf(type));
         }
     }
 

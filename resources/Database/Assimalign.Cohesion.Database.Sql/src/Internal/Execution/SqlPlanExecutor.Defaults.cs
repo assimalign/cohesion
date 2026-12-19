@@ -50,18 +50,8 @@ internal sealed partial class SqlPlanExecutor
         IReadOnlyList<SqlBoundExpression?> defaults, out TransactionSequence writer, out TransactionSequence deleter)
     {
         _metrics?.RecordRowRead();
-        object?[] values;
-        int storedColumnCount;
-
-        try
-        {
-            values = SqlRowCodec.Decode(record.Span, table, out writer, out deleter, out storedColumnCount);
-        }
-        catch (DatabaseTypeException defect)
-        {
-            throw new StorageCorruptionException(pageId, slotIndex, string.Format(CultureInfo.CurrentCulture,
-                ErrorMessages.StoredRowDecodeFailed, table.Schema, table.Name, table.ObjectId, defect.Message), defect);
-        }
+        var values = SqlRowCodec.DecodeStored(record.Span, pageId, slotIndex, table,
+            out writer, out deleter, out int storedColumnCount);
 
         for (int ordinal = storedColumnCount; ordinal < values.Length; ordinal++)
         {
@@ -188,7 +178,7 @@ internal sealed partial class SqlPlanExecutor
         catch (DatabaseException failure) when (!declaring)
         {
             throw new DatabaseException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLoadFailed, subject, failure.Message, SqlPersistedExpression.DamagedCatalogHint),
-                SqlExecutionException.DiagnosticsOf(failure, SqlExecutionException.DamagedDefinitionCode, discardLocations: true), failure);
+                SqlExecutionException.WithoutLocations(failure), failure);
         }
     }
 
@@ -288,6 +278,7 @@ internal sealed partial class SqlPlanExecutor
     {
         null => "NULL",
         bool boolean => boolean ? "TRUE" : "FALSE",
+        DatabaseGeometry or DatabaseGeography => "'" + SqlSpatial.Shape(value!).ToWkt(true) + "'",
         SqlArray array => "'" + array.Format().Replace("'", "''", StringComparison.Ordinal) + "'",
         DateOnly date => "DATE '" + date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "'",
         TimeOnly time => "TIME '" + time.ToString("HH:mm:ss.fffffff", CultureInfo.InvariantCulture) + "'",
@@ -377,7 +368,7 @@ internal sealed partial class SqlPlanExecutor
         {
             throw new DatabaseException(
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultValueStorageFailed, column.Name, column.Type.Type, exception.Message),
-                exception is DatabaseException coded ? SqlExecutionException.DiagnosticsOf(coded) : new SqlExecutionException(
+                exception is DatabaseException coded ? coded.Diagnostics : new SqlExecutionException(
                     SqlExecutionException.ConversionCode(exception), exception.Message).Diagnostics, exception);
         }
     }

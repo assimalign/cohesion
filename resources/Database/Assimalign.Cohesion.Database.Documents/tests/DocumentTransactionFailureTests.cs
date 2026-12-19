@@ -1112,7 +1112,7 @@ public sealed class DocumentTransactionFailureTests
         // Assert
         unspent.ShouldBe(0);
         StorageOfflineException.Find(error).ShouldNotBeNull();
-        error.Code.ShouldBe("CD06102");
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD06102");
         stateAfterCommit.ShouldBe(TransactionState.Faulted);
         session.CurrentTransaction.ShouldBeNull();
         (await IdsAsync(observer)).ShouldBeEmpty();

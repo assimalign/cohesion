@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Text;
 
 using Shouldly;
 using Xunit;
@@ -12,6 +14,19 @@ namespace Assimalign.Cohesion.Database.Graph.Catalog.Tests;
 
 public sealed class GraphCatalogTypeTests
 {
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Reject malformed vector index fields")]
+    [InlineData(6)] [InlineData(5)] [InlineData(1)]
+    public void Decode_InvalidVectorField_ShouldRefuseCorruption(int fromEnd)
+    {
+        var index = new GraphIndexMetadata("ix", GraphIndexKind.Vector, GraphIndexElementKind.Relationship,
+            [Guid.NewGuid()], ["v"], null, 64, GraphVectorSimilarity.Cosine);
+        var bytes = GraphCatalogCodec.Encode(new CatalogRecord(index: index), new TransactionSequence(1));
+        GraphCatalogCodec.Decode(bytes).Index.ShouldBe(index);
+        bytes[^fromEnd] = fromEnd == 5 ? (byte)0 : byte.MaxValue;
+        var error = Should.Throw<GraphCatalogException>(() => GraphCatalogCodec.Decode(bytes));
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
+    }
+
     [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - SQL arrays cannot be stored in property or constraint records")]
     [InlineData(false)]
     [InlineData(true)]
@@ -30,7 +45,76 @@ public sealed class GraphCatalogTypeTests
             .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v6")]
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Malformed index records report catalog corruption")]
+    [InlineData("method")]
+    [InlineData("element")]
+    [InlineData("analyzer")]
+    [InlineData("null analyzer")]
+    [InlineData("null first key")]
+    [InlineData("empty first key")]
+    [InlineData("null key")]
+    [InlineData("empty key")]
+    [InlineData("repeated owner")]
+    [InlineData("empty owner")]
+    [InlineData("repeated key")]
+    [InlineData("negative owners")]
+    [InlineData("excess owners")]
+    [InlineData("negative keys")]
+    [InlineData("excess keys")]
+    [InlineData("128 properties")]
+    public void Codec_DamagedIndex_ShouldReportCorruption(string damage)
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var expected = new GraphIndexMetadata("ix", GraphIndexKind.FullText, GraphIndexElementKind.Node,
+            [first, second], ["p", "q"], "simple");
+        byte[] valid = Image("");
+        valid.ShouldBe(GraphCatalogCodec.Encode(new CatalogRecord(index: expected), new TransactionSequence(7)));
+        GraphCatalogCodec.Decode(valid).Index.ShouldBe(expected);
+
+        byte[] damaged = Image(damage);
+        var error = Should.Throw<GraphCatalogException>(() => GraphCatalogCodec.Decode(damaged));
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CG06006");
+
+        byte[] Image(string fault)
+        {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            writer.Write(7UL);
+            writer.Write(0UL);
+            writer.Write((byte)4);
+            writer.Write(GraphCatalogCodec.FormatVersion);
+            writer.Write(first.ToByteArray());
+            Text("ix");
+            Text(fault switch { "null first key" => null, "empty first key" => "", _ => "p" });
+            writer.Write(fault == "method" ? byte.MaxValue : (byte)GraphIndexKind.FullText);
+            if (fault == "method") { return stream.ToArray(); }
+            writer.Write(fault == "element" ? byte.MaxValue : (byte)GraphIndexElementKind.Node);
+            Text(fault switch { "analyzer" => "unknown", "null analyzer" => null, _ => "simple" });
+            writer.Write(fault switch { "negative owners" => -1, "excess owners" => int.MaxValue, _ => 1 });
+            writer.Write((fault switch { "repeated owner" => first, "empty owner" => Guid.Empty, _ => second }).ToByteArray());
+            writer.Write(fault switch
+            {
+                "negative keys" => -1, "excess keys" => int.MaxValue, "128 properties" => 127, _ => 1,
+            });
+            Text(fault switch { "null key" => null, "empty key" => "", "repeated key" => "p", _ => "q" });
+            if (fault == "128 properties")
+            {
+                for (int i = 2; i < 128; i++) { Text("k" + i); }
+            }
+            return stream.ToArray();
+
+            void Text(string? value)
+            {
+                if (value is null) { writer.Write(-1); return; }
+                var bytes = Encoding.UTF8.GetBytes(value);
+                writer.Write(bytes.Length);
+                writer.Write(bytes);
+            }
+        }
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Graph.Catalog] - Graph types: every new kind round-trips only at v9")]
     [InlineData(6)]
     [InlineData(7)]
     [InlineData(8)]
@@ -50,7 +134,7 @@ public sealed class GraphCatalogTypeTests
         var decoded = GraphCatalogCodec.Decode(bytes);
 
         // Assert
-        bytes[17].ShouldBe((byte)6);
+        bytes[17].ShouldBe((byte)9);
         decoded.Kind.ShouldBe(kind);
         decoded.Id.ShouldBe(GraphCatalog.GraphTypeId);
         decoded.Name.ShouldBe(record.Name);

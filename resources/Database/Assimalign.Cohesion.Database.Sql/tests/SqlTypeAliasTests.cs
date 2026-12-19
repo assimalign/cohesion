@@ -60,10 +60,10 @@ public sealed class SqlTypeAliasTests
     [InlineData(true)]
     public async Task ExecuteAsync_TypeNames_ShouldRoundTripCatalog(bool wire)
     {
-        // Arrange: all 19 DATA_TYPE spellings, including Character added by #1437.
+        // Arrange: all 21 DATA_TYPE spellings, including Character added by #1437.
         string[] names = ["BOOLEAN", "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "REAL", "DOUBLE PRECISION",
             "NUMERIC", "CHARACTER", "CHARACTER VARYING", "BINARY VARYING", "DATE", "TIME", "TIMESTAMP",
-            "TIMESTAMP WITH TIME ZONE", "INTERVAL", "UUID", "JSON", "JSONB"];
+            "TIMESTAMP WITH TIME ZONE", "INTERVAL", "UUID", "JSON", "JSONB", "GEOMETRY", "GEOGRAPHY"];
         string root = Path.Combine(Path.GetTempPath(), "cohesion-aliases", Guid.NewGuid().ToString("N"));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try
@@ -131,7 +131,7 @@ public sealed class SqlTypeAliasTests
                 // Act / Assert: each ISO name reads back with all modifier metadata.
                 var metadata = await QueryAsync("SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, DATETIME_PRECISION FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'canonical' ORDER BY ORDINAL_POSITION");
                 metadata.Count.ShouldBe(names.Length);
-                long?[] precision = [null, 8, 16, 32, 64, 24, 53, null, null, null, null, null, null, null, null, null, null, null, null];
+                long?[] precision = [null, 8, 16, 32, 64, 24, 53, null, null, null, null, null, null, null, null, null, null, null, null, null, null];
                 for (int index = 0; index < names.Length; index++)
                 {
                     metadata[index].ShouldBe(new object?[] { names[index], index == 8 ? 1L : null, precision[index],

@@ -105,10 +105,16 @@ One transaction substrate for five engines. ACID is the platform's defining requ
 ## Transaction undo ledger
 
 A writer can retain up to 64 MiB of undo across all its statements. A statement
-grant still covers its own working set. The coordinator accepts a model refusal
-factory and an optional byte limit so tests can exercise both sides of the boundary.
-The factory receives the number of bytes held before the rejected append. Ordinary
-model opens use the single limit in `Internal/UndoLedger.cs`.
+grant still covers its own working set. The coordinator's optional positive
+byte limit defaults to the single constant in `Internal/UndoLedger.cs`.
+When the next entry would exceed that limit, the ledger throws
+`TransactionUndoLimitException`. Its `Limit` and `ChargedBytes` properties
+give the limit and the amount charged at refusal. The model translates the
+exception, including when wrapped, into its own diagnostic.
+
+Graph, Documents and Blob abort an explicit transaction on a failed operation.
+SQL and key-value undo the failed statement and keep earlier statements active.
+An auto-commit failure leaves no changes.
 
 ### Record stream
 
@@ -158,65 +164,79 @@ is no change to storage, journal or checkpoint formats.
 
 ### Retained memory across statements
 
-Each measurement used one explicit transaction, 1,000 statements of 100 inserts
-and a single user index. Each 100-character lowercase ASCII word had 98 distinct
-trigrams. Graph indexes those trigrams individually. SQL and Documents index one
-term per word and store a private document marker. Posting counts below exclude
-markers and Graph's label index. Key-value has an exact primary index and no
-text index. Its command accepts one key, so each interval covers 100 individual
-puts with four-byte keys.
+Each measurement used one explicit transaction with 1,000 statements of
+100 inserts. Each lowercase ASCII word had 100 characters and 98 distinct
+trigrams. Graph's text index generates 98 trigrams per node. Its full-text
+index and those of SQL and Documents store one indexed term for the word.
+Counts exclude private document markers and Graph's label index. Vector
+measurements keep the same words and add two deterministic coordinates per
+row. Each vector counts as one indexed entry. Key-value has an exact primary
+index and no text index. Each interval there covers 100 single-key puts.
 
-Heap deltas use a blocking, compacting generation 2 collection, a finalizer drain
-and a second such collection, relative to the start of the transaction. They
-include storage, indexes, caches and other live objects. The statement column
-uses Graph retained memory, Documents statement memory and SQL's
-`PeakHashMemoryBytes` counter, which stays zero for these VALUES statements.
-Key-value exposes no statement peak. The lifted limit uses the same coordinator
-parameter as the default, with the test override set to `int.MaxValue`.
+The heap delta is relative to the start of the transaction. Each sample uses
+two forced, blocking, compacting generation 2 collections with a finalizer
+drain in between. It includes live storage, index and cache state. The statement
+peak is Graph retained memory, Documents statement memory or SQL's
+`PeakHashMemoryBytes`, which stays zero for these VALUES statements.
+Key-value exposes no statement peak. The lifted limit uses `int.MaxValue`
+through the coordinator's test override. The default is 67,108,864 bytes.
 
-#### Before packing
+#### Before packing on main
 
 | Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings |
 |---|---:|---:|---:|---:|
-| SQL exact | 0 | 20,483,000 | 159,448,240 | 100,000 |
-| SQL text | 0 | 22,942,408 | 212,148,344 | 100,000 |
-| Key-value exact | — | 25,871,048 | 238,952,088 | 100,000 |
-| Documents exact | 34,400 | 49,731,736 | 595,765,152 | 100,000 |
-| Documents text | 34,400 | 44,518,352 | 364,951,208 | 100,000 |
-| Graph exact | 147,382 | 42,043,632 | 515,932,216 | 100,000 |
-| Graph text | 2,668,982 | 252,634,928 | 2,726,299,560 | 9,800,000 |
+| SQL exact | 0 | 20,404,784 | 159,368,336 | 100,000 |
+| SQL full-text | 0 | 23,005,616 | 212,232,944 | 100,000 |
+| Key-value exact | — | 25,881,896 | 238,642,344 | 100,000 |
+| Documents exact | 34,400 | 49,931,072 | 596,702,920 | 100,000 |
+| Documents full-text | 34,400 | 44,103,984 | 364,528,616 | 100,000 |
+| Documents vector | 36,172 | 58,959,072 | 341,717,256 | 100,000 |
+| Graph exact | 147,382 | 42,039,784 | 515,775,376 | 100,000 |
+| Graph text (trigrams) | 2,668,982 | 252,539,728 | 2,726,212,544 | 9,800,000 |
+| Graph full-text | 442,582 | 39,167,984 | 309,700,552 | 100,000 |
+| Graph vector | 1,897,776 | 87,076,944 | 420,537,152 | 100,000 |
 
 #### Packed with the limit lifted
 
 | Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings | Ledger peak (B) |
 |---|---:|---:|---:|---:|---:|
-| SQL exact | 0 | 19,548,232 | 152,182,944 | 100,000 | 13,910,016 |
-| SQL text | 0 | 18,678,624 | 185,017,616 | 100,000 | 19,496,960 |
-| Key-value exact | — | 25,372,456 | 227,180,960 | 100,000 | 31,711,232 |
-| Documents exact | 34,400 | 46,202,696 | 553,159,376 | 100,000 | 35,602,432 |
-| Documents text | 34,400 | 39,836,784 | 330,735,880 | 100,000 | 21,200,896 |
-| Graph exact | 147,382 | 45,814,648 | 547,036,712 | 100,000 | 66,609,152 |
-| Graph text | 2,668,982 | 173,997,280 | 1,794,804,656 | 9,800,000 | 376,709,120 |
+| SQL exact | 0 | 19,546,560 | 152,162,848 | 100,000 | 13,910,016 |
+| SQL full-text | 0 | 18,681,672 | 185,042,168 | 100,000 | 19,496,960 |
+| Key-value exact | — | 25,374,824 | 226,871,304 | 100,000 | 31,711,232 |
+| Documents exact | 34,400 | 46,201,752 | 553,176,984 | 100,000 | 35,602,432 |
+| Documents full-text | 34,400 | 39,849,128 | 330,757,760 | 100,000 | 21,200,896 |
+| Documents vector | 36,172 | 57,933,168 | 322,462,888 | 100,000 | 6,815,744 |
+| Graph exact | 147,382 | 40,381,536 | 493,081,048 | 100,000 | 38,813,696 |
+| Graph text (trigrams) | 2,668,982 | 168,482,128 | 1,740,743,824 | 9,800,000 | 348,913,664 |
+| Graph full-text | 442,582 | 33,697,800 | 270,014,768 | 100,000 | 23,707,648 |
+| Graph vector | 1,897,776 | 85,580,872 | 395,830,400 | 100,000 | 9,306,112 |
 
 #### Packed with the default limit
 
 | Model and index | Statement peak (B) | Heap Δ at 100 (B) | Heap Δ at 1,000 (B) | Postings | Ledger peak (B) | Refused statement |
 |---|---:|---:|---:|---:|---:|---:|
-| SQL exact | 0 | 19,556,528 | 152,174,792 | 100,000 | 13,910,016 | — |
-| SQL text | 0 | 18,678,624 | 185,017,616 | 100,000 | 19,496,960 | — |
-| Key-value exact | — | 25,372,480 | 227,174,032 | 100,000 | 31,711,232 | — |
-| Documents exact | 34,400 | 42,523,976 | 546,789,792 | 100,000 | 35,602,432 | — |
-| Documents text | 34,400 | 42,048,824 | 337,107,368 | 100,000 | 21,200,896 | — |
-| Graph exact | 147,382 | 46,149,408 | 547,371,520 | 100,000 | 66,609,152 | — |
-| Graph text | 2,668,982 | 174,065,216 | — | 1,744,400 | 67,097,344 | 179 |
+| SQL exact | 0 | 19,538,312 | 152,154,600 | 100,000 | 13,910,016 | — |
+| SQL full-text | 0 | 18,681,672 | 185,042,168 | 100,000 | 19,496,960 | — |
+| Key-value exact | — | 25,374,920 | 227,193,456 | 100,000 | 31,711,232 | — |
+| Documents exact | 34,400 | 42,530,536 | 546,814,832 | 100,000 | 35,602,432 | — |
+| Documents full-text | 34,400 | 42,383,104 | 337,451,136 | 100,000 | 21,200,896 | — |
+| Documents vector | 36,172 | 57,932,136 | 322,461,856 | 100,000 | 6,815,744 | — |
+| Graph exact | 147,382 | 40,381,152 | 493,088,600 | 100,000 | 38,813,696 | — |
+| Graph text (trigrams) | 2,668,982 | 168,575,144 | — | 0 | 67,108,864 | 193 |
+| Graph full-text | 442,582 | 33,697,768 | 270,014,736 | 100,000 | 23,707,648 | — |
+| Graph vector | 1,897,776 | 85,584,320 | 395,833,848 | 100,000 | 9,306,112 | — |
 
-Graph text refused statement 179 at 67,097,344 charged bytes. The next rental
-would have exceeded 67,108,864 bytes. Undo restored the prefix of 17,800 nodes,
-which committed with 1,744,400 trigrams. Graph exact retained 100,000 directory
-before-images for the private statement savepoints and used more heap than before
-packing. Graph text retained the same number with the limit lifted. Key-value
-retained 100,000 statistics before-images. The SQL and Documents inserts used no
-side slots. None of these inserts needed coordinator memory undo or SQL row links.
+Graph text refused statement 193 at 67,108,864 bytes. The first 192 statements
+had inserted 19,200 nodes with 1,881,600 trigrams. The refusal aborted the
+entire explicit transaction. No postings survived and there is no sample at
+1,000 statements for that case.
+
+Graph exact retained 493,088,600 bytes with the default limit, below the
+515,775,376 bytes measured on main. Ordinary explicit statements do not create
+private savepoints. None of the Graph measurements retained directory
+before-images. A live caller savepoint still requires them. Key-value retained
+100,000 statistics before-images. The SQL and Documents inserts used no side
+slots. None of the inserts required coordinator memory undo or SQL row links.
 
 ## In-memory undo markers (#1726, XT-2)
 
@@ -456,8 +476,9 @@ The kernel types follow the [Database type-shape rules](../../../../.claude/rule
 ## Recovery cancellation (49a)
 
 `TransactionRecovery.Analyze`, `TransactionCoordinator.AnalyzeAndScrub` and `CompleteRecovery`
-accept cancellation. Journal classification and the batched record scrub observe it between
-records; checkpoint entry observes it before its atomic checkpoint. Scrub commits may precede
+accept cancellation. Verification observes it between frames and checkpoint entries.
+Classification checks each summary and anchor identity. Scrub checks between records and
+checkpoint entry checks before the atomic checkpoint. Scrub commits may precede
 cancellation. A caller must preserve the classification journal until all recovery stages
 complete: SQL marks an interrupted open `RecoveryInterrupted` before closing the unpublished
 storage, preventing its normal shutdown checkpoint. The next open reclassifies and finishes
@@ -632,7 +653,7 @@ rollback, and it throws nothing:
 **The abort record is advisory.** Recovery classifies by commit records alone:
 `TransactionRecovery.Analyze` puts every sequence it meets (in a begin, page image or
 rollback record, or in a checkpoint's active list) into `Aborted` unless the journal
-holds its commit record (`TransactionRecovery.cs:87-88`). A writer whose abort record
+holds its commit record. A writer whose abort record
 was lost therefore reads as aborted after a crash, exactly like one whose record was
 written, and the open-time scrub of an already-undone writer changes nothing because
 it is stamp-checked. PostgreSQL relies on the same presumption: `RecordTransactionAbort`
@@ -1264,9 +1285,8 @@ work items under #862). The integration kept this package exactly as shaped:
   `Database.Indexing`, a delegate since #1258) is the pairing seam the engine adapts from the shared coordinator —
   resolving a context's current statement bracket. Recovery drives the
   version store's aborted-writer purge from `TransactionRecovery.Analyze` at
-  every database open — and `Analyze` reads the active-sequence list out of
-  checkpoint records, so classification survives journal truncation beneath
-  in-flight transactions.
+  every database open. The journal summary includes checkpoint-listed writers, so
+  classification survives journal truncation beneath in-flight transactions.
 - The shared `RecordSpaceVersionStore` derives from `VersionStore` over the engine's
   record access adapter (the in-memory store remains for tests and
   embedded working state): row versions live in data pages as stamped records,
@@ -1600,7 +1620,7 @@ The ordering is deliberately the same as in both original engines:
 1. Open storage with its automatic open-time checkpoint deferred, allowing
    physical WAL recovery without discarding logical transaction classification.
 2. Attach the engine's persisted indexes.
-3. `AnalyzeAndScrub` analyzes the recovered journal once, together with the storage's
+3. `AnalyzeAndScrub` classifies the verified journal summary together with the storage's
    checkpoint anchor (`Storage.CheckpointActiveTransactions`, the writer list the last
    checkpoint wrote into the file header before it truncated the journal), removes
    records created by unproven writers, clears their tombstones, and seeds surviving
@@ -1611,7 +1631,26 @@ The ordering is deliberately the same as in both original engines:
 5. `CompleteRecovery` checkpoints last, before sessions can begin. Truncating
    earlier would erase the lifecycle records needed to classify index entries.
 
-**The scrub writes on top of redo-only physical recovery (storage format 3, #1253).** Step 1's
+**Classification from the verification pass (#1669).** `TransactionRecovery.Analyze`
+asks the journal for its immutable `StorageJournalSummary`. Storage records the
+positive sequences from non-checkpoint headers and every checkpoint's active list,
+their maximum and the commit record identities during frame verification. The first
+torn frame ends this evidence. Transactions includes positive header-anchor entries,
+raises the maximum for them, and subtracts positive commits from all writers seen.
+A commit therefore proves an anchored writer too. An empty or lost journal still leaves
+the anchor authoritative. Storage owns framing, checksum validation and physical replay.
+The dependency still runs from Transactions to Storage, and the scrub policy stays here.
+
+SQL and KeyValuePair pass their deferred data journals after index attachment. Blob,
+Documents and Graph use their deferred store journals. Documents and Graph also call
+`Analyze` for retirement checks before scrub, either on a read-only recovered probe or
+on the writable instance. Each open supplies its own verified extent. The format check
+and coordinator can share the same snapshot until a write intervenes. No page payload
+crosses the assembly boundary for classification. After an append, checkpoint or
+unrelated read, Storage scans the current journal with its borrowed reader, including
+buffered appends after draining and only the surviving medium if offline.
+
+**The scrub writes on top of redo-only physical recovery (storage format 5).** Step 1's
 physical recovery replays each page from its full page image and the committed deltas after it,
 overwriting every stolen write of a bracket that never committed, and writes each rebuilt page
 with the LSN of the last record it applied (`Database.Storage` DESIGN.md, "Recovery replay
@@ -1759,11 +1798,6 @@ make retries idempotent even when earlier batches committed before a later batch
 failed: the full ledger is requeued, already-undone versions are skipped, and the
 remaining work completes. Recovery scrub keeps at most 64 replacement payloads in
 memory. The transaction limit bounds the volatile ledger. Prune candidates still scale with record count.
-
-Transaction recovery consumes `StorageJournal.ReadSequential`. Since #1257 every
-journal it reads is a `StorageJournal` (the `IStorageJournal` interface, and with it the
-`ReadAll` fallback for custom journals, is gone). Only sequence classification survives
-iteration; physical page-image payloads are not retained.
 
 The safe prune bound starts at `max(manager.PruneBound, recoveredSequenceFloor)`
 and is reduced to every open context's `Snapshot.Minimum`. A snapshot captured
@@ -2129,6 +2163,63 @@ wave11-1420-delete-before-v2/after.csv, wave11-1420-delete-final-hashes.json and
 Wave11CascadeProbe/Wave11DeleteProbe. The initial delete baseline without the final payload
 verification is retained separately; the figures above use the final matching harness on both
 versions. The local Windows results do not replace official quiet-host profiling.
+
+## Measurements (#1669)
+
+A physical-file probe measured Release on .NET 11 with four shared cores and a warm
+file cache. Each version had five warm-ups and 13 measured opens per workload.
+Each open started from the same crash bytes restored outside the timer. Timing
+started before opening the handles and ended after
+`TransactionRecovery.Analyze(journal, storage.CheckpointActiveTransactions, cancellationToken)`.
+The writable open deferred its checkpoint. The timer includes the durable data flush
+and excludes model preflight, scrub, checkpoint and disposal.
+
+Both workloads used 7,000-byte records and 100 updates per bracket. For images,
+each bracket changed one byte on 100 distinct pages sampled from 8,000 with seed
+1669. The journal reached 50,143,085 bytes after 161 brackets. For deltas, each
+bracket changed 64 bytes on each of the same 100 pages. The 4,296 brackets produced
+429,600 updates and a 50,010,534-byte journal.
+
+Times are milliseconds. Each column gives independent phase medians and the total
+median with its full range. The phases need not sum to the total.
+
+| Phase | Images before | Images after | Deltas before | Deltas after |
+|---|---:|---:|---:|---:|
+| Initialization, CRC and page planning | 15.961 | 17.726 | 33.078 | 22.530 |
+| Select applicable pages | 0.467 | 0.607 | 0.035 | 0.033 |
+| Remaining redo, checksum stamping and writes | 156.287 | 34.993 | 32.409 | 0.305 |
+| Durable data flush | 26.460 | 22.307 | 0.699 | 0.478 |
+| Page header scan | 6.759 | 6.349 | 0.113 | 0.110 |
+| Transaction classification | 22.177 | 0.033 | 27.120 | 0.236 |
+| Other open work | 0.601 | 0.567 | 0.234 | 0.259 |
+| **Total** | **230.076** (200.234–270.511) | **84.343** (80.079–90.608) | **93.757** (92.679–109.246) | **24.315** (21.047–26.144) |
+
+Verification and page planning already shared a scan before this change. The same
+phase now includes building candidate pages and the transaction summary. Images
+span two ranges, so the remaining redo includes replay of the second range. Writes
+and durable flush dominate there. All hot pages fit in one range, so verification,
+planning and applying the deltas dominate that workload.
+
+The original base was unavailable. The yardstick assumes the starting tree was
+already 2.1× faster for images and 1.6× for deltas, so a 5× goal requires about
+2.4× and 3.1× more respectively. The **measured** median speedups over the starting
+tree were **2.73×** and **3.86×**. Multiplying by the assumed factors gives
+**5.73×** and **6.17×** against the base.
+
+A separate check reversed the order of the two versions between two comparisons.
+Each process again warmed up five times and measured seven opens per workload,
+giving 14 measured opens per version. The same files and binaries gave these totals.
+
+| Workload | Before, ms | After, ms | Measured speedup | Estimated vs base |
+|---|---:|---:|---:|---:|
+| Images | 196.685 (170.643–251.021) | 106.074 (96.482–118.009) | 1.85× | 3.89× |
+| Deltas | 91.228 (89.222–97.289) | 24.583 (23.352–26.940) | 3.71× | 5.94× |
+
+The image workload did not consistently reach 5× on the shared machine. The largest
+variation came from redo and writes. Their median changed from 156.287 to 114.644 ms
+on the starting tree and from 34.993 to 48.681 ms with grouped writes. The latter
+still required a further 25.273 ms median for the durable flush. The delta workload
+cleared the yardstick in both comparisons.
 
 ## Error and construction conventions (#1470)
 

@@ -10,6 +10,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Tests;
 
@@ -25,14 +26,14 @@ public sealed class UndoLedgerTests
         string[] words = ["green", "blue", "blue sky", "green sky"];
 
         // Act
-        string actual = await ReplayAsync(true);
-        string twin = await ReplayAsync(false);
+        var actual = await ReplayAsync(true);
+        var twin = await ReplayAsync(false);
 
         // Assert
         actual.ShouldBe(twin);
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actual))).ShouldBe(digest);
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actual.Rows))).ShouldBe(digest);
 
-        async Task<string> ReplayAsync(bool discard)
+        async Task<(string Rows, string Indexes)> ReplayAsync(bool discard)
         {
             var random = new Random(seed);
             var database = await engine.CreateDatabaseAsync(discard ? "subject" : "twin", CancellationToken.None);
@@ -65,13 +66,17 @@ public sealed class UndoLedgerTests
                 if (abort) { await transaction.RollbackAsync(); }
                 else { await transaction.CommitAsync(); }
             }
-            return await ScanAsync(session);
+            var rows = await ScanAsync(session);
+            var indexes = await ScanAsync(session, additionalIndexes: true);
+            session.LastQueryIndexEntriesRead.ShouldBeGreaterThan(0);
+            return (rows, indexes);
 
             async Task WriteAsync(int id, string word, bool insert = false)
             {
+                string vector = id % 3 == 0 && word != "discarded" ? "null" : $"[{id + 1},{word.Length}]";
                 await session.ExecuteAsync(insert
-                    ? $"INSERT INTO items (KEY, VALUE) VALUES ('k{id}',{{k:{id},p:'{word}',tags:['{word}','{word}']}})"
-                    : $"UPDATE items SET p='{word}', tags=['{word}'] WHERE k={id}", cancellationToken: CancellationToken.None);
+                    ? $"INSERT INTO items (KEY, VALUE) VALUES ('k{id}',{{k:{id},p:'{word}',tags:['{word}','{word}'],v:{vector}}})"
+                    : $"UPDATE items SET p='{word}', tags=['{word}'], v={vector} WHERE k={id}", cancellationToken: CancellationToken.None);
             }
 
             async Task DeleteAsync(int id)
@@ -86,13 +91,14 @@ public sealed class UndoLedgerTests
         await session.CreateCollectionAsync("items", CancellationToken.None);
         await session.ExecuteAsync("CREATE UNIQUE INDEX by_k ON items(k)", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE INDEX words ON items(p) USING FTS", cancellationToken: CancellationToken.None);
+        await session.ExecuteAsync("CREATE VECTOR INDEX vec ON items (v VECTOR) WITH {\"dimension\":2,\"similarity\":\"euclidean\"}", cancellationToken: CancellationToken.None);
         await session.ExecuteAsync("CREATE INDEX tags_ix ON items (DISTINCT ARRAY v FOR v IN tags END)", cancellationToken: CancellationToken.None);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Database.Documents] - Undo limit discards only the refused statement and allows either transaction end")]
+    [Theory(DisplayName = "Cohesion Test [Database.Documents] - Undo limit leaves no writes and aborts an explicit transaction")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ExecuteAsync_LedgerFull_ShouldKeepEarlierWorkUsable(bool commit)
+    public async Task ExecuteAsync_LedgerFull_ShouldDiscardTransaction(bool explicitTransaction)
     {
         // Arrange
         await using var engine = DocumentDatabaseEngine.Create("limit", new() { UndoLedgerLimit = 16 * 1024 });
@@ -100,10 +106,12 @@ public sealed class UndoLedgerTests
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await PrepareAsync(session);
         string empty = await ScanAsync(session);
-        await using var transaction = await session.BeginTransactionAsync();
-        await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('k0',{k:0,p:'green',tags:['green','green']})", cancellationToken: CancellationToken.None);
-        string prefix = await ScanAsync(session);
-        prefix.ShouldNotBe(empty);
+        await using var transaction = explicitTransaction ? await session.BeginTransactionAsync() : null;
+        if (transaction is not null)
+        {
+            await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('k0',{k:0,p:'green',tags:['green','green']})", cancellationToken: CancellationToken.None);
+            (await ScanAsync(session)).ShouldNotBe(empty);
+        }
         string batch = "INSERT INTO items (KEY, VALUE) VALUES " + string.Join(",",
                 Enumerable.Range(1, 200).Select(i => $"('k{i}',{{k:{i},p:'blue',tags:['blue']}})"));
 
@@ -115,13 +123,20 @@ public sealed class UndoLedgerTests
         failure.Diagnostics[0].Code.ShouldBe("CD05018");
         failure.Message.ShouldContain("transaction undo ledger limit");
         failure.Message.ShouldContain("Commit in smaller transactions");
-        (await ScanAsync(session)).ShouldBe(prefix);
-        await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('k1',{k:1,p:'green',tags:['green','green']})", cancellationToken: CancellationToken.None);
-        string continued = await ScanAsync(session);
-        continued.ShouldNotBe(prefix);
-        if (commit) { await transaction.CommitAsync(); }
-        else { await transaction.RollbackAsync(); }
-        (await ScanAsync(session)).ShouldBe(commit ? continued : empty);
+        var limit = failure.InnerException.ShouldBeOfType<TransactionUndoLimitException>();
+        failure.Message.ShouldContain($"{limit.ChargedBytes} bytes charged");
+        var wrapped = new AggregateException(new InvalidOperationException("wrapped", limit));
+        var translated = database.TranslateFailure(wrapped).ShouldBeAssignableTo<DatabaseException>();
+        translated.Diagnostics[0].Code.ShouldBe("CD05018");
+        translated.InnerException.ShouldBeSameAs(wrapped);
+        if (transaction is not null)
+        {
+            transaction.State.ShouldBe(TransactionState.Faulted);
+            var refused = await Should.ThrowAsync<DatabaseException>(async () => await ScanAsync(session));
+            refused.Diagnostics[0].Code.ShouldBe("CD04101");
+            await transaction.RollbackAsync();
+        }
+        (await ScanAsync(session)).ShouldBe(empty);
         await session.ExecuteAsync("INSERT INTO items (KEY, VALUE) VALUES ('k2',{k:2,p:'green',tags:['green','green']})", cancellationToken: CancellationToken.None);
         (await ScanAsync(session)).ShouldNotBe(empty);
     }
@@ -132,10 +147,13 @@ public sealed class UndoLedgerTests
             await session.ExecuteAsync("INSERT INTO items (KEY,VALUE) VALUES ('k0',{k:0,p:'blue'})", cancellationToken: CancellationToken.None));
     }
 
-    private static async Task<string> ScanAsync(DocumentDatabaseSession session)
+    private static async Task<string> ScanAsync(DocumentDatabaseSession session, bool additionalIndexes = false)
     {
         var rows = new List<string>();
-        string[] queries =
+        string[] queries = additionalIndexes ?
+        [
+            "SELECT d.k, ANN_DISTANCE(d.v,[0,0],'L2') AS dist FROM items d ORDER BY dist LIMIT 16",
+        ] :
         [
             "SELECT d.k,d.p FROM items d ORDER BY d.k",
             "SELECT d.p FROM items d WHERE d.k=3",

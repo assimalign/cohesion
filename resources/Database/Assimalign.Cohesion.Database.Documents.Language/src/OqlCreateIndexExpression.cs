@@ -7,8 +7,8 @@ using Assimalign.Cohesion.Database.Language;
 namespace Assimalign.Cohesion.Database.Documents.Language;
 
 /// <summary>
-/// A <c>CREATE INDEX</c> statement for a tree or full-text index.
-/// Tree indexes can include one <c>DISTINCT ARRAY</c> key.
+/// An index creation statement for a B-tree, full-text, vector, planar or geospatial index.
+/// B-tree indexes can include one <c>DISTINCT ARRAY</c> key.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("OqlCreateIndexExpression")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Documents.Language.OqlCreateIndexExpression.DebugView))]
@@ -78,9 +78,40 @@ public sealed class OqlCreateIndexExpression : OqlExpression
 
     /// <summary>
     /// Gets the analyzer name for <c>USING FTS</c>, which defaults to <c>simple</c>,
-    /// or <see langword="null"/> for a tree index.
+    /// or <see langword="null"/> for other index kinds.
     /// </summary>
     public string? FullTextAnalyzer { get; internal init; }
+
+    /// <summary>
+    /// Gets the coordinate count for a vector index, or <see langword="null"/> for other index kinds.
+    /// </summary>
+    public int? VectorDimension { get; internal init; }
+
+    /// <summary>
+    /// Gets the canonical vector metric (default <c>L2_SQUARED</c>), or <see langword="null"/> for other index kinds.
+    /// </summary>
+    public string? VectorSimilarity { get; internal init; }
+
+    /// <summary>
+    /// Gets the index method selected by the statement. Public constructors default to
+    /// <see cref="OqlIndexMethod.BTree"/>.
+    /// </summary>
+    public OqlIndexMethod Method { get; internal init; }
+
+    /// <summary>
+    /// Gets the inclusive lower bound on both planar axes, or null for other methods.
+    /// </summary>
+    public double? PlanarMin { get; internal init; }
+
+    /// <summary>
+    /// Gets the exclusive upper bound on both planar axes, or null for other methods.
+    /// </summary>
+    public double? PlanarMax { get; internal init; }
+
+    /// <summary>
+    /// Gets the grid depth per planar axis, or null for other methods.
+    /// </summary>
+    public int? PlanarBits { get; internal init; }
 
     /// <summary>Gets whether the leading scalar key includes MISSING documents.</summary>
     public bool IncludeMissing { get; }
@@ -105,6 +136,12 @@ public sealed class OqlCreateIndexExpression : OqlExpression
         public global::System.Collections.Generic.IReadOnlyList<global::Assimalign.Cohesion.Database.Documents.Language.OqlPathExpression> Paths => _target.Paths;
         public IReadOnlyList<OqlExpression> Keys => _target.Keys;
         public string? FullTextAnalyzer => _target.FullTextAnalyzer;
+        public OqlIndexMethod Method => _target.Method;
+        public double? PlanarMin => _target.PlanarMin;
+        public double? PlanarMax => _target.PlanarMax;
+        public int? PlanarBits => _target.PlanarBits;
+        public int? VectorDimension => _target.VectorDimension;
+        public string? VectorSimilarity => _target.VectorSimilarity;
         public bool IncludeMissing => _target.IncludeMissing;
         public bool IsUnique => _target.IsUnique;
         public bool IfNotExists => _target.IfNotExists;

@@ -10,6 +10,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.KeyValuePair.Internal;
+using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 
@@ -102,6 +103,12 @@ public sealed class UndoLedgerTests
         failure.Diagnostics[0].Code.ShouldBe("CV05004");
         failure.Message.ShouldContain("transaction undo ledger limit");
         failure.Message.ShouldContain("Commit in smaller transactions");
+        var limit = failure.InnerException.ShouldBeOfType<TransactionUndoLimitException>();
+        failure.Message.ShouldContain($"{limit.ChargedBytes} bytes charged");
+        var wrapped = new AggregateException(new InvalidOperationException("wrapped", limit));
+        var translated = database.TranslateFailure(wrapped).ShouldBeAssignableTo<DatabaseException>();
+        translated.Diagnostics[0].Code.ShouldBe("CV05004");
+        translated.InnerException.ShouldBeSameAs(wrapped);
         (await ScanAsync(session)).ShouldBe(prefix);
         (await database.GetAsync(session, new byte[] { 1 }, CancellationToken.None)).ShouldBeNull();
         // A same-size replacement records no additional statistics before-image.

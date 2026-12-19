@@ -30,7 +30,6 @@ public sealed class RecordSpaceVersionStore : VersionStore
     private readonly TransactionCheckpointInterlock _applyGate;
     private readonly Dictionary<ulong, UndoLedger> _ledger = new();
     private readonly int _ledgerLimit;
-    private readonly Func<long, Exception>? _refuseLedger;
     private readonly List<PrunableVersion> _prunable = new();
     private readonly HashSet<ulong> _pendingAbortedPurges = new();
     private readonly object _sync = new();
@@ -229,10 +228,9 @@ public sealed class RecordSpaceVersionStore : VersionStore
     }
 
     internal RecordSpaceVersionStore(Storage storage, TransactionRecordSpace records, TransactionCheckpointInterlock applyGate,
-        int ledgerLimit = UndoLedger.DefaultLimit, Func<long, Exception>? refuseLedger = null)
+        int ledgerLimit = UndoLedger.DefaultLimit)
     {
         _ledgerLimit = ledgerLimit;
-        _refuseLedger = refuseLedger;
         _storage = storage;
         _records = records;
         _applyGate = applyGate;
@@ -740,7 +738,7 @@ public sealed class RecordSpaceVersionStore : VersionStore
         {
             if (!_ledger.TryGetValue(writer.Value, out var entries))
             {
-                entries = new UndoLedger(_ledgerLimit, _refuseLedger, LedgerPool);
+                entries = new UndoLedger(_ledgerLimit, LedgerPool);
                 _ledger[writer.Value] = entries;
             }
 

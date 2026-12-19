@@ -19,7 +19,7 @@ public sealed partial class GraphStore
     // Kind-3 definitions already have a persisted revision word. v4 catalog admission fences
     // its text discriminator (1); entity record layout and version remain unchanged.
     private static IEnumerable<IndexKey> PropertyKeys(GraphRecord definition, object? value, ulong node,
-        CancellationToken token, Action<long>? reserve = null, Action? visit = null)
+        CancellationToken token, Action<long>? reserve = null, Action<int>? visit = null)
     {
         if (definition.Revision == 0) { yield return Composite(GraphRecordCodec.Key(value), node); yield break; }
         if (value is not string text) { yield break; }
@@ -27,7 +27,7 @@ public sealed partial class GraphStore
     }
 
     private static (ulong Id, IndexKey Key)[] TextChanges(GraphRecord[] definitions, StoredGraphNode node,
-        CancellationToken token, Action<long>? reserve, Action? visit)
+        CancellationToken token, Action<long>? reserve, Action<int>? visit)
         => definitions.Where(index => node.Labels.Contains(index.Label!, StringComparer.Ordinal)
             && node.Properties.ContainsKey(index.PropertyKey!))
             .SelectMany(index => PropertyKeys(index, node.Properties[index.PropertyKey!], node.Id, token, reserve, visit)
@@ -59,9 +59,9 @@ public sealed partial class GraphStore
             detached = true;
         }
         if (detached) { OpenIndexes(scheduleReclamation: false); }
-        // Open only, before admitting operations. Allocation survives bracket rollback, while
-        // the registration may not. Recover only owners with no definition at all; fixed owners
-        // and trees with a retained definition must follow their ordinary recovery contracts.
+        // Open only, before admitting operations. Rollback returns new pages.
+        // Check for orphaned owners in the recovered directory, leaving fixed
+        // owners, registrations and retained definitions to their recovery paths.
         ulong afterOwner = 0;
         while (true)
         {
@@ -214,6 +214,8 @@ public sealed partial class GraphStore
         }
     }
 
+    internal bool HasBudgetedIndexes => _vectors is not null || HasPointIndexes || HasTextIndexes;
+
     internal bool HasTextIndexes
     {
         get
@@ -223,7 +225,7 @@ public sealed partial class GraphStore
             lock (_sync)
             {
                 foreach (ulong id in _definitionIds)
-                { if (_records.TryGetValue((3, id), out var versions) && versions.Head.Revision == 1) { return true; } }
+                { if (_records.TryGetValue((3, id), out var versions) && versions.Head.Revision is 1 or 2) { return true; } }
                 return false;
             }
         }

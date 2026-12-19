@@ -52,7 +52,7 @@ internal sealed partial class DatabaseWorkspace
         {
             children.Add(CatalogFolder(domains, "Domains", "domains", [.. catalog.Domains.Select(domain =>
                 new ToolNode($"{domains}/{Uri.EscapeDataString(domain.Name)}", domain.Name, "type", false,
-                    "domain", [], Properties: Properties(("Base type", domain.BaseType))))]));
+                    "domain", [], Properties: WithOwner(Properties(("Base type", domain.BaseType)), domain.Ownership)))]));
         }
 
         return children;
@@ -94,8 +94,17 @@ internal sealed partial class DatabaseWorkspace
 
     private ToolNode SqlTypesFolder(ToolNodeId id, string label, IReadOnlyList<SqlTypeMetadata> types)
         => CatalogFolder(id, label, "types", [.. types.Select(type =>
-            new ToolNode($"{id}/{Uri.EscapeDataString(type.Name)}", type.Name, "type", false,
-                "type", [], Properties: Properties(("Base type", type.BaseType))))]);
+        {
+            string? summary = type.Aliases;
+            string? labels = null;
+            if (type.Labels is { } values)
+            {
+                summary = values.Count == 1 ? "enum (1 label)" : $"enum ({Number(values.Count)} labels)";
+                labels = string.Join(", ", values.Select(value => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'"));
+            }
+            return new ToolNode($"{id}/{Uri.EscapeDataString(type.Name)}", type.Name, "type", false, "type", [], summary,
+                WithOwner(Properties(("Base type", type.BaseType), ("Aliases", type.Aliases), ("Labels", labels)), type.Ownership));
+        })]);
 
     private static string DisplayTypes(string types) => types.Contains('"') ? types : types.ToLowerInvariant();
 
@@ -142,6 +151,7 @@ internal sealed partial class DatabaseWorkspace
     {
         string dataType = column.DataType switch
         {
+            "ARRAY" when column.ElementType is { } element => $"{element}[]",
             "CHARACTER VARYING" => "varchar",
             "CHARACTER" => "char",
             "BINARY VARYING" => "varbinary",
@@ -215,14 +225,13 @@ internal sealed partial class DatabaseWorkspace
                 ("Deferrable", YesNo(key.Deferrable)), ("Initially deferred", YesNo(key.InitiallyDeferred))));
     }
 
-    private static ToolNode IndexNode(ToolNodeId folder, SqlIndexMetadata index)
+    internal static ToolNode IndexNode(ToolNodeId folder, SqlIndexMetadata index)
     {
-        string keys = string.Join(", ", index.Keys.Select(column => column.Name
-            + (column.Descending ? " desc" : "")
-            + (column.NullPlacement is { } placement ? $" nulls {placement.ToLowerInvariant()}" : "")));
+        string kind = DisplayIndexKind(index.Kind);
+        string keys = string.Join(", ", index.Keys.Select(column => FormatIndexKey(column, includeDefaults: false)));
         string included = string.Join(", ", index.Included);
         string prefix = index.PrimaryKey ? "primary key " : index.Unique ? "unique " : "";
-        string summary = $"{prefix}({keys})";
+        string summary = index.Analyzer is { } analyzer ? $"({keys}), {kind} ({analyzer})" : $"{prefix}({keys})";
         if (index.Included.Count > 0)
         {
             summary += $" include ({included})";
@@ -232,12 +241,28 @@ internal sealed partial class DatabaseWorkspace
             summary += $" where {index.Predicate}";
         }
 
-        string keyOrders = string.Join(", ", index.Keys.Select(column =>
-            $"{column.Name} {(column.Descending ? "desc" : "asc")} nulls "
-            + (column.NullPlacement?.ToLowerInvariant() ?? (column.Descending ? "last" : "first"))));
+        string keyOrders = index.Analyzer is not null ? keys
+            : string.Join(", ", index.Keys.Select(column => FormatIndexKey(column, includeDefaults: true)));
         return new ToolNode($"{folder}/{Uri.EscapeDataString(index.Name)}", index.Name, "index", false, "index", [], summary,
-            WithOwner(Properties(("Key columns", keyOrders), ("Included columns", index.Included.Count > 0 ? included : null),
+            WithOwner(Properties(("Kind", kind), ("Analyzer", index.Analyzer),
+                ("Key columns", keyOrders), ("Included columns", index.Included.Count > 0 ? included : null),
                 ("Unique", YesNo(index.Unique)), ("Primary key", YesNo(index.PrimaryKey)), ("Predicate", index.Predicate)), index.Ownership));
+    }
+
+    private static string FormatIndexKey(SqlIndexColumn column, bool includeDefaults)
+    {
+        string direction = column.Direction switch
+        {
+            null => includeDefaults ? " asc" : "",
+            "DESC" => " desc",
+            _ => $" {column.Direction}",
+        };
+        string? placement = column.NullPlacement?.ToLowerInvariant();
+        if (includeDefaults && column.Direction is null or "DESC")
+        {
+            placement ??= column.Direction == "DESC" ? "last" : "first";
+        }
+        return column.Name + direction + (placement is null ? "" : $" nulls {placement}");
     }
 
     private static IReadOnlyList<ToolProperty>? WithOwner(IReadOnlyList<ToolProperty> properties, SqlOwnership? ownership)

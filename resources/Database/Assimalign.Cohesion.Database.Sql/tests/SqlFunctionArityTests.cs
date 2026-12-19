@@ -282,8 +282,23 @@ public sealed class SqlFunctionArityTests : IDisposable
                     stateFailure.Diagnostics.Single().Code.ShouldBe("CS04069");
                     continue;
                 }
+                if (function.Name == "ST_MAKEPOINT" && function.Parameters.Count == 3)
+                {
+                    var failure = Should.Throw<DatabaseException>(() => ((SqlScalarFunction)function).Invoke(new SqlArguments(
+                        [SqlValue.FromDouble(1), SqlValue.FromDouble(2), SqlValue.FromDouble(3)],
+                        new SqlFunctionContext(default, null, CancellationToken.None))));
+                    failure.Diagnostics.Single().Code.ShouldBe("CS05057");
+                    continue;
+                }
                 var values = function is SqlArrayFunction ? ArrayInputs(function) : function.Parameters.Select((parameter, index) => SqlValue.FromObject(
                     function.Name == "DATE_TRUNC" ? index == 0 ? (object)"day" : new DateOnly(2024, 1, 1) :
+                    parameter == SqlType.Geometry ? (object)DatabaseGeometry.Parse("POINT(1 2)") :
+                    parameter == SqlType.Geography ? (object)DatabaseGeography.Parse("POINT(1 2)") :
+                    parameter == SqlType.Boolean ? (object)true :
+                    parameter == SqlType.Binary ? (object)DatabaseGeometry.Parse("POINT(1 2)").ToWkb() :
+                    function.Name == "ST_GEOMFROMGEOJSON" ? (object)"""{"type":"Point","coordinates":[1,2]}""" :
+                    function.Name == "ST_SETSRID" ? (object)4326 :
+                    function.Name.StartsWith("ST_", StringComparison.Ordinal) && parameter == SqlType.Text ? (object)"POINT(1 2)" :
                     parameter == SqlType.TsVector ? (object)"x:1" :
                     parameter == SqlType.TsQuery ? (object)"x" :
                     parameter == SqlType.RankWeights ? (object)SqlArray.FromParameter(new float[] { 0.1f, 0.2f, 0.4f, 1 }) :

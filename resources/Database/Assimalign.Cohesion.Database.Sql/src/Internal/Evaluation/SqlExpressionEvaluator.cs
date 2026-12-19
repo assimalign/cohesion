@@ -955,6 +955,12 @@ internal sealed partial class SqlExpressionEvaluator
 
         try
         {
+            if (binary.Operator is SqlBinaryOperator.DoubleAmpersand or SqlBinaryOperator.QueryPhrase &&
+                leftValue is DatabaseGeometry or DatabaseGeography)
+            {
+                return SqlSpatial.Pair(binary.Operator == SqlBinaryOperator.QueryPhrase ? "<->" : "&&",
+                    leftValue, rightValue, _cancellationToken);
+            }
             if (IsContainmentOrDoubleAmpersand(binary.Operator) && leftValue is SqlArray first && rightValue is SqlArray second)
             {
                 bool reversed = binary.Operator == SqlBinaryOperator.ContainedBy;

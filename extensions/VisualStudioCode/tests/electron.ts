@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict";
+import { mock } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import type { activate } from "../src/extension";
@@ -257,6 +258,38 @@ export async function run(): Promise<void> {
             assert.ok(!result.items.some(item => item.label === "orders" && item.kind === vscode.CompletionItemKind.Struct));
         });
         console.log("PASS Restart_NewSettings_ShouldReloadConnectionsAndClearBindings");
+
+        await step("switch to Web APIs and run GET /orders", async () => {
+            const picker = mock.method(vscode.window, "showQuickPick", async (items: vscode.QuickPickItem[]) =>
+                items.find(item => item.label === "Web APIs"));
+            try {
+                await execute("cohesion.switchTool");
+            } finally {
+                picker.mock.restore();
+            }
+            assert.equal(shell.tree.title, "Web APIs");
+            const [local] = await shell.getChildren();
+            assert.equal(local.label, "Running locally");
+            const app = (await shell.getChildren(local)).find(node => node.label === "Assimalign.Cohesion.Ide.Web.WebFixture");
+            assert.ok(app);
+            await shell.tree.reveal(app, { expand: true });
+            const group = (await shell.getChildren(app)).find(node => node.label === "orders");
+            assert.ok(group);
+            const route = (await shell.getChildren(group)).find(node => node.label === "GET /orders");
+            assert.ok(route);
+            await shell.tree.reveal(route, { select: true });
+            await execute("cohesion.defaultAction", route);
+            const request = vscode.window.activeTextEditor?.document;
+            assert.equal(request?.languageId, "cohesion-http");
+            assert.ok(request.fileName.endsWith(".chttp"));
+            assert.equal(request.getText(), "GET /orders");
+            await execute("cohesion.runQuery");
+            const response = shell.views.tabs.at(-1);
+            const status = response?.views.find(view => view.kind === "properties")?.items.find(item => item.name === "Status");
+            assert.equal(status?.value, "200 OK");
+            assert.match(response?.views.find(view => view.kind === "text")?.text ?? "", /"item": "Coffee"/);
+        });
+        console.log("PASS WebApis_RouteRequest_ShouldShowResponse");
     } catch (error) {
         const diagnostics = activatedShell?.hostDiagnostics;
         console.error(`Cohesion shell state: ${diagnostics?.state ?? "unavailable"}`);

@@ -24,8 +24,7 @@ public class SqlSchemaStatementRendererTests
             {
                 if (type != DatabaseType.Array)
                 {
-                    Should.Throw<SqlCatalogException>(() => new SqlCatalogColumn("v", new DatabaseTypeInfo(type)))
-                        .Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+                    new SqlCatalogColumn("v", new DatabaseTypeInfo(type)).Type.Type.ShouldBe(type);
                 }
                 var column = new CompiledSchemaColumn("items", type, true, CustomType: "INT");
                 var invalid = new CompiledSchemaTable("types", "Row", [column], null, [], []);
@@ -262,6 +261,20 @@ public class SqlSchemaStatementRendererTests
         script.IsReversible.ShouldBeFalse();
     }
 
+    [Fact(DisplayName = "Cohesion Test [Sql] - A compiled check requires an expression")]
+    public void AddConstraint_MissingCheckExpression_ShouldReportPolicyRefusal()
+    {
+        // Arrange
+        var check = new CompiledSchemaConstraint("positive", CompiledSchemaConstraintKind.Check, [], null, []);
+
+        // Act
+        var failure = Should.Throw<DatabaseException>(() => SqlSchemaStatementRenderer.AddConstraint("items", check));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
+        failure.Diagnostics[0].Message.ShouldBe(failure.Message);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sql] - Migration scripts: payload names must match operation names")]
     public void Generate_MismatchedPayloadName_ShouldFailPrecisely()
     {
@@ -277,8 +290,9 @@ public class SqlSchemaStatementRendererTests
                 column: new CompiledSchemaColumn("actual_name", DatabaseType.String, IsNullable: true))]);
 
         // Act / Assert
-        Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan))
-            .Message.ShouldContain("carries a column definition named 'actual_name'");
+        var failure = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan));
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03106");
+        failure.Message.ShouldContain("carries a column definition named 'actual_name'");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Migration scripts: non-nullable column additions require backfill support")]
@@ -296,8 +310,9 @@ public class SqlSchemaStatementRendererTests
                 column: new CompiledSchemaColumn("required_value", DatabaseType.Int64, IsNullable: false))]);
 
         // Act / Assert
-        Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan))
-            .Message.ShouldContain("requires a non-null literal default or a backfill");
+        var failure = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan));
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03105");
+        failure.Message.ShouldContain("requires a non-null literal default or a backfill");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Migration scripts: compensation baseline must match source hash")]
@@ -314,8 +329,8 @@ public class SqlSchemaStatementRendererTests
         var plan = new SqlSchemaMigrationPlan("not-the-current-hash", "target-hash", []);
 
         // Act / Assert
-        Should.Throw<SqlSchemaMigrationException>(
-            () => SqlMigrationScriptGenerator.Generate(plan, current))
-            .Message.ShouldContain("does not match the supplied current schema hash");
+        var failure = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan, current));
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS03106");
+        failure.Message.ShouldContain("does not match the supplied current schema hash");
     }
 }

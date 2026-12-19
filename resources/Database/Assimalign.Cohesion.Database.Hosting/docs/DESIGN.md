@@ -72,9 +72,28 @@ The Web.Hosting/Web.Health dependencies and their App.Database assemblies remain
 | --- | --- | --- |
 | CK07102 | HTTP health listener socket bind failed | DatabaseException.Diagnostics; original Web host failure and socket cause retained |
 
-The health listener serves only `/healthz`, `/readyz` and `/livez`. Other paths return 404.
-Readiness requires a started host and every model server accepting connections.
-Liveness omits the readiness gate.
+**Database components contribute to readiness only.** Restarting cannot repair a damaged or
+missing file. It discards the in-memory offline record, so the next open can fail again and
+trigger a restart loop. Configure the orchestrator to restart on `/livez` and route traffic on
+`/readyz`.
+
+| Route | Checks | Result |
+| --- | --- | --- |
+| `/healthz` | All three | The full report, including the aggregate's descriptions and data |
+| `/readyz` | `database` and `database.accepting` (Ready only) | The minimum over all engine and database contributions and the outer host's accept gate |
+| `/livez` | `database.process` (Live only) | Healthy unless the outer Database host has failed or finished disposal while the listener still answers |
+
+The accept gate is Healthy only in `HostState.Started`, after every server has confirmed
+acceptance. A host with no servers follows the same gate. During startup and orderly drain,
+liveness stays Healthy while readiness is Unhealthy. After startup, readiness can be Degraded
+while a schema is held or a provisioning job is running or has failed. An offline database or
+failed open makes readiness Unhealthy. Web.Health returns HTTP 200 for Healthy and Degraded,
+and 503 for Unhealthy. Other paths return 404.
+
+`database.process` reads only `HostState.Failed` and completion of the application's disposal
+task. It evaluates no engines and adds no component to `GetHealthAsync`. Model servers expose
+no signal that distinguishes an accept-loop fault from an orderly stop. Detecting a stalled
+worker would require a progress signal and a deadline, neither of which liveness tracks.
 
 ## Transport-neutral health observations (#1790)
 
@@ -90,8 +109,9 @@ never enter health detail. Successful open/create/drop, absence or disposal clea
 Open instances outrank pending reopens, which outrank failed-open records: one component per name.
 An offline instance keeps its cause and merges pending reopen attempts and fault; an online
 instance stays Healthy despite a stale pending entry.
-GetDatabasesAsync retains each model's enumeration semantics,
-including opening stored Documents, Graph and Blob databases through recovery.
+In all five models, GetDatabasesAsync opens every stored database through recovery, skips only
+names whose open throws DatabaseNotFoundException and returns each database once in ordinal name
+order ignoring case.
 
 HealthComponentNames builds live membership synchronously from the registry frozen at Build,
 each engine's OpenDatabases, its pending reopens and FailedOpens. Discovery evaluates no health, awaits no
@@ -134,11 +154,7 @@ and evaluation rather than becoming an inventory failure.
 The component path does not construct the aggregate description. Partial checks do not replace
 the aggregate transition observer's view of other engines.
 
-/readyz is the minimum over all contributions; /livez is the minimum over engine and database
-contributions. database.accepting alone is the host's accept gate, not readiness: Healthy only
-when the outer host is Started, after every server confirmed accept. A host with no servers
-still follows that host gate. Tests pin aggregate/component status parity across the condition
-matrix. The HTTP routes and their Ready/Live tags remain unchanged.
+Tests pin aggregate and component status parity across the condition matrix.
 
 The builder reserves and registers DatabaseApplicationContext and IDatabaseApplicationContext
 through the same factory returning the application's context, alongside configuration,
@@ -244,77 +260,60 @@ A forwarding lifecycle factory (`sp => sp.GetRequiredService<X>()`) hands the pr
 already owns; the provider disposes a captured object once. Use `AddService(instance)` or an
 instance registration when ownership must stay with the caller.
 
-## Local connection file
+## Development files
 
-In the `Local` environment, a Database program publishes one file under
-`~/.cohesion/run/` so the IDE can show it under **Running locally**. Build checks
-`IsLocal()` and reads `Cohesion:ConnectionFile` once. Only a Boolean false opts out.
-With the default configuration sources, set `COHESION_CONFIG__Cohesion__ConnectionFile=false`.
-Without a user profile or an IP listener there is no file.
+A Database program in `Local` writes [database.json](../../../../assets/schemas/development.database.schema.json)
+and [manifest.json](../../../../assets/schemas/development.manifest.schema.json) under
+`~/.cohesion/run/` so the IDE can show it under **Running locally**. Build checks `IsLocal()`
+and reads `Cohesion:DevelopmentFiles` once in every build configuration. Only Boolean false
+opts out. With the default sources, set `COHESION_CONFIG__Cohesion__DevelopmentFiles=false`.
+Without a user profile or an IP listener there is no folder.
 
 Build carries an internal publisher in the application composition. An `IHostService`
 would start before the model servers bind, too early to learn the port the OS assigned.
-`OnStartedAsync` sees every bound listener. `OnStoppingAsync` removes the file before
-servers drain, including when disposal calls stop. The hosted service list stays unchanged.
+`OnStartedAsync` sees every bound listener. `OnStoppingAsync` removes the manifest,
+data file and folder before servers drain, including when disposal calls stop.
 
 The sequence shows when the IDE can discover a running program.
 
 ```mermaid
 sequenceDiagram
-    participant App as Database program
+    participant App as Database app
     participant Servers as Model servers
-    participant Run as Run directory
-    participant IDE as IDE Database tool
-    participant OS as Operating system
+    participant Run as Host folder
+    participant IDE as Database tool
+    participant OS as OS
     App->>Servers: Start
     Servers-->>App: Listeners bound
-    App->>Run: Publish connection file
-    IDE->>Run: Scan JSON files
+    App->>Run: Publish database.json then manifest.json
+    IDE->>Run: Read manifest.json
     IDE->>OS: Check PID and start time
+    IDE->>Run: Read listed database.json
     IDE->>IDE: Update Running locally
-    App->>Run: Remove file on stop
+    App->>Run: Remove manifest, data file and folder on stop
     App->>Servers: Drain
 ```
 
-The [version 1 schema](../../../../assets/schemas/cohesion.run.json) describes the snapshot.
-Each publisher reserves its name at construction. The first publisher in a process uses
-`<processId>-<application>.json`. Later publishers use `<processId>-<application>.<n>.json`
-with a process-wide sequence starting at 1. This lets applications sharing an entry assembly
-start and stop independently. Each removes only its own file.
+The first Database publisher in a process reserves `<pid>-<application>.database/`.
+Later ones use `<pid>-<application>.database.<n>/` starting at 1. The entry assembly
+name defaults to `database`. [Web hosts](../../../Web/Assimalign.Cohesion.Web.Hosting/docs/DESIGN.md#development-files)
+use a separate suffix and sequence. Each publisher removes only its own files on stop.
 
-The entry assembly name defaults to `database`. For the file name only, the publisher replaces
-characters outside `[A-Za-z0-9._-]` with `_` and keeps the first 64 characters before adding
-any sequence suffix. The snapshot records the process start in UTC, the environment and
-the Hosting informational version without build metadata when available. Each engine
-with an IP listener contributes its name, model, ordered `cohesion-db://` endpoints and
-the names in `OpenDatabases` at publication. The version 1 file uses `KeyValueStore`
-for `EngineModel.KeyValuePair`, the spelling the IDE reads. Wildcards become loopback addresses
-(`127.0.0.1` or `[::1]`), and IPv6 literals use brackets.
+The manifest records the process start in UTC, environment and hosting version without
+build metadata. The `engines` array in `database.json` includes every engine with an IP
+listener, in registration order. Each entry carries `name`, the `EngineModel.ToString()`
+value as `model` (including `KeyValuePair`), ordered `cohesion-db://` endpoints and the
+names in `OpenDatabases` at publication. Wildcards become loopback addresses
+(`127.0.0.1` or `[::1]`), and IPv6 literals use brackets. The file excludes credentials,
+principals, connection strings and authenticator details.
 
-The file contains no credentials, principals, connection strings or authenticator details.
-Hosting cannot determine authentication requirements from the model-neutral server API, so
-the format leaves room for a future authentication property. The writer also omits the
-optional `projectPath`. Hosting and [the IDE Database tool](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
-both compile [the same internal module](../shared/ConnectionFiles) for encoding, bounded
-parsing, naming and process checks. The sequence counter lives in the publisher.
-Readers ignore unknown properties and skip other resource kinds. Adding a kind or a
-model keeps schema version 1. Only a breaking change requires a new version. If the
-complete snapshot exceeds the format limits, the publisher raises a warning and writes no file.
-
-The publisher refuses a symbolic link at the run directory. On Unix it creates that directory
-with mode `0700` and reapplies the mode on every publication. A same-directory temporary
-file named `<file name>.<guid>.tmp` starts with mode `0600` on Unix. The publisher flushes
-the bytes to disk and atomically replaces the final file. It cleans up the temporary file
-on failure. File operations are synchronous and best effort. Failures raise a warning and
-leave the application running. Diagnostics omit directory paths.
-
-Before writing, the publisher sweeps `*.json` names beginning with digits and a hyphen,
-and `*.tmp` names beginning with digits. A matching PID and a UTC start time within two
-seconds identify a live process. Linux derives start times from boot time, so separate
-processes can observe slightly different values. If access to the start time is denied,
-the file stays. For incomplete temporary files and unparseable JSON, the sweep removes
-the file only when the PID in its name is gone. The IDE separately removes parsed files
-for dead processes on its next scan.
+The host and [IDE Database tool](../../../../tooling/Ide/Assimalign.Cohesion.Ide.Database/docs/DESIGN.md#running-locally)
+compile the same [DatabaseDevelopmentFiles module](../shared/DatabaseDevelopmentFiles).
+Schema 1 allows up to 64 engines, 16 endpoints and 256 databases per engine. The
+[DevelopmentFiles module](../../../../libraries/Hosting/Assimalign.Cohesion.Hosting/docs/DESIGN.md#development-files)
+owns the 1 MiB file limit, atomic moves, directory and file permissions, stale folder
+sweep and liveness checks. If a limit is exceeded, the publisher warns and writes
+nothing. File operations are synchronous and best effort. Diagnostics omit directory paths.
 
 ## Composition through the container (2026-11-23)
 
@@ -488,9 +487,9 @@ The module raises its own events through one internal event source, named for th
 | 13 | `AdminEndpointFailed` | Error | `endpoint` (scheme and authority only), `operation` (`Start`, `Stop`, `Dispose`), `exceptionType`, `exceptionMessage` |
 | 14 | `HealthDegraded` | Warning | `hostId`, `engineName`, `database`, `reason` (`Provisioning`/`Offline`/`Open failed`), `cause` (offline cause or empty), `operation`, `objectName`, `position`, `stepCount`, `rowsProcessed`, `totalRows`, `failureCode`, `detail` (4,096 characters) |
 | 15 | `HealthRestored` | Informational | same as 14; the condition and last observed progress that cleared |
-| 16 | `ConnectionFilePublished` | Informational | `fileName`, `resourceCount` |
-| 17 | `ConnectionFileRemoved` | Informational | `fileName` |
-| 18 | `ConnectionFileFailed` | Warning | `operation` (`publish`, `remove` or `sweep`), `exceptionType`, `exceptionMessage` with directory paths removed |
+| 16 | `DevelopmentFilesPublished` | Informational | `folderName`, `fileCount` |
+| 17 | `DevelopmentFilesRemoved` | Informational | `folderName` |
+| 18 | `DevelopmentFilesFailed` | Warning | `operation` (`publish`, `remove` or `sweep`), `exceptionType`, `exceptionMessage` with directory paths removed |
 
 Health transition tracing (#1349, #1790) observes database health through the open-instance inventory,
 failed-open records and provisioning state, with no SQL dependency or new public seam. The first enabled observation

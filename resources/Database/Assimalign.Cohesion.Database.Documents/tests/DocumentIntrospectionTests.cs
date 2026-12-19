@@ -34,12 +34,17 @@ public sealed class DocumentIntrospectionTests
         var whole = (JsonElement)(await RowsAsync(session, "SELECT * FROM cohesion_schema.indexes WHERE INDEX_NAME = 'by_city'"))
             .Single().GetValue(0)!;
         whole.EnumerateObject().Select(property => property.Name).ShouldBe(
-            ["COLLECTION_CATALOG", "COLLECTION_NAME", "INDEX_NAME", "PATH", "PATHS", "IS_UNIQUE", "INCLUDE_MISSING", "INDEX_KIND", "ANALYZER"]);
+            ["COLLECTION_CATALOG", "COLLECTION_NAME", "INDEX_NAME", "PATH", "PATHS", "IS_UNIQUE", "INCLUDE_MISSING", "INDEX_KIND", "ANALYZER", "DIMENSION", "SIMILARITY", "MIN", "MAX", "BITS"]);
         whole.GetProperty("COLLECTION_CATALOG").GetString().ShouldBe("inventory");
         whole.GetProperty("COLLECTION_NAME").GetString().ShouldBe("items");
         whole.GetProperty("INCLUDE_MISSING").GetBoolean().ShouldBeFalse();
         whole.GetProperty("INDEX_KIND").GetString().ShouldBe("BTREE");
         whole.GetProperty("ANALYZER").ValueKind.ShouldBe(JsonValueKind.Null);
+        whole.GetProperty("DIMENSION").ValueKind.ShouldBe(JsonValueKind.Null);
+        whole.GetProperty("SIMILARITY").ValueKind.ShouldBe(JsonValueKind.Null);
+        whole.GetProperty("MIN").ValueKind.ShouldBe(JsonValueKind.Null);
+        whole.GetProperty("MAX").ValueKind.ShouldBe(JsonValueKind.Null);
+        whole.GetProperty("BITS").ValueKind.ShouldBe(JsonValueKind.Null);
         var groups = await RowsAsync(session, "SELECT COLLECTION_NAME, COUNT(*) AS total FROM COHESION_SCHEMA.INDEXES GROUP BY COLLECTION_NAME HAVING COUNT(*) > 1 ORDER BY total");
         groups.Single().GetInt32(1).ShouldBe(2);
 

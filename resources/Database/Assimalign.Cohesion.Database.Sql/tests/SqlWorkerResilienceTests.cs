@@ -359,6 +359,70 @@ public sealed class SqlWorkerResilienceTests
         (await CountAsync(failing)).ShouldBe(20);
     }
 
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Persistent page write errors take only the failing database offline")]
+    public async Task PageWriteBackWorker_PersistentStreamFailure_ShouldReportOnlyItsDatabaseOffline()
+    {
+        // Arrange
+        using var guard = new CancellationTokenSource(_timeout);
+        var clock = new ManualTimeProvider();
+        var storage = new CrashCaptureSqlStorageStrategy();
+        var options = new SqlDatabaseEngineOptions
+        {
+            StorageStrategy = storage,
+            CheckpointInterval = TimeSpan.FromHours(1),
+            CheckpointJournalSize = 0,
+            PageWriteBackInterval = TimeSpan.FromMilliseconds(20),
+            TimeProvider = clock,
+            WorkerFailureMinimumPasses = 2
+        };
+        await using var engine = SqlDatabaseEngine.Create("sql-engine", options);
+        var failing = await CreateAsync(engine, failingDatabaseName);
+        var healthy = await CreateAsync(engine, healthyDatabaseName);
+        var worker = WorkerOf(engine, DatabaseEngineWorkerKind.PageWriteBack);
+        string lane = worker.Name + " lane";
+        var fault = new IOException();
+        int failures = 0;
+        // The lane can drain the journal before writing a page. Only the data
+        // stream should fail, since a journal failure fences storage immediately.
+        storage.ObserveDataWrites(failingDatabaseName, () =>
+        {
+            if (Thread.CurrentThread.Name != lane) { return; }
+            Interlocked.Increment(ref failures);
+            throw fault;
+        });
+        try
+        {
+            // Act
+            await InsertAsync(failing, 0, 1);
+            while (worker.Fault is null) { await Task.Delay(10, guard.Token); }
+            var reported = worker.Fault;
+            bool online = !failing.IsOffline;
+            clock.Advance(options.WorkerFailureWindow);
+            while (!failing.IsOffline) { await Task.Delay(10, guard.Token); }
+            var refusal = await Should.ThrowAsync<DatabaseOfflineException>(async () => await failing.CreateSessionAsync(guard.Token));
+            long writes = storage.PageWrites(healthyDatabaseName, catalog: false);
+            await InsertAsync(healthy, 0, 1);
+            while (storage.PageWrites(healthyDatabaseName, catalog: false) == writes || worker.Fault is not null)
+            { await Task.Delay(10, guard.Token); }
+
+            // Assert
+            online.ShouldBeTrue();
+            reported.ShouldBeSameAs(fault);
+            failures.ShouldBeGreaterThanOrEqualTo(options.WorkerFailureMinimumPasses);
+            var error = engine.GetOfflineError(failingDatabaseName).ShouldNotBeNull();
+            error.Cause.ShouldBe(StorageOfflineCause.PageWriteBackFailures);
+            error.GetBaseException().ShouldBeSameAs(fault);
+            StorageOfflineException.Find(refusal).ShouldBeSameAs(error);
+            engine.OfflineDatabases.ShouldBe([(DatabaseName)failingDatabaseName]);
+            engine.State.ShouldBe(EngineState.Running);
+            (await CountAsync(healthy)).ShouldBe(1);
+        }
+        finally
+        {
+            storage.ObserveDataWrites(failingDatabaseName, null);
+        }
+    }
+
     /// <summary>
     /// The flush worker's group flush fails in either of its two steps: the drain of the journal's
     /// append buffer (#1252) or the fsync after it (#1243). Either takes only its database offline
@@ -421,7 +485,7 @@ public sealed class SqlWorkerResilienceTests
         (drain ? faults.JournalWriteFailures : faults.JournalFlushFailures).ShouldBeGreaterThanOrEqualTo(1);
         (drain ? faults.JournalWriteFailureThread : faults.JournalFlushFailureThread).ShouldBe(worker.Name + " lane");
         (drain ? faults.JournalFlushFailures : faults.JournalWriteFailures).ShouldBe(0);
-        refusal.Code.ShouldBe("CS04004");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         refusal.Message.ShouldContain("a write or flush of the journal");
         StorageOfflineException.Find(refusal)!.Cause.ShouldBe(StorageOfflineCause.JournalFlush);
         StorageOfflineException.Find(refusal)!.Message.ShouldContain(drain ? "a write of the journal" : "a durable flush of the journal");
@@ -475,7 +539,7 @@ public sealed class SqlWorkerResilienceTests
         // Assert: offline with the coded refusal naming the header write, nothing written after
         // the failure, and no retry storm: the slot write was tried once.
         offline.ShouldBeTrue();
-        refusals.ShouldAllBe(refusal => refusal.Code == "CS04004" && refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CS04004" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
+        refusals.ShouldAllBe(refusal => refusal.Diagnostics.Count == 1 && refusal.Diagnostics[0].Code == "CS04004" && refusal.Message.StartsWith("Database", StringComparison.Ordinal));
         refusals.ShouldAllBe(refusal => refusal.Message.Contains("a write of the file header", StringComparison.Ordinal));
         StorageOfflineException.Find(refusals[0])!.Cause.ShouldBe(StorageOfflineCause.HeaderWrite);
         faults.HeaderWriteFailures.ShouldBe(1);
@@ -554,9 +618,9 @@ public sealed class SqlWorkerResilienceTests
         queuedWhileOnline.ShouldBeTrue(queuedState);
         offline.ShouldBeTrue();
         ended.ShouldBeTrue("the queued writer was still waiting five seconds after the database went offline");
-        queuedRefusal.ShouldBeOfType<DatabaseOfflineException>().Code.ShouldBe("CS04004");
+        queuedRefusal.ShouldBeOfType<DatabaseOfflineException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         StorageOfflineException.Find(queuedRefusal)!.Cause.ShouldBe(fault == DeviceFault.HeaderWrite ? StorageOfflineCause.HeaderWrite : StorageOfflineCause.JournalFlush);
-        holderRefusal.ShouldBeOfType<DatabaseOfflineException>().Code.ShouldBe("CS04004");
+        holderRefusal.ShouldBeOfType<DatabaseOfflineException>().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         reopened.IsOffline.ShouldBeFalse();
         (await CountAsync(reopened)).ShouldBe(1);
     }
@@ -695,7 +759,7 @@ public sealed class SqlWorkerResilienceTests
         onlineInsideTheWindow.ShouldBeTrue();
         offline.ShouldBeTrue();
         failedPasses.ShouldBeGreaterThan(passesInsideTheWindow);
-        refusal.Code.ShouldBe("CS04004");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         refusal.Diagnostics.ShouldContain(d => d.Code == "CS04004");
         refusal.Message.ShouldStartWith("Database", Case.Sensitive);
         refusal.Message.ShouldContain("its checkpoints kept failing");
@@ -774,7 +838,7 @@ public sealed class SqlWorkerResilienceTests
         // Long before the window: fewer failed passes than the window holds at the backoff.
         failedPasses.ShouldBeLessThan((long)(DatabaseEngine.DefaultWorkerFailureWindow / DatabaseEngineWorker.FailureBackoff));
         failedTwice.ShouldBeTrue();
-        refusal.Code.ShouldBe("CS04004");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         refusal.Message.ShouldContain("its journal grew past its engine's limit while its checkpoints kept failing");
         var cause = StorageOfflineException.Find(refusal).ShouldNotBeNull();
         cause.Cause.ShouldBe(StorageOfflineCause.JournalSizeLimit);
@@ -1133,7 +1197,7 @@ public sealed class SqlWorkerResilienceTests
         // Assert
         onlineInsideTheWindow.ShouldBeTrue();
         offline.ShouldBeTrue();
-        refusal.Code.ShouldBe("CS04004");
+        refusal.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS04004");
         refusal.Message.ShouldContain("its version purge kept failing");
         var cause = StorageOfflineException.Find(refusal).ShouldNotBeNull();
         cause.Cause.ShouldBe(StorageOfflineCause.VersionPurgeFailures);
