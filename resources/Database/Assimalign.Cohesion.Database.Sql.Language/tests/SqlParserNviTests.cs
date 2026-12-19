@@ -11,6 +11,21 @@ namespace Assimalign.Cohesion.Database.Sql.Language.Tests;
 
 public sealed class SqlParserNviTests
 {
+    [Fact(DisplayName = "Cohesion Test [Database.Sql.Language] - SqlQueryExpression: Should retain constructor text and the default location")]
+    public void Constructor_WithStatementText_ShouldRejectReplacement()
+    {
+        // Arrange
+        const string source = "SELECT 1;";
+
+        // Act
+        var expression = new SqlQueryExpression(SqlQueryCommandType.Select, source, null);
+
+        // Assert
+        Should.Throw<InvalidOperationException>(() => expression.SetStatementText("SELECT 2;"));
+        expression.Text.ShouldBe(source);
+        expression.Location.ShouldBe(Location.Create(1, 1, 0, 0));
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Language] - Every SQL command and recovery path retains its complete source before analysis")]
     [InlineData("", SqlQueryCommandType.Unknown)]
     [InlineData("  /* only trivia */ ", SqlQueryCommandType.Unknown)]

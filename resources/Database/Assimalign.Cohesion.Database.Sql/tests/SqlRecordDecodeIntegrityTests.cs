@@ -529,7 +529,9 @@ public sealed class SqlRecordDecodeIntegrityTests
         {
             storage.BufferPoolCapacity = 1;
             var timeout = TestTimeout.Token(30);
-            // Tolerate a page pin that outlives a statement on this in-memory engine.
+            // No statement's pin outlives it. SqlVersionPurgeWorker can hold the one frame: after a
+            // failed CREATE INDEX its lane pins the abandoned index's pages, one at a time, to free them.
+            var worker = database.Engine.Workers.OfType<SqlVersionPurgeWorker>().Single();
             var waiting = new SpinWait();
             while (true)
             {
@@ -542,6 +544,8 @@ public sealed class SqlRecordDecodeIntegrityTests
                 catch (StorageIOException failure) when (failure.Message == "Buffer pool is full and all pages are pinned.")
                 {
                     releaseCompetingPin?.Invoke();
+                    // Retry after an idle lane too: the worker can start its next batch before the load.
+                    worker.WaitForLanes(TimeSpan.FromSeconds(30)).ShouldBeTrue("index reclamation should finish");
                     waiting.SpinOnce();
                 }
             }

@@ -16,7 +16,7 @@ using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 /// <summary>
-/// The lock-wait stress probe of #1390: the workload of the #1370 review's stress runs, which saw
+/// The lock-wait stress probe of #1390: the workload from the stress tests for #1370, which saw
 /// two to five lock waits per run last more than 10 s. Cascading parent deletes, child and
 /// grandchild writers that insert, re-parent, update and delete, in explicit snapshot and
 /// read-committed transactions and in auto-commit, while a thread runs the version purge. The
@@ -45,8 +45,8 @@ namespace Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 /// <para>
 /// A shared request used to be granted past a queued exclusive one, so on one hot parent row the
 /// child writers kept a cascade's exclusive request waiting: with "1,1,14,1" a 60-second run of
-/// <c>a60f850c</c> saw twelve of the cascade's waits pass 1 s, one of them 11.3 s. Since the #1390
-/// review grants respect the queue, and the same run saw none reach 1 s; the cascade then loses
+/// <c>a60f850c</c> saw twelve of the cascade's waits pass 1 s, one of them 11.3 s. After #1390,
+/// grants respect the queue. No wait reached 1 s. The cascade then loses
 /// the deadlocks its lock order makes instead (the Transactions DESIGN.md, "The queue does not
 /// make a hot row's cascade succeed"). <see cref="SqlLockWaitProbeResult.ParentDeletes"/> shows
 /// whether the deleters made progress.
@@ -122,7 +122,7 @@ internal sealed class SqlLockWaitProbe
     /// Whether every transaction is explicit and pauses up to 5 ms after each statement, so the
     /// child writers hold their parent rows' shared locks longer: with one parent row, the
     /// workload that starved a cascade's exclusive request while shared requests were granted
-    /// past it (#1390 review).
+    /// past it (#1390).
     /// </param>
     /// <returns>The result.</returns>
     internal static async Task<SqlLockWaitProbeResult> RunAsync(TimeSpan duration, int parents = DefaultParents, int deleters = 3, int childWriters = 5, bool explicitOnly = false)

@@ -1048,6 +1048,11 @@ existing CG05001 admission refusal. Schema commands normalize parameter-map keys
 same contract as SHOW, although the grammar takes no parameter operands. Ordinary queries
 retain the existing planner/executor path and operation layout.
 
+For index creation the session checks the target and options against `GqlSchemaCommand.Method`.
+GraphSchema maps that method to the corresponding `GraphIndexKind` when it writes the catalog.
+For DROP INDEX it resolves the stored kind by name. The catalog and storage layers remain
+independent of the language enum.
+
 GraphSchema shares private index/constraint cores between typed and text callers. WriteAsync
 admits one statement, refuses an explicit transaction with CG04025 before taking the writer
 lock, then serializes the complete auto-commit schema transaction. This is a behavior change:
@@ -4825,10 +4830,10 @@ complete codes plus structured physical context and byte-identical files.
 ## Explicit transaction text (#1540, D5)
 
 START TRANSACTION, COMMIT and ROLLBACK are standalone ISO statements on Execute, using the
-existing session transaction objects. BEGIN [TRANSACTION] is a standalone alias of START TRANSACTION
-(#1725, owner decision 2026-10-25); both use Snapshot. Savepoints, transaction options,
+existing session transaction objects. BEGIN [TRANSACTION] is an alias for START TRANSACTION.
+Both start a Snapshot transaction. Execute also accepts [named savepoints](#named-savepoint-integration-1726-xt-4). Transaction options,
 statement composition and EXPLAIN of transaction controls remain outside this profile.
-WORK, TRAN, access modes, isolation levels and deferrability retain CG00002 before a transaction
+After BEGIN, WORK, TRAN, access modes, isolation levels and deferrability retain CG00002 before a transaction
 starts. GraphBeginAliasTests pins both aliases' Snapshot isolation and commit/rollback behavior;
 the wire corpus covers both aliases over InMemory and TCP.
 A failed statement aborts the transaction; subsequent work is refused with CG04007 until
@@ -4842,7 +4847,8 @@ An idle open wire transaction holds the database writer lock once it has acquire
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
 short: an idle writer blocks other writers.
 
-The parser exposes GqlQueryExpression.TransactionCommand (GqlTransactionCommand None/Start/Commit/Rollback).
+The [GQL parser](../../Assimalign.Cohesion.Database.Graph.Language/docs/DESIGN.md#explicit-transaction-text-1540-d5)
+records the command and any savepoint name on the query expression.
 The server owns the connection's existing transaction, following Neo4j's
 community/bolt/src/main/java/org/neo4j/bolt/protocol/common/fsm/transition/ready/CreateTransactionStateTransition.java:63-81
 (local Neo4j clone). No code is copied, and no transaction wire message is added.

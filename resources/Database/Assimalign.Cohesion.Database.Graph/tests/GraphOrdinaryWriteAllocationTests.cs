@@ -39,9 +39,9 @@ public sealed class GraphOrdinaryWriteAllocationTests
 
     private static void CheckTypedCeilings(long[] minima)
     {
-        minima[0].ShouldBeLessThanOrEqualTo(39_712 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(67_048 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(49_400 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(39_648 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(66_920 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(49_320 + 128);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Closed graph type INSERT and SET retain exact allocation minima")]
@@ -51,7 +51,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
     public async Task Execute_ClosedWrites_ShouldRetainExactAllocationMinimaAsync(int injectedKind)
     {
         // Arrange
-        long[] expected = [39_016, 66_392];
+        long[] expected = [38_952, 66_264];
 
         // Act
         var minima = await MeasureAsync(injectedKind, 129, closed: true);
@@ -81,7 +81,7 @@ public sealed class GraphOrdinaryWriteAllocationTests
         else { CheckRemovalCeiling(minima); }
     }
 
-    private static void CheckRemovalCeiling(long[] minima) => minima[0].ShouldBeLessThanOrEqualTo(63_288 + 128);
+    private static void CheckRemovalCeiling(long[] minima) => minima[0].ShouldBeLessThanOrEqualTo(63_208 + 128);
 
     [Fact(DisplayName = "Cohesion Test [Graph] - ordinary INSERT SET DELETE retain strict-codec allocation minima (#1735, #1806)")]
     public async Task Execute_OrdinaryWrites_ShouldRetainBaseAllocations()
@@ -97,8 +97,8 @@ public sealed class GraphOrdinaryWriteAllocationTests
         minima.Length.ShouldBe(4);
         _output.WriteLine($"ordinary writes bytes/statement: INSERT={minima[0]}; suspended INSERT={minima[3]}; SET={minima[1]}; DELETE={minima[2]}");
         CheckCeilings(minima);
-        // Five fresh processes measured 40,896 bytes. Use the ordinary 128-byte margin.
-        minima[3].ShouldBeLessThanOrEqualTo(40_896 + 128);
+        // The suspended INSERT uses the same 128-byte margin as the synchronous INSERT.
+        minima[3].ShouldBeLessThanOrEqualTo(40_832 + 128);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - ordinary write allocation guards reject a 1 KiB regression in isolation (#1735)")]
@@ -131,9 +131,9 @@ public sealed class GraphOrdinaryWriteAllocationTests
     {
         // Each fixture takes the minimum over five warmed 100-statement rounds.
         // Keep exactly 128 bytes above the .NET 11 x64 measurements.
-        minima[0].ShouldBeLessThanOrEqualTo(38_368 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(65_720 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(49_400 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(38_304 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(65_592 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(49_320 + 128);
     }
 
     [Theory(DisplayName = "Cohesion Test [Graph] - Exact-index write allocations retain measured minima (#1644)")]
@@ -163,16 +163,16 @@ public sealed class GraphOrdinaryWriteAllocationTests
 
     private static void CheckTextIndexedCeilings(long[] minima)
     {
-        minima[0].ShouldBeLessThanOrEqualTo(43_576 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(73_072 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(53_936 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(43_512 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(72_944 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(53_856 + 128);
     }
 
     private static void CheckIndexedCeilings(long[] minima)
     {
-        minima[0].ShouldBeLessThanOrEqualTo(42_072 + 128);
-        minima[1].ShouldBeLessThanOrEqualTo(71_536 + 128);
-        minima[2].ShouldBeLessThanOrEqualTo(53_096 + 128);
+        minima[0].ShouldBeLessThanOrEqualTo(42_008 + 128);
+        minima[1].ShouldBeLessThanOrEqualTo(71_408 + 128);
+        minima[2].ShouldBeLessThanOrEqualTo(53_016 + 128);
     }
 
     private async Task<long[]> MeasureAsync(int injectedKind, int injectedBytes = 1024, bool typed = false, bool indexed = false, bool textIndexed = false, bool removeLabels = false, bool closed = false)

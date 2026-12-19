@@ -21,6 +21,128 @@ namespace Assimalign.Cohesion.Database.Documents.Tests;
 
 public sealed class DocumentProtocolTests
 {
+    [Theory(DisplayName = "Cohesion Test [Documents] - PUT reports invalid JSON and serves the next command on the same connection")]
+    [InlineData("{\"v\":\"\\uD800\"}")]
+    [InlineData("{\"\\uDC00\":1}")]
+    [InlineData("{\"v\":1,\"v\":2}")]
+    [InlineData("{\"v\":}")]
+    public Task Put_InvalidContent_ShouldReturnFailureAndKeepConnection(string json)
+        => AssertPutRefusalAsync(Encoding.UTF8.GetBytes(json));
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - PUT refuses invalid UTF-8 content and serves the next command on the same connection")]
+    public Task Put_InvalidUtf8Content_ShouldReturnFailureAndKeepConnection()
+        => AssertPutRefusalAsync([(byte)'"', 0xED, 0xA0, 0x80, (byte)'"']);
+
+    private static async Task AssertPutRefusalAsync(byte[] content)
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var listener = new InMemoryConnectionListener();
+        await using var engine = DocumentDatabaseEngine.Create("unicode", new());
+        var database = await engine.CreateDatabaseAsync("documents", token);
+        await using var setup = await database.CreateSessionAsync(token);
+        var items = await setup.CreateCollectionAsync("items", token);
+        await using var server = DocumentDatabaseServer.Create(engine, new() { Listener = listener });
+        await server.StartAsync(token);
+        await using var peer = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
+        await using var channel = new ProtocolChannel(peer.AsStream(), DocumentProtocol.Family, leaveOpen: true);
+        await AuthenticateAsync(channel, token);
+        // Replace just the content so the codec's local validation cannot prevent transmission.
+        byte[] payload = new DocumentProtocolCommandMessage(DocumentProtocolOperation.Put, "items", "one",
+            Content: Encoding.UTF8.GetBytes("{}".PadRight(content.Length))).Encode();
+        content.CopyTo(payload.AsSpan(^content.Length));
+
+        // Act
+        await WriteAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Command, payload, token);
+        var frame = await ReadAsync(channel, token);
+
+        // Assert
+        frame.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Failure);
+        var failure = DocumentProtocolFailureMessage.Decode(frame.Payload.Span);
+        failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        await ExpectIdleAsync(channel, token);
+        (await items.GetAsync(setup, "one", token)).ShouldBeNull();
+        await WriteAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Command,
+            new DocumentProtocolCommandMessage(DocumentProtocolOperation.Put, "items", "one", Content: "{}"u8.ToArray()).Encode(), token);
+        (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.StoredDocument);
+        (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
+        await ExpectIdleAsync(channel, token);
+        (await items.GetAsync(setup, "one", token)).ShouldNotBeNull();
+        await WriteAsync(channel, ProtocolMessageType.Terminate, [], token);
+        await server.StopAsync(token);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - PUT treats invalid UTF-8 in the document ID as a fatal protocol error")]
+    public async Task Put_InvalidUtf8Id_ShouldReportProtocolViolationAndClose()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var listener = new InMemoryConnectionListener();
+        await using var engine = DocumentDatabaseEngine.Create("unicode", new());
+        await engine.CreateDatabaseAsync("documents", token);
+        await using var server = DocumentDatabaseServer.Create(engine, new() { Listener = listener });
+        await server.StartAsync(token);
+        await using var peer = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
+        await using var channel = new ProtocolChannel(peer.AsStream(), DocumentProtocol.Family, leaveOpen: true);
+        await AuthenticateAsync(channel, token);
+        byte[] payload = new DocumentProtocolCommandMessage(DocumentProtocolOperation.Put, "items", "one", Content: "{}"u8.ToArray()).Encode();
+        payload[payload.AsSpan().IndexOf("one"u8)] = 0xFF;
+
+        // Act
+        await WriteAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Command, payload, token);
+        var frame = await ReadAsync(channel, token);
+
+        // Assert
+        frame.Type.ShouldBe(ProtocolMessageType.Error);
+        ProtocolErrorMessage.Decode(frame.Payload.Span).Code.ShouldBe(ProtocolErrorCode.ProtocolViolation);
+        (await channel.Reader.ReadFrameAsync(token)).ShouldBeNull();
+        await server.StopAsync(token);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Documents] - SELECT refuses an unpaired surrogate from a registered function and serves the next statement")]
+    public async Task Execute_InvalidFunctionStringResult_ShouldReturnFailureAndKeepConnection()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        await using var listener = new InMemoryConnectionListener();
+        var builder = DocumentDatabaseEngine.CreateBuilder("unicode");
+        builder.Functions.Add(DocumentScalarFunction.Create<decimal, DocumentValue>("payload", _ => DocumentValue.FromString("\uDC00")));
+        await using var engine = builder.Build();
+        await engine.CreateDatabaseAsync("documents", token);
+        await using var server = DocumentDatabaseServer.Create(engine, new() { Listener = listener });
+        await server.StartAsync(token);
+        await using var peer = await listener.CreateFactory().ConnectAsync(listener.EndPoint, token);
+        await using var channel = new ProtocolChannel(peer.AsStream(), DocumentProtocol.Family, leaveOpen: true);
+        await AuthenticateAsync(channel, token);
+
+        // Act
+        await WriteAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute,
+            DocumentProtocolExecuteMessage.Create("SELECT RAW payload(1) FROM [1] AS s").Encode(), token);
+        (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.ResultHeader);
+        var frame = await ReadAsync(channel, token);
+
+        // Assert
+        frame.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Failure);
+        var failure = DocumentProtocolFailureMessage.Decode(frame.Payload.Span);
+        failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        await ExpectIdleAsync(channel, token);
+        await WriteAsync(channel, (ProtocolMessageType)DocumentProtocolMessageType.Execute,
+            DocumentProtocolExecuteMessage.Create("SELECT RAW 'ok' FROM [1] AS s").Encode(), token);
+        (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.ResultHeader);
+        var row = await ReadAsync(channel, token);
+        row.Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Document);
+        Encoding.UTF8.GetString(row.Payload.Span).ShouldBe("\"ok\"");
+        (await ReadAsync(channel, token)).Type.ShouldBe((ProtocolMessageType)DocumentProtocolMessageType.Complete);
+        await ExpectIdleAsync(channel, token);
+        await WriteAsync(channel, ProtocolMessageType.Terminate, [], token);
+        await server.StopAsync(token);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Documents] - Document server exposes the TCP address assigned at bind")]
     public async Task StartAsync_EphemeralPort_ShouldExposeBoundEndPoint()
     {
@@ -228,6 +350,15 @@ public sealed class DocumentProtocolTests
         Should.Throw<ProtocolException>(() => DocumentProtocolExecuteMessage.Decode([0, 0, 0, 0, 127, 255, 255, 255]));
         Should.Throw<ProtocolException>(() => DocumentProtocolCompleteMessage.Decode([255, 255, 255, 255, 255, 255, 255, 255]));
         Should.Throw<ProtocolException>(() => DocumentProtocolCompleteMessage.Decode(new byte[9]));
+    }
+
+    private static async Task AuthenticateAsync(ProtocolChannel channel, CancellationToken token)
+    {
+        await WriteAsync(channel, ProtocolMessageType.Startup,
+            new ProtocolStartupMessage(ProtocolVersion.Current, "documents", "tester").Encode(), token);
+        (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Authenticate);
+        await WriteAsync(channel, ProtocolMessageType.AuthenticateResponse, [], token);
+        (await ReadAsync(channel, token)).Type.ShouldBe(ProtocolMessageType.Ready);
     }
 
     private static async Task ExpectIdleAsync(ProtocolChannel channel, CancellationToken token)

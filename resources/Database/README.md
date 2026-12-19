@@ -1,6 +1,6 @@
 # Cohesion Data Platform (`resources/Database/`)
 
-The multi-model OLTP database engine family for Cohesion: five independent database engines — **SQL**, **Documents**, **Graph**, **Blob**, and **KeyValuePair** — sharing one durable kernel (storage, write-ahead logging, transactions, indexing). A hosted database is an ordinary customer-owned `Sdk.Database` executable whose `Program.cs` composes its engines, code-first schema, servers, and provisioning. See [DESIGN.md](../../docs/resources/Database/DESIGN.md) for the architecture, requirements, and decision log; sequencing lives in [docs/programs/DATABASE_PROGRAM_PLAN.md](../../docs/programs/DATABASE_PROGRAM_PLAN.md).
+Five independent Cohesion database engines — **SQL**, **Documents**, **Graph**, **Blob**, and **KeyValuePair** — share one durable OLTP kernel (storage, write-ahead logging, transactions, indexing). A hosted database is an ordinary customer-owned `Sdk.Database` executable whose `Program.cs` composes its engines, code-first schema, servers, and provisioning. See the [area design](../../docs/resources/Database/DESIGN.md) for the architecture, requirements, and decision log.
 
 A model server requires a configured listener. For TCP, configure it with Database.Tcp's
 `Listen(Uri)`. Enable HTTP health with `builder.AddHealthEndpoint(uri)`.
@@ -31,8 +31,8 @@ signal or the model code; a damaged read never becomes a successful result with 
 ## Area root, child roots, and model families
 
 `Assimalign.Cohesion.Database` is the **area root**. It holds only what is true of
-every model: engine, database, session, and transaction contracts; the provisioning
-seam and compiled-schema identity; object ownership; value objects; and exceptions.
+every model, including the engine, database, session and transaction contracts,
+object ownership, value objects and exceptions.
 It composes the **child roots** `Types`, `Language`, `Storage`, `Transactions`,
 `Indexing`, `Execution`, `Spatial`, `Text`, `Protocol`, and `Security`. The dependency
 arrow always points **root → child**; a child root never references the area root.
@@ -43,21 +43,16 @@ its model's vocabulary; engines inherit the area root, while Protocol and langua
 collections, graph edges, and blob containers live in their model family, never in
 the area root.
 
-The placement test is: *if a different model would need a different shape of it,
-it is not root material.* The object-ownership contract (`DatabaseObjectOwner`,
-`DatabaseObjectLockedException`) is root material, because four model catalogs persist it; a
-compiled schema is not, because its shape is the model's (the root's former `CompiledSchema`
-left in B1, owner decision 50 of 2026-10-09). The root previously carried the relational schema
-model; feature A3 in [DATABASE_MVP_FEATURES.md](../../docs/programs/DATABASE_MVP_FEATURES.md)
-moved it into `Database.Sql.Schema`. That package supplies SQL declarations,
-compilation, canonical serialization, and migration planning, independently of the
-SQL engine. The SDK build task consumes this thin package without referencing the
-SQL engine or transports.
+The root owns the object-ownership contract (`DatabaseObjectOwner`,
+`DatabaseObjectLockedException`) shared by four model catalogs. Each model owns
+its provisioning vocabulary. [Database.Sql.Schema](Assimalign.Cohesion.Database.Sql.Schema/docs/DESIGN.md)
+supplies SQL declarations, compilation, canonical serialization and migration
+planning. The SDK build task uses it without referencing the SQL engine or transports.
 
 `DatabaseObjectOwner` distinguishes code-first `Schema` objects from `Adhoc`
-objects. SQL persists ownership and refuses session DDL that alters or drops a
-schema-owned object; only compiled-schema provisioning may change it. Ad-hoc
-objects remain fully mutable through ad-hoc statements.
+objects. SQL persists ownership and refuses direct ad-hoc changes to
+schema-owned definitions. The [system-view matrix](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#system-view-matrix-c1)
+describes how to inspect ownership and how the check applies to dependent objects.
 
 ## Project map
 
@@ -124,8 +119,8 @@ In the repo's L1/L2/L3 model (see `docs/programs/DELIVERY_ROADMAP.md`), this are
 
 | Project | Role |
 |---|---|
-| `Assimalign.Cohesion.Database` | Area root: engine/database/session/transaction contracts and, since phase 3 of the concrete-types plan, the abstract bases that replace them (`DatabaseEngine`, `DatabaseInstance`, `DatabaseSession`, `DatabaseExecutionSession<TRequest>`, `DatabaseLanguageSession<TRequest>`, `DatabaseTransaction`, `DatabaseServer`, `DatabaseServerSession`), exceptions, application composition, and object ownership (no schema type since B1) — **rolls up the child roots** (`Types`/`Language`/`Storage`/`Transactions`/`Execution`/`Spatial`/`Text`/`Indexing`/`Protocol`/`Security`; child roots never reference the root) |
-| `Assimalign.Cohesion.Database.Storage` | Child root — pages, buffer pool, free-space map, journal (WAL), recovery, backup |
+| `Assimalign.Cohesion.Database` | Area root — engine, database, session, transaction and server bases, exceptions, application composition and object ownership. Rolls up the child roots. |
+| `Assimalign.Cohesion.Database.Storage` | Child root — pages, buffer pool, free-space map, journal (WAL), recovery and the backup stream |
 | `Assimalign.Cohesion.Database.Transactions` | Child root — MVCC snapshots, isolation levels, lock manager, transaction log seam, `TransactionId`/`TransactionState` |
 | `Assimalign.Cohesion.Database.Indexing` | Order-preserving key encoding, B+Trees, compressed posting lists, [versioned HNSW graphs](Assimalign.Cohesion.Database.Indexing/docs/DESIGN.md#hnsw-on-versioned-pages-1627) and snapshot cursors (child root; rolled up by the root) |
 | `Assimalign.Cohesion.Database.Types` | Child root — shared types, collation, key encoding, geometry and geography values and codecs |
@@ -133,7 +128,7 @@ In the repo's L1/L2/L3 model (see `docs/programs/DELIVERY_ROADMAP.md`), this are
 | `Assimalign.Cohesion.Database.Types.Text` | Types-only child root for versioned text analysis, immutable vectors and queries, PostgreSQL and Lucene-subset query parsing, matching and document-local ranking ([overview](Assimalign.Cohesion.Database.Types.Text/docs/OVERVIEW.md), [design](Assimalign.Cohesion.Database.Types.Text/docs/DESIGN.md)) |
 | `Assimalign.Cohesion.Database.Execution` | Child root — model-neutral request/result families (Types-only dependency) (`DatabaseRequest`, `DatabaseResult`, `DatabaseResultSet`, `DatabaseRow`) |
 | `Assimalign.Cohesion.Database.Language` | Child root — shared lexer/parser and diagnostic-production infrastructure; diagnostic value types live in Types |
-| `Assimalign.Cohesion.Database.Memory` | In-memory storage strategy (tests, embedded scenarios) |
+| `Assimalign.Cohesion.Database.Memory` | **Placeholder** — no storage implementation |
 
 ### Model engines
 
@@ -163,20 +158,25 @@ architecture test is deferred until implementation.
 | Model | Root project | Notes |
 |---|---|---|
 | SQL | `Assimalign.Cohesion.Database.Sql` | Ships the SQL engine, compiled-schema migration renderer/provisioner, the model's wire-protocol server (`SqlDatabaseServer`), its model builder verbs and a reference to Sql.Protocol for the protocol family; declared dialect in `Sql.Language`; includes its Catalog and Storage components |
+| SQL client | `Assimalign.Cohesion.Database.Sql.Client` | SQL commands, typed result sets and affected counts |
+| SQL language | `Assimalign.Cohesion.Database.Sql.Language` | [Declared SQL dialect](Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md), parser, AST and diagnostics |
 | TCP composition | `Assimalign.Cohesion.Database.Tcp` | Generic `Listen(Uri)` for all five model options; references Database and Connections.Tcp while engines stay transport-independent |
 | SQL schema | `Assimalign.Cohesion.Database.Sql.Schema` | Thin SQL schema declarations, compiled relational object shapes, canonical serialization, validation, and migration planning; shared by SQL and SDK Tasks, with direct references only to the area root and `Database.Types` |
 | Documents | `Assimalign.Cohesion.Database.Documents` | Session-bound JSON document engine, OQL query/index-DDL planning and execution, collection ownership, transactional index management and a database-bound wire server; includes its Catalog and Storage components |
 | Documents client | `Assimalign.Cohesion.Database.Documents.Client` | NuGet-only pooled OQL rows/documents, versioned CRUD, collection commands and coded diagnostics |
-| Documents language | `Assimalign.Cohesion.Database.Documents.Language` | Declared OQL query/index-DDL subset, AST, diagnostics, and conformance corpus |
+| Documents language | `Assimalign.Cohesion.Database.Documents.Language` | [OQL queries, mutations, collection and index DDL](Assimalign.Cohesion.Database.Documents.Language/docs/DESIGN.md#supported-clause-matrix), AST, diagnostics and conformance corpus |
 | Graph | `Assimalign.Cohesion.Database.Graph` | Durable graph engine, bounded traversal and path execution, database-bound sessions, transport-neutral `GraphDatabaseServer`, and root-builder composition; includes its Catalog and Storage components |
 | Graph client | `Assimalign.Cohesion.Database.Graph.Client` | [NuGet-only typed client](Assimalign.Cohesion.Database.Graph.Client/docs/OVERVIEW.md) referencing only Database.Client, Graph.Protocol, Database.Types, Database.Protocol and Connections; scalar GQL results, graph mutations, `SHOW`, and streams of complete graph paths |
-| Graph language | `Assimalign.Cohesion.Database.Graph.Language` | Executable ISO/IEC 39075 GQL subset, pattern AST, diagnostics, and conformance corpus |
+| Graph language | `Assimalign.Cohesion.Database.Graph.Language` | Executable [ISO/IEC 39075 GQL subset](Assimalign.Cohesion.Database.Graph.Language/docs/DESIGN.md#standard-decision-193), pattern AST, diagnostics and conformance corpus |
 | Blob | `Assimalign.Cohesion.Database.Blob` | Streaming blob and container API, database-bound sessions, transport-neutral `BlobDatabaseServer`, engine lifecycle, and ownership enforcement over the shared kernel; no `.Language` project; includes its Catalog and Storage components |
 | Blob client | `Assimalign.Cohesion.Database.Blob.Client` | [Typed streaming client](Assimalign.Cohesion.Database.Blob.Client/docs/OVERVIEW.md) over shared connection pooling and handshake; bounded upload/download, delete, properties, and prefix listing |
 | Blob streaming fixture | `Assimalign.Cohesion.Database.Blob.StreamingFixture` | Non-packable process fixture under `Blob/fixtures/`, exercised by Blob tests to verify bounded-memory streams and crash recovery |
 | Blob wire streaming fixture | `Assimalign.Cohesion.Database.Blob.Client.StreamingFixture` | Non-packable process fixture under `Blob.Client/fixtures/`; transfers 256 MiB through the real client/server over InMemory with a 64 MiB managed heap |
-| KeyValuePair | `Assimalign.Cohesion.Database.KeyValuePair` | **Delivered** — ordered key space on the shared kernel (index-primary composition, etag CAS) and the model's wire-protocol server (`KeyValueDatabaseServer`); command grammar in `docs/COMMANDS.md`; no `.Language` project; includes its Catalog and Storage components |
-| Cache | `Assimalign.Cohesion.Database.Cache` | Post-MVP; deferred behind KeyValuePair |
+| KeyValuePair | `Assimalign.Cohesion.Database.KeyValuePair` | Ordered key space, conditional writes by etag, catalog, storage and `KeyValueDatabaseServer` with an internal [command grammar](Assimalign.Cohesion.Database.KeyValuePair/docs/DESIGN.md#typed-execution-and-the-wire-command-grammar) |
+| KeyValuePair client | `Assimalign.Cohesion.Database.KeyValuePair.Client` | Typed entry operations, scans, key-space discovery, function calls and statistics |
+| Cache | `Assimalign.Cohesion.Database.Cache` | **Placeholder** — empty `Class1` only |
+| Cache client | `Assimalign.Cohesion.Database.Cache.Client` | **Placeholder** — no client implementation |
+| Cache language | `Assimalign.Cohesion.Database.Cache.Language` | **Placeholder** — no parser implementation |
 
 ### Model wire contracts
 
@@ -192,7 +192,7 @@ DatabaseRow is the shared NVI row boundary: the base checks ordinals after capab
 sealed model, client and plan-description leaves supply typed cores with their existing
 conversions. See [Execution DESIGN](Assimalign.Cohesion.Database.Execution/docs/DESIGN.md#row-access-contract-1264).
 
-Each implemented remote client references its model Protocol and shared Client/Protocol/Types/Connections; Documents.Client also references Execution. No remote client references an engine or the area root. The six client exceptions derive directly from System.Exception and retain local read-only Diagnostics snapshots. COHDBCLIENT001 protects this boundary in both project and resolved-reference layers. Cache.Client remains empty.
+Each implemented remote client references its model Protocol and shared Client/Protocol/Types/Connections; Documents.Client also references Execution. No remote client references an engine or the area root. The six client exceptions derive directly from System.Exception and retain local read-only Diagnostics snapshots. COHDBCLIENT001 protects this boundary in both project and resolved-reference layers.
 
 ### Service surface, hosting, orchestration
 
@@ -201,7 +201,7 @@ Each implemented remote client references its model Protocol and shared Client/P
 | `Assimalign.Cohesion.Database.Protocol` | Child root — framing, handshake, lifecycle, errors, version negotiation, and immutable model-family binding |
 | `Assimalign.Cohesion.Database.Client` | Shared client core: connection settings, pooling, handshake, framing, and model-exchange lifetime; model clients materialize results |
 | `Assimalign.Cohesion.Database.Security` | Child root — the authentication contract (`DatabaseAuthenticator`, an abstract base the application implements, and its `AllowAll`) |
-| `Assimalign.Cohesion.Database.Hosting` | Host composition (`Host<TContext>`), the area's runtime DI seam; implements `DatabaseApplication.CreateBuilder(args)`. Engine Build opens and provisions declared databases before servers accept. AddService and container lifecycle services start before the reopen service and servers; servers drain first. The internal admin service privately hosts Web health routes. |
+| `Assimalign.Cohesion.Database.Hosting` | Composes `Host<TContext>` through `DatabaseApplication.CreateBuilder(args)`. Engine Build opens and provisions declared databases before servers accept. Lifecycle services registered through `builder.Services` start before the optional health listener, reopen service and servers. Servers drain first. The internal admin service privately hosts Web health routes. |
 | `Assimalign.Cohesion.Database.Testing` | The area's sole hosting-isolation exemption holder; `DatabaseApplicationTestFactory.FromProgram<Program>()` runs the resource's real entry point |
 | `resources/Database/Assimalign.Cohesion.Database.Testing/fixtures/Assimalign.Cohesion.Database.SampleHost` | Non-packable `Sdk.Database` executable with build-time schema compilation; composes a SQL table/index schema and the TCP server in `Program.cs` and provisions that compiled schema before accept |
 | `Assimalign.Cohesion.Database.Embedded` | In-process consumption facade — how other platform resources embed their data layer |
@@ -209,9 +209,9 @@ Each implemented remote client references its model Protocol and shared Client/P
 ## Dependencies on other areas
 
 - `libraries/Core` — foundational primitives (everywhere)
-- `libraries/Hosting/Assimalign.Cohesion.Hosting` — host lifecycle and the per-service execution
-  menu exposed by the concrete `DatabaseApplicationBuilder.AddService` verb in
-  `Database.Hosting`. The Database root and feature libraries reference no hosting library (O34).
+- `libraries/Hosting/Assimalign.Cohesion.Hosting` — host lifecycle and background work registered
+  through `builder.Services.AddSingleton<IHostService>(...)` in `Database.Hosting`.
+  The Database root and feature libraries reference no hosting library (O34).
 - `libraries/Connections` — transport drivers for the per-model servers (`Database.Sql`'s `SqlDatabaseServer`, and every future model's server)
 - `resources/Web` — private implementation details: the root's existing Web dependency plus
   `Web.Hosting`/`Web.Health` in `Database.Hosting` for HTTP health. The coordinated

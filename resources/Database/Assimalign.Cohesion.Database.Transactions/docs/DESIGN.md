@@ -50,10 +50,10 @@ and requires its second callback to restore the retained value.
 | Nested names, duplicates, release/rollback scope, repeated rollback | Covered: NamedSavepointTests | Covered: NamedSavepointWireTests |
 | Ordinary statement and failed-control policies | Covered: NamedSavepointTests, SavepointMatrixTests | Covered: NamedSavepointWireTests, SavepointFailureWireTests |
 | Eleven undo stages, target/outer/root recovery, exact subsequent commit | Covered: SavepointMatrixTests in all five models | Covered: SavepointFailureWireTests (SQL/OQL/GQL), SavepointAdapterWireTests (Blob/key/value host controls) |
-| Every command family fenced by CK04009 | Covered: SavepointFixTests, SavepointMatrixTests | Covered: SavepointFailureWireTests (SQL/OQL/GQL) |
-| Pre-admission cancellation, admitted completion, root ends, session/database close | Covered: NamedSavepointTests, SavepointFixTests, SavepointMatrixTests | Covered: SavepointFailureWireTests |
-| Disposed/offline precedence with an existing undo fence | Covered: SavepointFixTests | Covered: SavepointFailureWireTests; OQL's existing disposed preflight is terminal, SQL/GQL return coded error and Ready E |
-| Corruption during undo aborts instead of retaining CK04009 | Covered: SavepointFixTests | Covered: SavepointFailureWireTests (SQL/OQL/GQL) |
+| Every command family fenced by CK04009 | Covered: SavepointUndoFailureTests (SQL) and its Documents and Graph counterparts, SavepointMatrixTests | Covered: SavepointFailureWireTests (SQL/OQL/GQL) |
+| Pre-admission cancellation, admitted completion, root ends, session/database close | Covered: NamedSavepointTests, SavepointUndoFailureTests (SQL) and its Documents and Graph counterparts, SavepointMatrixTests | Covered: SavepointFailureWireTests |
+| Disposed/offline precedence with an existing undo fence | Covered: SavepointUndoFailureTests (SQL) and its Documents and Graph counterparts | Covered: SavepointFailureWireTests; OQL's existing disposed preflight is terminal, SQL/GQL return coded error and Ready E |
+| Corruption during undo aborts instead of retaining CK04009 | Covered: SavepointUndoFailureTests (SQL) and its Documents and Graph counterparts | Covered: SavepointFailureWireTests (SQL/OQL/GQL) |
 | Crash after rollback-to, within undo, after root commit | Covered: SavepointAdapterTests, SavepointMatrixTests | Covered: SavepointMatrixTests drives SQL/OQL/GQL on both transports before copying live bytes |
 | Snapshot/fresh READ COMMITTED readers and released lock waiters | Covered: SavepointAdapterTests, NamedSavepointTests | Covered: SavepointMatrixTests on both transports |
 | SQL/OQL/GQL connection drop and pooling/reset | Not applicable: no connection or pool | Covered: SavepointFailureWireTests; reset certifies the same server session |

@@ -78,7 +78,7 @@ public sealed class SqlNaturalNameProvenanceTests
         unchanged.Columns.Single().Name.ShouldBe("column1");
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - NATURAL names: the review's duplicate unnamed expressions refuse in either direction (#1792)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - NATURAL names: duplicate unnamed expressions refuse in either direction (#1792)")]
     [InlineData(false)] [InlineData(true)]
     public async Task Execute_UnnamedExpressionPair_ShouldRefuseSynthesizedComparison(bool reverse)
     {

@@ -42,8 +42,12 @@ public readonly struct DocumentValue
     /// <summary>Creates a string or NULL.</summary><param name="value">The value.</param><returns>The function value.</returns>
     public static DocumentValue FromString(string? value) => new(value);
     /// <summary>Copies and normalizes JSON.</summary><param name="value">The JSON.</param><returns>The owned value.</returns>
-    /// <exception cref="DatabaseException">A JSON number exceeds the numeric domain.</exception>
-    public static DocumentValue FromJson(JsonElement value) => new(DocumentExpressionEvaluator.Normalize(value.Clone()));
+    /// <exception cref="DatabaseException">A JSON number exceeds the numeric domain (<c>CD02007</c>) or a string or property name contains invalid Unicode (<c>CD02008</c>).</exception>
+    public static DocumentValue FromJson(JsonElement value)
+    {
+        DocumentExpressionEvaluator.ValidateInputUnicode(value);
+        return new(DocumentExpressionEvaluator.Normalize(value.Clone()));
+    }
     /// <summary>Reads a Boolean.</summary><returns>The Boolean.</returns><exception cref="InvalidCastException">The value has another kind.</exception>
     public bool AsBoolean() => _value is bool value ? value : throw new InvalidCastException(ErrorMessages.FunctionValueInvalid);
     /// <summary>Reads an integral Int64.</summary><returns>The integer.</returns><exception cref="InvalidCastException">The value is not integral.</exception><exception cref="OverflowException">The number exceeds Int64.</exception>
