@@ -5702,6 +5702,8 @@ storage bracket boundary. No live object, reader fence or durable retirement int
 After acquiring the data interlock, reclamation checks the size trigger again. If it is now
 due, the pass returns before opening a storage transaction. Disposing its admission lease
 services the checkpoint while the retired owner's pages and intent are still intact.
+Both yield paths keep the owner in the pending set. When the visit ends, the pending count
+keeps the purge worker polling so it can resume without another discovery request.
 The run lock serializes reclamation, so only the single bracket already open can cross the
 size threshold; subsequent owners in that pass and all later polls yield. Once that bracket
 finishes, reclamation causes zero refusals and the next due checkpointer poll can truncate.
@@ -5771,9 +5773,14 @@ reuses freed pages, and compares both FSMs with a full page-header walk. Synchro
 durability model power loss; None models only its documented process-crash guarantee, retaining OS
 writes without promising that unflushed bytes survive power loss. Client tests additionally
 check exact FSM accounting and physical file-length stability when the freed pages are reused.
-The purge worker uses `HasWork` as a scheduling hint. A test drain can read an idle worker
+The purge worker uses `HasWork` as a scheduling hint. An observer can read an idle worker
 just before discovery consumes its request, then read zero pending owners before discovery
-publishes the first fence. After publication, `DrainReclamationAsync` therefore checks
+publishes the first fence. `SqlTableReclamationTests` waits for the retired identities to
+lose their data, index and catalog pages, for the catalog intents to clear and for the purge
+lane to finish its visit. The lane can be idle between visits, and the TRUNCATE visibility
+marker can temporarily hide an intent while the old owner still holds pages.
+
+After publication, `DrainReclamationAsync` in the migration tests checks
 `GetPendingTableReclamations()` whenever the hint says idle. Committed retirements stay visible
 until the pages are durably freed and the catalog transaction finishes. Prepared owners that
 can still go live do not count. This lets the test take a direct catalog checkpoint after
