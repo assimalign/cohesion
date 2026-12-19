@@ -39,6 +39,17 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var index in _catalog.GetIndexes(plan.Table.ObjectId))
         {
+            if (index.Spatial is { } spatial)
+            {
+                if (index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (column.Type.Type == DatabaseType.Geometry && column.Spatial?.Srid is null)
+                    { throw new SqlPlanningException("CS05112", ErrorMessages.SpatialIndexSrid); }
+                    if (!spatial.Accepts(column))
+                    { throw new SqlPlanningException("CS05111", ErrorMessages.SpatialIndexColumn); }
+                }
+                continue;
+            }
             if (index.Analyzer is not null)
             {
                 if (index.ColumnNames.Contains(column.Name, StringComparer.OrdinalIgnoreCase) &&

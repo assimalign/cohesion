@@ -104,7 +104,7 @@ internal sealed partial class SqlPlanExecutor
                     foreach (var index in indexes)
                     {
                         var definition = new IndexDefinition(index.Name, index.Kind, index.IsUnique);
-                        if (index.Analyzer is not null)
+                        if (index.Posting is not null)
                         {
                             await _indexManager.CreatePostingAsync(statement.Transaction, index.TableObjectId, treeOwners[index],
                                 definition, false, cancellationToken).ConfigureAwait(false);
@@ -189,7 +189,7 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogIndex[] descriptions, SqlStatementContext statement, Func<object?[], object?[]>? transform,
         CancellationToken cancellationToken)
     {
-        var indexes = descriptions.Where(description => description.Analyzer is null).Select(description =>
+        var indexes = descriptions.Where(description => description.Posting is null).Select(description =>
         {
             _indexManager.TryGetIndex(description.TableObjectId, description.Name, out var index);
             if (description.Predicate is not null) { _definitions.GetIndexPredicate(replacement, description, cancellationToken); }
@@ -319,9 +319,9 @@ internal sealed partial class SqlPlanExecutor
         }
         foreach (var description in descriptions)
         {
-            if (description.Analyzer is null) { continue; }
+            if (description.Posting is null) { continue; }
             if (!_indexManager.TryGetPosting(replacement.ObjectId, description.Name, out var posting))
-            { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.TextIndexUnavailable); }
+            { throw new SqlExecutionException(SqlExecutionException.InternalErrorCode, ErrorMessages.PostingIndexUnavailable); }
             var ordinals = description.ColumnNames.Select(name => FindColumnOrdinal(replacement, name)).ToArray();
             await BuildPostingsAsync(replacement, description, posting, ordinals, statement, false, cancellationToken).ConfigureAwait(false);
         }

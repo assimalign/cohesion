@@ -36,7 +36,7 @@ internal sealed partial class SqlPlanExecutor
         for (int i = 0; i < indexes.Count; i++)
         {
             var index = indexes[i];
-            if (index.Analyzer is null && index.Predicate is null && TryCover(select, index, null, token) is { } full) { return full; }
+            if (index.Posting is null && index.Predicate is null && TryCover(select, index, null, token) is { } full) { return full; }
         }
         return null;
     }

@@ -17,6 +17,8 @@ public sealed class SqlFullTextParserTests
         statement.Diagnostics.ShouldNotContain(d => d.Severity == DiagnosticSeverity.Error);
         var index = statement.ShouldBeOfType<SqlQueryStatement>().SqlExpression.ShouldBeOfType<SqlCreateIndexExpression>();
         index.Columns.ShouldBe(["fulltext", "config"]);
+        index.Method.ShouldBe(SqlIndexMethod.FullText);
+        index.SpatialExtent.ShouldBeNull();
         index.FullTextConfig.ShouldBe(config);
         var restored = parser.Parse(SqlExpressionRenderer.Render(index)).ShouldBeOfType<SqlQueryStatement>();
         restored.Diagnostics.ShouldNotContain(d => d.Severity == DiagnosticSeverity.Error);

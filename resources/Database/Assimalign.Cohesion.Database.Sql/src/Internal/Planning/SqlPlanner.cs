@@ -523,7 +523,7 @@ internal sealed partial class SqlPlanner
 
         foreach (var index in indexes.OrderBy(candidate => candidate.Name, StringComparer.OrdinalIgnoreCase))
         {
-            if (index.Analyzer is not null) { continue; }
+            if (index.Posting is not null) { continue; }
             string? proof = null;
             bool requiresSeparateSeekKey = false;
             if (index.Predicate is not null)
@@ -1413,20 +1413,24 @@ internal sealed partial class SqlPlanner
         SqlNamespaces.Require(_catalog, create.Table.SchemaName ?? DefaultSchema);
         var table = ResolveTable(create.Table);
 
-        var analyzer = create.FullTextConfig is null ? null : SqlTextSearch.Describe(create.FullTextConfig);
-        if (analyzer is not null && (create.Columns.Count > 32 || create.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != create.Columns.Count))
+        SqlPostingOptions? posting = create.Method == SqlIndexMethod.FullText ? SqlTextSearch.Describe(create.FullTextConfig!) : null;
+        if (create.Method == SqlIndexMethod.FullText && (create.Columns.Count > 32 || create.Columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != create.Columns.Count))
         { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns, create.Location); }
         foreach (string column in create.Columns)
         {
             int ordinal = FindColumnOrdinal(table, column);
-            if (analyzer is not null)
+            RequireStoredKey(table.Columns[ordinal]);
+            if (create.Method == SqlIndexMethod.Spatial)
             {
-                RequireStoredKey(table.Columns[ordinal]);
+                posting = SqlSpatialIndex.Declare(table.Columns[ordinal], create.SpatialExtent);
+                continue;
+            }
+            if (create.Method == SqlIndexMethod.FullText)
+            {
                 if (table.Columns[ordinal].Enum is not null || table.Columns[ordinal].Type.Type is not (DatabaseType.String or DatabaseType.Character))
                 { throw new SqlPlanningException("CS05103", ErrorMessages.TextIndexColumns, create.Location); }
                 continue;
             }
-            RequireStoredKey(table.Columns[ordinal]);
             SqlSpatial.RequireComparable(table.Columns[ordinal].Type.Type);
         }
 
@@ -1444,7 +1448,7 @@ internal sealed partial class SqlPlanner
         }
 
         var partial = create.Predicate is null ? null : SqlPartialIndexPredicate.Declare(table, create, _catalog.DefaultCollation, _functions);
-        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial, analyzer);
+        return new SqlCreateIndexPlan(table, create.IndexName, create.Columns, create.IsUnique, create.IfNotExists, create.KeyOrders.Select(order => (SqlCatalogIndexKeyOrder)order).ToArray(), included, partial, posting);
     }
 
     private SqlDropIndexPlan PlanDropIndex(SqlDropIndexExpression drop)

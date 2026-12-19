@@ -429,7 +429,7 @@ public partial class SqlCatalogTests
     public async Task Open_StampedTableWithoutPrimaryIndex_ShouldRefuseInconsistentMetadata()
     {
         var (catalog, harness) = OpenFresh();
-        await catalog.SetRecordSpaceFormatVersionAsync(49);
+        await catalog.SetRecordSpaceFormatVersionAsync(50);
         await catalog.CreateTableAsync("dbo", "t", [Column("id", DatabaseType.Int64, nullable: false)], ["id"]);
 
         var failure = Should.Throw<SqlCatalogException>(() => Reopen(harness));

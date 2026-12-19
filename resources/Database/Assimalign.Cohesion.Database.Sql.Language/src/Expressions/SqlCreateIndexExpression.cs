@@ -5,8 +5,7 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Language;
 
 /// <summary>
-/// Represents a parsed CREATE INDEX statement:
-/// <c>CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON table (column [ASC | DESC] [NULLS FIRST | LAST] [, ...]) [INCLUDE (column [, ...])] [WHERE predicate]</c>.
+/// Represents a B-tree, full-text or spatial CREATE INDEX statement.
 /// </summary>
 public sealed class SqlCreateIndexExpression : SqlQueryExpression
 {
@@ -81,7 +80,17 @@ public sealed class SqlCreateIndexExpression : SqlQueryExpression
     public SqlExpression? Predicate { get; }
 
     /// <summary>
-    /// Gets the FULLTEXT configuration, including its default, or null for an ordinary index.
+    /// Gets the index access method. An omitted USING clause selects a B-tree.
+    /// </summary>
+    public SqlIndexMethod Method { get; internal init; }
+
+    /// <summary>
+    /// Gets the explicit planar bounds, or null when WITH was omitted.
+    /// </summary>
+    public SqlSpatialExtent? SpatialExtent { get; internal init; }
+
+    /// <summary>
+    /// Gets the FULLTEXT configuration, including its default, or null for other methods.
     /// </summary>
     public string? FullTextConfig { get; internal init; }
 }
