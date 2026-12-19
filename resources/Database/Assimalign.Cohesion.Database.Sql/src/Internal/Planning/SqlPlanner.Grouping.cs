@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 using Assimalign.Cohesion.Database.Execution.Internal;
@@ -529,13 +530,7 @@ internal sealed partial class SqlPlanner
             SqlLiteralType.Float => DatabaseType.Decimal,
             SqlLiteralType.String => DatabaseType.String,
             SqlLiteralType.Boolean => DatabaseType.Boolean,
-            SqlLiteralType.Date => DatabaseType.Date,
-            SqlLiteralType.Time => DatabaseType.Time,
-            SqlLiteralType.Timestamp => DatabaseType.DateTime,
-            SqlLiteralType.TimestampWithTimeZone => DatabaseType.DateTimeOffset,
-            SqlLiteralType.Interval => DatabaseType.TimeSpan,
-            SqlLiteralType.Binary => DatabaseType.Binary,
-            _ => DatabaseType.Null,
+            _ => SqlTypedLiteral.StorageType(literal.LiteralType) ?? DatabaseType.Null,
         },
         SqlNextValueExpression => DatabaseType.Int64,
         SqlFunctionCallExpression call when SqlSequenceExecution.IsFunction(call.FunctionName) => DatabaseType.Int64,

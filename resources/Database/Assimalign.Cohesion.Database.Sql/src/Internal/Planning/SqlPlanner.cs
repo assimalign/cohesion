@@ -7,6 +7,7 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -1292,18 +1293,11 @@ internal sealed partial class SqlPlanner
         {
             return type.DefaultLiteral is null ? null : "NULL";
         }
-        if (expression is SqlLiteralExpression typed)
+        if (expression is SqlLiteralExpression typed &&
+            SqlTypedLiteral.StorageType(typed.LiteralType) is { } declared && declared != type.Storage.Type)
         {
-            DatabaseType? literalType = typed.LiteralType switch
-            {
-                SqlLiteralType.Date => DatabaseType.Date, SqlLiteralType.Time => DatabaseType.Time,
-                SqlLiteralType.Timestamp => DatabaseType.DateTime, SqlLiteralType.TimestampWithTimeZone => DatabaseType.DateTimeOffset,
-                SqlLiteralType.Interval => DatabaseType.TimeSpan, SqlLiteralType.Binary => DatabaseType.Binary, _ => null,
-            };
-            if (literalType is { } declared && declared != type.Storage.Type)
-            {
-                throw new SqlPlanningException("CS05013", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ResolveDefaultLiteralSqlPlanning, columnName, typed.LiteralType, type.Storage.Type), typed.Location);
-            }
+            throw new SqlPlanningException("CS05013", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ResolveDefaultLiteralSqlPlanning, columnName, typed.LiteralType, type.Storage.Type), typed.Location);
         }
         if (!SqlPersistedExpression.IsDefaultLiteral(expression))
         {
@@ -2054,12 +2048,7 @@ internal sealed partial class SqlPlanner
             SqlLiteralExpression { LiteralType: SqlLiteralType.Boolean } => DatabaseType.Boolean,
             SqlLiteralExpression { LiteralType: SqlLiteralType.Integer } literal => evaluator.StaticTypeOf(literal),
             SqlLiteralExpression { LiteralType: SqlLiteralType.Float } => DatabaseType.Decimal,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Date } => DatabaseType.Date,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Time } => DatabaseType.Time,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Timestamp } => DatabaseType.DateTime,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.TimestampWithTimeZone } => DatabaseType.DateTimeOffset,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Interval } => DatabaseType.TimeSpan,
-            SqlLiteralExpression { LiteralType: SqlLiteralType.Binary } => DatabaseType.Binary,
+            SqlLiteralExpression literal => SqlTypedLiteral.StorageType(literal.LiteralType),
             SqlColumnReferenceExpression column => evaluator.ResolveColumnType(column),
             SqlCollateExpression collate => StaticOperandType(collate.Operand, evaluator, boundSubqueries, boundValues),
             SqlCastExpression cast => cast.TargetTypeInfo?.Type ?? evaluator.TryResolveCastTarget(cast)?.Storage.Type,

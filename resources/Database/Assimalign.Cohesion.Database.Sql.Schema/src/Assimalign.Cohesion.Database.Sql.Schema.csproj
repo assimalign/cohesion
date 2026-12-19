@@ -8,6 +8,7 @@
   </ItemGroup>
   <ItemGroup>
     <CohesionProjectReference Include="Assimalign.Cohesion.Database" />
+    <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Language" />
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Types" />
   </ItemGroup>
 </Project>

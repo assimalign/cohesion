@@ -3,9 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 
-using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Types;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 // Deviates from the repo RootNamespace rule per shared-source design: stateless migration
 // DEFAULT admission keeps its owning schema namespace in the engine and SDK task assemblies.
@@ -13,14 +12,12 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
 internal static class SqlMigrationDefaultLiteral
 {
-    private const string carrierTable = "__persisted";
     private const string parserOutOfStackCode = "CS00007";
 
     internal static string? CanonicalDefault(string? text)
     {
         if (text is null) { return null; }
-        if (!TryParse(text, out var expression, out string? problem, out bool outOfStack) ||
-            !TryParse($"({text})", out _, out problem, out outOfStack, useCeiling: true))
+        if (!TryParse(text, out var expression, out string? problem, out bool outOfStack))
         {
             if (outOfStack) { throw SqlMigrationDefaultBindings.InsufficientStack(); }
             throw SqlMigrationDefaultBindings.InvalidDefinition(text, problem);
@@ -50,39 +47,17 @@ internal static class SqlMigrationDefaultLiteral
     internal static bool TryParse(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out SqlExpression? expression,
         out string? problem, out bool outOfStack, bool useCeiling = false)
     {
-        expression = null;
-        // The declaration uses the normal limit; its additional grouping guard uses the
-        // persisted-expression ceiling so the guard adds no declaration nesting restriction.
-        // Options stay local so linked consumers retain no mutable parser state.
-        var statement = new SqlQueryParser(new SqlQueryParserOptions
-        {
-            ExpressionNestingLimit = useCeiling
-                ? SqlQueryParserOptions.MaximumExpressionNestingLimit
-                : SqlQueryParserOptions.DefaultExpressionNestingLimit,
-        }).Parse($"SELECT * FROM {carrierTable} WHERE {text}");
-        var error = statement.Diagnostics.FirstOrDefault(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        expression = useCeiling
+            ? SqlScalarExpressionReader.ParseAtCeiling(text, out var error)
+            : SqlScalarExpressionReader.ParseDeclaration(text, out error);
         outOfStack = error?.Code == parserOutOfStackCode;
-        if (error is not null)
+        if (expression is null)
         {
-            problem = $"{error.Code}: {error.Message}";
-            return false;
-        }
-
-        // Type DDL statements have no scalar children in a DEFAULT expression.
-        if (statement is SqlQueryStatement { SqlExpression: SqlCreateEnumExpression or SqlAlterEnumExpression or SqlDropTypeExpression } ||
-            statement is not SqlQueryStatement { SqlExpression: SqlSelectExpression select } ||
-            select.Where is null || select.IsDistinct || select.Columns.Count != 1 ||
-            select.Columns[0] is not { Expression: SqlStarExpression, Alias: null } ||
-            select.From is not [{ Table: SqlTableReference { TableName: carrierTable, SchemaName: null, Alias: null }, Joins.Count: 0 }] ||
-            select.GroupBy.Count > 0 || select.Having is not null ||
-            select.OrderBy.Count > 0 || select.Limit is not null || select.Offset is not null)
-        {
-            problem = SqlMigrationDefaultBindings.ScalarExpressionRequired;
+            problem = error is null ? SqlMigrationDefaultBindings.ScalarExpressionRequired : $"{error.Code}: {error.Message}";
             return false;
         }
 
         problem = null;
-        expression = select.Where;
         return true;
     }
 
