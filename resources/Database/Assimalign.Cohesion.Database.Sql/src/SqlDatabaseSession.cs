@@ -388,13 +388,14 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             // keeps its own type. Both lead with CS04004.
             throw translated;
         }
-        catch (Exception exception) when (exception is DatabaseException or InsufficientExecutionStackException)
+        catch (Exception exception) when (exception is DatabaseException or InsufficientExecutionStackException
+            or DatabaseTypeException or InvalidOperationException { InnerException: DatabaseTypeException })
         {
             // Share the existing catch slot: an additional catch variable grows the Debug
             // async state machine and allocates another eight bytes on every statement.
-            if (exception is DatabaseException && exception is not SqlEvaluationException { Code: SqlEvaluationException.StatementTooComplexCode })
+            if (exception is not (InsufficientExecutionStackException or SqlEvaluationException { Code: SqlEvaluationException.StatementTooComplexCode }))
             {
-                ThrowLocatedFailure((DatabaseException)exception, request.Statement.SqlExpression);
+                ThrowLocatedFailure(exception, request.Statement.SqlExpression);
                 throw;
             }
             SqlDatabaseEventSource.Log.StatementTooComplex(_database.Name, -1);
@@ -426,24 +427,31 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
             }
             finally
             {
-                // The session retains metrics after execution, but wire buffers belong to delivery.
-                if (_lastStatementMetrics is { } completed)
-                {
-                    completed.ResultPreparation = null;
-                    // EXPLAIN and failures during planning can admit a pattern without entering an execution scope.
-                    SqlJsonPathExecution.RegexCacheFor(completed)?.Dispose();
-                }
+                ReleaseStatementResources(_lastStatementMetrics);
                 try { _database.TableReclamation.ExitStatement(readerEpoch); }
                 finally { ExitExecution(request); }
             }
         }
     }
 
+    // Keep the metrics reference off the Debug async state machine.
+    private static void ReleaseStatementResources(SqlStatementMetrics? completed)
+    {
+        if (completed is null) { return; }
+        // The session retains metrics after execution, but wire buffers belong to delivery.
+        completed.ResultPreparation = null;
+        // EXPLAIN and failures during planning can admit a pattern without entering an execution scope.
+        SqlJsonPathExecution.RegexCacheFor(completed)?.Dispose();
+    }
+
     // Kept outside the async state machine: locating failures adds no successful-statement fields
     // or allocations. Preserve concrete exception contracts and any more specific expression span.
-    private static void ThrowLocatedFailure(DatabaseException failure, SqlQueryExpression expression)
+    private static void ThrowLocatedFailure(Exception original, SqlQueryExpression expression)
     {
-        var original = failure;
+        // The runtime wraps a throwing sort comparer in InvalidOperationException.
+        // Preserve the type system's original failure in either case.
+        var failure = original as DatabaseException ?? new SqlExecutionException(SqlExecutionException.InternalErrorCode,
+            ErrorMessages.StatementTypeFailure, original is DatabaseTypeException ? original : original.InnerException);
         var location = expression.Location;
         if (expression.Text is { } text)
         {
@@ -456,6 +464,10 @@ public sealed partial class SqlDatabaseSession : DatabaseLanguageSession<SqlQuer
                 // Persisted boundaries discard their own locations. This final bound also refuses
                 // malformed locations supplied by application code, without clipping a foreign span.
                 failure = SqlExecutionException.FromPersisted(failure);
+            }
+            else if (failure is SqlExecutionException { InnerException: DatabaseTypeException } execution)
+            {
+                failure = execution.LocateCollationName(text);
             }
         }
         var located = LocateFailure(failure, location, expression is SqlTransactionExpression { SavepointName: not null });

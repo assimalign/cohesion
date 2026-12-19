@@ -9586,9 +9586,29 @@ guards use the same codes without depending on engine-layer types. Each producer
 its diagnostics. Internal execution failures carry CS05060 (XX000). SQL ownership guards
 supply CS03066 (42501), and shared ownership checks default to CK03003. Both preserve
 DatabaseObjectLockedException metadata.
+
+Group key matching can reach a COLLATE clause before expression validation, both when
+matching an expression to a GROUP BY key and when reusing a whole key containing a
+volatile aggregate input. Both sides use the planner's ordinary collation lookup. An unknown
+name gets CS01052 (42704) at the identifier, including its quotes. A loaded persisted
+expression that loses its collation keeps CS06058 (XX001).
+
+VALUES and LAG/LEAD retain the array element type when coercing an untyped string.
+Malformed array literals keep CS02096. A quantified comparison cannot infer a spatial
+array from a geometry or geography operand (CS05057). Malformed text and incomplete
+spatial values encountered while encoding a stored row or index key use CS02022.
+
 The session uses its existing catch slot to attach the enclosing statement span to unlocated
 diagnostics, retaining a more precise current-statement expression span and concrete constraint/catalog/ownership
-exception types. Already translated storage failures and aborted-transaction refusals retain
+exception types. After storage and transaction classification, a DatabaseTypeException that
+has no more specific SQL diagnostic becomes a SqlExecutionException with CS05060 (XX000)
+and the original type error as its inner exception. This includes a type error wrapped by a
+runtime sort. Text, parameterized and typed execution and COPY TO share this boundary.
+The wire sends ExecutionFailure followed by Ready, so the same session can continue.
+Malformed incoming parameters remain terminal protocol violations. Result encoding keeps
+its separate CS05045 handling.
+
+Already translated storage failures and aborted-transaction refusals retain
 their exact exception identity and recorded cause (#1364). Open-time failures have no statement span. DEFAULT wrappers retain the inner
 carrier and cause. Persisted CHECK/DEFAULT bindings and evaluations discard synthetic offsets before
 statement fallback, as does compiled CHECK provisioning; numeric containment alone cannot establish provenance.

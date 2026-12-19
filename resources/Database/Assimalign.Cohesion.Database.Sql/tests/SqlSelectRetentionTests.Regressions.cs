@@ -51,10 +51,12 @@ public sealed partial class SqlSelectRetentionTests
                 calls.Clear();
 
                 // Act
-                await Should.ThrowAsync<DatabaseTypeException>(async () =>
+                var failure = await Should.ThrowAsync<DatabaseException>(async () =>
                     await session.ExecuteAsync(shape.Item1, parameters, CancellationToken.None));
 
                 // Assert: hashing follows every projection at base, including LIMIT 0.
+                failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05060");
+                failure.InnerException.ShouldBeOfType<DatabaseTypeException>();
                 calls.ShouldBe([1L, 2L, 3L], shape.Item1);
                 (await Rows(session, "SELECT nextval('s')")).ShouldBe([[shape.Item2]]);
             }

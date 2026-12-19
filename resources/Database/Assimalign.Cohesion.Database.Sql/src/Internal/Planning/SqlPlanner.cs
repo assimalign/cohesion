@@ -1371,6 +1371,13 @@ internal sealed partial class SqlPlanner
         return SqlDefinitionBinder.FunctionCalls(expression, scope);
     }
 
+    private static Collation ResolveExpressionCollation(SqlCollateExpression collate)
+    {
+        try { return Collation.FromName(collate.CollationName); }
+        catch (DatabaseTypeException failure)
+        { throw new SqlExecutionException(SqlExecutionException.UndefinedObjectCode, failure.Message, failure, collate.Location); }
+    }
+
     /// <summary>Validates the column override without changing inherited database defaults.</summary>
     private static Collation? ResolveColumnCollation(SqlColumnDefinition definition, DatabaseTypeInfo type)
     {
@@ -1792,9 +1799,7 @@ internal sealed partial class SqlPlanner
             case SqlParameterExpression parameter when !evaluator.TryGetParameterValue(parameter, out _):
                 throw new SqlPlanningException("CS01020", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.EvaluatorMissingParameterSqlPlanning, parameter.ParameterName[1..]), parameter.Location);
             case SqlCollateExpression collate:
-                try { Collation.FromName(collate.CollationName); }
-                catch (DatabaseTypeException failure)
-                { throw new SqlExecutionException(SqlExecutionException.UndefinedObjectCode, failure.Message, failure, collate.Location); }
+                ResolveExpressionCollation(collate);
                 break;
             case SqlCastExpression cast:
                 ValidateCast(cast, evaluator, boundSubqueries, boundValues);
