@@ -174,6 +174,8 @@ internal sealed partial class SqlExpressionEvaluator
         collation = default;
         var type = StaticTypeOf(syntax.Operand);
         if (type == DatabaseType.Array) { throw ArrayOperandError(syntax.Operand); }
+        // A string literal takes its array element type from the comparison operand.
+        if (syntax.Array is SqlLiteralExpression { LiteralType: SqlLiteralType.String }) { SqlSpatial.RequireComparable(type); }
         var element = RequireArray(syntax.Array, new DatabaseTypeInfo(type == DatabaseType.Null ? DatabaseType.String : type));
         var operand = Bind(syntax.Operand, out SqlCollationCandidate leftCollation);
         var array = ApplyArrayType(syntax.Array, Bind(syntax.Array, out SqlCollationCandidate rightCollation), element);

@@ -79,7 +79,8 @@ public sealed partial class SqlCatalog
 
     private const int tableExtensionVersion = 10;
     private const int indexExtensionVersion = 4;
-    private const int postingExtensionVersion = 5;
+    private const int fullTextExtensionVersion = 5;
+    private const int spatialExtensionVersion = 6;
 
     private static readonly Encoding _strictUtf8 = new UTF8Encoding(
         encoderShouldEmitUTF8Identifier: false,
@@ -973,7 +974,7 @@ public sealed partial class SqlCatalog
             foreach (string column in index.Dependencies)
             {
                 var field = table.FindColumn(column);
-                if (field is not null && SqlSpatialModifier.IsSpatial(field.Type.Type) &&
+                if (index.Spatial is null && field is not null && SqlSpatialModifier.IsSpatial(field.Type.Type) &&
                     index.ColumnNames.Contains(column, StringComparer.OrdinalIgnoreCase))
                 {
                     throw new SqlCatalogException("CS05057", ErrorMessages.SpatialComparison);
@@ -2133,14 +2134,27 @@ public sealed partial class SqlCatalog
         }
 
         AppendOwnership(ref writer, index.Owner, index.OwningSchema);
-        writer.AppendInt32(index.Analyzer is not null ? postingExtensionVersion : indexExtensionVersion).AppendBoolean(index.IsPrimaryKey);
+        writer.AppendInt32(index.Posting switch
+        {
+            SqlCatalogSpatial => spatialExtensionVersion,
+            SqlCatalogAnalyzer => fullTextExtensionVersion,
+            _ => indexExtensionVersion,
+        }).AppendBoolean(index.IsPrimaryKey);
         AppendOptionalString(ref writer, index.Predicate);
         writer.AppendInt32(index.PredicateColumns.Count);
         foreach (string column in index.PredicateColumns) { writer.AppendString(column, Collation.Binary); }
         writer.AppendInt32(index.PredicateFunctionCalls.Count);
         foreach (string call in index.PredicateFunctionCalls) { writer.AppendString(call, Collation.Binary); }
         foreach (var order in index.KeyOrders) { writer.AppendInt8((sbyte)order); }
-        if (index.Analyzer is { } descriptor)
+        if (index.Spatial is { } spatial)
+        {
+            writer.AppendBoolean(spatial.Extent.HasValue);
+            if (spatial.Extent is { } box)
+            {
+                writer.AppendFloat64(box.XMin).AppendFloat64(box.YMin).AppendFloat64(box.XMax).AppendFloat64(box.YMax);
+            }
+        }
+        else if (index.Analyzer is { } descriptor)
         {
             writer.AppendString(descriptor.Name, Collation.Binary).AppendInt32(descriptor.Version).AppendBoolean(descriptor.FoldAccents);
         }
@@ -2167,7 +2181,7 @@ public sealed partial class SqlCatalog
 
         var (owner, owningSchema) = ReadOwnership(ref reader);
         int version = reader.ReadInt32();
-        if (version is not (indexExtensionVersion or postingExtensionVersion))
+        if (version is not (indexExtensionVersion or fullTextExtensionVersion or spatialExtensionVersion))
         {
             throw new SqlCatalogException("CS06060", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlCatalogDecodeIndexSqlCatalog, version));
         }
@@ -2181,11 +2195,22 @@ public sealed partial class SqlCatalog
         for (int i = 0; i < calls; i++) { functionCalls.Add(reader.ReadString(out _)); }
         var keyOrders = new SqlCatalogIndexKeyOrder[columnCount];
         for (int i = 0; i < columnCount; i++) { keyOrders[i] = (SqlCatalogIndexKeyOrder)reader.ReadInt8(); }
-        SqlCatalogAnalyzer? analyzer = null;
+        SqlPostingOptions? posting = null;
         string[] includedColumns = [];
-        if (version == postingExtensionVersion)
+        if (version == spatialExtensionVersion)
         {
-            analyzer = new SqlCatalogAnalyzer(reader.ReadString(out _), reader.ReadInt32(), reader.ReadBoolean());
+            (double XMin, double YMin, double XMax, double YMax)? extent = reader.ReadBoolean()
+                ? (reader.ReadFloat64(), reader.ReadFloat64(), reader.ReadFloat64(), reader.ReadFloat64()) : null;
+            if (isUnique || predicate is not null || columnCount != 1 || keyOrders[0] != 0 ||
+                extent is { } box && (!double.IsFinite(box.XMin) || !double.IsFinite(box.YMin) ||
+                    !double.IsFinite(box.XMax) || !double.IsFinite(box.YMax) || box.XMin >= box.XMax || box.YMin >= box.YMax))
+            { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
+            posting = new SqlCatalogSpatial(extent);
+        }
+        else if (version == fullTextExtensionVersion)
+        {
+            var analyzer = new SqlCatalogAnalyzer(reader.ReadString(out _), reader.ReadInt32(), reader.ReadBoolean());
+            posting = analyzer;
             if (isUnique || predicate is not null || columnCount is < 1 or > 32 || analyzer.FoldAccents ||
                 columns.Distinct(StringComparer.OrdinalIgnoreCase).Count() != columnCount || keyOrders.Any(order => order != 0))
             { throw new SqlCatalogException("CS06059", ErrorMessages.IndexRegistrationInvalid); }
@@ -2207,7 +2232,7 @@ public sealed partial class SqlCatalog
         try
         {
             return new SqlCatalogIndex(tableObjectId, name, columns, isUnique, owner, owningSchema, isPrimaryKey,
-                predicate, predicateColumns, functionCalls, keyOrders) { IncludedColumns = includedColumns, Analyzer = analyzer };
+                predicate, predicateColumns, functionCalls, keyOrders) { IncludedColumns = includedColumns, Posting = posting };
         }
         catch (SqlCatalogException failure) when (failure.Diagnostics.Any(diagnostic => diagnostic.Code == "CS03086"))
         {

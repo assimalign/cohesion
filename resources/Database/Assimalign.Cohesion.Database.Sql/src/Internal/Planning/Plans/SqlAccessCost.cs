@@ -6,7 +6,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>Transient alternatives and bounded probe evidence; never persisted.</summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlAccessCost")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlAccessCost.DebugView))]
-internal sealed class SqlAccessCost
+internal class SqlAccessCost
 {
     internal SqlAccessCost(IReadOnlyList<SqlIndexSeekPath> alternatives)
     {
@@ -23,4 +23,21 @@ internal sealed class SqlAccessCost
             _ = value;
         }
     }
+}
+
+// Keep the evidence for either winner on the statement's access path.
+// Ordinary seeks keep the same cost object size, and unique lookups need no object.
+internal sealed class SqlSpatialComparisonCost : SqlAccessCost
+{
+    internal SqlSpatialComparisonCost(BTreeRangeCount estimate, long spatialCount, bool stoppedEarly, double? fallback) : base([])
+    {
+        Estimate = estimate;
+        SpatialCount = spatialCount;
+        StoppedEarly = stoppedEarly;
+        FallbackEstimate = fallback;
+    }
+
+    internal long SpatialCount { get; }
+    internal bool StoppedEarly { get; }
+    internal double? FallbackEstimate { get; }
 }

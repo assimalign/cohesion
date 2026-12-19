@@ -34,9 +34,17 @@ public sealed partial class SqlTruncatePublicationTests
         for (int i = 0; i < 100; i++) { foreach (var table in tables) { database.Catalog.IsTruncatedTable(table).ShouldBe(truncate); } }
 
         // Act: isolate the extra per-binding check from the join's existing buffers and locks.
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 1000; i++) { foreach (var table in tables) { _ = database.Catalog.IsTruncatedTable(table); } }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        // Keep the minimum of three equal rounds, as the other allocation probes do: the first
+        // contended entry of the catalog lock (the background reclamation lane takes it too)
+        // inflates the lock once and charges that allocation to this thread. A per-call
+        // allocation shows in every round (2,000 calls a round), never in only one.
+        long allocated = long.MaxValue;
+        for (int round = 0; round < 3; round++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 1000; i++) { foreach (var table in tables) { _ = database.Catalog.IsTruncatedTable(table); } }
+            allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
         _output.WriteLine($"retired={truncate}; join retirement check bytes/1000={allocated}");
 
         // Assert

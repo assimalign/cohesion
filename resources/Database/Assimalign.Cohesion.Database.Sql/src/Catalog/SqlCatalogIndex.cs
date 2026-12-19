@@ -7,8 +7,6 @@ using Assimalign.Cohesion.Database.Sql.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Catalog;
 
-internal sealed record SqlCatalogAnalyzer(string Name, int Version, bool FoldAccents);
-
 /// <summary>
 /// The catalog's description of one secondary index: name, owning table, ordered
 /// key columns, uniqueness and optional row predicate. The physical tree identity (root page id) is not
@@ -99,8 +97,10 @@ public sealed class SqlCatalogIndex
     /// </summary>
     public IReadOnlyList<string> ColumnNames { get; }
 
-    internal SqlCatalogAnalyzer? Analyzer { get; init; }
-    internal IndexKind Kind => Analyzer is null ? IndexKind.BTree : IndexKind.Posting;
+    internal SqlPostingOptions? Posting { get; init; }
+    internal SqlCatalogAnalyzer? Analyzer => Posting as SqlCatalogAnalyzer;
+    internal SqlCatalogSpatial? Spatial => Posting as SqlCatalogSpatial;
+    internal IndexKind Kind => Posting is null ? IndexKind.BTree : IndexKind.Posting;
 
     internal const int MaxCoveringIndexColumns = 32;
 
@@ -138,7 +138,7 @@ public sealed class SqlCatalogIndex
 
     internal SqlCatalogIndex WithTableObjectId(ulong tableObjectId)
         => new SqlCatalogIndex(tableObjectId, Name, ColumnNames, IsUnique, Owner, OwningSchema, IsPrimaryKey,
-            Predicate, PredicateColumns, PredicateFunctionCalls, KeyOrders) { IncludedColumns = IncludedColumns, Analyzer = Analyzer };
+            Predicate, PredicateColumns, PredicateFunctionCalls, KeyOrders) { IncludedColumns = IncludedColumns, Posting = Posting };
 
     internal bool RetiresOnColumnDrop(string columnName)
         => IncludedColumns.Count != 0 && IncludedColumns.Contains(columnName, StringComparer.OrdinalIgnoreCase) ||

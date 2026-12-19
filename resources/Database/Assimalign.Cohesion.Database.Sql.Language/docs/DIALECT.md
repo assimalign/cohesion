@@ -21,6 +21,8 @@ coordinates without transforming them. Planar SRID 0 remains distinct.
 For table columns, `INFORMATION_SCHEMA.COLUMNS.DATA_TYPE` reports
 `GEOGRAPHY(POINT,4326)` for `GEOGRAPHY(POINT)`, `GEOGRAPHY(POINT,0)`
 and `GEOGRAPHY(POINT,4326)`. Bare `GEOGRAPHY` stays unmodified.
+Constrained geometry columns likewise report the declared kind and any SRID,
+including `GEOMETRY(POINT,0)`. Bare `GEOMETRY` stays unmodified.
 
 A domain such as `CREATE DOMAIN pt AS GEOMETRY(POINT,4326)` keeps both
 constraints. A SQL domain over that domain inherits them too. Assignments,
@@ -68,8 +70,11 @@ selects the PostGIS mean-radius sphere. Geography edges are minor great-circle
 arcs and rings enclose the smaller region.
 
 Spatial values have no SQL comparison or ordering. This includes `=`, `<>`,
-ordered comparisons, `DISTINCT`, `GROUP BY`, set operations including `UNION ALL`,
+ordered comparisons, `DISTINCT`, `GROUP BY`, `UNION`, `INTERSECT`, `EXCEPT`,
 `ORDER BY`, window `PARTITION BY`, `MIN`, `MAX`, B-tree keys, primary keys and unique keys.
+`UNION ALL` appends rows without comparing values. A result column keeps its subtype
+and SRID when both operands declare the same pair. Otherwise it has the plain
+spatial type. `INTERSECT ALL` and `EXCEPT ALL` still compare rows and are refused.
 A spatial window partition key fails at planning with `CS05057` even on an empty table. Order by
 a numeric measure such as `position <-> ST_Point(0,0)` instead.
 
@@ -96,8 +101,65 @@ Cohesion matches PostGIS in assigning SRID 4326 to geography with SRID 0.
 - PostGIS can implicitly convert between some argument types. Cohesion requires one family per pair and an explicit cast to change families.
 - PostGIS geography `<->` uses the sphere. Cohesion uses the same WGS84 spheroid as two-argument geography distance.
 - PostGIS computes geocentric boxes for geography. Cohesion refuses nonempty non-point geography pairs for `&&` because the shared library has no such envelope.
-- PostGIS supports spatial comparisons, grouping and indexes. Cohesion refuses spatial comparisons, grouping, set operations and B-tree keys. There is no spatial index.
+- PostGIS supports spatial comparisons and grouping. Cohesion refuses them and spatial B-tree keys.
 - PostGIS can store large shapes out of line. Cohesion limits each complete SQL row to 8092 bytes.
+
+## Spatial indexes
+
+```sql
+CREATE INDEX [IF NOT EXISTS] name ON t USING SPATIAL (col)
+    [WITH (xmin = n, ymin = n, xmax = n, ymax = n)]
+```
+
+`SPATIAL`, `xmin`, `ymin`, `xmax` and `ymax` remain identifiers. Use one
+stored GEOMETRY or GEOGRAPHY column, including a domain over either type
+(CS05111 for other types). UNIQUE, multiple keys, expressions, ASC, DESC,
+NULLS, INCLUDE, WHERE and unknown, duplicate or nonliteral options are syntax
+errors (CS00003). Specify all four finite numeric bounds in any order, with
+xmin < xmax and ymin < ymax. A partial, nonfinite or inverted box also fails
+with CS00003.
+
+GEOMETRY requires a declared SRID (CS05112). Zero counts. The closed extent
+is required except at SRID 4326, where omission means (-180 -90, 180 90).
+A shape can extend beyond the box. GEOGRAPHY uses the whole sphere at 4326
+and accepts no box. A missing required box or a box on geography gives CS05113.
+
+PostGIS uses `USING GIST` and supports operator classes. Here only
+`USING SPATIAL` selects a spatial index and there are no operator classes.
+SQL Server requires a geometry bounding box and takes none for geography.
+Cohesion allows the planar 4326 default and uses the four WITH options above.
+
+A top-level AND term in WHERE can put the indexed column
+on either side of `ST_Intersects`, `ST_Contains`, `ST_Within`, `ST_Covers`,
+`ST_DWithin` or planar `&&`. Supply a literal or parameter for the other
+shape. Geography distance accepts both values of `use_spheroid`. Candidate
+rows are checked for visibility and the complete WHERE condition is applied.
+
+For SELECT, subqueries and join inputs, a unique B-tree seek wins when
+WHERE binds every key by equality to a literal or parameter. Otherwise,
+if WHERE narrows the chosen B-tree, SQL compares its range count with the
+spatial posting count bound. An incomplete B-tree count is extended once
+before it can beat the spatial index. The smaller count wins, using the
+planner's estimate if the extension hits a resource limit. Ties keep the
+B-tree. An eligible spatial index wins over a scan or an unbounded index.
+
+EXPLAIN shows SpatialIndexScan or explains why the spatial index was
+unused. It identifies a unique seek or shows both counts when comparing
+indexes. A count marked `>=` is a lower bound.
+EXPLAIN ANALYZE also reports overflow_candidates. The exact plan handles
+mismatched SRIDs (checked again for each parameter binding), NULL, empty or
+invalid inputs, a negative or nonfinite distance, an invalid spheroid option,
+a whole-domain covering, a query that could exceed the ST_Covers collection
+budget, an unavailable snapshot or a conjunct that might otherwise hide a
+row error. Existing binding errors still apply. Geography `&&` always uses
+exact evaluation, including the unsupported non-point case. Neither
+`ORDER BY col <-> shape LIMIT k` nor `ORDER BY ST_Distance(col, shape) LIMIT k`
+uses a nearest-neighbour lookup. Both sort exact distances.
+
+`COHESION_SCHEMA.INDEXES` shows `SPATIAL` for geography or
+`SPATIAL (xmin ymin, xmax ymax)` with the effective geometry bounds in
+DIRECTION. NULL_PLACEMENT is NULL. Drop the index before dropping its column
+or removing a declared planar SRID.
 
 ## Set-operation and nested-loop spooling (#1789)
 
@@ -616,7 +678,7 @@ Canonical SQL omits ASC, ASC's NULLS FIRST and DESC's NULLS LAST. PRIMARY KEY an
 constraint column lists reject these options with CS00003. Index expressions remain excluded. The profile adds CREATE INDEX KEY ORDER (+1 declared clause).
 
 Format 36 introduced ASC NULLS FIRST as the default key order (#1787). Current
-catalog/record-space format 49 stores each key’s effective order in B-tree index extension 4.
+catalog/record-space format 50 stores each key’s effective order in B-tree index extension 4.
 Compiled schema v13 carries KeyOrders. The language, catalog and compiled enums use zero for
 ASC NULLS FIRST; an omitted or zero-filled KeyOrders vector has that default. PRIMARY KEY and
 UNIQUE-constraint indexes also take it. Format 41 and earlier databases and v11 and earlier
@@ -806,7 +868,7 @@ NULL-containing partial keys neither conflict nor take uniqueness locks, includi
 `COHESION_SCHEMA.INDEXES` exposes the canonical predicate in the nullable PREDICATE column.
 Views over this relation retain that text. Partial unique indexes are excluded from
 TABLE_CONSTRAINTS because their uniqueness is conditional.
-Current SQL record-space format is 49 and compiled-schema format is v13; earlier files and
+Current SQL record-space format is 50 and compiled-schema format is v13; earlier files and
 artifacts are refused with the existing coded format gates and no upgrade reader.
 
 
@@ -877,7 +939,7 @@ ON DELETE and ON UPDATE can appear in either order, once each; omitted actions i
 mean NO ACTION. Canonical constraint SQL renders ON DELETE before ON UPDATE. Duplicate actions
 and incomplete actions report CS00003. Action column lists remain CK00001.
 
-Catalog format 49 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
+Catalog format 50 and compiled-schema v13 retain OnUpdate; INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS
 and views over it report the stored UPDATE_RULE. CompiledSchemaConstraint exposes the action;
 the typed References builder keeps its existing declaration and defaults update metadata to NO ACTION.
 Declared provisioning scripts may carry the SQL clause and persistent views over its metadata.
@@ -1997,7 +2059,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `DROP TABLE` | Supported | `IF EXISTS`; returns after catalog unpublication, with page reclamation asynchronous after older readers finish; the name may be recreated immediately |
 | `CREATE SCHEMA` | Supported subset, measured | `CREATE SCHEMA [IF NOT EXISTS] name` persists an empty SQL namespace; AUTHORIZATION and nested schema elements report named `CK00001` errors. Namespace names compare without case and keep their stored spelling. |
 | `DROP SCHEMA` | Supported subset, measured | `DROP SCHEMA [IF EXISTS] name [RESTRICT \| CASCADE]`; omission means RESTRICT. CASCADE removes contained tables/indexes and incoming foreign keys atomically, retaining external child tables. Compiled ownership blocks the operation. `dbo` cannot be dropped. |
-| `CREATE INDEX` | Supported | `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<column> [ASC \| DESC] [NULLS FIRST \| LAST] [, ...]) [INCLUDE (<column> [, ...])] [WHERE <predicate>]`. See [Included columns](#included-columns) for payload limits and [Full-text search](#full-text-search) for USING FULLTEXT. |
+| `CREATE INDEX` | Supported | `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<column> [ASC \| DESC] [NULLS FIRST \| LAST] [, ...]) [INCLUDE (<column> [, ...])] [WHERE <predicate>]`. See [Included columns](#included-columns) for payload limits and [Full-text search](#full-text-search) for USING FULLTEXT. See [Spatial indexes](#spatial-indexes) for USING SPATIAL. |
 | `DROP INDEX` | Supported | `DROP INDEX [IF EXISTS] <name> ON <table>` — the `ON <table>` qualifier is required: index names are scoped per table |
 | `CASE` | Supported, measured | Simple and searched forms, multiple branches, `ELSE`, implicit null result, and row expressions; alternatives resolve one common type, with ELSE considered first. Incompatible declared alternatives refuse with CS02080 (42804/42846), including skipped branches; see the common-type contract below (#1788). |
 | `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
@@ -2926,7 +2988,7 @@ conformance corpus covers owner retention, constraint failures, mixed publicatio
 SQL format 35 introduced separate tree ownership and durable per-table classification; format 34
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
 introduced the Joint/ kind-9 meaning. Format 37 introduced mandatory joint publication for every deferred
-job. Current format 49
+job. Current format 50
 stores history in kind 3 and one registration per index in kind 16. Table extension 10
 carries constraint timing and stored generation metadata. Posting indexes record the analyzer
 descriptor. A different version reports CS06041 before any write. Compiled schemas use v13.
@@ -3526,7 +3588,7 @@ copied on delivery, as are unmatched LEFT outer values used in multiple results.
 
 Capability preflight skips advertised clauses and reports the first unadvertised
 one. USING and LATERAL can precede a located refusal for FOR KEY SHARE. MERGE INTO ... USING
-binds and explains; DELETE ... USING executes; CREATE INDEX ... USING accepts FULLTEXT.
+binds and explains. DELETE ... USING executes. CREATE INDEX ... USING accepts FULLTEXT and SPATIAL.
 
 ## MERGE syntax, binding and execution (#1715, SQ-M1/SQ-M2/SQ-M3)
 
@@ -3646,7 +3708,7 @@ optimizer/path/joinrels.c:1165-1179 in the local reference clone.
 ## Catalog size limits
 
 A single catalog record can hold **8,092 encoded bytes**. The following limits
-apply in SQL storage format 49. Name lengths, quoting, expressions and other
+apply in SQL storage format 50. Name lengths, quoting, expressions and other
 metadata affect encoded sizes.
 
 | Metadata | How the catalog stores it | Limit from a single record |
@@ -3783,7 +3845,7 @@ database is refused too. Format 6 (#1241) keeps format 5's rows and index trees
 but records each table's dropped-column positions in the catalog and decodes
 rows through them, so a format-5 database is refused too. The engine has no
 upgrade path (#1152). It refuses to
-open a database on any format except 49 with an error that names
+open a database on any format except 50 with an error that names
 the database, the format it found and the format it supports. The check reads
 only the database's catalog and runs before the engine opens the data files, so
 a refused open never touches them. If either journal needs replay, catalog and data format checks use Storage's
@@ -3795,7 +3857,7 @@ its data with the engine that wrote it (which can still open it), drop the
 database (`DropDatabaseAsync`), create it again and reload the data. An existing
 database requires its format marker. Only a proven interrupted creation may finish
 initializing its catalog.
-Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 49, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
+Format 29 added owned-sequence metadata to format 28's shared sequence records and retained TYPE default assignment coercion. Format 30 added foreign-key ON UPDATE metadata; new databases use format 50, storing canonical JSONB values, structural index keys, foreign-key timing and per-index owners and retaining partial predicates and directed keys and fencing SQL/JSON function spelling; earlier files are refused. Recoverable table rewrite and dropped-ordinal compaction (#1265) reuse its existing records and TRUNCATE publication contract. SqlDatabase.RewriteTableAsync is a C# maintenance operation on the provisioning worker; it adds no SQL statement. Read-only snapshots retain the original layout until they end. Writers bound to a retired table, including old snapshot transactions reading it inside DML, abort retryably with CS04006; retry the entire transaction. FK probes against a replacement their probe snapshot cannot see also abort with CS04006, including after a parent rename. Empty DML input, MATCH SIMPLE null keys and self-keys satisfied by the same input do not probe a parent and do not trigger this refusal. Read-committed ON CONFLICT checks its refreshed probe snapshot after arbitration. Format 26 fenced changed temporal DEFAULT and frozen missing-value text (#1422). Format 25 admits distinct predicates, Boolean tests and LIKE ESCAPE in persisted expressions and views; format 24 admits explicit NULL placement in
 stored view bodies; earlier formats are refused at open, with no upgrade reader.
 
 The catalog stores one kind-8 record for the SQL format marker.
@@ -4941,7 +5003,7 @@ Columns below are listed in `SELECT *` order.
 | `INFORMATION_SCHEMA.KEY_COLUMN_USAGE` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION` | One row per primary, unique, or foreign-key column, in constraint order |
 | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `UNIQUE_CONSTRAINT_CATALOG`, `UNIQUE_CONSTRAINT_SCHEMA`, `UNIQUE_CONSTRAINT_NAME`, `MATCH_OPTION`, `UPDATE_RULE`, `DELETE_RULE` | Foreign keys with the referenced key identity; `MATCH_OPTION = 'NONE'`; update and delete rules report the stored `RESTRICT`, `CASCADE`, `NO ACTION`, `SET NULL` or `SET DEFAULT` action. Omitted SQL actions default to `NO ACTION` |
 | `INFORMATION_SCHEMA.CHECK_CONSTRAINTS` | `CONSTRAINT_CATALOG`, `CONSTRAINT_SCHEMA`, `CONSTRAINT_NAME`, `CHECK_CLAUSE` | Explicit checks; `CHECK_CLAUSE` is the persisted canonical predicate (see [Persisted definitions are canonical](#persisted-definitions-are-canonical)) |
-| `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column, DESC or NULL for a B-tree key, and FULLTEXT with the configuration name for a full-text key. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
+| `COHESION_SCHEMA.INDEXES` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `INDEX_NAME`, `COLUMN_NAME`, `ORDINAL_POSITION`, `IS_UNIQUE`, `IS_PRIMARY_KEY`, `PREDICATE`, `DIRECTION`, `NULL_PLACEMENT` | One row per key followed by one row per included column in declaration order. DIRECTION is INCLUDE for a payload column, DESC or NULL for a B-tree key, FULLTEXT with the configuration name for a full-text key, SPATIAL for geography, or SPATIAL (xmin ymin, xmax ymax) for geometry. NULL_PLACEMENT is LAST for ASC NULLS LAST, FIRST for DESC NULLS FIRST and NULL otherwise |
 | `COHESION_SCHEMA.OBJECT_OWNERSHIP` | `TABLE_CATALOG`, `TABLE_SCHEMA`, `TABLE_NAME`, `OBJECT_TYPE`, `OBJECT_NAME`, `OWNER`, `OWNING_SCHEMA` | One row per table, view, index, SQL namespace, SQL-defined function overload, SQL-defined domain, enum type, and sequence. |
 | `COHESION_SCHEMA.FUNCTIONS` | `FUNCTION_NAME`, `FUNCTION_KIND`, `PARAMETER_TYPES`, `PARAMETER_COUNT`, `RETURN_TYPE`, `VOLATILITY`, `NULL_BEHAVIOR`, `IS_BUILT_IN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA` | This Cohesion extension lists one row per function overload in the engine's catalog and one per special form. Built-ins come first in registration order. `FUNCTION_KIND` is `SCALAR`, `TABLE`, `AGGREGATE` or `SPECIAL FORM`. A SQL-defined set-returning function has kind TABLE and its canonical TABLE or SETOF declaration in `RETURN_TYPE`. The separate built-in table function registry has no rows here. `PARAMETER_TYPES` lists the parameter types (`TEXT ...` for a variadic tail, `*` for an aggregate called as `name(*)`, empty for none). `VOLATILITY` is `IMMUTABLE`, `STABLE` or `VOLATILE` for a scalar or SQL table function and NULL for an aggregate, which is never folded or admitted in a CHECK. `NULL_BEHAVIOR` is `RETURNS NULL ON NULL INPUT` or `CALLED ON NULL INPUT`. A special form's type, count, volatility and NULL-behavior columns are NULL. Native rows are frozen at engine build. SQL-defined rows come from the statement catalog image. |
 | `COHESION_SCHEMA.TYPES` | `TYPE_NAME`, `BASE_TYPE`, `IS_DOMAIN`, `IS_SQL_DEFINED`, `OWNER`, `OWNING_SCHEMA`, `ALIASES` | Built-in types and domains plus SQL domains and enums in the catalog image |
@@ -5461,7 +5523,7 @@ and `parse_expr.c:2541-2560,3085-3105`.
 
 These forms are storable in CHECK, parenthesized DEFAULT, domain definitions,
 SQL function bodies and views. Canonical CHECK text is exposed by
-INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 49 refuses older files;
+INFORMATION_SCHEMA.CHECK_CONSTRAINTS. SQL record-space format 50 refuses older files;
 there is no upgrade reader. No named clause is added; the profile count does not change.
 ESCAPE and UNKNOWN stay contextual. ISNULL and NOTNULL are recognized in
 postfix position and refused with one CK00001; explicit AS aliases and ordinary
@@ -5688,7 +5750,7 @@ seeks use this structural order. GROUP BY and DISTINCT can return a stored spell
 their input equivalence class. They keep the first representative encountered by the
 execution plan. PostgreSQL also permits an input representative, with its choice depending
 on its plan. WHERE equality and range bounds can use a JSONB index regardless of the scale
-in the search value. The structural key cannot reconstruct display scale. SQL format 49
+in the search value. The structural key cannot reconstruct display scale. SQL format 50
 stores the normalized text and the new index key bytes. Older files, including format 41,
 are refused with CS06041. InMemory and TCP deliver JSONB as canonical UTF-8 in the existing
 binary cell. JSON keeps its raw text and its engine-defined text comparison with the
@@ -7815,7 +7877,7 @@ and carry an empty call list. Call vectors were introduced in format 10. Table, 
 and column identities use the existing dependency list in the function record.
 Set-returning definitions keep the canonical TABLE or SETOF declaration in the
 function's existing return type field and the SELECT in the body field.
-The current record-space format is 49, with no compatibility reader.
+The current record-space format is 50, with no compatibility reader.
 Format 28 adds the internal sequence definition and reservation records (#1717). Relation-name
 collisions involving an existing sequence use CS03070 (42P07), as sequence creation does for any
 occupied relation name; the diagnostic names the existing kind. Table-on-table collisions retain
@@ -7994,7 +8056,7 @@ SQL does not infer it from a CLR exception type. This follows PostgreSQL datetim
 REAL and DOUBLE text retain CS02022 / 22P02 for malformed input and CS02002 / 22003
 for overflow/underflow. Floating assignment rejects 1,000 and overflowing 1e400, as CAST does.
 
-Catalog format 49 and compiled-schema v13 refuse earlier definitions rather than reinterpret
+Catalog format 50 and compiled-schema v13 refuse earlier definitions rather than reinterpret
 retained default text. Format-25 INTERVAL defaults such as '12' (formerly days) and
 '2.03:04:05.1234567' are never rebound by this engine. A catalog refusal carries CS06041;
 a schema refusal uses InvalidDocument at schema.format. Export with the writing engine,
@@ -8058,8 +8120,8 @@ without a separate wire field. Results are returned only after the complete stat
 ### Probe costs and SELECT analysis (#1522, D3)
 
 No persisted statistics or standalone ANALYZE maintenance exists. Candidate index ranges are
-counted under the statement snapshot with limits of 512 physical entries and 32 page visits;
-invisible entries and the stopping key consume physical work. An unfinished count is a lower
+counted under the statement snapshot with initial limits of 512 physical entries and 32 page visits.
+Invisible entries and the stopping key consume physical work. An unfinished count is a lower
 bound, explicitly labelled in EXPLAIN. A selected index range of at most 16 candidates needs
 no base-table count. Join estimates are collected only for hash or competing index choices;
 complete unique probes need none. Counting uses the tree read latch and validates catalog

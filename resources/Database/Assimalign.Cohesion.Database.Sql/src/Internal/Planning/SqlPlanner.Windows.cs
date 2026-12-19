@@ -212,7 +212,10 @@ internal sealed partial class SqlPlanner
                 }
                 var source = scope.StaticTypeOf(window.Function.Arguments[index]);
                 if (source == type || source == DatabaseType.Null) { return; }
-                var target = SqlType.ForStorage(new DatabaseTypeInfo(type));
+                var storage = type == DatabaseType.Array
+                    ? scope.NavigationArrayType(window) ?? throw SqlArray.Invalid().At(window.Location)
+                    : new DatabaseTypeInfo(type);
+                var target = SqlType.ForStorage(storage);
                 var cast = new SqlBoundCast(arguments[index], target.Name, target, _functions.Types.ResolveCasts(null, target),
                     _functions.Database, _catalog.DefaultCollation, sourceType: source);
                 arguments[index] = window.Function.Arguments[index] is SqlLiteralExpression { LiteralType: SqlLiteralType.String } literal
