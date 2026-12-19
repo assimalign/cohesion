@@ -140,7 +140,7 @@ internal static class Program
         "LEFT JOIN customers c ON b.Id = c.Id AND c.Id = 1 ORDER BY a.Id";
 
     private const string fullGroup = "SELECT Id, COUNT(*) FROM customers a FULL JOIN (SELECT CAST(3 AS BIGINT) AS Id) b USING(Id) GROUP BY Id ORDER BY Id";
-    private const string fullJoin = "SELECT Id, a.Id, b.Id FROM customers a FULL JOIN (SELECT CAST(3 AS BIGINT) AS Id) b USING(Id) ORDER BY Id";
+    private const string fullJoin = "SELECT Id, a.Id, b.Id FROM customers a FULL JOIN (SELECT CAST(3 AS BIGINT) AS Id) b USING(Id) ORDER BY 1";
     private const string rightJoin = "SELECT a.Id, b.Id FROM customers a RIGHT OUTER JOIN customers b ON a.Id = b.Id AND a.Id = 1 ORDER BY b.Id";
     private const string crossJoin = "SELECT COUNT(*) FROM customers a, customers b CROSS JOIN customers c";
     private static readonly string _largeJoin = "SELECT r0.Id,r11.Id FROM " +
