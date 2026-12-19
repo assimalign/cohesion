@@ -48,6 +48,7 @@
   <data name="SchemaValidatorValidateColumnsVoid" xml:space="preserve"><value>The column or field entry cannot be null.</value></data>
   <data name="SchemaValidatorValidateColumnsVoid2" xml:space="preserve"><value>The column or field name is declared more than once.</value></data>
   <data name="SchemaValidatorValidateColumnsVoid3" xml:space="preserve"><value>A declared DEFAULT literal cannot be empty or white space.</value></data>
+  <data name="DefaultLiteralStorageTypeMismatch" xml:space="preserve"><value>DEFAULT on column '{0}.{1}' uses {2} of type {3}, which is incompatible with {4} storage.</value></data>
   <data name="SchemaValidatorValidateKeyVoid" xml:space="preserve"><value>A key must declare at least one column or field.</value></data>
   <data name="SchemaValidatorValidateIndexesVoid" xml:space="preserve"><value>The index entry cannot be null.</value></data>
   <data name="SchemaValidatorValidateIndexesVoid2" xml:space="preserve"><value>The index name is declared more than once.</value></data>

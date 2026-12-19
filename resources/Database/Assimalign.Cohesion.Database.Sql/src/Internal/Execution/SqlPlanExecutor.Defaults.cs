@@ -7,6 +7,7 @@ using System.Threading;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
@@ -111,8 +112,7 @@ internal sealed partial class SqlPlanExecutor
                 {
                     return new SqlBoundConstant(null);
                 }
-                if (expression is SqlLiteralExpression { LiteralType: SqlLiteralType.Date or SqlLiteralType.Time or SqlLiteralType.Timestamp
-                    or SqlLiteralType.TimestampWithTimeZone or SqlLiteralType.Interval or SqlLiteralType.Binary } typed)
+                if (expression is SqlLiteralExpression typed && SqlTypedLiteral.StorageType(typed.LiteralType) is not null)
                 {
                     return new SqlBoundConstant(ResolveDefault(column, typed.Value));
                 }
@@ -470,12 +470,7 @@ internal sealed partial class SqlPlanExecutor
         {
             SqlLiteralExpression? typed = column.DefaultLiteral is { } persisted
                 ? SqlPersistedExpression.Load(persisted, $"DEFAULT of column '{column.Name}'") as SqlLiteralExpression : null;
-            DatabaseType? literalType = typed?.LiteralType switch
-            {
-                SqlLiteralType.Date => DatabaseType.Date, SqlLiteralType.Time => DatabaseType.Time,
-                SqlLiteralType.Timestamp => DatabaseType.DateTime, SqlLiteralType.TimestampWithTimeZone => DatabaseType.DateTimeOffset,
-                SqlLiteralType.Interval => DatabaseType.TimeSpan, SqlLiteralType.Binary => DatabaseType.Binary, _ => null,
-            };
+            DatabaseType? literalType = typed is null ? null : SqlTypedLiteral.StorageType(typed.LiteralType);
             if (literalType is { } declared && declared != column.Type.Type)
             {
                 throw new SqlExecutionException(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLiteralTypeMismatch, typed!.LiteralType, column.Type.Type));

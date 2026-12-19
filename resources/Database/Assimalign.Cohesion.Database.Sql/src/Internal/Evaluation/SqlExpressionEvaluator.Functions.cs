@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -324,13 +325,7 @@ internal sealed partial class SqlExpressionEvaluator
                     SqlLiteralType.Float => DatabaseType.Decimal,
                     SqlLiteralType.String => DatabaseType.String,
                     SqlLiteralType.Boolean => DatabaseType.Boolean,
-                    SqlLiteralType.Date => DatabaseType.Date,
-                    SqlLiteralType.Time => DatabaseType.Time,
-                    SqlLiteralType.Timestamp => DatabaseType.DateTime,
-                    SqlLiteralType.TimestampWithTimeZone => DatabaseType.DateTimeOffset,
-                    SqlLiteralType.Interval => DatabaseType.TimeSpan,
-                    SqlLiteralType.Binary => DatabaseType.Binary,
-                    _ => DatabaseType.Null,
+                    _ => SqlTypedLiteral.StorageType(literal.LiteralType) ?? DatabaseType.Null,
                 };
             case SqlColumnReferenceExpression column:
                 try
