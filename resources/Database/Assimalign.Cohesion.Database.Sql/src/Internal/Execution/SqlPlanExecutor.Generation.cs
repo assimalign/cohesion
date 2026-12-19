@@ -17,39 +17,52 @@ internal sealed partial class SqlPlanExecutor
     internal static SqlBoundGeneration BindGeneration(SqlCatalogTable table, int ordinal, Collation collation,
         SqlFunctionEnvironment functions, CancellationToken cancellationToken, out SqlStoredGeneration generation,
         SqlExpression? declaration = null, IReadOnlyList<SqlColumnDefinition>? declarations = null,
-        bool isVirtual = false, int offset = 0)
+        bool isVirtual = false, int offset = 0, bool deferBindingFailure = false)
     {
         var column = table.Columns[ordinal];
         isVirtual |= column.IsVirtual;
-        if (isVirtual)
-        {
-            if (column.Type.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
-            if (declaration is not null) { SqlPlanner.RefuseStoredArray(declaration, table.Columns); }
-        }
-        if (isVirtual && column.DomainName is not null) { throw VirtualExpression(); }
         var expression = declaration ?? SqlPersistedExpression.Load(column.Generation!.Text, column.Name);
         var scope = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: collation, functions: functions,
             cancellationToken: cancellationToken, foldConstants: false)
         { GenerationOffset = offset, IsVirtualGeneration = isVirtual };
-        if (declaration is null) { SqlDefinitionBinder.PinCalls(expression, scope, column.Generation!.Calls); }
-        else { SqlPlanner.ValidateDeclaredCalls(expression, functions.Catalog); }
-
-        Validate(expression);
-        SqlPersistedExpression.Bind(expression, scope, declaring: declaration is not null);
-        SqlPlanner.ValidateExpression(expression, scope);
-        var target = (column.DomainName is { } name ? functions.Types.Find(name) : null) ?? SqlType.ForStorage(column.Type);
-        var operand = scope.Bind(expression);
-        if (target.Enum is { } type) { operand = scope.BindEnum(expression, operand, type); }
-        var value = SqlPlanner.BindAssignment(operand, scope.StaticTypeOf(expression), scope.SourceDomain(expression),
-            target, column.Name, expression is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null },
-            functions, collation, target.Storage.ElementType is null ? null : scope.ElementOf(expression), generated: true);
-        if (isVirtual && functions.Types.HasApplicationCasts)
+        try
         {
-            SqlPartialIndexPredicate.ValidateConversions(value.Casts, target, expression, scope, expression.Location);
+            if (isVirtual)
+            {
+                if (column.Type.Type == DatabaseType.Array) { throw new SqlPlanningException("CK00001", ErrorMessages.ArrayUnsupported); }
+                if (declaration is not null) { SqlPlanner.RefuseStoredArray(declaration, table.Columns); }
+            }
+            if (isVirtual && column.DomainName is not null) { throw VirtualExpression(); }
+            if (declaration is null) { SqlDefinitionBinder.PinCalls(expression, scope, column.Generation!.Calls); }
+            else { SqlPlanner.ValidateDeclaredCalls(expression, functions.Catalog); }
+
+            Validate(expression);
+            SqlPersistedExpression.Bind(expression, scope, declaring: declaration is not null);
+            SqlPlanner.ValidateExpression(expression, scope);
+            var target = (column.DomainName is { } name ? functions.Types.Find(name) : null) ?? SqlType.ForStorage(column.Type);
+            var operand = scope.Bind(expression);
+            if (target.Enum is { } type) { operand = scope.BindEnum(expression, operand, type); }
+            var value = SqlPlanner.BindAssignment(operand, scope.StaticTypeOf(expression), scope.SourceDomain(expression),
+                target, column.Name, expression is SqlLiteralExpression { LiteralType: SqlLiteralType.String or SqlLiteralType.Null },
+                functions, collation, target.Storage.ElementType is null ? null : scope.ElementOf(expression), generated: true);
+            if (isVirtual && functions.Types.HasApplicationCasts)
+            {
+                SqlPartialIndexPredicate.ValidateConversions(value.Casts, target, expression, scope, expression.Location);
+            }
+            generation = declaration is null ? column.Generation! : new SqlStoredGeneration(
+                SqlPersistedExpression.Canonicalize(expression, column.Name), SqlDefinitionBinder.FunctionCalls(expression, scope), isVirtual);
+            return new SqlBoundGeneration(ordinal, value, SqlBoundTableCache.ColumnOrdinals(table, expression));
         }
-        generation = declaration is null ? column.Generation! : new SqlStoredGeneration(
-            SqlPersistedExpression.Canonicalize(expression, column.Name), SqlDefinitionBinder.FunctionCalls(expression, scope), isVirtual);
-        return new SqlBoundGeneration(ordinal, value, SqlBoundTableCache.ColumnOrdinals(table, expression));
+        catch (DatabaseException failure) when (deferBindingFailure)
+        {
+            generation = column.Generation!;
+            string subject = string.Format(CultureInfo.CurrentCulture, ErrorMessages.GeneratedColumnSubject,
+                column.Name, table.Schema, table.Name);
+            var bound = SqlStoredDefinitionFailure.Create(expression, scope, failure, subject, ErrorMessages.GenerationResultContext,
+                generation.Text, isVirtual ? ErrorMessages.VirtualGenerationRepairRequired : ErrorMessages.StoredGenerationRepairRequired,
+                (column.Type.ElementType ?? column.Type).Type, table, column.Name, SqlFunctionVolatility.Immutable);
+            return new SqlBoundGeneration(ordinal, bound, SqlBoundTableCache.ColumnOrdinals(table, expression));
+        }
 
         void Validate(SqlExpression node)
         {

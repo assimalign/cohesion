@@ -218,9 +218,9 @@ internal sealed partial class SqlDeclaredDatabase
             : database.Definitions.FindUnresolvedPreparation(preparation, cancellationToken);
         if (validation.Definition is { } unresolved)
         {
-            var failure = SqlEvaluationException.UnregisteredFunction(unresolved);
+            var failure = unresolved.Error;
             throw new SqlSchemaMigrationException(
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredDatabaseProvisionAsyncFailure2, engine.Name, Name, unresolved.Describe()),
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DeclaredDatabaseProvisionAsyncFailure2, engine.Name, Name, failure.Message),
                 failure.Diagnostics, failure);
         }
 

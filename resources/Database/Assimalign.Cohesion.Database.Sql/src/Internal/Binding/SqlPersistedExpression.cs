@@ -50,14 +50,6 @@ internal static class SqlPersistedExpression
     /// </summary>
     internal static readonly string DamagedCatalogHint = ErrorMessages.DamagedCatalogHint;
 
-    /// <summary>
-    /// What a persisted definition whose function call has arguments its function does not
-    /// accept means, and what to do about it (#1189). Such a call never had a value: an engine
-    /// build that did not match calls against their signatures stored it, and a backup holds the
-    /// same definition, so restoring one does not help.
-    /// </summary>
-    internal static readonly string UncheckedCallHint = ErrorMessages.UncheckedCallHint;
-
     // The parser's code for text within the nesting limits that the calling thread has too
     // little stack left to parse (#1151): the same text parses on a larger stack.
     private const string parserOutOfStackCode = "CS00007";
@@ -201,7 +193,7 @@ internal static class SqlPersistedExpression
     /// own statement with the evaluator's coded error, as for any other expression. A call's
     /// argument count is not such a rule: a call no signature of its function accepts has no
     /// value on any row (one used to evaluate to NULL, #1189), so it fails the bind with
-    /// <c>CS01006</c>, and through it the open.
+    /// <c>CS01006</c>, which a stored definition defers until use.
     /// </remarks>
     /// <param name="expression">The loaded expression.</param>
     /// <param name="evaluator">The evaluator over the row shape the expression binds to.</param>

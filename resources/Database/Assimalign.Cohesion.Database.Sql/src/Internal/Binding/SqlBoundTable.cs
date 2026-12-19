@@ -133,6 +133,15 @@ internal sealed class SqlBoundTable
     /// <summary>Gets the bound CHECK constraints, in declaration order.</summary>
     internal IReadOnlyList<SqlBoundCheck> Checks => _checks;
 
+    // Checked writes and DDL that binds the checks require valid predicates even on empty input.
+    internal void RequireBoundChecks()
+    {
+        for (int i = 0; i < _checks.Count; i++)
+        {
+            if (_checks[i].Bound is SqlStoredDefinitionFailure failure) { failure.Raise(); }
+        }
+    }
+
     internal bool ChecksContainLike { get; }
     internal SqlBoundGeneration[]? Generated { get; }
 
@@ -152,10 +161,9 @@ internal sealed class SqlBoundTable
     internal bool DefaultsUseJsonPath { get; }
 
     /// <summary>
-    /// Gets each column's DEFAULT by ordinal, bound once
-    /// (<see cref="SqlPlanExecutor.BindDefault"/>): a <see cref="SqlBoundConstant"/> holding the
-    /// literal already converted to the column's type, or a <see cref="SqlBoundFailure"/> raising the
-    /// conversion's failure each time the default is used; null where the column declares none.
+    /// Gets the insert default by column ordinal. <see cref="SqlPlanExecutor.BindStoredDefault"/>
+    /// binds a converted literal, an expression or a deferred failure once per table version.
+    /// An entry is null when the column declares no default.
     /// </summary>
     internal IReadOnlyList<SqlBoundExpression?> DefaultValues { get; }
 

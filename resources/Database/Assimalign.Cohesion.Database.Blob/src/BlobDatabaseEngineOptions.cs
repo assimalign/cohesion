@@ -21,6 +21,11 @@ namespace Assimalign.Cohesion.Database.Blob;
 public sealed class BlobDatabaseEngineOptions
 {
     /// <summary>
+    /// Overrides the per-transaction undo byte limit for tests.
+    /// </summary>
+    internal int? UndoLedgerLimit { get; set; }
+
+    /// <summary>
     /// Gets or sets how commits reach stable storage. When unset, opening a
     /// database selects <see cref="StorageCommitDurability.Synchronous"/> for
     /// durable backing and <see cref="StorageCommitDurability.None"/> otherwise.
@@ -210,6 +215,7 @@ public sealed class BlobDatabaseEngineOptions
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
+        UndoLedgerLimit = UndoLedgerLimit,
         TimeProvider = TimeProvider,
         RootPath = RootPath,
         StorageStrategy = StorageStrategy,

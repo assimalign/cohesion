@@ -425,10 +425,14 @@ statement rolled the explicit transaction back underneath its caller so that lat
 silently autocommitted and `RollbackAsync` threw. For failed commands it does not, and it keeps
 a different contract from Graph, Documents and Blob, deliberately:
 
+- **CV05004** reports a write that would exceed the shared 64 MiB transaction
+  undo ledger limit. The command's bracket rolls back and its undo suffix is
+  discarded. This includes the before-image of any statistics delta. Earlier
+  commands remain intact and the session can continue, commit or roll back.
 - **A command is statement-atomic.** Its writes (the old version's tombstone, the new record,
   both primary-index entries) share one physical bracket that the coordinator rolls back
   physically when the command fails (`TransactionCoordinator.ApplyStatementAsync`), and the
-  ledger entries the failed bracket recorded are stamp-verified no-ops at undo and prune. Lock
+  ledger discards the failed bracket’s entries after restoring any callbacks. Lock
   waits, latest-version checks and conditional decisions run before the bracket. So a failed
   command writes nothing, and the explicit transaction stays `Active` with every earlier command's
   work intact: later commands run inside it, and `RollbackAsync` undoes all of them. This is the

@@ -142,8 +142,10 @@ public sealed class SqlCatalogPublicationTests
     [InlineData(false)]
     public async Task ExecuteAsync_PostCommitBindingFailures_ShouldFinishOtherBindingsAndIndexRemoval(bool drop)
     {
-        // Arrange: the catalog deliberately stores opaque CHECK text. Two unbound, invalid
-        // child definitions force independent failures only when post-commit binding runs.
+        // Arrange
+        // The catalog stores opaque CHECK text. Two malformed expressions force
+        // independent failures when the committed child versions first bind.
+        // A parsed expression with an unknown column would defer its error until use.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var engine = SqlDatabaseEngine.Create("cleanup-failures", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -155,7 +157,7 @@ public sealed class SqlCatalogPublicationTests
         {
             var child = await database.Catalog.ReserveTableAsync("dbo", name, [new SqlCatalogColumn("id", new DatabaseTypeInfo(DatabaseType.Int32), true)], [],
                 [new SqlCatalogConstraint("fk", SqlCatalogConstraintKind.Reference, ["id"], "sales", "parent", ["id"]),
-                 new SqlCatalogConstraint("bad_check", SqlCatalogConstraintKind.Check, [], checkExpression: "missing > 0")],
+                 new SqlCatalogConstraint("bad_check", SqlCatalogConstraintKind.Check, [], checkExpression: "id >")],
                 DatabaseObjectOwner.Adhoc, null, timeout.Token);
             await database.Catalog.PublishTableAsync(child, [], database.Catalog.GetIndexRegistrations(), cancellationToken: timeout.Token);
         }
@@ -169,6 +171,11 @@ public sealed class SqlCatalogPublicationTests
 
         // Assert
         failure.InnerExceptions.Count.ShouldBe(2);
+        foreach (var error in failure.InnerExceptions)
+        {
+            error.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06058");
+            error.Message.ShouldContain("bad_check");
+        }
         database.Catalog.TryGetTable("dbo", "good", out var published).ShouldBeTrue();
         published.ShouldNotBeSameAs(previous);
         database.Definitions.IsBound(published).ShouldBeTrue();

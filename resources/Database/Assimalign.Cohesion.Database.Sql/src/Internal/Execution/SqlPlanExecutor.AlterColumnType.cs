@@ -101,15 +101,16 @@ internal sealed partial class SqlPlanExecutor
         }
         var definition = new SqlCatalogTable(plan.Table.ObjectId, plan.Table.Schema, plan.Table.Name, columns,
             plan.Table.PrimaryKeyColumns, plan.Table.Owner, plan.Table.OwningSchema, plan.Table.Constraints);
-        // Rebind CHECKs before entering the cache's persisted-definition error wrapper:
-        // a newly incompatible type is a DDL failure, not catalog corruption.
-        foreach (var check in _definitions.Get(plan.Table, cancellationToken).Checks.Where(c => c.ColumnOrdinals.Contains(ordinal)))
+        // Report an existing failure before testing the proposed column type.
+        var current = _definitions.Get(plan.Table, cancellationToken);
+        current.RequireBoundChecks();
+        foreach (var check in current.Checks.Where(c => c.ColumnOrdinals.Contains(ordinal)))
         {
             var constraint = check.Constraint;
             BindPersistedCheck(SqlPersistedExpression.Load(constraint.CheckExpression!, constraint.Name), definition,
                 _catalog.DefaultCollation, _definitions.Functions, constraint.CheckFunctionCalls, cancellationToken, retyping: true, previous: plan.Table);
         }
-        var defaults = _definitions.Get(plan.Table, cancellationToken).DefaultValues.ToArray();
+        var defaults = current.DefaultValues.ToArray();
         defaults[ordinal] = column.DefaultLiteral is null ? null : BindDefaultExpression(column,
             "ALTER COLUMN DEFAULT", _definitions.Functions, _catalog.DefaultCollation, cancellationToken, declaring: true);
         var bound = _definitions.GetDeclared(definition, defaults, cancellationToken);

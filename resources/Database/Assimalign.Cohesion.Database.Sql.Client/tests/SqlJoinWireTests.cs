@@ -167,9 +167,11 @@ public sealed class SqlJoinWireTests
 
     /// <summary>Ambiguous binding errors remain explicit and leave the client connection usable.</summary>
     [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - JOIN: ambiguous names report execution errors over the wire")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task QueryAsync_AmbiguousJoinColumn_ShouldReportBindingErrorOverTheWire(bool tcp)
+    [InlineData(false, "SELECT id FROM users u JOIN users v ON u.id = v.id", "CS01015")]
+    [InlineData(true, "SELECT id FROM users u JOIN users v ON u.id = v.id", "CS01015")]
+    [InlineData(false, "SELECT id, v.id FROM users u LEFT JOIN users v USING (id) ORDER BY id NULLS LAST", "CS01019")]
+    [InlineData(true, "SELECT id, v.id FROM users u LEFT JOIN users v USING (id) ORDER BY id NULLS LAST", "CS01019")]
+    public async Task QueryAsync_AmbiguousJoinColumn_ShouldReportBindingErrorOverTheWire(bool tcp, string query, string code)
     {
         // Arrange
         await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
@@ -177,8 +179,9 @@ public sealed class SqlJoinWireTests
 
         // Act / Assert
         var error = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(
-            "SELECT id FROM users u JOIN users v ON u.id = v.id", cancellationToken: SqlClientTestHarness.Timeout()));
+            query, cancellationToken: SqlClientTestHarness.Timeout()));
         error.Kind.ShouldBe(SqlClientErrorKind.ExecutionFailure);
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
         error.Message.ShouldContain("ambiguous");
         (await connection.QueryAsync("SELECT u.id FROM users u JOIN users v ON u.id = v.id WHERE u.id = 1",
             cancellationToken: SqlClientTestHarness.Timeout())).ShouldHaveSingleItem()[0].ShouldBe(1);
@@ -226,8 +229,8 @@ public sealed class SqlJoinWireTests
     [InlineData(true, "SELECT u.id, v.id FROM users u CROSS JOIN users v ORDER BY u.id, v.id", "1|1;1|2;2|1;2|2")]
     [InlineData(false, "SELECT u.id, v.id FROM users u, users v ORDER BY u.id, v.id", "1|1;1|2;2|1;2|2")]
     [InlineData(true, "SELECT u.id, v.id FROM users u, users v ORDER BY u.id, v.id", "1|1;1|2;2|1;2|2")]
-    [InlineData(false, "SELECT id, v.id FROM users u LEFT JOIN users v USING (id) ORDER BY id", "1|1;2|2")]
-    [InlineData(true, "SELECT id, v.id FROM users u LEFT JOIN users v USING (id) ORDER BY id", "1|1;2|2")]
+    [InlineData(false, "SELECT id, v.id FROM users u LEFT JOIN users v USING (id) ORDER BY 1 NULLS LAST", "1|1;2|2")]
+    [InlineData(true, "SELECT id, v.id FROM users u LEFT JOIN users v USING (id) ORDER BY 1 NULLS LAST", "1|1;2|2")]
     [InlineData(false, "SELECT u.id, w.id FROM users u JOIN users v ON u.id = v.id LEFT JOIN users w ON v.id = w.id AND w.id = 1 ORDER BY u.id", "1|1;2|")]
     [InlineData(true, "SELECT u.id, w.id FROM users u JOIN users v ON u.id = v.id LEFT JOIN users w ON v.id = w.id AND w.id = 1 ORDER BY u.id", "1|1;2|")]
     [InlineData(false, "SELECT u.id, t.TABLE_NAME FROM users u LEFT JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_NAME = 'absent' ORDER BY u.id", "1|;2|")]
@@ -266,10 +269,13 @@ public sealed class SqlJoinWireTests
         }
 
         // Act
-        var result = await connection.QueryAsync("SELECT *, a.id, b.id FROM a RIGHT JOIN b USING(name,id) ORDER BY id",
-            cancellationToken: SqlClientTestHarness.Timeout());
+        const string ordered = "SELECT *, a.id, b.id FROM a RIGHT JOIN b USING(name,id) ORDER BY ";
+        var ambiguous = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(
+            ordered + "id NULLS LAST", cancellationToken: SqlClientTestHarness.Timeout()));
+        var result = await connection.QueryAsync(ordered + "2 NULLS LAST", cancellationToken: SqlClientTestHarness.Timeout());
 
         // Assert
+        ambiguous.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01019");
         result.Columns.Select(column => column.Name).ShouldBe(new[] { "name", "id", "extra", "tail", "id", "id" });
         result.Columns.Select(column => column.Type).ShouldBe(new[] { DatabaseType.String, DatabaseType.Decimal, DatabaseType.String,
             DatabaseType.String, DatabaseType.Decimal, DatabaseType.Int32 });

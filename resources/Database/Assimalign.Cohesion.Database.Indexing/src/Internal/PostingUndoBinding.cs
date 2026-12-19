@@ -8,35 +8,25 @@ using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Indexing.Internal;
 
-// One effect is a whole document operation. The receipt owns its key vector and
-// exact incarnation stamps, so the ledger only needs to retain the binding.
+// Reopened handles over one physical tree share the same latch identity.
 [DebuggerDisplay("PostingUndoBinding")]
 [DebuggerTypeProxy(typeof(DebugView))]
 internal sealed class PostingUndoBinding : RecordVersionIndex
 {
     private readonly PostingIndex _index;
-    private readonly PostingUndo _receipt;
 
-    internal PostingUndoBinding(PostingIndex index, PostingUndo receipt)
-    {
-        _index = index;
-        _receipt = receipt;
-    }
+    internal PostingUndoBinding(PostingIndex index) => _index = index;
 
-    public override bool Equals(object? obj) => obj is PostingUndoBinding other && ReferenceEquals(_receipt, other._receipt);
-    public override int GetHashCode() => _receipt.GetHashCode();
+    public override bool Equals(object? obj) => obj is PostingUndoBinding other && ReferenceEquals(_index.Latch, other._index.Latch);
+    public override int GetHashCode() => _index.Latch.GetHashCode();
 
     protected override ValueTask EraseCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
         TransactionSequence writer, CancellationToken cancellationToken)
-        => Apply(transaction, entryReference, writer, true, cancellationToken);
+        => _index.UndoAsync(transaction, PostingUndo.Decode(_index, key, entryReference, writer.Value, true), cancellationToken);
 
     protected override ValueTask ClearDeleterCoreAsync(StorageTransaction transaction, ReadOnlyMemory<byte> key, ulong entryReference,
         TransactionSequence writer, CancellationToken cancellationToken)
-        => Apply(transaction, entryReference, writer, false, cancellationToken);
-
-    private ValueTask Apply(StorageTransaction bracket, ulong reference, TransactionSequence writer, bool inserted, CancellationToken token)
-        => reference == _receipt.Reference && writer.Value == _receipt.Sequence && inserted == _receipt.Inserted
-            ? _index.UndoAsync(bracket, _receipt, token) : default;
+        => _index.UndoAsync(transaction, PostingUndo.Decode(_index, key, entryReference, writer.Value, false), cancellationToken);
 
     private sealed class DebugView
     {
