@@ -133,6 +133,15 @@ internal sealed class SqlBoundTable
     /// <summary>Gets the bound CHECK constraints, in declaration order.</summary>
     internal IReadOnlyList<SqlBoundCheck> Checks => _checks;
 
+    // Checked writes and DDL that binds the checks require valid predicates even on empty input.
+    internal void RequireBoundChecks()
+    {
+        for (int i = 0; i < _checks.Count; i++)
+        {
+            if (_checks[i].Bound is SqlStoredDefinitionFailure failure) { failure.Raise(); }
+        }
+    }
+
     internal bool ChecksContainLike { get; }
     internal SqlBoundGeneration[]? Generated { get; }
 

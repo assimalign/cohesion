@@ -1862,21 +1862,17 @@ user views. Partial unique indexes are absent from TABLE_CONSTRAINTS. The confor
 compares live cursor entries with full predicate scans after generated writes, rewrites and
 TRUNCATE; crash images and counter-driven nonparallel races cover publication and key waits.
 
-At reopen, missing or weakened predicate function registrations, incompatible registered results,
-reachable application casts and domain checks that lost immutability bind as an unresolved predicate,
-naming the registration and cause. Binding reuses CHECK's application-result validation.
-The database opens and reads work; every DML write to that table refuses CS01009 before row
-evaluation, even when an OR/CASE branch or an empty input could avoid the call. Malformed persisted
-syntax and dependency vectors remain catalog failures. This follows persisted CHECK handling.
+A partial predicate that fails to bind at reopen cannot prove an access path. Reads
+ignore the index and DML on its table fails before row evaluation, even on empty input.
+TRUNCATE creates empty storage without testing membership. See
+[Persisted definitions](#persisted-definitions-canonical-text-parsed-once).
 Predicate bindings belong to the function-environment generation, so restoring a missing immutable
 SQL definition rebinds them; dropping the affected index also restores write availability.
 Unresolved state belongs to that function-environment generation and is cleared when catalog
 validation finds no unresolved predicate. Writes to tables without partial indexes return before
 catalog validation, even when another table remains unresolved and unrelated DDL invalidates it.
 Every new function environment starts with validation armed if any partial index exists; function
-and domain DDL cannot clear write refusal before validation. Stored-predicate CS05091 and missing
-function/result-contract failures become unresolved regardless of their binding path, including
-domain parameters and results. CS06058/CS06059 remain catalog damage and refuse the open.
+and domain DDL cannot clear write refusal before validation.
 
 
 ### Partial-index diagnostics
@@ -4752,29 +4748,12 @@ flowchart LR
   without parsing it or consulting the engine's functions. A CHECK that names a registered
   function compiles into the artifact and is validated here.
   CHECK that names a registered function compiles into the artifact and is validated here.
-- **A stored definition that names an unregistered function** (owner decision 65,
-  2026-10-09). A CHECK stores canonical SQL and the resolved identity
-  of each function call. Binding pins each call to that identity, so another overload
-  added by SQL or a later engine build cannot replace it. A missing recorded signature,
-  a changed result that no longer fits the predicate, or a function that is no longer
-  Immutable leaves the definition unresolved. `SqlBoundTableCache` reports the recorded
-  call; it never falls back to resolving the text against the current overload set.
-  Only special forms such as `COALESCE` have no function identity; their invalid shape
-  remains the damaged-definition case described in #1189.
-  Found, the CHECK binds as *unresolved* (`SqlUnresolvedDefinition`): the
-  database opens and its reads proceed; its bound tree is a failure that raises
-  `CS01009` (SQLSTATE 42883) on every write that evaluates it, whatever the row,
-  naming the constraint, the table and the call as the definition makes it (`CHECK
-  constraint 'ck_email' on table 'dbo.customers' calls function 'is_email(TEXT)', which this
-  engine does not register, so the constraint cannot be evaluated and the write is refused.
-  ...`). A DELETE evaluates no CHECK and runs; an unrelated DROP COLUMN runs (the
-  definition's columns come from its text); `DROP CONSTRAINT` removes it. An engine that
-  declares the database verifies its stored definitions as provisioning's last step
-  (`SqlBoundTableCache.FindUnresolved`) and fails its build with a `SqlSchemaMigrationException`
-  led by `CS01009` that names the engine and the database too; the application that
-  declares the database is the one that removed the function, so its deploy fails before
-  the engine accepts work. PostgreSQL likewise fails at use, not when it loads its catalog,
-  when a function's implementation is missing (`src/backend/utils/fmgr/fmgr.c`).
+- **A stored definition that names an unregistered function** (owner decision 65).
+  Calls bind by recorded identity. Adding an overload cannot replace a missing
+  signature. A missing call, weaker volatility or an incompatible result leaves the
+  definition unresolved. A statement that needs it fails with `CS01009`. A declaring
+  engine checks the same binding before accepting work. See the
+  [open and repair rules](#persisted-definitions-canonical-text-parsed-once).
 - **The catalog as rows** (part 2, decision 66). `COHESION_SCHEMA.FUNCTIONS` lists the
   engine's catalog, one row per overload in registration order (the standard library
   first), then the special forms: `FUNCTION_NAME`; `FUNCTION_KIND` (`SCALAR`, `AGGREGATE`, `TABLE`,
@@ -4797,18 +4776,6 @@ flowchart LR
   engine; a function must be stateless or thread-safe. Accumulators are per group and
   never shared.
 
-What a stored CHECK becomes when its table version binds, at open or on first use (part 2):
-
-```mermaid
-stateDiagram-v2
-    [*] --> Bound: every call resolves and fits
-    [*] --> Unresolved: an application call does not resolve, or its result no longer fits
-    [*] --> Refused: anything else does not bind
-    Bound --> [*]: writes evaluate the bound tree
-    Unresolved --> [*]: reads proceed, writes fail CS01009, a declaring build fails
-    Refused --> [*]: the open fails, as damage or as the #1189 COALESCE arity case
-```
-
 | Built-in | Leaf | Parameters → result | Behavior |
 |---|---|---|---|
 | `UPPER`, `LOWER` | `SqlBuiltinScalarFunction` | `TEXT` → `TEXT` | Invariant case conversion after CHAR padding removal |
@@ -4826,11 +4793,10 @@ A wrong count or incompatible type raises `CS01006`. The same check covers
 `SUM` and `AVG` over non-numeric arguments. The parameter codec widens a CLR
 `byte` to SMALLINT and a CLR `char` to TEXT.
 
-Stored calls bind by name and parameter signature. An unavailable signature in a
-CHECK or partial-index predicate prevents dependent writes with `CS01009`.
-A compiled schema that declares such a CHECK fails its build. An unresolved
-generation expression prevents opening the database. A view must bind all its
-signatures and reproduce its recorded output types. Reading a view that violates
+Stored calls bind by name and parameter signature. The
+[persisted-definition rules](#persisted-definitions-canonical-text-parsed-once)
+govern unavailable calls in constraints, predicates, defaults and generation expressions.
+A view must bind all its signatures and reproduce its recorded output types. Reading a view that violates
 either condition fails with `CS01009`. For example, a view that records a bare
 `CHAR_LENGTH` result as BIGINT cannot reproduce that type. A view that explicitly
 casts the result to BIGINT retains its output type.
@@ -5243,7 +5209,7 @@ Three SQL events specified by #1353 remain unimplemented. Adding each is open.
 | Proposed event | What reports it today |
 | --- | --- |
 | `FunctionCatalogFrozen` | SQL event 16, `ExtensionRegistered`, reports the kind and name of each registered extension. Build freezes the catalogs without emitting a completion event. |
-| `PersistedDefinitionUnresolved` | A database can reopen with an unresolved stored call. A statement that needs the definition fails with `CS01009`. A declared database also checks stored calls during provisioning unless its migration is held. |
+| `PersistedDefinitionUnresolved` | A database can reopen with a failed stored binding. Using it or verifying a declared database reports CS01009 or CS01111. Held migrations defer verification. |
 | `FunctionFailed` | A user-function exception translated to `CS05007` reaches the calling statement. The root's `StatementFailed` (28) reports its diagnostic code and exception type. If the statement's Start was written, `StatementStop` (26) closes it with status `Error`. |
 
 ## Modifier admission (#1438)
@@ -5454,7 +5420,7 @@ assert its identity computation counters stay at one on repeated reads and compi
 The provisioner caches the checked immutable document references; replacing a marker or pending
 target through the catalog requires another format check. Current-format damaged markers still
 follow the existing live-catalog reconstruction path; another document format never does.
-The required open-time binding pass also retains its first unresolved CHECK and domain at that
+The required open-time binding pass retains its first failed definition and unresolved column domain at that
 generation. Post-provisioning declaration validation reuses those results until DDL changes the
 generation, avoiding two further table walks on an unchanged Build. Its internal
 `ValidationWalkCount` stays zero after reopen; an ad-hoc DDL invalidates the cached validation.
@@ -5782,11 +5748,11 @@ stateDiagram-v2
    cannot change (decision 56). Then `Apply` skips a schema whose cached hash and catalog DDL generation match its marker,
    and otherwise plans and publishes it jointly after unpublished preparation; `Verify` runs
    no DDL and creates nothing, and refuses a missing database or any difference with `CS03103`.
-   A declaration without a schema only ensures the database exists. Last, every stored
-   definition must bind to the catalog (decision 65): a CHECK, declared or ad hoc, that calls a
+   A declaration without a schema ensures the database exists. Finally, every stored
+   definition must bind to the catalog (decision 65). For example, a CHECK that calls a
    function this engine does not register fails the build with `CS01009`, naming the engine,
    the database, the table, the constraint and the call. Opened by an engine that does not
-   declare it, the same database opens and only the writes that evaluate that CHECK fail.
+   declare it, the same database opens and refuses writes that require the CHECK.
 7. **Return.** A failure in phases 4 to 6 disposes the engine (servers, workers, open databases)
    before the build throws; the worker pumps are joined.
 
@@ -5799,8 +5765,8 @@ away, or refuse it as destructive. A database declared without a schema, and one
 not declare, accept any schema. A database declared twice is refused at the second `AddDatabase`,
 including one its own callback declares again. Provisioning failures use
 `CS03101`, `CS03102`, `CS03103` or `CS03105`. The `SqlSchemaMigrationException` message
-starts with the code and names the engine and database. Stored-definition verification uses
-`CS01009`, the same code a write would raise. The SQL event source reports provisioning events.
+starts with the code and names the engine and database. Stored-definition verification reports
+`CS01009` or `CS01111` with the same diagnostic as a statement that needs the definition. The SQL event source reports provisioning events.
 
 `SqlDatabaseServer` keeps a copy of its `SqlDatabaseServerOptions`, checked when it is created, as
 the engine keeps a copy of its options: an `AddServer(configure)` callback that captured the options
@@ -9254,23 +9220,6 @@ and add it again" as the only remedy.
   change** and needs a format version and a migration, never a silent open failure.
   `EnsureCanDropColumn` binds the same way, so a tightened rule cannot block an
   unrelated DROP COLUMN.
-- **The amendment for application functions (owner decision 65, E2 part 2).** Removing
-  the engine's ability to evaluate a stored construct is *not* a catalog-format change
-  when the construct is a function an application registered: the application, not the
-  engine build, decides which functions exist, and the failure is coded and scoped to the
-  table. A stored CHECK whose recorded call is unavailable, no longer Immutable, or has
-  a registered result that no longer fits where the predicate uses it binds as unresolved:
-  the database opens, reads proceed, and
-  each write that evaluates the CHECK fails with `CS01009` naming the function, the table
-  and the constraint; an engine that declares the database fails its build with the same
-  code. Native, built-in and SQL calls use the same identity lookup. A replacement
-  overload is never a substitute for a missing recorded signature.
-  Details in [Functions (E2)](#functions-e2).
-- **Argument counts.** `SqlPersistedExpression.Bind` resolves a call after binding its
-  arguments. A stored CHECK with an invalid argument count for the special form
-  `COALESCE` fails the open with `CS01006`. The diagnostic identifies the table and
-  constraint and gives the repair instructions in `SqlPersistedExpression.UncheckedCallHint`.
-  An unavailable catalog signature follows the missing-function rule above.
 - **Linear validation.** `ValidateCheckSyntax` visits each node of a predicate once,
   passing each child the Boolean requirement its position imposes (AND/OR/NOT
   operands, and COALESCE arguments and CASE results when the call or CASE must be
@@ -9318,25 +9267,42 @@ and add it again" as the only remedy.
   version it came from (`Adopt`) without parsing again. A version that reaches a
   statement unbound (a table a test created through the catalog directly) binds on
   first use.
-- **Open and repair.** A stored CHECK or column DEFAULT must parse as exactly one
-  expression. Malformed text stops open with `CS06058` and the damaged-catalog hint.
-  A CHECK that cannot bind still follows the CHECK rules above.
-  Once a column DEFAULT parses, `BindStoredDefault` caches either its value or tree,
-  or a deferred failure. An unavailable call or an application result that no longer
-  fits binds as unresolved under decision 65. Declared-database validation uses the
-  same binding. Other errors, such as a missing CAST or JSON RETURNING type, stay
-  local to the default. Reads, including frozen ADD COLUMN values, and writes that
-  supply the column proceed. Every assignment of the default raises a fresh exception
-  naming the column, table, stored text and cause. Repair it with
-  `ALTER TABLE t ALTER COLUMN c SET DEFAULT ...` or
-  `ALTER TABLE t ALTER COLUMN c DROP DEFAULT` before changing the column type.
-  Declaration and function replacement still reject incompatible definitions before publication.
+- **Open and repair (owner decision 65).** Load each stored definition as one
+  expression before binding. Only a parse failure stops the open with the
+  damaged-catalog hint. A definition that parses but fails to bind keeps a failure
+  in place of its bound tree. Each use raises a fresh exception with the stored
+  text, the object, the cause and the repair. The failed statement leaves an
+  explicit transaction active. Declaration and function replacement reject
+  incompatible definitions before publication.
 
-  | Code | Stored column DEFAULT condition | SQLSTATE |
+  | Code | Condition for a stored definition | SQLSTATE |
   |---|---|---|
-  | CS01009 | A recorded function is unavailable or its result no longer fits | 42883 (`undefined_function`) |
-  | CS01111 | Other binding or literal conversion failure after parsing | 42P17 (`invalid_object_definition`) |
-  | CS06058 | Stored text does not parse as one expression | XX001 (`data_corrupted`) |
+  | CS01009 | A recorded call is unavailable, its volatility is incompatible or its result no longer fits | 42883 (`undefined_function`) |
+  | CS01111 | Any other binding or literal conversion failure after parsing | 42P17 (`invalid_object_definition`) |
+  | CS06058 | The stored text does not parse as one expression | XX001 (`data_corrupted`) |
+
+  Common-type errors can point at a later operand than the changed call. Follow
+  the conflicting result arms through that operand, excluding CASE conditions
+  and expressions behind casts. A special form such as `COALESCE()` has no
+  recorded signature, so its own arity error gives `CS01111`. A stored caller
+  of a SQL function with a failed body gets `CS01009` even when a direct call
+  would report `CS01111`.
+
+  | Definition | Refused | Still available | Repair |
+  |---|---|---|---|
+  | Column DEFAULT | Assigning the default or changing the column type with that default | Reads, including frozen ADD COLUMN values, and explicit assignments | ALTER COLUMN SET DEFAULT or DROP DEFAULT |
+  | Table CHECK | INSERT, UPDATE, MERGE and ON CONFLICT even on empty input, and DDL that binds or evaluates the predicate | Reads, DELETE, TRUNCATE, unrelated DROP COLUMN and DROP TABLE | ALTER TABLE DROP CONSTRAINT |
+  | Domain CHECK | Assigning the domain column, casting to the domain or passing a domain argument | Reads of stored values, unrelated updates and DELETE | Move dependent columns to their base type with ALTER COLUMN TYPE and remove other dependencies, then DROP DOMAIN and CREATE DOMAIN |
+  | Partial index | INSERT, UPDATE, DELETE, MERGE and ON CONFLICT, including empty inputs | Reads plan without the index. TRUNCATE replaces storage without evaluating membership | DROP INDEX |
+  | STORED generation | INSERT and updates that recompute the row | Reads of stored values and DELETE | ALTER COLUMN DROP EXPRESSION keeps the values. DROP COLUMN removes them |
+  | VIRTUAL generation | Evaluating the column, including in a projection, filter or order key | Statements that avoid evaluating it | DROP COLUMN |
+  | SQL function body | Calling the function | Unrelated statements | CREATE OR REPLACE FUNCTION or DROP FUNCTION after removing dependents |
+
+  Reopening with the original registration also restores a compatible binding.
+  Provisioning checks the cached failures in `FindUnresolved` and the separate
+  unregistered column domain case in `FindUnresolvedDomain`. A declaring build
+  raises `SqlSchemaMigrationException` with the same diagnostic, engine and
+  database unless migration is held. A view retains its own output-contract check.
 
 - **Earlier formats are refused before binding.** A format 1–3 catalog holds
   definitions as written — a DEFAULT as the literal's bare value — which binding
@@ -9479,7 +9445,7 @@ mapped to SQLSTATE 54000 (program_limit_exceeded), naming the table, byte size a
 Catalog definition records and exhausted catalog DDL generations use the same code. Index-name
 collisions use 42P07, constraint names retain 42710, and FK collation mismatches use CS02063 /
 42P21. A replaced table uses CS04064 / 40001. Unknown declaration collations use 42704;
-an unknown collation in a stored column DEFAULT raises CS01111 on assignment. Fresh CREATE VIEW rendering failures use XX000.
+an unknown collation in a stored definition raises CS01111 on use. Fresh CREATE VIEW rendering failures use XX000.
 `SqlRowCodec.Encode` enforces `SlottedPage.MaxRecordSize` (8,092 bytes), covering every caller,
 including script receipts. Referential SET NULL/SET DEFAULT records are encoded only after all
 assignments to their final rows are collected, before the apply bracket. The checked index-key
@@ -9641,12 +9607,9 @@ numeric modifier overflow, after scale rounding, reuses `CS02002` (SQLSTATE 2200
 including under CAST and DEFAULT. A built-in NUMERIC conversion that cannot represent its
 text exactly as Decimal after any target-scale rounding uses the same code
 ([Declared column bounds](#declared-column-bounds-1418)).
-The dialect's diagnostics table lists the codes. Malformed CHECK or DEFAULT text
-fails open with a `DatabaseException` naming the database, table and constraint or
-column. A stored CHECK with an invalid special-form signature carries `CS01006`.
-A parseable column DEFAULT that fails to bind raises `CS01111` on use, except for
-unresolved calls. An unresolved call in either definition raises `CS01009` on use
-and fails a declaring build with a `SqlSchemaMigrationException` led by `CS01009`. No runtime
+The dialect's diagnostics table lists the codes. See
+[persisted definitions](#persisted-definitions-canonical-text-parsed-once) for
+parse failures, deferred binding errors and declaring builds. No runtime
 `ArithmeticException` escapes expression evaluation. Provisioning a declared database fails with
 `SqlSchemaMigrationException` carrying a code from `Internal/Provisioning/SqlProvisioningCodes`.
 `CS03101` means the engine refused a declaration before touching any file. `CS03102` reports

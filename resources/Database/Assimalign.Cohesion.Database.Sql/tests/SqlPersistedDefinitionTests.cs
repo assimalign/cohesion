@@ -65,7 +65,7 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
         restored.Catalog.Views.ShouldHaveSingleItem().Name.ShouldBe("current_positions");
     }
 
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - A missing system relation in a stored SQL function prevents open")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - A missing system relation in a stored SQL function refuses invocation")]
     [InlineData("BIGINT")]
     [InlineData("SETOF BIGINT")]
     public async Task Open_FunctionOverMissingSystemRelation_ShouldReportMissingTable(string returnType)
@@ -81,11 +81,19 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
 
         // Act
         await using var reopened = CreateEngine("positions", _rootPath);
-        var failure = await Should.ThrowAsync<DatabaseException>(() => reopened.OpenDatabaseAsync("db", CancellationToken.None).AsTask());
+        await using var reader = await (await reopened.OpenDatabaseAsync("db", CancellationToken.None)).CreateSessionAsync(CancellationToken.None);
+        string query = returnType == "BIGINT" ? "SELECT position_of_key()" : "SELECT * FROM position_of_key()";
+        var failure = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(reader, query));
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01014");
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
+        failure.InnerException.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01014");
         failure.Message.ShouldContain(missingIndexSource, Case.Sensitive);
+        failure.Message.ShouldContain("position_of_key", Case.Sensitive);
+        failure.Message.ShouldContain("SQLSTATE 42P17");
+        failure.Message.ShouldContain("CREATE OR REPLACE FUNCTION");
+        failure.Message.ShouldNotContain("backup");
+        await reader.ExecuteAsync("DROP FUNCTION position_of_key()", cancellationToken: CancellationToken.None);
     }
 
     /// <summary>The catalog keeps the canonical predicate, not the spelling, comments or layout it was declared with.</summary>
@@ -337,23 +345,26 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
             await reopenedSession.ExecuteAsync("SELECT stored(1)", cancellationToken: CancellationToken.None));
 
         // Assert
-        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02003");
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(changedRegistration ? "CS01009" : "CS01111");
+        failure.Message.ShouldContain(changedRegistration ? "SQLSTATE 42883" : "SQLSTATE 42P17");
+        failure.Message.ShouldContain("stored");
+        failure.Message.ShouldContain("CREATE OR REPLACE FUNCTION");
+        failure.Message.ShouldNotContain("backup");
         failure.Diagnostics[0].Start.ShouldNotBeNull();
         (await RowsAsync(reopenedSession, "SELECT 1")).ShouldHaveSingleItem();
     }
 
     /// <summary>
-    /// A stored definition that does not load fails the open, naming the database, table and
-    /// constraint or column, rather than a later write to its table.
+    /// Only malformed text stops the open. A missing column fails a checked write.
     /// </summary>
     /// <param name="damage">Which definition to damage.</param>
-    /// <param name="named">The text the open error must contain.</param>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Persisted definitions: an unloadable definition fails the open with an actionable error")]
+    /// <param name="named">The subject the diagnostic must identify.</param>
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Persisted definitions: malformed and unbound expressions identify the affected object")]
     [InlineData("unparseable-check", "CHECK constraint 'ck_qty' on table 'dbo.orders'")]
     [InlineData("check-with-trailing-clause", "CHECK constraint 'ck_qty' on table 'dbo.orders'")]
     [InlineData("unbound-check", "CHECK constraint 'ck_qty' on table 'dbo.orders'")]
     [InlineData("unparseable-default", "DEFAULT of column 'note' on table 'dbo.orders'")]
-    public async Task Open_UnloadableDefinition_ShouldFailTheOpenNamingTheTable(string damage, string named)
+    public async Task Open_InvalidDefinition_ShouldDistinguishParsingFromBinding(string damage, string named)
     {
         // Arrange: a healthy database, then a damaged definition written straight to the catalog.
         await using (var engine = CreateEngine("persisted-damaged", _rootPath))
@@ -389,11 +400,29 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
 
         // Act
         await using var reopenedEngine = CreateEngine("persisted-damaged", _rootPath);
+        if (damage == "unbound-check")
+        {
+            var database = await reopenedEngine.OpenDatabaseAsync("shop", CancellationToken.None);
+            await using var session = await database.CreateSessionAsync(CancellationToken.None);
+            var refused = await Should.ThrowAsync<DatabaseException>(async () =>
+                await session.ExecuteAsync("INSERT INTO orders(id,qty) VALUES(1,7)", cancellationToken: CancellationToken.None));
+
+            // Assert
+            refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
+            refused.Message.ShouldContain(named, Case.Sensitive);
+            refused.Message.ShouldContain("missing > 0");
+            refused.Message.ShouldContain("SQLSTATE 42P17");
+            refused.Message.ShouldContain("DROP CONSTRAINT");
+            refused.Message.ShouldNotContain("backup");
+            await session.ExecuteAsync("ALTER TABLE orders DROP CONSTRAINT ck_qty", cancellationToken: CancellationToken.None);
+            await session.ExecuteAsync("INSERT INTO orders(id,qty) VALUES(1,7)", cancellationToken: CancellationToken.None);
+            return;
+        }
         var failure = await Should.ThrowAsync<DatabaseException>(async () => await reopenedEngine.OpenDatabaseAsync("shop"));
 
         // Assert
         failure.Message.ShouldStartWith("Database 'shop' cannot be opened.", Case.Sensitive);
-        if (damage == "unparseable-default") { failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06058"); }
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06058");
         failure.ShouldContainMessage(named, Case.Sensitive);
         failure.Message.ShouldContain("cannot be loaded", Case.Sensitive);
         failure.Message.ShouldContain("restore the database from a backup", Case.Sensitive);

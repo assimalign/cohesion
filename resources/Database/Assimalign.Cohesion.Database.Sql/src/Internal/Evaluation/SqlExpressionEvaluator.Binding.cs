@@ -701,7 +701,7 @@ internal sealed partial class SqlExpressionEvaluator
         // input slots for joins, EXCLUDED and MERGE. A virtual reference is a
         // scalar expression, never a physical key or a pass-through ordinal.
         var bound = SqlPlanExecutor.BindGeneration(generation.Source!, generation.Ordinal, _defaultCollation,
-            SqlFunctionEnvironment.Standard, _cancellationToken, out _, offset: ordinal - generation.Ordinal);
+            _functions, _cancellationToken, out _, offset: ordinal - generation.Ordinal, deferBindingFailure: true);
         return new SqlBoundVirtualColumn(ordinal, _columns[ordinal], bound.Value);
     }
 
@@ -1187,8 +1187,8 @@ internal sealed partial class SqlExpressionEvaluator
             }
             if (parameter.IsDomain || parameter.Storage.Type == DatabaseType.Character)
             {
-                if (_bindingContext == SqlBindingContext.IndexPredicate && parameter.Check is { Volatility: not SqlFunctionVolatility.Immutable })
-                { throw new SqlPlanningException("CS05091", ErrorMessages.PartialPredicateInvalid); }
+                if (_bindingContext == SqlBindingContext.IndexPredicate)
+                { SqlPartialIndexPredicate.ValidateDomain(parameter, syntax[index].Location, function.Name); }
                 arguments[index] = new SqlBoundDomainArgument(arguments[index], parameter, function.Name,
                     collation, _functions.Database, _cancellationToken);
             }

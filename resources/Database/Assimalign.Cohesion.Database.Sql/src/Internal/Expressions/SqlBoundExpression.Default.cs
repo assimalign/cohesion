@@ -17,9 +17,6 @@ internal sealed class SqlBoundDefault : SqlBoundExpression
     internal SqlCatalogColumn Column { get; }
     internal bool RequiresSourceOrder { get; }
 
-    // Retained on the table version for declared-database validation.
-    internal SqlUnresolvedDefinition? Unresolved { get; init; }
-
     private sealed class DebugView
     {
         public DebugView(global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundDefault value)

@@ -1246,10 +1246,17 @@ internal sealed partial class SqlPlanExecutor
         SqlCatalogTable? previous = null)
     {
         var scope = new SqlExpressionEvaluator(table.Columns, null, defaultCollation: defaultCollation, functions: functions, cancellationToken: cancellationToken);
-        SqlDefinitionBinder.PinCalls(expression, scope, functionCalls);
-        SqlPersistedExpression.Bind(expression, scope);
         var previousScope = previous is null ? null : new SqlExpressionEvaluator(previous.Columns, null,
             defaultCollation: defaultCollation, functions: functions, cancellationToken: cancellationToken);
+        return BindPersistedCheck(expression, table, scope, functionCalls, retyping, previousScope);
+    }
+
+    internal static SqlBoundExpression BindPersistedCheck(SqlExpression expression, SqlCatalogTable table,
+        SqlExpressionEvaluator scope, IReadOnlyList<string> functionCalls, bool retyping = false,
+        SqlExpressionEvaluator? previousScope = null)
+    {
+        SqlDefinitionBinder.PinCalls(expression, scope, functionCalls);
+        SqlPersistedExpression.Bind(expression, scope);
         if (previousScope is not null) { SqlDefinitionBinder.PinCalls(expression, previousScope, functionCalls); }
         new SqlCheckSyntax(table, scope, declaring: false, retyping: retyping, previousScope: previousScope).Validate(expression, requireBoolean: true);
         return scope.BindPredicate(expression);

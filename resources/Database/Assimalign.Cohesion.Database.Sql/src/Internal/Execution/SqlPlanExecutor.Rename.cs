@@ -73,6 +73,7 @@ internal sealed partial class SqlPlanExecutor
             EnsureCurrentDefinition(child);
         }
         EnsureCurrentDefinition(plan.Table);
+        _definitions.Get(plan.Table, cancellationToken).RequireBoundChecks();
         var checks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var constraint in plan.Table.Constraints.Where(constraint => constraint.Kind == SqlCatalogConstraintKind.Check))
         {

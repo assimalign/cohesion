@@ -22,6 +22,7 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
     private readonly SqlCatalogColumn _result;
     private readonly DatabaseType _resultCheckTarget;
     private readonly bool _notNullCheck;
+    private readonly string? _unresolved;
 
     internal SqlExpressionFunction(string name, SqlType[] parameters, SqlType returnType,
         SqlFunctionVolatility volatility, bool strict, SqlBoundExpression? body, string? unresolved = null, bool notNullCheck = false,
@@ -40,10 +41,12 @@ internal sealed class SqlExpressionFunction : SqlScalarFunction
         _resultCheckTarget = returnType.Check is { } check && SqlFunctionResolver.CoercionTargets(check, 1) is { } targets
             ? targets[0] : DatabaseType.Null;
         _notNullCheck = notNullCheck;
-        Unresolved = unresolved;
+        _unresolved = unresolved;
     }
 
-    internal string? Unresolved { get; }
+    internal SqlStoredDefinitionFailure? BindingFailure => (_body ?? _defaultBody?.Value) as SqlStoredDefinitionFailure;
+    // Callers report their own object, repair and SQLSTATE. Pass on only the cause.
+    internal string? Unresolved => _unresolved ?? BindingFailure?.Error.InnerException?.Message;
     internal SqlFunctionNesting Nesting { get; init; }
     internal SqlFunctionQuery? Query { get; init; }
     internal SqlFunctionResultSet? ResultSet { get; init; }

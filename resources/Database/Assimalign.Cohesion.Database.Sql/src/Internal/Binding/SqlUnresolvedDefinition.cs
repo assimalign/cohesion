@@ -1,19 +1,9 @@
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// A persisted definition bound as unresolved: it calls a function the engine that opened the
-/// database does not register, or whose registration no longer accepts the call (owner decision 65
-/// of 2026-10-09; the design's §4.10). The database opens and its reads proceed; every write that
-/// would evaluate the definition fails with <c>CS01009</c>, and an engine build that declares the
-/// database fails with it before the engine accepts work.
+/// The recorded call that prevents a stored definition from binding, and the reason its
+/// registration is unavailable or incompatible. The original signature pins the overload.
 /// </summary>
-/// <remarks>
-/// A definition stores SQL, not a function's identity, so an application release that drops or
-/// renames a registered function leaves a CHECK the engine cannot evaluate. Failing the open would
-/// be the silent open failure the persisted-definition rule forbids; PostgreSQL likewise fails when
-/// a function's implementation is missing at use, not when it loads its catalog
-/// (<c>src/backend/utils/fmgr/fmgr.c</c>, "is not in internal lookup table").
-/// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlUnresolvedDefinition")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlUnresolvedDefinition.DebugView))]
 internal sealed class SqlUnresolvedDefinition

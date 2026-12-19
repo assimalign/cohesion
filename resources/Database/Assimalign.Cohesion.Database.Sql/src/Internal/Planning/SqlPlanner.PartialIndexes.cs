@@ -21,10 +21,15 @@ internal sealed partial class SqlPlanner
             : _catalog.ContainsPartialIndex(tableObjectId);
 
     private string? ProvePartialIndex(SqlCatalogTable table, SqlCatalogIndex index,
-        IReadOnlyList<SqlBoundExpression> restrictions, out bool requiresSeparateSeekKey, int offset = 0)
+        IReadOnlyList<SqlBoundExpression> restrictions, out bool requiresSeparateSeekKey, int offset = 0, bool arbiter = false)
     {
         var predicate = SqlPartialIndexPredicate.Bind(table, index, _catalog.DefaultCollation, _functions, _cancellationToken,
             out requiresSeparateSeekKey);
+        if (predicate is SqlBoundFailure failure)
+        {
+            if (arbiter) { failure.Raise(); }
+            return null;
+        }
         var proof = SqlPredicateImplication.Prove(predicate, restrictions, offset, _cancellationToken);
         return proof is null ? null : SqlPredicateImplication.Describe(proof, table.Columns, offset);
     }

@@ -218,7 +218,11 @@ public sealed class SqlBoundExpressionTests
         var rows = await RowsAsync(session, "SELECT id, n FROM d");
 
         // Assert
-        database.Definitions.Get(table).DefaultValues[1].ShouldBeOfType<SqlBoundFailure>();
+        var cached = database.Definitions.Get(table).DefaultValues[1].ShouldBeOfType<SqlStoredDefinitionFailure>();
+        cached.Error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
+        first.Message.ShouldBe(cached.Error.Message);
+        first.ShouldNotBeSameAs(cached.Error);
+        second.ShouldNotBeSameAs(cached.Error);
         first.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
         first.Message.ShouldContain("Column 'n': DEFAULT value cannot be stored as Int32.", Case.Sensitive);
         first.Message.ShouldContain("DROP DEFAULT", Case.Sensitive);

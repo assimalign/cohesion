@@ -68,12 +68,10 @@
   <data name="FunctionIndexBusy" xml:space="preserve"><value>Cannot validate partial index '{0}' while its table is busy. Retry the function replacement in a new transaction.</value></data>
   <data name="FunctionIndexStale" xml:space="preserve"><value>Function definitions changed before the write to partial index '{0}'. Retry the statement in a new transaction.</value></data>
   <data name="FunctionIndexMembership" xml:space="preserve"><value>Replacing the function would change which rows belong to partial index '{0}' on '{1}.{2}'. Drop the index before replacing the function, then recreate it.</value></data>
-  <data name="PartialPredicateUnavailable" xml:space="preserve"><value>whose persisted immutable function contract this engine cannot resolve</value></data>
   <data name="PartialPredicateCastUnavailable" xml:space="preserve"><value>whose reachable cast from {0} to {1} is application-registered and has no immutable contract</value></data>
   <data name="PartialPredicateDomainUnavailable" xml:space="preserve"><value>whose domain {0} no longer has an immutable check</value></data>
   <data name="PartialPredicateCastInvalid" xml:space="preserve"><value>An index predicate cannot use the application-registered cast from {0} to {1} because it has no immutable contract.</value></data>
   <data name="PartialPredicateDomainInvalid" xml:space="preserve"><value>An index predicate cannot use domain {0} because its check is not immutable.</value></data>
-  <data name="PartialPredicateBindingFailed" xml:space="preserve"><value>Index predicate '{0}' ({1}) does not bind: {2} {3}</value></data>
   <data name="PartialPredicateTypeChange" xml:space="preserve"><value>Column '{0}' is read by partial index '{1}'; drop the index before changing the column type.</value></data>
   <data name="IndexPayloadTooLarge" xml:space="preserve"><value>Included columns of index '{1}' on table '{0}' encode to {2} bytes. The maximum is {3} bytes.</value></data>
   <data name="IndexKeyTooLarge" xml:space="preserve"><value>Index key for table '{0}' is too big: size {1} bytes, maximum size {2} bytes.</value></data>
@@ -344,9 +342,22 @@
   <data name="ColumnConversionFailed" xml:space="preserve"><value>Cannot convert value '{0}' to column '{1}' of type {2}.</value></data>
   <data name="ValuesNotComparable" xml:space="preserve"><value>Cannot compare values of types {0} and {1}.{2}</value></data>
   <data name="DefaultSignaturesUnresolved" xml:space="preserve"><value>The recorded function signatures {0} do not resolve.</value></data>
-  <data name="DefaultBindingFailed" xml:space="preserve"><value>{0} cannot be bound. {1}</value></data>
-  <data name="DefaultRepairRequired" xml:space="preserve"><value>{0} The stored DEFAULT is {1}. Use ALTER TABLE {2}.{3} ALTER COLUMN {4} SET DEFAULT ... or ALTER TABLE {2}.{3} ALTER COLUMN {4} DROP DEFAULT.</value></data>
-  <data name="DefaultResultIncompatible" xml:space="preserve"><value>a compatible result. {0}</value></data>
+  <data name="IndexPredicateResultContext" xml:space="preserve"><value>index predicate</value></data>
+  <data name="GenerationResultContext" xml:space="preserve"><value>generation expression</value></data>
+  <data name="FunctionBodyResultContext" xml:space="preserve"><value>function body</value></data>
+  <data name="DefinitionBindingFailed" xml:space="preserve"><value>{0} cannot be bound. {1}</value></data>
+  <data name="RestoreFunctionRegistration" xml:space="preserve"><value> Register the function as it was on SqlDatabaseEngineBuilder.Functions.</value></data>
+  <data name="CheckRepairRequired" xml:space="preserve"><value>{0} The stored CHECK is {1} (SQLSTATE {2}).{3} Use ALTER TABLE {4} DROP CONSTRAINT {5} to remove the constraint.</value></data>
+  <data name="PartialIndexSubject" xml:space="preserve"><value>Partial index '{0}' on table '{1}.{2}'</value></data>
+  <data name="PartialIndexRepairRequired" xml:space="preserve"><value>{0} The stored predicate is {1} (SQLSTATE {2}).{3} Use DROP INDEX {5} ON {4} to remove the index.</value></data>
+  <data name="GeneratedColumnSubject" xml:space="preserve"><value>Generated column '{0}' on table '{1}.{2}'</value></data>
+  <data name="StoredGenerationRepairRequired" xml:space="preserve"><value>{0} The stored generation expression is {1} (SQLSTATE {2}).{3} Use ALTER TABLE {4} ALTER COLUMN {5} DROP EXPRESSION to keep the stored values or ALTER TABLE {4} DROP COLUMN {5} to remove the column.</value></data>
+  <data name="VirtualGenerationRepairRequired" xml:space="preserve"><value>{0} The virtual generation expression is {1} (SQLSTATE {2}).{3} Use ALTER TABLE {4} DROP COLUMN {5} to remove the column.</value></data>
+  <data name="NamedDomainCheckSubject" xml:space="preserve"><value>CHECK constraint '{0}' on domain '{1}'</value></data>
+  <data name="DomainCheckRepairRequired" xml:space="preserve"><value>{0} The stored domain CHECK is {1} (SQLSTATE {2}).{3} Move dependent columns to their base type with ALTER TABLE ... ALTER COLUMN ... TYPE ... and remove other dependencies before using DROP DOMAIN {5} and CREATE DOMAIN {5}.</value></data>
+  <data name="FunctionBodyRepairRequired" xml:space="preserve"><value>{0} The stored body is {1} (SQLSTATE {2}).{3} Use CREATE OR REPLACE FUNCTION {5} or remove dependencies and use DROP FUNCTION {5}.</value></data>
+  <data name="DefaultRepairRequired" xml:space="preserve"><value>{0} The stored DEFAULT is {1} (SQLSTATE {2}).{3} Use ALTER TABLE {4} ALTER COLUMN {5} SET DEFAULT ... or ALTER TABLE {4} ALTER COLUMN {5} DROP DEFAULT.</value></data>
+  <data name="DefinitionResultIncompatible" xml:space="preserve"><value>a compatible result. {0}</value></data>
   <data name="DefaultLiteralTypeMismatch" xml:space="preserve"><value>Typed DEFAULT {0} does not match column type {1}.</value></data>
   <data name="DefaultUnderflows" xml:space="preserve"><value>Nonzero floating-point default underflows to zero.</value></data>
   <data name="DefaultValueStorageFailed" xml:space="preserve"><value>Column '{0}': DEFAULT value cannot be stored as {1}. {2}</value></data>
@@ -746,8 +757,6 @@
   <data name="SqlValueMismatchInvalidCast" xml:space="preserve"><value>The value is NULL, not {0}.</value></data>
   <data name="SqlValueMismatchInvalidCast2" xml:space="preserve"><value>The value is {0}, not {1}; read it with the accessor of its type.</value></data>
   <data name="SqlBoundTableGetCheckFailure" xml:space="preserve"><value>CHECK constraint '{0}' is not bound for table '{1}.{2}'.</value></data>
-  <data name="SqlBoundTableCacheBindCheckDatabase" xml:space="preserve"><value>{0} cannot be loaded: its persisted definition '{1}' calls a function with arguments the function does not accept ({2}). {3}</value></data>
-  <data name="SqlBoundTableCacheBindCheckDatabase2" xml:space="preserve"><value>{0} cannot be loaded: its persisted definition '{1}' does not bind to the table ({2}). {3}</value></data>
   <data name="BinderResolveTypeSqlPlanning" xml:space="preserve"><value>Type '{0}' does not resolve: {1}.</value></data>
   <data name="BinderDeclareFunctionSqlPlanning" xml:space="preserve"><value>Function '{0}' repeats a parameter name.</value></data>
   <data name="BinderDeclareFunctionSqlPlanning2" xml:space="preserve"><value>Recursive SQL function '{0}' is not supported.</value></data>
@@ -890,7 +899,7 @@
   <data name="BindOrderByProjectionsSqlPlanning3" xml:space="preserve"><value>ORDER BY ordinal '{0}' is out of range for {1} output columns.</value></data>
   <data name="BindOrderByProjectionsSqlPlanning4" xml:space="preserve"><value>Ambiguous ORDER BY alias '{0}'.</value></data>
   <data name="DeclaredDatabaseProvisionAsyncFailure" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': the database was created with default collation '{3}', but it is declared with '{4}'. A key's collation is persisted in it and cannot change: declare the collation the database has, or move its data to a new database.</value></data>
-  <data name="DeclaredDatabaseProvisionAsyncFailure2" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2}. The engine declares this database, so its build fails before the engine accepts work: register the function on the engine's builder (SqlDatabaseEngineBuilder.Functions), or drop the constraint through an engine that does not declare the database.</value></data>
+  <data name="DeclaredDatabaseProvisionAsyncFailure2" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2} Repair the definition through an engine that does not declare the database.</value></data>
   <data name="DeclaredDatabaseProvisionAsyncFailure3" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2}. The engine declares this database, so its build fails before the engine accepts work: register the domain on the engine's builder (SqlDatabaseEngineBuilder.Types), or drop the column through an engine that does not declare the database.</value></data>
   <data name="DatabaseOpenOrCreateAsyncFailure" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': the database does not exist. It is declared in Verify mode, so it is not created; create and migrate it out of band, or declare it in Apply mode.</value></data>
   <data name="SqlDeclaredDatabaseRefuseFailure" xml:space="preserve"><value>{0}: SQL engine '{1}' cannot provision database '{2}': {3} Nothing was opened or written.</value></data>
@@ -1059,7 +1068,6 @@
   <data name="FunctionSubject" xml:space="preserve"><value>Function '{0}'</value></data>
   <data name="DomainDefaultSubject" xml:space="preserve"><value>DEFAULT of domain '{0}'</value></data>
   <data name="DomainCheckSubject" xml:space="preserve"><value>CHECK of domain '{0}'</value></data>
-  <data name="FunctionFailureContext" xml:space="preserve"><value>Function '{0}': {1}</value></data>
   <data name="UnresolvedDomainCheck" xml:space="preserve"><value>Domain '{0}' has an unresolved SQL CHECK ({1}).</value></data>
   <data name="AmbiguousOverloadPair" xml:space="preserve"><value>{0} and {1}</value></data>
   <data name="AnyArgumentCount" xml:space="preserve"><value>any number of arguments</value></data>
@@ -1116,7 +1124,6 @@
   <data name="CompiledCheckSubject" xml:space="preserve"><value>Compiled CHECK predicate</value></data>
   <data name="CompiledDefaultSubject" xml:space="preserve"><value>Compiled column DEFAULT</value></data>
   <data name="DamagedCatalogHint" xml:space="preserve"><value>The catalog is damaged or was written by an incompatible engine build; restore the database from a backup.</value></data>
-  <data name="UncheckedCallHint" xml:space="preserve"><value>An engine build that did not check function arguments stored it, and this engine cannot evaluate it; open the database with that build and drop the constraint or replace it with a valid one.</value></data>
   <data name="TempDirectoryInvalid" xml:space="preserve"><value>must name a dedicated directory below RootPath without link components; its first segment must not be a name a database could take, and a leading dot is safe. Empty or default paths are invalid.</value></data>
   <data name="FileNamesOrphanDirectory" xml:space="preserve"><value>Database '{0}' cannot be created: its directory '{1}' is already there without a database in it, left by an interrupted create or drop. Delete the directory, or drop the database, which deletes it, and create the database again.</value></data>
   <data name="FileStorageAlreadyExists" xml:space="preserve"><value>Storage for database '{0}' already exists.</value></data>

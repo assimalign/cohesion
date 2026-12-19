@@ -182,17 +182,9 @@ internal sealed partial class SqlPlanExecutor
         }
         catch (DatabaseException failure) when (storedTable is not null)
         {
-            SqlUnresolvedDefinition? unresolved = null;
-            if (scope is not null)
-            {
-                try { unresolved = UnresolvedDefaultCall(expression, scope, column, subject, failure); }
-                catch (DatabaseException)
-                {
-                    // Explaining a call can itself require the type that failed to bind.
-                    // Keep the original binding error in that case.
-                }
-            }
-            return DefaultBindingFailure(storedTable, column, subject, failure, unresolved);
+            return SqlStoredDefinitionFailure.Create(expression, scope, failure, subject, "DEFAULT", column.DefaultLiteral!,
+                ErrorMessages.DefaultRepairRequired, (column.Type.ElementType ?? column.Type).Type,
+                storedTable, column.Name);
         }
     }
 
@@ -207,129 +199,6 @@ internal sealed partial class SqlPlanExecutor
             }
         }
         return false;
-    }
-
-    // Build the diagnostic once per table version. A shared failure must throw
-    // a fresh exception on each use, without the parser carrier's source offsets.
-    private static SqlBoundExpression DefaultBindingFailure(SqlCatalogTable table, SqlCatalogColumn column, string subject,
-        DatabaseException failure, SqlUnresolvedDefinition? unresolved)
-    {
-        string code = unresolved is null ? SqlExecutionException.DefaultBindingFailedCode : SqlEvaluationException.UnregisteredFunctionCode;
-        string detail = unresolved is null
-            ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.DefaultBindingFailed, subject, failure.Message)
-            : unresolved.Describe().TrimEnd('.') + ".";
-        string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.DefaultRepairRequired, detail, column.DefaultLiteral,
-            SqlObjectIdentity.Quote(table.Schema), SqlObjectIdentity.Quote(table.Name), SqlObjectIdentity.Quote(column.Name));
-        var bound = new SqlBoundFailure(() => throw new SqlExecutionException(code, message, failure));
-        return unresolved is null ? bound : new SqlBoundDefault(bound, column) { Unresolved = unresolved };
-    }
-
-    private static SqlUnresolvedDefinition? UnresolvedDefaultCall(SqlExpression expression, SqlExpressionEvaluator scope,
-        SqlCatalogColumn column, string subject, DatabaseException failure)
-    {
-        if (failure is SqlFunctionResultMismatchException mismatch)
-        {
-            return Mismatch(mismatch.Call, mismatch.Returned, mismatch.Needed);
-        }
-
-        var diagnostic = failure.Diagnostics[0];
-        if (diagnostic.Code is SqlDefinitionBinder.DefinitionCode or SqlEvaluationException.UnregisteredTypeCode
-            or SqlExecutionException.DamagedDefinitionCode) { return null; }
-        SqlUnresolvedDefinition? unavailable = null;
-        SqlUnresolvedDefinition? incompatible = null;
-        var target = (column.Type.ElementType ?? column.Type).Type;
-        bool matchesTarget = false;
-        bool domainConflict = false;
-        foreach (var node in DefaultFailureInputs(expression, diagnostic))
-        {
-            if (node is SqlFunctionCallExpression call && scope.RecordedIdentity(call) is not null)
-            {
-                if (scope.Functions.Catalog.IsAggregate(call.FunctionName))
-                {
-                    return new SqlUnresolvedDefinition(subject, SqlBoundTableCache.Signature(scope, call), ErrorMessages.RegisteredAsAggregateReason);
-                }
-                SqlFunction? function;
-                try { function = scope.ResolveFunction(call); }
-                catch (SqlEvaluationException exception) when (exception.Code is SqlEvaluationException.FunctionSignatureMismatchCode
-                    or SqlEvaluationException.AmbiguousFunctionCallCode)
-                {
-                    // An argument can be the changed application result. Prefer that
-                    // explanation over the enclosing overload's rejection.
-                    unavailable ??= new SqlUnresolvedDefinition(subject, SqlBoundTableCache.Signature(scope, call), exception.Message);
-                    continue;
-                }
-                catch (DatabaseException) { continue; }
-                if (function is null or SqlExpressionFunction { Unresolved: not null })
-                {
-                    return new SqlUnresolvedDefinition(subject, SqlBoundTableCache.Signature(scope, call),
-                        (function as SqlExpressionFunction)?.Unresolved ?? ErrorMessages.RegistrationMissingReason);
-                }
-                if (function is SqlScalarFunction and not SqlExpressionFunction && !SqlStandardLibrary.Contains(function) &&
-                    diagnostic.Code is not (SqlExecutionException.InvalidDefinitionCode or SqlEvaluationException.UnregisteredFunctionCode))
-                {
-                    matchesTarget |= function.ReturnType.Storage.Type == target;
-                    incompatible ??= Mismatch(call, function.ReturnType.Name,
-                        string.Format(CultureInfo.CurrentCulture, ErrorMessages.DefaultResultIncompatible, failure.Message));
-                }
-            }
-            if (diagnostic.Code is SqlEvaluationException.UnregisteredFunctionCode or "CS02080")
-            {
-                var type = node switch
-                {
-                    SqlCastExpression cast => scope.Functions.Types.Find(cast.TargetType),
-                    SqlJsonFunctionExpression json => scope.JsonReturning(json),
-                    _ => null,
-                };
-                if (type?.Check is SqlExpressionFunction { Unresolved: { } reason } check)
-                {
-                    return new SqlUnresolvedDefinition(subject, check.Name, reason);
-                }
-                domainConflict |= type is { IsDomain: true } && type.Storage.Type != target;
-            }
-        }
-        // The catalog retains the assignment type but no historical result types.
-        // If a domain and a call conflict, keep the common-type error when the
-        // call still produces the column's type and the domain does not.
-        return domainConflict && matchesTarget ? null : incompatible ?? unavailable;
-
-        SqlUnresolvedDefinition Mismatch(SqlFunctionCallExpression call, string returned, string needed)
-            => new(subject, SqlBoundTableCache.Signature(scope, call),
-                string.Format(CultureInfo.CurrentCulture, ErrorMessages.RegisteredResultTypeMismatch, returned, "DEFAULT", needed));
-    }
-
-    // Common-type errors point at the alternative that conflicts with the types
-    // seen so far. Follow the result arms, excluding CASE conditions and calls
-    // behind a CAST whose declared target supplies the result type.
-    private static IEnumerable<SqlExpression> DefaultFailureInputs(SqlExpression expression, Diagnostic diagnostic)
-    {
-        if (diagnostic.Start is null) { return SqlViewQuery.Nodes(expression); }
-        foreach (var node in SqlViewQuery.Nodes(expression))
-        {
-            if (diagnostic.Code == "CS02080" && Alternatives(node) is { } results && results.Any(AtFailure))
-            {
-                return results.TakeWhile(operand => !AtFailure(operand)).Append(results.First(AtFailure)).SelectMany(Sources);
-            }
-            if (AtFailure(node)) { return SqlViewQuery.Nodes(node); }
-        }
-        return [];
-
-        bool AtFailure(SqlExpression node)
-            => node.Location?.Start == diagnostic.Start && node.Location?.End == diagnostic.End;
-
-        static IEnumerable<SqlExpression>? Alternatives(SqlExpression node) => node switch
-        {
-            SqlArrayExpression array => array.Elements,
-            SqlFunctionCallExpression call when SqlStandardLibrary.IsCommonTypeForm(call.FunctionName) => call.Arguments,
-            SqlCaseExpression conditional => conditional.WhenClauses.Select(branch => branch.Result)
-                .Prepend(conditional.ElseResult).OfType<SqlExpression>(),
-            _ => null,
-        };
-
-        static IEnumerable<SqlExpression> Sources(SqlExpression node)
-        {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
-            return Alternatives(node)?.SelectMany(Sources) ?? [node];
-        }
     }
 
     // Declaration validates assignment type and bounds, not a row's NOT NULL constraint.
