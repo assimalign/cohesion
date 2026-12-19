@@ -489,7 +489,7 @@ internal sealed partial class SqlPlanExecutor
         var bound = _definitions.Get(key.Table);
         foreach (var metadata in preparedIndexes ?? _catalog.GetIndexes(key.Table.ObjectId))
         {
-            if (metadata.Analyzer is not null) { continue; }
+            if (metadata.Posting is not null) { continue; }
             if (metadata.Predicate is not null)
             {
                 var restrictions = key.Ordinals.Select(ordinal => (SqlBoundExpression)new SqlBoundIsNull(new SqlBoundColumn(ordinal), true)).ToArray();
@@ -1555,7 +1555,7 @@ internal sealed partial class SqlPlanExecutor
         /// before is refused.
         /// </summary>
         /// <exception cref="SqlFunctionResultMismatchException">An application function's result does not fit.</exception>
-        private void CheckApplicationResults(SqlExpression expression)
+        internal void CheckApplicationResults(SqlExpression expression)
         {
             switch (expression)
             {

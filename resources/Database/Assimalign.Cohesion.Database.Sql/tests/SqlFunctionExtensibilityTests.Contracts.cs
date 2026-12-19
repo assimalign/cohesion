@@ -16,7 +16,7 @@ using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 /// <summary>
-/// The function ABI's contract with the engine, as the E2 review pinned it: the standard library
+/// Under the function ABI (E2), the standard library
 /// cannot be shadowed and reserved names cannot be taken; a call over a grouping key or an
 /// aggregate result resolves by its type; a nest of calls that need their arguments' types plans in
 /// time linear in its depth; a result is checked against its declaration; a typed function can be

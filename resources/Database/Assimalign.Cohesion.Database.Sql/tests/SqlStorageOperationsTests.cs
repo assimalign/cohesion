@@ -162,7 +162,7 @@ public sealed class SqlStorageOperationsTests
     /// write-back worker would write. With no engine call in between, the catalog set is already
     /// offline, and a pass of every worker changes neither of its files. A second database in the
     /// same engine, whose DDL left the same kind of dirty catalog pages, shows the pass would have
-    /// written them (#1243 review).
+    /// written them (#1243).
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a failed data journal fsync stops the catalog file set at once, before any engine call")]
     public async Task Commit_DataJournalFsyncFails_ShouldStopTheCatalogFileSetAtOnce()
@@ -217,7 +217,7 @@ public sealed class SqlStorageOperationsTests
     /// The catalog set's journal fsync fails during a DDL statement. The data set goes offline in
     /// the same moment: with no engine call in between a pass of every worker changes neither of
     /// its files, and a transaction that wrote before the failure cannot commit. The DDL itself is
-    /// unconfirmed, not refused: its catalog commit record was written (#1243 review).
+    /// unconfirmed, not refused: its catalog commit record was written (#1243).
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Offline: a failed catalog journal fsync stops the data file set at once and refuses a pending commit")]
     public async Task Ddl_CatalogJournalFsyncFails_ShouldStopTheDataFileSetAtOnce()
@@ -272,7 +272,7 @@ public sealed class SqlStorageOperationsTests
     /// of its journal fsyncs fails in turn, with the record bytes surviving, and the database is
     /// reopened. Whatever part of the statement the reopen keeps, the caller was told the outcome
     /// is unconfirmed, never that the statement was refused: a caller told "refused" would not
-    /// look for the effect, and here it can survive (#1243 review, the CREATE TABLE, CREATE INDEX,
+    /// look for the effect, and here it can survive (#1243, the CREATE TABLE, CREATE INDEX,
     /// DROP TABLE and ALTER TABLE cases of probe P2c).
     /// </summary>
     /// <param name="ddl">The statement.</param>
@@ -528,7 +528,7 @@ public sealed class SqlStorageOperationsTests
     /// written well past its checkpoint size. The checkpoint worker does not wait for the busy
     /// gate: it defers that database's checkpoint to the statement's end and keeps checkpointing
     /// the other, whose journal stays near its size. When the statement ends, its database is
-    /// checkpointed at once (#1254 review, probe P7). The bounds are ratios to the size and to
+    /// checkpointed at once (#1254, probe P7). The bounds are ratios to the size and to
     /// what was written.
     /// </summary>
     /// <remarks>
@@ -626,7 +626,7 @@ public sealed class SqlStorageOperationsTests
     /// The rollback's undo cannot run for a while, so it is deferred and the version-purge worker's
     /// retries fail too: the engine reports Faulted. Once the fault clears the next retry completes
     /// the undo, the waiting writer proceeds, and the engine reports Running again instead of
-    /// staying Faulted for good (#1226 review, probe P8). The fault is a data file that refuses
+    /// staying Faulted for good (#1226, probe P8). The fault is a data file that refuses
     /// reads while the buffer pool holds none of its pages; until #1252 it was a device refusing
     /// journal writes, which now takes the database offline instead.
     /// </summary>

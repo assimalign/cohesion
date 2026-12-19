@@ -123,7 +123,6 @@
 		<File Path="docs/libraries/Content/DESIGN.md" />
 	</Folder>
 	<Folder Name="/cohesion/docs/programs/">
-		<File Path="docs/programs/DATABASE_PROGRAM_PLAN.md" />
 		<File Path="docs/programs/DELIVERY_ROADMAP.md" />
 		<File Path="docs/programs/HTTP_WEB_PROGRAM_PLAN.md" />
 		<File Path="docs/programs/SERVICE_STORY_REQUIREMENTS.md" />

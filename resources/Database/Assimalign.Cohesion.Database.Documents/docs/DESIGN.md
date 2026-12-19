@@ -674,6 +674,7 @@ CD00007 for the same count rule at parse and plan time:
 | `CD05001` | Invalid statement, index definition, expression or grouping context |
 | `CD01002` | Collection does not exist |
 | `CD01003` | Duplicate projection name; use unique aliases |
+| `CD02008` | Invalid value or parameter, including invalid Unicode in a document string or property name and malformed PUT content |
 | `CD03010` | Collection already exists (PostgreSQL SQLSTATE 42P07) |
 | `CD03011` | Collection is owned by the declared schema and cannot be dropped through a session |
 | `CD03012` | INSERT found an existing key, or INSERT/UPSERT repeated a key in one statement |
@@ -702,7 +703,7 @@ CD00007 for the same count rule at parse and plan time:
 | `CD05019` | Serialized RETURNING value exceeds 256 levels, including a named projection wrapper |
 | `CD02016` | Invalid UPDATE target or an incompatible object/array shape or index |
 | `CD01017` | UPDATE targets duplicate or prefix-overlap after alias normalization |
-| `CD02018` | UPDATE produces invalid stored JSON or exceeds storage's 128-level depth |
+| `CD02018` | UPDATE exceeds storage's 128-level depth or produces another JSON format error after Unicode validation |
 | `CD02019` | A scalar function argument is outside its domain (SQRT, POWER or a fractional ROUND/TRUNC scale) |
 | `CD03020` | A UNIQUE index found a duplicate valued scalar key (23505) |
 | `CD02021` | A UNIQUE key contains an array or object |
@@ -1827,6 +1828,10 @@ UTF-8. The internal JSON encoder escapes quotes, backslashes and controls as req
 still escapes supplementary characters. Its pointer-based BCL override signatures require
 AllowUnsafeBlocks locally, without changing public surface or NativeAOT compatibility.
 The result passes DocumentStorage.ValidateContent, including its 128-level limit, before writing.
+An unpaired surrogate in a SET value or new property name fails with CD02008 before encoding
+can replace it with U+FFFD. The same encoder rejects an unpaired surrogate with CD02008
+when writing a SELECT result, including a string parameter or a registered function result.
+MERGE uses the same patcher for matched updates.
 Only the patched document is constrained by storage depth: temporary SET and WHERE constructors
 retain the ordinary 256-level query allowance, even inside CASE conditions. CD02018 uses the
 failing target's span for a leaf-value write, and the statement span for whole-document validation.
@@ -2615,7 +2620,11 @@ JsonElement (including numbers nested in parameters), the evaluator delegates ex
 representability to `DocumentStorage.ValidateContent`. Rounding, underflow and overflow raise
 CD02007 (SQLSTATE 22003), with the offending literal or parameter span. This also applies to
 computed INSERT SELECT inputs. Final document validation precedes all writes; other invalid
-INSERT JSON carries CD02008. PutAsync keeps its existing storage validation and write order.
+INSERT JSON carries CD02008. INSERT, UPSERT, UPDATE and both MERGE write actions reject
+invalid Unicode with CD02008. The evaluator and DocumentValue.FromJson check JSON literals,
+referenced parameters and registered function results before decoding them. The encoder
+checks .NET strings before conversion to UTF-8. This preserves the
+distinction between an unpaired surrogate and an actual U+FFFD character.
 The input walk validates numeric literals and referenced JsonElement parameters before planning,
 so grouped-expression matching and empty sources retain the same located numeric refusal.
 Unused parameter-map entries remain ignored.
@@ -3162,6 +3171,10 @@ With InMemory and a reader that stops reading, queued transport bytes grow with 
 Providing bounded InMemory output is a Connections follow-up. Collection listings also stream
 per name under the same transport constraint.
 Put preflights its complete response size before mutation, preserving refusal before commit.
+For a complete PUT command, the server returns ExecutionFailure with CD02008 followed by
+Ready if the content contains invalid UTF-8 or malformed JSON, or if PutAsync rejects the
+document format. A malformed command envelope, including invalid UTF-8 in the collection
+name or document ID, still terminates the session.
 Every individual value must fit one frame. Transport failure or cancellation after mutation
 may leave its outcome unknown.
 
@@ -3969,7 +3982,9 @@ arrays, strings, booleans, JSON null, and numbers are accepted at the root or ne
 nesting depth is 128. Object field names are ordinal and case-sensitive; duplicate names in any
 object are rejected, including names that become equal after JSON escape decoding. Object field
 order, array order, whitespace, string escape spelling, and numeric spelling round-trip byte for
-byte. Unicode escapes use the BCL JSON reader's validation and decoding semantics.
+byte. Strings and property names must decode to Unicode scalar values. A high surrogate
+escape must be followed immediately by a low surrogate escape. A low surrogate on its
+own is invalid. A literal backslash followed by the text `uD800` is ordinary text.
 
 Numbers must be exactly representable by `System.Decimal`. Validation first parses a decimal,
 then compares normalized signed significands and base-10 exponents against the original token.
@@ -3980,7 +3995,13 @@ infinity are not JSON and are rejected. Timestamps and binary content have no im
 applications may encode them as ordinary strings or arrays.
 
 Validation occurs before any chunk write in `WriteContentAsync`. A malformed write creates no
-chunks. `ReadContent` verifies the length, chain topology, complete checksum, and JSON rules. It
+chunks. `ValidateContent` checks UTF-8 and scans escapes in the borrowed JSON bytes before
+reading property names for duplicate detection. Every backslash in parsed JSON belongs to
+a string or name, so this check needs no decoded string allocation. The raw `OpenWrite`
+stream also checks surrogate escapes across chunk boundaries and aborts a failed upload
+before publishing its reference. It leaves general JSON parsing to the caller.
+`ReadContent` verifies the length, chain topology, complete checksum, JSON syntax, duplicate
+names and decimal domain. It relies on write-time Unicode validation and
 returns an independent byte array; changing it cannot mutate storage. The implementation uses
 `JsonDocument` and explicit scalar handling; it does not use reflection, runtime activation,
 `JsonSerializer` type discovery, or dynamic code generation.

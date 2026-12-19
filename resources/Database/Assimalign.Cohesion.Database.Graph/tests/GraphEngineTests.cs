@@ -219,7 +219,9 @@ public sealed class GraphEngineTests
                     using var pending = storage.BeginTransaction();
                     storage.UpdateEntry(pending, record.PageId, record.SlotIndex, bytes);
                     storage.WriteAheadJournal.Flush();
-                    image = Directory.GetFiles(directory).ToDictionary(path => path, File.ReadAllBytes);
+                    // Read through FileShare.ReadWrite: this storage still holds every file for writing,
+                    // and Windows refuses File.ReadAllBytes (FileShare.Read) beside an open writer.
+                    image = Directory.GetFiles(directory).ToDictionary(path => path, ReadSharedBytes);
                 }
             }
             if (image is not null)
@@ -449,5 +451,13 @@ public sealed class GraphEngineTests
 
             return engine;
         }
+    }
+
+    private static byte[] ReadSharedBytes(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        return bytes;
     }
 }

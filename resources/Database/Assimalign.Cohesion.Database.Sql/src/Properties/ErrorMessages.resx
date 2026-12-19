@@ -48,6 +48,7 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms</value>
   </resheader>
+  <data name="StatementTypeFailure" xml:space="preserve"><value>SQL execution failed while processing a typed value.</value></data>
   <data name="StatementTimeout" xml:space="preserve">
     <value>Statement execution exceeded the configured statement timeout.</value>
   </data>
@@ -344,7 +345,9 @@
   <data name="ColumnConversionFailed" xml:space="preserve"><value>Cannot convert value '{0}' to column '{1}' of type {2}.</value></data>
   <data name="ValuesNotComparable" xml:space="preserve"><value>Cannot compare values of types {0} and {1}.{2}</value></data>
   <data name="DefaultSignaturesUnresolved" xml:space="preserve"><value>The recorded function signatures {0} do not resolve.</value></data>
-  <data name="DefaultLoadFailed" xml:space="preserve"><value>{0} cannot be loaded: {1} {2}</value></data>
+  <data name="DefaultBindingFailed" xml:space="preserve"><value>{0} cannot be bound. {1}</value></data>
+  <data name="DefaultRepairRequired" xml:space="preserve"><value>{0} The stored DEFAULT is {1}. Use ALTER TABLE {2}.{3} ALTER COLUMN {4} SET DEFAULT ... or ALTER TABLE {2}.{3} ALTER COLUMN {4} DROP DEFAULT.</value></data>
+  <data name="DefaultResultIncompatible" xml:space="preserve"><value>a compatible result. {0}</value></data>
   <data name="DefaultLiteralTypeMismatch" xml:space="preserve"><value>Typed DEFAULT {0} does not match column type {1}.</value></data>
   <data name="DefaultUnderflows" xml:space="preserve"><value>Nonzero floating-point default underflows to zero.</value></data>
   <data name="DefaultValueStorageFailed" xml:space="preserve"><value>Column '{0}': DEFAULT value cannot be stored as {1}. {2}</value></data>
@@ -1046,7 +1049,7 @@
   <data name="ColumnMissingValueSubject" xml:space="preserve"><value>Missing value of column '{0}' on table '{1}'</value></data>
   <data name="RegistrationMissingReason" xml:space="preserve"><value>which this engine does not register</value></data>
   <data name="RegisteredDomainStorageMismatch" xml:space="preserve"><value>which this engine registers over {0}, but the column stores {1}</value></data>
-  <data name="RegisteredResultTypeMismatch" xml:space="preserve"><value>which this engine registers returning {0}, where the CHECK needs {1}</value></data>
+  <data name="RegisteredResultTypeMismatch" xml:space="preserve"><value>which this engine registers returning {0}, where the {1} needs {2}</value></data>
   <data name="RegisteredAsAggregateReason" xml:space="preserve"><value>which this engine registers as an aggregate</value></data>
   <data name="RecordedFunctionIdentityMissing" xml:space="preserve"><value>whose recorded identity '{0}' this engine does not register</value></data>
   <data name="ImmutableRegistrationMissing" xml:space="preserve"><value>which this engine no longer registers as IMMUTABLE</value></data>
@@ -1273,7 +1276,7 @@
   <data name="TextTermLimit" xml:space="preserve"><value>The text search term exceeds the size limit.</value></data>
   <data name="TextIndexTermLimit" xml:space="preserve"><value>FULLTEXT terms cannot exceed 1024 UTF-8 bytes.</value></data>
   <data name="TextAnalyzerVersion" xml:space="preserve"><value>The stored full-text analyzer or its version is unavailable.</value></data>
-  <data name="TextIndexUnavailable" xml:space="preserve"><value>The full-text index is unavailable.</value></data>
+  <data name="PostingIndexUnavailable" xml:space="preserve"><value>The posting index is unavailable.</value></data>
   <data name="TextScanBudget" xml:space="preserve"><value>Full-text search exceeded the SQL statement memory budget.</value></data>
   <data name="TextExpressionOnly" xml:space="preserve"><value>TSVECTOR and TSQUERY are expression values only.</value></data>
   <data name="UnexpectedEnumResult" xml:space="preserve"><value>Expression '{0}' returned an enum of type '{1}' where {2} was expected.</value></data>
@@ -1288,4 +1291,8 @@
   <data name="SpatialOperationUnsupported" xml:space="preserve"><value>{0} does not support {1}({2}) and {1}({3}).</value></data>
   <data name="SpatialOperationInvalid" xml:space="preserve"><value>{0} failed ({1}). {2}</value></data>
   <data name="SpatialComparison" xml:space="preserve"><value>Geometry and geography values cannot be compared, grouped, ordered or used as B-tree keys.</value></data>
+  <data name="SpatialIndexColumn" xml:space="preserve"><value>USING SPATIAL requires a stored GEOMETRY or GEOGRAPHY column.</value></data>
+  <data name="SpatialIndexSrid" xml:space="preserve"><value>A GEOMETRY index requires a declared SRID, including 0.</value></data>
+  <data name="SpatialIndexExtent" xml:space="preserve"><value>Specify WITH (xmin, ymin, xmax, ymax) for GEOMETRY unless the declared SRID is 4326.</value></data>
+  <data name="GeographyIndexExtent" xml:space="preserve"><value>GEOGRAPHY indexes cover the sphere and do not accept extent options.</value></data>
 </root>

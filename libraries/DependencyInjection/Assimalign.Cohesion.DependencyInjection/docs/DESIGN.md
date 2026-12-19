@@ -38,6 +38,12 @@ diagnostics remain outside this resolver-policy change; the strict factory path 
 On 2026-12-16 the owner reversed the Phase 29 default of `true` so that providers generate
 resolver code only when callers explicitly opt in.
 
+## Builder lifecycle
+
+`ServiceProviderBuilder` holds no disposable state. `IServiceProviderBuilder.Build` makes the
+container read-only and returns a new provider on each call. The descriptors remain readable, but
+later calls to `Add` and attempts to modify the container throw `InvalidOperationException`.
+
 ## Scope disposal
 
 A scope records every disposable service it creates and disposes them in reverse order of

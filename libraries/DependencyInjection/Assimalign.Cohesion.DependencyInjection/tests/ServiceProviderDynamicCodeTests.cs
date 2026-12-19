@@ -26,7 +26,7 @@ public sealed class ServiceProviderDynamicCodeTests
     {
         // Arrange
         var options = new ServiceProviderOptions();
-        using var builder = new ServiceProviderBuilder(options);
+        var builder = new ServiceProviderBuilder(options);
 
         // Act
         using var provider = (ServiceProvider)((IServiceProviderBuilder)builder).Build();
@@ -43,7 +43,7 @@ public sealed class ServiceProviderDynamicCodeTests
     public void Build_WithDynamicCodeEnabled_ShouldUseDynamicResolverWhenSupported()
     {
         // Arrange
-        using var builder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
+        var builder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
 
         // Act
         using var provider = (ServiceProvider)((IServiceProviderBuilder)builder).Build();
@@ -72,7 +72,7 @@ public sealed class ServiceProviderDynamicCodeTests
             ValidateScopes = true,
             ValidateOnBuild = true,
         };
-        using var builder = new ServiceProviderBuilder(options);
+        var builder = new ServiceProviderBuilder(options);
         var borrowed = new BorrowedService();
         builder.AddSingleton(borrowed);
         builder.AddSingleton(_ => new SingletonService());
@@ -125,7 +125,7 @@ public sealed class ServiceProviderDynamicCodeTests
     public void Resolve_WithDynamicCodeDisabled_ShouldValidateScopes()
     {
         // Arrange
-        using var builder = new ServiceProviderBuilder(new ServiceProviderOptions
+        var builder = new ServiceProviderBuilder(new ServiceProviderOptions
         {
             EnableDynamicCode = false,
             ValidateScopes = true,
@@ -153,8 +153,8 @@ public sealed class ServiceProviderDynamicCodeTests
         }
 
         // Arrange
-        using var enabledBuilder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
-        using var disabledBuilder = new ServiceProviderBuilder();
+        var enabledBuilder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
+        var disabledBuilder = new ServiceProviderBuilder();
         enabledBuilder.AddTransient(_ => new BorrowedService());
         disabledBuilder.AddTransient(_ => new BorrowedService());
         using var enabled = (ServiceProvider)((IServiceProviderBuilder)enabledBuilder).Build();

@@ -106,15 +106,24 @@ public sealed partial class DocumentStorage : Assimalign.Cohesion.Database.Stora
     /// <param name="abort">Aborts the logical transaction after any upload failure.</param>
     /// <param name="cancellationToken">Cancellation retained for the upload's entire lifetime.</param>
     /// <returns>A non-seekable writable stream holding one chunk buffer.</returns>
+    /// <remarks>
+    /// The raw stream checks surrogate escapes across chunks. A write, flush or disposal that
+    /// detects an unpaired surrogate aborts the upload and throws <see cref="System.Text.Json.JsonException"/>.
+    /// Use <see cref="WriteContentAsync"/> for full document validation before any chunk is written.
+    /// </remarks>
     public Stream OpenWrite(TransactionCoordinator coordinator, TransactionContext context,
         Func<DocumentContentReference, ValueTask> complete, Func<ValueTask> abort, CancellationToken cancellationToken = default)
+        => OpenWrite(coordinator, context, complete, abort, cancellationToken, contentValidated: false);
+
+    private Stream OpenWrite(TransactionCoordinator coordinator, TransactionContext context,
+        Func<DocumentContentReference, ValueTask> complete, Func<ValueTask> abort, CancellationToken cancellationToken, bool contentValidated)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(complete);
         ArgumentNullException.ThrowIfNull(abort);
         cancellationToken.ThrowIfCancellationRequested();
-        return new DocumentWriteStream(this, coordinator, context, complete, abort, cancellationToken);
+        return new DocumentWriteStream(this, coordinator, context, complete, abort, cancellationToken) { ContentValidated = contentValidated };
     }
 
     /// <summary>Opens a bounded-memory download over an already-visible content reference.</summary>

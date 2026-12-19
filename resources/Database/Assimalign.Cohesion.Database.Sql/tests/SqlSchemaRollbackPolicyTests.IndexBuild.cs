@@ -19,7 +19,7 @@ public sealed partial class SqlSchemaRollbackPolicyTests
     [InlineData(true)]
     public async Task BuildAsync_OversizedRollbackIndex_ShouldHoldAndServeBothRows(bool inline)
     {
-        // Arrange: the review's public-API deployment sequence.
+        // Arrange: the public-API deployment sequence.
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var storage = new CrashCaptureSqlStorageStrategy();
         SqlSchema Version(bool indexed) => SqlSchema.Create("history", schema => schema.Table<IndexTextRow>("items", table =>

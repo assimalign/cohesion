@@ -1,10 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Configuration;
@@ -16,7 +14,6 @@ using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Hosting.Internal;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
-using Assimalign.Cohesion.Internal;
 using Assimalign.Cohesion.Logging;
 using Assimalign.Cohesion.Web.Hosting.Internal;
 
@@ -30,13 +27,13 @@ namespace Assimalign.Cohesion.Web.Hosting;
 /// and settings (<see cref="IWebApplicationSetting"/>).
 /// </summary>
 /// <remarks>
-/// The root <see cref="IWebApplicationBuilder"/> verbs are implemented explicitly as shims over
-/// those registrations, so feature libraries compose against the dependency-free root contract
-/// while this module owns the container. <see cref="Build"/> closes registration, creates the
-/// service provider once, and resolves the lifecycle services; servers and features are resolved
-/// once at their own composition boundary (host start and pipeline build). The default server
-/// resolves HTTP exchange interceptors once when it is created. Nothing is resolved
-/// per request.
+/// The explicit <see cref="IWebApplicationBuilder"/> members let feature libraries compose the
+/// application without a dependency on the container. Register lifecycle services with
+/// <c>builder.Services.AddSingleton&lt;IHostService&gt;(...)</c>.
+/// <see cref="Build"/> closes service and configuration provider registration, logging, server
+/// configuration, pipeline replacement and the event forwarding flag. It creates the provider
+/// once and resolves the lifecycle services. Servers resolve at host start and features at
+/// pipeline build. The default server resolves HTTP exchange interceptors once when it is created.
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("WebApplicationBuilder")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
@@ -44,14 +41,14 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
 {
     private readonly WebApplicationOptions _options;
     private readonly WebApplicationContext _context;
-
     private IWebApplicationPipeline? _pipeline;
-
     private bool _isBuilt;
 
     // CreateBuilder(args) is the application entry point: it composes the default configuration
     // and, for a plain application, the default listener (see ApplyDefaultEndpoints).
     private readonly bool _isEntryPoint;
+
+    internal bool IsBuilt => _isBuilt;
 
     internal void OwnEndpointCertificate(X509Certificate2 certificate) => _context.EndpointCertificates.Add(certificate);
 
@@ -72,6 +69,11 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
 
     internal WebDevelopmentFilePublisher? DevelopmentFilePublisher { get; private set; }
 
+    /// <summary>
+    /// Creates a builder with the supplied host options and an empty configuration.
+    /// </summary>
+    /// <param name="options">The host options.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
     public WebApplicationBuilder(WebApplicationOptions options)
         : this(options, args: null)
     {
@@ -111,34 +113,47 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
     }
 
     /// <summary>
-    /// 
+    /// Gets the host environment shared with the built application.
     /// </summary>
     public HostEnvironment Environment { get; }
 
     /// <summary>
-    /// 
+    /// Gets the builder for the application's servers and default listener.
     /// </summary>
-    public WebApplicationServerBuilder Server { get; } 
+    /// <remarks>
+    /// After <see cref="Build"/>, changing server settings or adding a server throws
+    /// <see cref="InvalidOperationException"/>.
+    /// </remarks>
+    public WebApplicationServerBuilder Server { get; }
 
     /// <summary>
     /// Gets the application's service registrations.
     /// </summary>
     /// <remarks>
-    /// Registration closes when <see cref="Build"/> runs; a later registration throws
-    /// <see cref="InvalidOperationException"/>. Register factory or instance services: the
-    /// provider is created without dynamic code. A factory-created service is owned by the
-    /// application and disposed with it; an instance stays owned by its caller.
+    /// <see cref="Build"/> closes registration. A later registration throws <see cref="InvalidOperationException"/>.
+    /// Register factories or instances because the provider runs without dynamic code.
+    /// The application disposes factory products. Callers retain ownership of instances.
+    /// <see cref="Build"/> resolves lifecycle services once, in registration order. Their
+    /// factories can resolve <see cref="IWebApplicationContext"/> from the provider.
     /// </remarks>
     public ServiceProviderBuilder Services { get; }
 
     /// <summary>
-    /// 
+    /// Gets the configuration manager that loads each provider as it is added.
     /// </summary>
+    /// <remarks>
+    /// <see cref="Build"/> closes provider registration. A later <c>AddProvider</c> call throws
+    /// <see cref="InvalidOperationException"/>. Values remain readable through the same manager.
+    /// </remarks>
     public ConfigurationManager Configuration { get; }
 
     /// <summary>
-    ///
+    /// Gets the builder for the application's logger factory.
     /// </summary>
+    /// <remarks>
+    /// <see cref="Build"/> creates the logger factory once and registers it as <see cref="ILoggerFactory"/>.
+    /// The <see cref="LoggerFactoryBuilder"/> refuses further changes.
+    /// </remarks>
     public LoggerFactoryBuilder Logging { get; }
 
     /// <summary>
@@ -149,55 +164,30 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
     /// Applies only to CreateBuilder(args). An application-registered forwarder takes precedence.
     /// Forwarding adds no provider or filter rule. EventSource listeners observe the whole process;
     /// concurrent entry-point applications can therefore forward the same event more than once.
+    /// Set this flag before calling <see cref="Build"/>.
     /// </remarks>
-    public bool EnableEventSourceForwarding { get; set; } = true;
-
-    /// <summary>
-    /// Adds a lifecycle service to the application.
-    /// </summary>
-    /// <remarks>
-    /// Lifecycle services start in registration order before every Web server and stop in
-    /// reverse order after every Web server has stopped. The service is registered in
-    /// <see cref="Services"/> as an <see cref="IHostService"/> and stays owned by the caller.
-    /// </remarks>
-    /// <param name="service">The lifecycle service to add.</param>
-    /// <returns>The same builder for chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="service"/> is null.</exception>
-    public WebApplicationBuilder AddService(IHostService service)
+    /// <exception cref="InvalidOperationException">The flag is set after the builder has been consumed.</exception>
+    public bool EnableEventSourceForwarding
     {
-        ArgumentNullException.ThrowIfNull(service);
-
-        Services.AddSingleton<IHostService>(service);
-        return this;
-    }
-
-    /// <summary>
-    /// Adds a lifecycle service created from the final concrete application context.
-    /// </summary>
-    /// <remarks>
-    /// The factory is invoked once when the application is built, and the application owns and
-    /// disposes the service it returns. Lifecycle services start in registration order before
-    /// every Web server and stop in reverse order after every Web server has stopped.
-    /// </remarks>
-    /// <param name="factory">The factory that creates the lifecycle service.</param>
-    /// <returns>The same builder for chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="factory"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The factory returns <see langword="null"/> when the application is built.
-    /// </exception>
-    public WebApplicationBuilder AddService(Func<WebApplicationContext, IHostService> factory)
-    {
-        ArgumentNullException.ThrowIfNull(factory);
-
-        Services.AddSingleton<IHostService>(_ => factory.Invoke(_context)
-            ?? throw new InvalidOperationException(ErrorMessages.ApplicationServiceFactoryResultNull));
-        return this;
-    }
+        get;
+        set
+        {
+            InvalidOperationException.ThrowIf(_isBuilt, ErrorMessages.ApplicationAlreadyBuilt);
+            field = value;
+        }
+    } = true;
 
     /// <summary>
     /// Closes registration and builds the application.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Once validation and default endpoint selection succeed, this call consumes the builder
+    /// even if construction fails. It closes service and configuration provider registration,
+    /// logging, the server builder, pipeline replacement and <see cref="EnableEventSourceForwarding"/>.
+    /// Middleware can still be added to the application until its pipeline is built.
+    /// </para>
+    /// <para>
     /// Every request feature must be registered as an <see cref="IHttpFeature"/> singleton, the way
     /// <c>IWebApplicationBuilder.AddFeature</c> and the feature packages' <c>builder.Services.Add&lt;Feature&gt;</c>
     /// verbs register it: the host stamps the same instances onto every exchange, and middleware reads
@@ -209,62 +199,66 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
     /// HTTP exchange interceptors must be registered as <see cref="IHttpExchangeInterceptor"/> singletons:
     /// the default listener shares each instance across all connections. A scoped or transient
     /// registration, or a registration under a narrower interceptor service type, fails the build.
+    /// </para>
     /// </remarks>
     /// <returns>The built application.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The application has already been built; the options ask for concurrent service start or stop;
-    /// an <see cref="IHttpFeature"/> registration is not a singleton; a registration's service type
-    /// derives from <see cref="IHttpFeature"/> without being <see cref="IHttpFeature"/>; or an
-    /// <see cref="IHttpFeature"/> registration's instance or implementation type is disposable. Each feature
+    /// The builder was already consumed, the options request concurrent service start or stop,
+    /// or a lifecycle service registration produced <see langword="null"/>. A request feature
+    /// registration also fails if it is not a singleton, uses a narrower service type than
+    /// <see cref="IHttpFeature"/> or has a disposable instance or implementation type. Each feature
     /// error names the registration's position in <see cref="Services"/>. An
     /// <see cref="IHttpExchangeInterceptor"/> registration with a non-singleton lifetime or a narrower
     /// service type is also rejected with its registration position.
     /// </exception>
+    /// <exception cref="AggregateException">Construction and disposal of owned services both failed.</exception>
     public WebApplication Build()
     {
-        InvalidOperationException.ThrowIf(_isBuilt, "The application has already been built.");
+        InvalidOperationException.ThrowIf(_isBuilt, ErrorMessages.ApplicationAlreadyBuilt);
         InvalidOperationException.ThrowIf(
             _options.StartServicesConcurrently || _options.StopServicesConcurrently,
-            "Web application servers require serial host lifecycle execution so they start in registration order and stop in reverse order.");
+            ErrorMessages.ConcurrentLifecycleUnsupported);
 
         ValidateFeatureRegistrations();
         ValidateInterceptorRegistrations();
 
         ApplyDefaultEndpoints();
 
-        var applicationOptions = new WebApplicationOptions
-        {
-            Environment = _options.Environment,
-            ShutdownTimeout = _options.ShutdownTimeout,
-            StartupTimeout = _options.StartupTimeout,
-        };
-        DevelopmentFilePublisher = _isEntryPoint && Environment.IsLocal()
-            && HttpServerConfiguration.IsDevelopmentFilesEnabled(Configuration)
-            && (DevelopmentFilesDirectory ?? DevelopmentDirectory.DefaultRoot) is { } directory
-            ? new WebDevelopmentFilePublisher(directory) : null;
-        WebApplication app = new WebApplication(_context, applicationOptions, DevelopmentFilePublisher);
-
-        Services.AddSingleton<IHostEnvironment>(Environment);
-        Services.AddSingleton<IConfiguration>(Configuration);
-        if (_isEntryPoint && EnableEventSourceForwarding && !Logging.HasForwarders)
-        {
-            var forwarding = new EventSourceForwardingOptions();
-            forwarding.Sources.Clear();
-            forwarding.Sources.Add("Assimalign.Cohesion.Web.");
-            forwarding.Sources.Add("Assimalign.Cohesion.Http.Connections");
-            Logging.AddEventSourceForwarding(forwarding);
-        }
-
-        if (_isEntryPoint && Environment.IsLocal() && AppEnvironment.Current is null && !Logging.HasProviders)
-        {
-            Logging.AddProvider(new ConsoleLoggerProvider());
-            Logging.AddRule("Assimalign.Cohesion.Web.Routing", LogLevel.Debug);
-        }
-
-        ILoggerFactory loggerFactory = Logging.Build();
-        _context.RegisterForDisposal(loggerFactory);
+        _isBuilt = true;
         try
         {
+            IConfiguration configuration = ((IConfigurationBuilder)Configuration).Build();
+            var applicationOptions = new WebApplicationOptions
+            {
+                Environment = _options.Environment,
+                ShutdownTimeout = _options.ShutdownTimeout,
+                StartupTimeout = _options.StartupTimeout,
+            };
+            DevelopmentFilePublisher = _isEntryPoint && Environment.IsLocal()
+                && HttpServerConfiguration.IsDevelopmentFilesEnabled(configuration)
+                && (DevelopmentFilesDirectory ?? DevelopmentDirectory.DefaultRoot) is { } directory
+                ? new WebDevelopmentFilePublisher(directory) : null;
+            WebApplication app = new WebApplication(_context, applicationOptions, DevelopmentFilePublisher);
+
+            Services.AddSingleton<IHostEnvironment>(Environment);
+            Services.AddSingleton<IConfiguration>(configuration);
+            if (_isEntryPoint && EnableEventSourceForwarding && !Logging.HasForwarders)
+            {
+                var forwarding = new EventSourceForwardingOptions();
+                forwarding.Sources.Clear();
+                forwarding.Sources.Add("Assimalign.Cohesion.Web.");
+                forwarding.Sources.Add("Assimalign.Cohesion.Http.Connections");
+                Logging.AddEventSourceForwarding(forwarding);
+            }
+
+            if (_isEntryPoint && Environment.IsLocal() && AppEnvironment.Current is null && !Logging.HasProviders)
+            {
+                Logging.AddProvider(new ConsoleLoggerProvider());
+                Logging.AddRule("Assimalign.Cohesion.Web.Routing", LogLevel.Debug);
+            }
+
+            ILoggerFactory loggerFactory = Logging.Build();
+            _context.RegisterForDisposal(loggerFactory);
             Services.AddSingleton<ILoggerFactory>(loggerFactory);
             Services.AddSingleton<IWebApplicationContext>(_context);
             Services.AddSingleton<IWebApplicationPipelineBuilder>(app);
@@ -272,22 +266,17 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
                 ? serviceProvider.GetRequiredService<IWebApplicationPipelineBuilder>().Build()
                 : new BorrowedWebApplicationPipeline(_pipeline));
 
-            _isBuilt = true;
-
-            // Registration closes here. The provider copies the registrations, so one added after
-            // Build would silently never reach it; the read-only container turns that into an error.
-            if (Services.Container is ServiceContainer container)
-            {
-                container.MakeReadOnly();
-            }
-
             _context.SetServiceProvider(((IServiceProviderBuilder)Services).Build());
             // Materializes the lifecycle services once, in registration order, against the final
             // context. Servers resolve later, at host start, after the pipeline is composed.
             _context.ResolveApplicationServices();
+            return app;
         }
         catch (Exception exception)
         {
+            // A failure before the provider build must also close service registration.
+            ((ServiceContainer)Services.Container).MakeReadOnly();
+
             // The provider owns every service a factory created before the failure.
             try
             {
@@ -300,8 +289,6 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
 
             throw;
         }
-
-        return app;
     }
 
     // An entry-point application (CreateBuilder(args)) that configured no listener and registered
@@ -507,6 +494,7 @@ public sealed class WebApplicationBuilder : IWebApplicationBuilder, IHostBuilder
 
     IWebApplicationBuilder IWebApplicationBuilder.AddPipeline(IWebApplicationPipeline pipeline)
     {
+        InvalidOperationException.ThrowIf(_isBuilt, ErrorMessages.ApplicationAlreadyBuilt);
         ArgumentNullException.ThrowIfNull(pipeline);
 
         // A single replacement for the default pipeline, not a registration: the hosted

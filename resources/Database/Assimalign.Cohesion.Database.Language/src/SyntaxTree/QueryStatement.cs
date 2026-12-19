@@ -29,10 +29,12 @@ public abstract class QueryStatement
 
 
 
-    /// <summary>Adds a diagnostic to the statement.</summary>
+    /// <summary>
+    /// Adds a diagnostic to the statement's concurrent collection.
+    /// </summary>
     /// <param name="diagnostic">The diagnostic to report.</param>
     /// <exception cref="ArgumentNullException"><paramref name="diagnostic"/> is null.</exception>
-    public virtual void AddDiagnostic(Diagnostic diagnostic)
+    public void AddDiagnostic(Diagnostic diagnostic)
     {
         ArgumentNullException.ThrowIfNull(diagnostic);
         _diagnostics.Add(diagnostic);

@@ -40,7 +40,7 @@ public sealed partial class GqlQueryParser
         var start = Current;
         var left = ParseQueryOperand(hasInput);
         // ISO/IEC 39075 14.2 has one left-recursive query-conjunction level.
-        while (!Failed && (Is("UNION") || Is("EXCEPT") || Is("INTERSECT") || Is("OTHERWISE")))
+        while (!Failed && IsConjunctionAt(_position))
         {
             var operation = Take("UNION") ? GqlCompositeOperator.Union :
                 Take("EXCEPT") ? GqlCompositeOperator.Except :
@@ -56,7 +56,7 @@ public sealed partial class GqlQueryParser
                 };
             }
             else { Take("DISTINCT"); }
-            var right = ParseQueryOperand(hasInput);
+            var right = ParseQueryOperand(hasInput, isRightOperand: true);
             left = new GqlQueryExpression(new GqlCompositeQuery(left, operation, right), Span(start, Previous));
         }
         if (!Failed && (Is("ORDER") || Is("OFFSET") || Is("SKIP") || Is("LIMIT")) &&
@@ -65,26 +65,36 @@ public sealed partial class GqlQueryParser
         return left;
     }
 
-    private GqlQueryExpression ParseQueryOperand(bool hasInput)
+    private GqlQueryExpression ParseQueryOperand(bool hasInput, bool isRightOperand = false)
     {
         var start = Current;
+        GqlQueryExpression operand;
         if (Take(TokenType.LeftParen))
         {
             if (!HasStackToNest(start)) { return EmptyExpression(); }
-            var query = ParseNextQuery(hasInput);
-            query.SetStatementText(_source);
+            operand = ParseNextQuery(hasInput);
             Expect(TokenType.RightParen, "')'");
-            return query;
         }
-        if (!IsQueryStart() && !Is("NEXT") && !(hasInput && (Is("DELETE") || Is("DETACH") || Is("SET") || Is("REMOVE"))))
+        else if (!IsQueryStart() && !Is("NEXT") && !(hasInput && (Is("DELETE") || Is("DETACH") || Is("SET") || Is("REMOVE"))))
         {
             if (Is("ORDER") || Is("OFFSET") || Is("SKIP") || Is("LIMIT"))
             { Unsupported("STANDALONE ORDER BY AND PAGE STATEMENT", Current); }
             else { Error("CG00015", ErrorMessages.CompositeOperandRequired, Current); }
             return EmptyExpression();
         }
-        var operand = ParseQuery(hasInput);
-        if (!Failed) { operand.SetStatementText(_callDepth == 0 ? _source[start.Start..Previous.End] : _source); }
+        else
+        {
+            operand = ParseQuery(hasInput);
+            if (Failed) { return operand; }
+        }
+
+        // Parentheses return the same node. Only a conjunction makes it a child here,
+        // leaving the statement root or CALL body to receive its full source from the caller.
+        if (isRightOperand || !Failed && IsConjunctionAt(_position))
+        {
+            operand.SetStatementText(_callDepth != 0 || start.Type == TokenType.LeftParen
+                ? _source : _source[start.Start..Previous.End]);
+        }
         return operand;
     }
 }

@@ -108,7 +108,7 @@ public sealed class SqlReadCommittedSnapshotPinTests
     /// version's index entries through the transaction's context, whose snapshot is captured afresh.
     /// When the session handed the statement a pinned view as its transaction, the index delete
     /// matched nothing through the view's older snapshot and left the deleted child's primary-key
-    /// entry live, so the child's key could never be inserted again (#1363 review).
+    /// entry live, so the child's key could never be inserted again (#1363).
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Read committed: A cascade that waited for a child writer removes the child's index entries (#1363)")]
     public async Task Cascade_WaitsForAChildWriter_ShouldRemoveTheChildsIndexEntries()

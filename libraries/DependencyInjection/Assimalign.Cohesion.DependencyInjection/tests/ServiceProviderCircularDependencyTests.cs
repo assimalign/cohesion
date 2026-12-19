@@ -348,14 +348,14 @@ public sealed class ServiceProviderCircularDependencyTests
 
     private static ServiceProvider Build(Action<ServiceProviderBuilder> configure)
     {
-        using var builder = new ServiceProviderBuilder();
+        var builder = new ServiceProviderBuilder();
         configure(builder);
         return (ServiceProvider)((IServiceProviderBuilder)builder).Build();
     }
 
     private static ServiceProvider Build(ScopedResolver resolver, Action<ServiceProviderBuilder> configure)
     {
-        using var builder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = false });
+        var builder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = false });
         configure(builder);
         var provider = (ServiceProvider)((IServiceProviderBuilder)builder).Build();
 

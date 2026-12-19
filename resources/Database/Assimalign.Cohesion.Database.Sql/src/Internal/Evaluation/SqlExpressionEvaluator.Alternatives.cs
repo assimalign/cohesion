@@ -71,7 +71,8 @@ internal sealed partial class SqlExpressionEvaluator
         return Common(previous, type, cell);
     }
 
-    internal SqlBoundExpression BindRowValue(SqlExpression cell, DatabaseType target, out SqlCollationCandidate collation)
+    internal SqlBoundExpression BindRowValue(SqlExpression cell, DatabaseType target, out SqlCollationCandidate collation,
+        DatabaseTypeInfo? arrayElement = null)
     {
         var types = new Dictionary<SqlExpression, DatabaseType>();
         var value = BindAlternativeOperand(cell, out collation, false, types);
@@ -84,7 +85,7 @@ internal sealed partial class SqlExpressionEvaluator
             return new SqlBoundCast(value, integer.Name, integer, _functions.Types.ResolveCasts(null, integer),
                 _functions.Database, _defaultCollation, cell.Location, DatabaseType.Int64, assignment: true);
         }
-        return CoerceAlternative(cell, value, target, types);
+        return CoerceAlternative(cell, value, target, types, element: value is SqlBoundConstant { Value: string } ? arrayElement : null);
     }
 
     private static DatabaseType Common(DatabaseType first, DatabaseType next, SqlExpression syntax)

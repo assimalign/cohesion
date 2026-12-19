@@ -41,7 +41,7 @@ public sealed class OqlWindowFreeAllocationTests
     private readonly ITestOutputHelper _output;
     public OqlWindowFreeAllocationTests(ITestOutputHelper output) { _output = output; }
 
-    [Theory(DisplayName = "Cohesion Test [OQL] - Window-free MERGE parsing keeps baseline allocation bytes (#1805)")]
+    [Theory(DisplayName = "Cohesion Test [OQL] - Window-free MERGE: Should keep the exact allocation size")]
     [InlineData("id")] [InlineData("over")]
     public void Parse_WindowFreeMerge_ShouldKeepExactAllocationBytes(string field)
     {
@@ -61,7 +61,7 @@ public sealed class OqlWindowFreeAllocationTests
         // Assert
         long bytes = minimum / 100;
         _output.WriteLine($"MERGE bytes={bytes}; architecture={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}");
-        bytes.ShouldBe(2880L);
+        bytes.ShouldBe(2848L);
     }
     [Fact(DisplayName = "Cohesion Test [Database] - Window-free Children iterator retains base instance fields (#1805)")]
     public void Inspect_SharedIterator_ShouldKeepBaseFieldCount()

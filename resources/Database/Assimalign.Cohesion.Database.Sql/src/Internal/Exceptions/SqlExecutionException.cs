@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -18,6 +19,8 @@ internal sealed class SqlExecutionException : DatabaseException
     internal const string DuplicateObjectCode = "CS03050";
     internal const string UndefinedTableCode = "CS01051";
     internal const string UndefinedObjectCode = "CS01052";
+    // SQLSTATE 42P17 (invalid_object_definition).
+    internal const string DefaultBindingFailedCode = "CS01111";
     internal const string InvalidTableCode = "CS03053";
     internal const string InvalidForeignKeyCode = "CS03054";
     internal const string DatatypeMismatchCode = "CS02055";
@@ -70,6 +73,29 @@ internal sealed class SqlExecutionException : DatabaseException
 
     internal SqlExecutionException At(Location? location) => Diagnostics[0].Start is not null || location is null
         ? this : new(Diagnostics[0].Code!, Message, InnerException ?? this, location);
+
+    // A COLLATE span can include the lookahead token or the entire ordering key.
+    // Recover the name from the original tokens only on failure, preserving quotes and escapes.
+    internal SqlExecutionException LocateCollationName(string text)
+    {
+        if (_location is null || Diagnostics[0].Code != UndefinedObjectCode) { return this; }
+        var source = text.AsSpan(_location.Start, _location.End - _location.Start);
+        bool afterCollate = false;
+        int start = -1, end = -1;
+        foreach (var token in new TokenLexer(source, SqlLanguageProfile.Instance.ToLexerOptions()))
+        {
+            if (token.Type == TokenType.Comment) { continue; }
+            if (afterCollate)
+            {
+                start = _location.Start + token.Position;
+                end = start + token.Value.Length;
+            }
+            afterCollate = token.Value.Equals("COLLATE", StringComparison.OrdinalIgnoreCase);
+        }
+        if (start < 0) { return this; }
+        int line = 1 + text.AsSpan(0, start).Count('\n');
+        return new SqlExecutionException(UndefinedObjectCode, Message, InnerException, Location.Create(line, line, start, end));
+    }
 
     internal static DatabaseTransactionAbortedException SerializationFailure(TransactionAbortedException cause)
         => new(cause.Message, [new Diagnostic

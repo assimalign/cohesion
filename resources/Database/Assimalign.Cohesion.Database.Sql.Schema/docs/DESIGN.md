@@ -96,9 +96,8 @@ are refused without normalization or compatibility readers. Runtime and SDK rend
 CHAR(n) and retain the author-provided CustomType name when present.
 
 This package owns SQL schema declarations, immutable compiled relational shapes,
-canonical JSON, validation, and migration planning. Feature A3 of
-[DATABASE_MVP_FEATURES.md](../../../../docs/programs/DATABASE_MVP_FEATURES.md)
-moves that vocabulary out of the model-agnostic Database area root.
+canonical JSON, validation, and migration planning. The [area root](../../../../docs/resources/Database/DESIGN.md#32-the-kernel)
+keeps only the contracts shared across models.
 
 The package directly references only `Assimalign.Cohesion.Database` and
 `Assimalign.Cohesion.Database.Types`. The SDK's build task can compile a schema
@@ -225,7 +224,9 @@ These formats do not depend on the current culture or local time zone.
 `Default(selector, string)` overload is removed with no shim. The raw text is kept as written
 in `CompiledSchemaColumn.DefaultLiteral`. This package requires nonblank text; the SQL engine
 validates exactly one supported literal and its column bounds before touching any file.
-Expressions and function calls remain unsupported. Custom CLR domain structs have no implicit
+Compiled `DefaultSql` stays literal-only. Supporting DDL expressions requires both migration
+writers to render them and awaits shared lowering (#1860, #1861) and the API review.
+Custom CLR domain structs have no implicit
 value conversion; declare their defaults through `DefaultSql`. Both verbs compose with
 `Column(selector, sqlType)`, a domain, a key and an index without changing column order.
 Repeating the same rendered literal is harmless; two different literals fail at the second call.
