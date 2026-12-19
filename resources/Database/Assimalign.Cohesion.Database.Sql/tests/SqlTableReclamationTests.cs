@@ -29,7 +29,7 @@ using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 [Collection(SqlLockWaitCollection.Name)]
-public sealed class SqlTableReclamationTests
+public sealed partial class SqlTableReclamationTests
 {
     private readonly ITestOutputHelper _output;
 
@@ -852,29 +852,51 @@ public sealed class SqlTableReclamationTests
         throw new InvalidOperationException();
     }
 
+    internal static void AssertPageAccounting(SqlDatabase database, ulong? retired = null)
+    {
+        AssertSpaceMap(database.DataStorage, retired);
+        AssertSpaceMap(database.CatalogStorage, retired);
+        database.DataStorage.GetIndexOwners(0, int.MaxValue).Select(item => item.OwnerId).ShouldBe(
+            database.Catalog.GetIndexRegistrations().Select(database.IndexManager.PageOwner).Order());
+    }
+
     private static void AssertSpaceMap(Assimalign.Cohesion.Database.Storage.Storage storage, ulong? retired = null)
     {
         // Flush committed cached images before walking the file directly: GetPage deliberately
         // refuses free pages, and using IsAllocated to skip them would make this check circular.
         storage.WriteBackDirtyPages(int.MaxValue);
         long free = 0;
-        // The two alternating file-header slots are reserved outside the buffer pool.
+        var pages = new List<(ulong Owner, PageType Type, PageId Page)>();
+        // Both alternating header slots occupy page zero. Page one starts the shared data chain.
         storage.FreeSpaceMap.IsAllocated((PageId)0L).ShouldBeTrue();
         storage.FreeSpaceMap.IsAllocated((PageId)1L).ShouldBeTrue();
         byte[] bytes = new byte[Page.Size];
-        for (long id = 2; id < storage.PageManager.PageCount; id++)
+        long pageCount = storage.Data.Length / Page.Size;
+        for (long id = 1; id < pageCount; id++)
         {
             storage.Data.ReadPage((PageId)id, bytes);
             // Storage's fixed page header: type at byte 21, UInt64 owner at byte 64.
             var type = (PageType)bytes[21];
             bool isFree = type is PageType.Free or PageType.Reclaimed;
             if (type == PageType.Free) { bytes.ShouldAllBe(value => value == 0); }
-            storage.FreeSpaceMap.IsAllocated((PageId)id).ShouldBe(!isFree);
+            storage.FreeSpaceMap.IsAllocated((PageId)id).ShouldBe(!isFree, $"page {id} has type {type}");
             if (isFree) { free++; }
-            if (retired is { } owner) { BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(64)).ShouldNotBe(owner); }
+            ulong owner = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(64));
+            if (retired.HasValue) { owner.ShouldNotBe(retired.Value); }
+            if (type is PageType.Data or PageType.Index) { pages.Add((owner, type, (PageId)id)); }
         }
         storage.FreeSpaceMap.FreePageCount.ShouldBe(free);
+        storage.PageManager.PageCount.ShouldBe(pageCount);
         storage.Data.Length.ShouldBe(storage.FreeSpaceMap.TotalPageCount * Page.Size);
+
+        var records = pages.Where(page => page.Type == PageType.Data).ToLookup(page => page.Owner, page => page.Page);
+        var indexes = pages.Where(page => page.Type == PageType.Index).ToLookup(page => page.Owner, page => page.Page);
+        storage.GetIndexOwners(0, int.MaxValue).Select(item => item.OwnerId).ShouldBe(indexes.Select(group => group.Key).Order());
+        foreach (ulong owner in pages.Select(page => page.Owner).Append(0UL).Append(retired ?? 0).Distinct())
+        {
+            storage.GetOwnerPages(owner).ShouldBe(records[owner], $"data pages of owner {owner}");
+            storage.GetOwnerIndexPages(owner).ShouldBe(indexes[owner], $"index pages of owner {owner}");
+        }
     }
 
     private static async Task WaitDoneAsync(SqlDatabase database, IEnumerable<ulong> owners, CancellationToken cancellationToken)
