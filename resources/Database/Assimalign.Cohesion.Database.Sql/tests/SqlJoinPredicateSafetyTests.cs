@@ -75,7 +75,9 @@ public sealed class SqlJoinPredicateSafetyTests
         rows.ShouldBeEmpty();
         Plan(database, sql, parameters).Inputs[0].Filter.ShouldBeNull();
         parameters["id"] = 1;
-        await Should.ThrowAsync<DatabaseTypeException>(() => RowsAsync(session, sql, parameters));
+        var failure = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, sql, parameters));
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05060");
+        failure.InnerException.ShouldBeOfType<DatabaseTypeException>();
     }
 
     /// <summary>A nullable-side ON division runs only after its key matches.</summary>

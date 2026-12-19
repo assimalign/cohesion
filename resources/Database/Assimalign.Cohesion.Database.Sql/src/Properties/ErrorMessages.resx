@@ -48,6 +48,7 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms</value>
   </resheader>
+  <data name="StatementTypeFailure" xml:space="preserve"><value>SQL execution failed while processing a typed value.</value></data>
   <data name="StatementTimeout" xml:space="preserve">
     <value>Statement execution exceeded the configured statement timeout.</value>
   </data>

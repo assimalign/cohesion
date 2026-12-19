@@ -1,3 +1,5 @@
+using System;
+
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Types;
 
@@ -5,6 +7,19 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 internal sealed partial class SqlExpressionEvaluator
 {
+    // An unknown LAG/LEAD literal needs its peer's element for both conversion
+    // and projection. Only look it up when the resolved output is an array.
+    internal DatabaseTypeInfo? NavigationArrayType(SqlWindowExpression window)
+    {
+        var arguments = window.Function.Arguments;
+        if (arguments.Count != 3 || !(window.Function.FunctionName.Equals("LAG", StringComparison.OrdinalIgnoreCase) ||
+            window.Function.FunctionName.Equals("LEAD", StringComparison.OrdinalIgnoreCase))) { return null; }
+        var source = arguments[0] is SqlLiteralExpression { LiteralType: SqlLiteralType.String } ? arguments[2]
+            : arguments[2] is SqlLiteralExpression { LiteralType: SqlLiteralType.String } ? arguments[0] : null;
+        if (source is null) { return null; }
+        return OutputTypeInfo(source) ?? (AlternativeArrayElement(source) is { } element ? ArrayType(element) : null);
+    }
+
     internal DatabaseType WindowType(SqlWindowExpression window)
     {
         string name = window.Function.FunctionName.ToUpperInvariant();
