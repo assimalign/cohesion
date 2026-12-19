@@ -149,6 +149,134 @@ public sealed class SqlArrayWireTests
         }
     }
 
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array aggregate and window headers match the source column over TCP")]
+    [InlineData("SELECT v FROM t", 2)]
+    [InlineData("SELECT ARRAY[1,2]", 1)]
+    [InlineData("SELECT MIN(v) FROM t", 1)]
+    [InlineData("SELECT MAX(v) FROM t", 1)]
+    [InlineData("SELECT MIN(v) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT MAX(v) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT LAG(v) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT LEAD(v) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT FIRST_VALUE(v) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT LAST_VALUE(v) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT NTH_VALUE(v, 2) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT ARRAY_AGG(id ORDER BY id) FROM t", 1)]
+    [InlineData("SELECT ARRAY_AGG(id) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT LAG(ARRAY[1]) OVER ()", 1)]
+    [InlineData("SELECT LAG(v, 2) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT LEAD(v, 1, ARRAY[9]) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT LAG(v, 1, ARRAY[9::SMALLINT]) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT LEAD(v::SMALLINT[], 1, v) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT LAG(NULL, 1, v) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT LEAD(v, 1, '{9}') OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT MIN(COALESCE(v, NULL)) FROM t", 1)]
+    [InlineData("SELECT MAX(CASE WHEN id = 1 THEN v END) FROM t", 1)]
+    [InlineData("SELECT FIRST_VALUE(COALESCE(v, NULL)) OVER (ORDER BY id) FROM t", 2)]
+    [InlineData("SELECT COALESCE(MIN(v), NULL) FROM t", 1)]
+    [InlineData("SELECT LAG(MIN(v)) OVER (ORDER BY id) FROM t GROUP BY id", 2)]
+    [InlineData("SELECT MIN(v) FROM t WHERE FALSE", 1)]
+    [InlineData("SELECT LEAD(v) OVER () FROM t WHERE FALSE", 0)]
+    public async Task QueryAsync_ArrayProjection_ShouldMatchColumnHeaderAndLocalRows(string sql, int count)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: true);
+        var token = SqlClientTestHarness.Timeout();
+        harness.Engine.TryGetDatabase(SqlClientTestHarness.DatabaseName, out var database).ShouldBeTrue();
+        await using var session = await database!.CreateSessionAsync(token);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        await session.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY, v INT[])", cancellationToken: token);
+        await session.ExecuteAsync("INSERT INTO t VALUES (1, ARRAY[2,NULL]), (2, ARRAY[1,3])", cancellationToken: token);
+        var source = (await connection.QueryAsync("SELECT v FROM t", cancellationToken: token)).Columns.ShouldHaveSingleItem();
+
+        // Act
+        await using var local = (DatabaseResultSet)await session.ExecuteAsync(sql, cancellationToken: token);
+        var result = await connection.QueryAsync(sql, cancellationToken: token);
+
+        // Assert
+        source.Type.ShouldBe(DatabaseType.Array);
+        source.ElementType.ShouldBe(DatabaseType.Int32);
+        var column = local.Columns.ShouldHaveSingleItem();
+        column.Type.ShouldBe(source.Type);
+        column.ElementType.ShouldBe(source.ElementType);
+        column.MaxLength.ShouldBe(source.MaxLength);
+        result.Columns.ShouldHaveSingleItem().ShouldBe(source with { Name = column.Name });
+        result.Count.ShouldBe(count);
+        int i = 0;
+        await foreach (var row in local.GetRowsAsync(token))
+        {
+            if (row.GetValue(0) is { } expected)
+            {
+                result[i][0].ShouldBeOfType<int?[]>().ShouldBe(expected.ShouldBeOfType<int?[]>());
+            }
+            else { result[i][0].ShouldBeNull(); }
+            i++;
+        }
+        i.ShouldBe(count);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array projections retain the declared element length over TCP")]
+    [InlineData("SELECT MIN(v) FROM t")]
+    [InlineData("SELECT MAX(v) OVER () FROM t")]
+    [InlineData("SELECT LAG(v, 0) OVER () FROM t")]
+    public async Task QueryAsync_ArrayProjection_ShouldRetainElementLength(string sql)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: true);
+        var token = SqlClientTestHarness.Timeout();
+        harness.Engine.TryGetDatabase(SqlClientTestHarness.DatabaseName, out var database).ShouldBeTrue();
+        await using var session = await database!.CreateSessionAsync(token);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        await connection.ExecuteAsync("CREATE TABLE t(v VARCHAR(8)[])", cancellationToken: token);
+        await connection.ExecuteAsync("INSERT INTO t VALUES (ARRAY['a',NULL])", cancellationToken: token);
+        var source = await connection.QueryAsync("SELECT v FROM t", cancellationToken: token);
+
+        // Act
+        await using var local = (DatabaseResultSet)await session.ExecuteAsync(sql, cancellationToken: token);
+        var result = await connection.QueryAsync(sql, cancellationToken: token);
+
+        // Assert
+        var column = source.Columns.ShouldHaveSingleItem();
+        column.ElementType.ShouldBe(DatabaseType.String);
+        column.MaxLength.ShouldBe(8);
+        var localColumn = local.Columns.ShouldHaveSingleItem();
+        localColumn.MaxLength.ShouldBe(column.MaxLength);
+        result.Columns.ShouldHaveSingleItem().ShouldBe(column with { Name = localColumn.Name });
+        var value = result.ShouldHaveSingleItem()[0].ShouldBeOfType<string?[]>();
+        value.ShouldBe(new string?[] { "a", null });
+        var localValues = new List<string?[]>();
+        await foreach (var row in local.GetRowsAsync(token)) { localValues.Add(row.GetValue(0).ShouldBeOfType<string?[]>()); }
+        localValues.ShouldHaveSingleItem().ShouldBe(value);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [Sql.Client] - Invalid array arguments preserve the TCP session")]
+    [InlineData("SELECT ARRAY_AGG(v) FROM t", "CS02096")]
+    [InlineData("SELECT ARRAY_AGG(v) OVER () FROM t", "CS02096")]
+    [InlineData("SELECT LAG(v, 1, ARRAY[TRUE]) OVER () FROM t", "CS02069")]
+    public async Task QueryAsync_InvalidArrayArguments_ShouldRefuseAndKeepConnection(string sql, string code)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: true);
+        var token = SqlClientTestHarness.Timeout();
+        harness.Engine.TryGetDatabase(SqlClientTestHarness.DatabaseName, out var database).ShouldBeTrue();
+        await using var session = await database!.CreateSessionAsync(token);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        await session.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY, v INT[])", cancellationToken: token);
+        await session.ExecuteAsync("INSERT INTO t VALUES (1, ARRAY[1])", cancellationToken: token);
+
+        // Act
+        var failure = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(sql, cancellationToken: token));
+        var local = await Should.ThrowAsync<DatabaseException>(() => session.ExecuteAsync(sql, cancellationToken: token).AsTask());
+        var after = await connection.QueryAsync("SELECT v FROM t", cancellationToken: token);
+
+        // Assert
+        local.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        failure.ConnectionUsable.ShouldBeTrue();
+        after.ShouldHaveSingleItem()[0].ShouldBeOfType<int?[]>().ShouldBe(new int?[] { 1 });
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Client] - Array predicates and slices use the array parameter cell")]
     [InlineData(false)]
     [InlineData(true)]

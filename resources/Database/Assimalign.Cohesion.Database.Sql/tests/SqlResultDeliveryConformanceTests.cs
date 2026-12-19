@@ -7,16 +7,44 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Protocol;
 using Assimalign.Cohesion.Database.Sql.Client;
+using Assimalign.Cohesion.Database.Sql.Client.Tests;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Protocol;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Transactions;
+using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 [Collection(SqlTimingCollection.Name)]
 public sealed class SqlResultDeliveryConformanceTests
 {
+    [Theory(DisplayName = "Cohesion Test [Database.Sql] - Missing outbound array metadata fails only the statement over TCP")]
+    [InlineData("SELECT ARRAY[1]")]
+    [InlineData("INSERT INTO users VALUES (3, 'pending', 300) RETURNING ARRAY[id]")]
+    public async Task QueryAsync_MissingArrayElement_ShouldFailStatementAndReuseSession(string sql)
+    {
+        // Arrange
+        var token = TestTimeout.Token();
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: true);
+        await using var connection = await harness.Client.ConnectAsync(token);
+        var serverSession = (SqlDatabaseServerSession)harness.Server.Sessions.ShouldHaveSingleItem();
+        serverSession.ExecuteResultOverride = static () => new SqlMaterializedResultSet(
+            [new() { Name = "v", Ordinal = 0, Type = DatabaseType.Array }], []);
+
+        // Act
+        var failure = await Should.ThrowAsync<SqlClientException>(async () => await connection.QueryAsync(sql, cancellationToken: token));
+        serverSession.ExecuteResultOverride = null;
+        var after = await connection.QueryAsync("SELECT id FROM users ORDER BY id", cancellationToken: token);
+
+        // Assert
+        failure.Code.ShouldBe(ProtocolErrorCode.ExecutionFailure);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05045");
+        failure.ConnectionUsable.ShouldBeTrue();
+        after.Count.ShouldBe(2);
+        harness.Server.Sessions.ShouldHaveSingleItem().ShouldBeSameAs(serverSession);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Result preparation: retained metrics release wire buffers after successful and failed writes")]
     [InlineData(false, false)]
     [InlineData(false, true)]
