@@ -15,9 +15,13 @@ public sealed class TransactionUndoLimitException : Exception
         ChargedBytes = chargedBytes;
     }
 
-    /// <summary>Gets the maximum number of undo bytes allowed for the transaction.</summary>
+    /// <summary>
+    /// Gets the maximum number of undo bytes allowed for the transaction.
+    /// </summary>
     public long Limit { get; }
 
-    /// <summary>Gets the bytes charged to the transaction before the rejected append.</summary>
+    /// <summary>
+    /// Gets the bytes charged to the transaction before the rejected append.
+    /// </summary>
     public long ChargedBytes { get; }
 }

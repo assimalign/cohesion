@@ -20,7 +20,9 @@ namespace Assimalign.Cohesion.Database.Blob;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Blob.BlobDatabaseEngineOptions.DebugView))]
 public sealed class BlobDatabaseEngineOptions
 {
-    /// <summary>Overrides the per-transaction undo byte limit for tests.</summary>
+    /// <summary>
+    /// Overrides the per-transaction undo byte limit for tests.
+    /// </summary>
     internal int? UndoLedgerLimit { get; set; }
 
     /// <summary>
