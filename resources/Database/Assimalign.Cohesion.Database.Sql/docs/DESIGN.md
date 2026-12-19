@@ -3779,7 +3779,7 @@ this retention pass preserves the reference collectors and their staging.
 
 `src/Internal/Planning/SqlPlanner.Ordering.cs` binds aliases and standalone numeric ordinals to
 projection indexes for stored tables, system relations, joins and groups.
-Unqualified aliases take precedence over source columns, including inside
+Bare names first match the expanded output. Only explicit aliases take precedence over source columns inside
 scalar ordering expressions. Qualified references and aggregate operands retain
 their source scope. Invalid numeric ordinals fail during binding, even for an
 empty input; compound constants such as `1 + 1` remain scalar expressions.

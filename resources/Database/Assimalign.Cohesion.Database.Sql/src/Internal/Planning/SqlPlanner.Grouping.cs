@@ -101,7 +101,7 @@ internal sealed partial class SqlPlanner
             BindSlots(select.Having);
         }
 
-        var orderByProjections = BindOrderByProjections(select, projections, columns.Count);
+        var orderByProjections = BindOrderByProjections(select, projections, columns.Count, evaluator);
         CaptureViewOrdering(select, columns, bindings, evaluator, orderByProjections);
         for (int i = 0; i < select.DistinctOn.Count; i++) { BindKey(select.DistinctOn[i], orderByProjections); }
         foreach (var order in select.OrderBy)

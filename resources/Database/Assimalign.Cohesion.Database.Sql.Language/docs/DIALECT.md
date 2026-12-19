@@ -2061,7 +2061,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `CREATE INDEX` | Supported | `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<column> [ASC \| DESC] [NULLS FIRST \| LAST] [, ...]) [INCLUDE (<column> [, ...])] [WHERE <predicate>]`. See [Included columns](#included-columns) for payload limits and [Full-text search](#full-text-search) for USING FULLTEXT. See [Spatial indexes](#spatial-indexes) for USING SPATIAL. |
 | `DROP INDEX` | Supported | `DROP INDEX [IF EXISTS] <name> ON <table>` — the `ON <table>` qualifier is required: index names are scoped per table |
 | `CASE` | Supported, measured | Simple and searched forms, multiple branches, `ELSE`, implicit null result, and row expressions; alternatives resolve one common type, with ELSE considered first. Incompatible declared alternatives refuse with CS02080 (42804/42846), including skipped branches; see the common-type contract below (#1788). |
-| `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
+| `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. A bare name looks up the expanded output first. Inside expressions only explicit aliases take precedence over source columns. Qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
 | `IS [NOT] JSON` | Supported predicate (+0 clauses) | VALUE, ARRAY, OBJECT and SCALAR accept WITH or WITHOUT UNIQUE KEYS. JSONB input already has unique keys. |
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported, measured (+3 clauses) | Lax and strict paths, predicates, PASSING, RETURNING, wrappers, quotes, behavior clauses and statement budgets. |
 | `CAST` | Supported subset, measured | Built-in conversions in the [conversion matrix](#explicit-conversion-cast-1022-e3) and application-registered casts, in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT. CHECK restricts casts to [array expressions](#persisting-arrays). |
@@ -2705,8 +2705,8 @@ before DISTINCT ON chooses the first row of each group. OFFSET and LIMIT then co
 groups. In an unparenthesized set operand, DISTINCT ON belongs to that SELECT and a final
 ORDER BY belongs to the combined query. Parenthesize the operand to order its own rows.
 
-Keys bind like ORDER BY expressions, including output aliases and one-based output ordinals
-after star expansion. Unqualified aliases take precedence over input columns. The initial
+Keys bind like ORDER BY expressions, including output names and one-based output ordinals
+after star expansion. A bare name selects a matching output before a same-named input. The initial
 ORDER BY keys must cover the DISTINCT ON expressions in any order before a different expression
 appears. Repeated keys count once. If ORDER BY ends after a partial match, the remaining group
 keys complete the ordering with their defaults. A constant expression such as `1 + 1` still
@@ -2728,8 +2728,8 @@ Cohesion shares its ORDER BY rules with DISTINCT ON. ASC defaults to NULLS FIRST
 NULLS LAST, the reverse of PostgreSQL. Bare nonnumeric literals can be constant keys and
 nested scalar expressions may reference output aliases. PostgreSQL rejects bare noninteger
 constants in this position and treats names inside scalar expressions as input names.
-Cohesion rejects ambiguous output aliases even when their expressions are identical. PostgreSQL
-accepts the alias when the matching output expressions agree. Cohesion treats a signed
+Both engines accept a bare name that several outputs share when all of them have the
+same bound expression. Cohesion treats a signed
 `+1` as output ordinal 1. PostgreSQL parses unary plus as an expression. When matching
 keys, Cohesion retains explicit casts. For an INT column `k`, PostgreSQL matches
 `k::INT` with `k`. Cohesion reports CS01074 because the spelled cast is a separate
@@ -2759,19 +2759,23 @@ equal keys have no promised relative order; add a tie-breaking key for stable
 paging. The same expression and column collation rules apply to aliases and
 ordinals as to the values they reference.
 
-**Name precedence:** an unqualified name in an ordering expression resolves to
-an explicit SELECT alias first, case-insensitively, then to a source column.
-This agrees with ISO/IEC 9075 select-list precedence for a bare ordering name
-and extends the same rule consistently to names inside scalar expressions.
-Thus `SELECT age AS years FROM t ORDER BY years` and `ORDER BY years + 1`
-both use the projected age, even if `t` also has a `years` column.
-`ORDER BY t.years` explicitly selects that source column. If several output
-columns declare the same alias, using that alias is an ambiguity error; an
-ordinal can identify the intended column. Alias references use the selected
-expression's source scope: an alias never recursively refers to itself or to
-another output alias. Grouped queries use the same rules and retain their
-grouping validity checks. Aggregate call arguments still bind against their
-input source, and inner SELECT bodies resolve names in their own query scope.
+**Name precedence** applies to both ORDER BY and DISTINCT ON. When the entire key
+is an unqualified name, it first matches the result header case-insensitively
+after `*` and `t.*` expansion. This includes explicit aliases, column names and
+the names reported for other expressions, such as `count` or `column2`. With no
+match, the name resolves against the input. Multiple matches select the first
+output if all have the same bound expression, as in `SELECT x, x FROM t ORDER BY x`.
+Different expressions make the name ambiguous (`CS01019`). Use an ordinal to
+choose one output.
+
+Inside a larger expression, an unqualified name still looks up explicit SELECT
+aliases first, then input columns. Implicit output names do not participate.
+Thus `SELECT age AS years FROM t ORDER BY years + 1` uses the projected age
+even if `t` has a `years` column. Qualified names such as `t.years` always
+refer to the source. Each projection binds in its own input scope, without
+recursively resolving output aliases. Grouped queries retain their grouping
+checks, aggregate arguments bind to their input, and inner SELECT bodies
+resolve names in their own query scope.
 
 **Ordinal syntax:** a standalone integer literal selects an output column after
 wildcard expansion: `ORDER BY 1` uses the first output, and `ORDER BY 2 DESC`
@@ -3418,9 +3422,9 @@ Aliases hide base names and schema qualifiers as for qualified scalar references
 or ambiguous qualifiers fail CS01015 before reads. Expansion composes with other projections,
 DISTINCT, ordering aliases/ordinals, windows, derived/view/system inputs and compound operands.
 An alias on either star form is discarded, including in views and ORDER BY (PostgreSQL
-parse_target.c:148-152). Bare ORDER BY names still resolve explicit aliases, then source
-columns: SELECT b.* FROM a NATURAL LEFT JOIN b ORDER BY x DESC NULLS LAST sorts by
-the merged x here, whereas PostgreSQL sorts by the output b.x.
+parse_target.c:148-152). As in PostgreSQL, `SELECT b.* FROM a NATURAL LEFT JOIN b
+ORDER BY x DESC NULLS LAST` sorts by the output `b.x`, including its null-extended
+values. `ORDER BY x + 0` uses the merged input `x`.
 A SELECT or RETURNING target list is limited to 1,664 entries after expansion; CS05097
 (54011) names the limit and attempted count before retaining an oversized target list.
 The parser also limits each syntactic target list to 1,664 entries, across all query bodies
@@ -7552,7 +7556,7 @@ and an update to any existing refusal test for that spelling.
 | `CS01095` | Error | No unique supported table function signature matches the supplied arguments. |
 | `CS01111` | Error | A stored definition parses but fails to bind or convert a literal for a reason other than an unresolved function. Reported on use or during declared-database provisioning (SQLSTATE 42P17, `invalid_object_definition`). |
 | `CS02018` | Error | Invalid ordering ordinal, row count or CAST target declaration |
-| `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output alias |
+| `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output name |
 | `CS01020` | Error | No value supplied for a parameter; rejected before rows are read or written |
 | `CS01023` | Error | Caller parameter keys collide after one leading sigil is stripped |
 | `CS03027` | Error | ADD COLUMN with a volatile DEFAULT on a table with live rows requires a rewrite; names the column (#1121, #1447) |

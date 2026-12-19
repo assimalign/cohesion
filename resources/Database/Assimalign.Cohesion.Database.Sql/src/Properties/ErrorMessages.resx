@@ -898,7 +898,8 @@
   <data name="BindOrderByProjectionsSqlPlanning" xml:space="preserve"><value>ORDER BY ordinal '{0}' must be an integer.</value></data>
   <data name="BindOrderByProjectionsSqlPlanning2" xml:space="preserve"><value>ORDER BY ordinal '{0}' must be a positive integer.</value></data>
   <data name="BindOrderByProjectionsSqlPlanning3" xml:space="preserve"><value>ORDER BY ordinal '{0}' is out of range for {1} output columns.</value></data>
-  <data name="BindOrderByProjectionsSqlPlanning4" xml:space="preserve"><value>Ambiguous ORDER BY alias '{0}'.</value></data>
+  <data name="OrderByAliasAmbiguous" xml:space="preserve"><value>Ambiguous ORDER BY alias '{0}'.</value></data>
+  <data name="OrderByOutputAmbiguous" xml:space="preserve"><value>Ambiguous ORDER BY output column '{0}'.</value></data>
   <data name="DeclaredDatabaseProvisionAsyncFailure" xml:space="preserve"><value>{0}: SQL engine '{1}', database '{2}': the database was created with default collation '{3}', but it is declared with '{4}'. A key's collation is persisted in it and cannot change: declare the collation the database has, or move its data to a new database.</value></data>
   <data name="DeclaredDatabaseProvisionAsyncFailure2" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2} Repair the definition through an engine that does not declare the database.</value></data>
   <data name="DeclaredDatabaseProvisionAsyncFailure3" xml:space="preserve"><value>SQL engine '{0}', database '{1}': {2}. The engine declares this database, so its build fails before the engine accepts work: register the domain on the engine's builder (SqlDatabaseEngineBuilder.Types), or drop the column through an engine that does not declare the database.</value></data>
