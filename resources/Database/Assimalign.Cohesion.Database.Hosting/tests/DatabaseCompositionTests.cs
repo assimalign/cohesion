@@ -551,7 +551,7 @@ public sealed class DatabaseCompositionTests
             return;
         }
         using var listener = new CompilationListener();
-        using var controlBuilder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
+        var controlBuilder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
         controlBuilder.AddTransient(_ => new Marker());
         using var control = (ServiceProvider)((IServiceProviderBuilder)controlBuilder).Build();
         var builder = DatabaseApplication.CreateBuilder();
