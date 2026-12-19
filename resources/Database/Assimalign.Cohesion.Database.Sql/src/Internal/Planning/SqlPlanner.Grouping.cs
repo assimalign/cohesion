@@ -64,13 +64,14 @@ internal sealed partial class SqlPlanner
                 SqlFunctionCallExpression call when IsAggregate(call) => call.FunctionName.ToLowerInvariant(),
                 _ => $"column{projections.Count + 1}",
             });
-            projections.Add(new SqlProjection(name, null, column.Expression, GroupExpressionType(column.Expression, columns, evaluator))
+            var type = GroupExpressionType(column.Expression, columns, evaluator);
+            projections.Add(new SqlProjection(name, null, column.Expression, type)
             {
                 HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression ||
                     column.Expression is SqlFunctionCallExpression namedCall && IsAggregate(namedCall),
                 HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&
                     evaluator.ColumnMetadata(inheritedName).HasSynthesizedName,
-                MaxLength = evaluator.MaximumLengthOf(column.Expression, out var elementType),
+                MaxLength = evaluator.MaximumLengthOf(column.Expression, type, out var elementType),
                 ElementType = elementType,
                 // A bare COUNT never returns NULL, even over no rows; every other projection may.
                 IsNullable = !(column.Expression is SqlFunctionCallExpression projected && IsAggregate(projected)
@@ -420,7 +421,7 @@ internal sealed partial class SqlPlanner
                 && (a.Filter is null) == (b.Filter is null)
                 && a.Arguments.Count == b.Arguments.Count && a.OrderBy.Count == b.OrderBy.Count
                 && a.OrderBy.Select(key => (key.IsDescending, key.NullPlacement)).SequenceEqual(b.OrderBy.Select(key => (key.IsDescending, key.NullPlacement))),
-            (SqlCollateExpression a, SqlCollateExpression b) => Collation.FromName(a.CollationName) == Collation.FromName(b.CollationName),
+            (SqlCollateExpression a, SqlCollateExpression b) => ResolveExpressionCollation(a) == ResolveExpressionCollation(b),
             (SqlCastExpression a, SqlCastExpression b) => a.TargetTypeInfo?.Type == b.TargetTypeInfo?.Type
                 && a.TargetTypeInfo?.ElementType?.Type == b.TargetTypeInfo?.ElementType?.Type
                 && a.TargetTypeInfo?.MaxLength == b.TargetTypeInfo?.MaxLength

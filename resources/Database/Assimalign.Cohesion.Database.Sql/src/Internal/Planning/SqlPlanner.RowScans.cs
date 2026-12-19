@@ -90,10 +90,21 @@ internal sealed partial class SqlPlanner
                 }
             }
             if (type == DatabaseType.Null) { type = DatabaseType.String; }
+            // A CASE or COALESCE can lose its modifiers and still have a known element.
+            if (type == DatabaseType.Array && facets?.ElementType is null)
+            {
+                foreach (var row in source.Rows)
+                {
+                    if (evaluator.ElementOf(row[column]) is not { } element) { continue; }
+                    facets = new DatabaseTypeInfo(type, elementType: element);
+                    break;
+                }
+                if (facets?.ElementType is null) { throw SqlArray.Invalid(); }
+            }
             SqlCollationCandidate collation = default;
             for (int i = 0; i < rows.Length; i++)
             {
-                rows[i][column] = evaluator.BindRowValue(source.Rows[i][column], type, out var candidate);
+                rows[i][column] = evaluator.BindRowValue(source.Rows[i][column], type, out var candidate, facets?.ElementType);
                 if (enumType is not null)
                 {
                     rows[i][column] = evaluator.BindEnum(source.Rows[i][column], rows[i][column], enumType);
