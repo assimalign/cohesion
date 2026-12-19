@@ -2633,10 +2633,14 @@ declaration with `CS03101` when it does not bind.
 
 **Size.** A table's whole definition, including canonical CHECK/DEFAULT text and the
 resolved function identities (consecutive repeats are compacted), is one catalog record
-of at most 8,092 bytes. That bounds a stored CHECK
-at a few hundred comparisons however the nesting limit is configured; a larger
-definition fails its DDL with `The definition of table '<name>' encodes to <n>
-bytes, more than the 8092 bytes a catalog record can hold.` and stores nothing.
+of at most 8,092 bytes. A CHECK can reach that limit in a few hundred comparisons
+regardless of the nesting limit. In auto-commit mode, `CREATE TABLE` or `ALTER TABLE`
+rejects an oversized definition with `CS05042` (SQLSTATE `54000`) and the message
+`The definition of table '<schema>.<name>' encodes to <n> bytes, more than the 8092
+bytes a catalog record can hold.` The statement stores nothing and the session
+can run the next statement. Inside an explicit transaction, the engine rejects
+table DDL with `CS04003` (SQLSTATE `25001`) before checking the size. The transaction
+stays active, so you can run more statements and then `COMMIT` or `ROLLBACK`.
 
 **Parsed once.** The engine parses and binds a table's persisted CHECK and DEFAULT
 definitions once per table version — when the database opens, and when a DDL
