@@ -558,10 +558,10 @@ public sealed class SqlWorkerResilienceTests
 
     /// <summary>
     /// Two writers in flight when a failed header slot write, journal fsync or journal drain takes
-    /// the database offline (#1268 review): the writer holding the row lock keeps it, because an
+    /// the database offline (#1268): the writer holding the row lock keeps it, because an
     /// offline database undoes nothing and releasing the lock without the undo would hand the next
     /// writer versions that were never undone, so the writer queued behind it must end with the
-    /// coded refusal instead. Before the review it waited until the database was reopened. The
+    /// coded refusal instead. It used to wait until the database was reopened. The
     /// drain of the journal's append buffer (#1252) goes offline through the same hook, so it ends
     /// the wait too, with <see cref="StorageOfflineCause.JournalFlush"/> as the cause.
     /// </summary>
@@ -989,7 +989,7 @@ public sealed class SqlWorkerResilienceTests
 
     /// <summary>
     /// A journal that reached the engine's cap with no failure at all (a starved checkpointer,
-    /// #1283) is not taken offline by one transient checkpoint failure (owner decision 25 review):
+    /// #1283) is not taken offline by one transient checkpoint failure (owner decision 25):
     /// the cap needs a second failed checkpoint in a row. One admitted bracket can cross the cap;
     /// J/2 still requests its checkpoint with the size trigger off. One page write fails and
     /// the retry truncates the journal after that transient failure.

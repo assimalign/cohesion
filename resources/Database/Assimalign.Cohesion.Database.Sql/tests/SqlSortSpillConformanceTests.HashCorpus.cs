@@ -127,7 +127,7 @@ public sealed partial class SqlSortSpillConformanceTests
             return;
         }
 
-        // Arrange: the review's recorded seed and generation order. The larger run is opt-in.
+        // Arrange: the recorded seed and generation order. The larger run is opt-in.
         const int corpusSeed = 17890507;
         int statements = int.TryParse(Environment.GetEnvironmentVariable("SQL_HASH_CORPUS_STATEMENTS"), out int requested) ? requested : 256;
         long[] grants = grant == 4194304 && statements > 256 ? [grant, 16777216] : [grant];

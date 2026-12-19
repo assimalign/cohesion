@@ -313,7 +313,7 @@ public class SqlDatabaseServerTests
     /// database, the version-purge worker failed on its disposed transaction manager every pass and
     /// the checkpointer on its disposed journal once it was due, the engine reported
     /// <see cref="EngineState.Faulted"/> for good, and its health and its operators saw a fault no
-    /// pass could clear (the closed-database fault the Blob review found, fixed here for SQL).
+    /// pass could clear (the same closed-database fault affected Blob).
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Server: databases closed outside the engine leave it running and its server serving")]
     public async Task DisposeAsync_DatabaseClosedOutsideTheEngine_ShouldLeaveTheEngineRunningAndItsServerServing()

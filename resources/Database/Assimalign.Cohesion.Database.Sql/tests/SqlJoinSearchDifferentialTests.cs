@@ -24,7 +24,7 @@ public sealed class SqlJoinSearchDifferentialTests
 
     public SqlJoinSearchDifferentialTests(ITestOutputHelper output) { _output = output; }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - Join search fix: exact corpus preserves b6224ec66 order, cost and counters (#1629)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - Join search: exact corpus preserves b6224ec66 order, cost and counters (#1629)")]
     public async Task Cost_ExactGeneratedCorpus_ShouldPreservePlans()
     {
         // Arrange: powers-of-two minus one make index work exact on every platform.
