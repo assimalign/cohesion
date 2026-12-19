@@ -389,6 +389,7 @@ public sealed partial class SqlJointTypeMigrationTests
         // Assert.
         chunks.ShouldBe(2); owner.ShouldBeGreaterThan(0UL);
         database.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
+        SqlTableReclamationTests.AssertPageAccounting(database, owner);
         database.Catalog.GetIndexRegistrations().ShouldBeEmpty();
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         (await RowsAsync(writer, "SELECT COUNT(*) FROM items", guard.Token)).Single()[0].ShouldBe(256L);
