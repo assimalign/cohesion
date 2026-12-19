@@ -1048,6 +1048,11 @@ existing CG05001 admission refusal. Schema commands normalize parameter-map keys
 same contract as SHOW, although the grammar takes no parameter operands. Ordinary queries
 retain the existing planner/executor path and operation layout.
 
+For index creation the session checks the target and options against `GqlSchemaCommand.Method`.
+GraphSchema maps that method to the corresponding `GraphIndexKind` when it writes the catalog.
+For DROP INDEX it resolves the stored kind by name. The catalog and storage layers remain
+independent of the language enum.
+
 GraphSchema shares private index/constraint cores between typed and text callers. WriteAsync
 admits one statement, refuses an explicit transaction with CG04025 before taking the writer
 lock, then serializes the complete auto-commit schema transaction. This is a behavior change:
