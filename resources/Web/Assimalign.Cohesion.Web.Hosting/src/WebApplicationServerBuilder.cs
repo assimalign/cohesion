@@ -1,10 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Net;
-using System.Threading;
-using System.Threading.Tasks;
-
-namespace Assimalign.Cohesion.Web.Hosting;
 
 using Assimalign.Cohesion.Configuration;
 using Assimalign.Cohesion.DependencyInjection;
@@ -12,6 +8,8 @@ using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web.Hosting.Internal;
 using Assimalign.Cohesion.Web.Server;
+
+namespace Assimalign.Cohesion.Web.Hosting;
 
 /// <summary>
 /// Configures the servers that participate in a web application's host lifecycle.
@@ -138,8 +136,10 @@ public sealed class WebApplicationServerBuilder
     /// <param name="maxConcurrentConnections">The maximum number of concurrently served connections. Must be greater than zero.</param>
     /// <returns>The same builder instance for chaining.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="maxConcurrentConnections"/> is less than one.</exception>
+    /// <exception cref="InvalidOperationException">The application builder has been consumed.</exception>
     public WebApplicationServerBuilder LimitConcurrentConnections(int maxConcurrentConnections)
     {
+        EnsureMutable();
         if (maxConcurrentConnections <= 0)
         {
             throw new ArgumentOutOfRangeException(
@@ -170,8 +170,10 @@ public sealed class WebApplicationServerBuilder
     /// <returns>The same builder instance for chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="parameterNames"/> or one of the names is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">Thrown when one of the names is empty.</exception>
+    /// <exception cref="InvalidOperationException">The application builder has been consumed.</exception>
     public WebApplicationServerBuilder AllowQueryValuesInTelemetry(params string[] parameterNames)
     {
+        EnsureMutable();
         ArgumentNullException.ThrowIfNull(parameterNames);
 
         // Every name is checked before any is kept, so a rejected call declares nothing.
@@ -193,9 +195,11 @@ public sealed class WebApplicationServerBuilder
     /// <param name="server">The server to start and stop with the application.</param>
     /// <returns>The same builder instance for chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="server"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">The application builder has been consumed.</exception>
     public WebApplicationServerBuilder UseServer<TServer>(TServer server)
         where TServer : IWebApplicationServer
     {
+        EnsureMutable();
         ArgumentNullException.ThrowIfNull(server);
 
         _builder.Services.AddSingleton<IWebApplicationServer>(server);
@@ -213,9 +217,11 @@ public sealed class WebApplicationServerBuilder
     /// <param name="factory">The factory that creates the server.</param>
     /// <returns>The same builder instance for chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="factory"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">The application builder has been consumed.</exception>
     public WebApplicationServerBuilder UseServer<TServer>(Func<IServiceProvider, TServer> factory)
         where TServer : IWebApplicationServer
     {
+        EnsureMutable();
         ArgumentNullException.ThrowIfNull(factory);
 
         _builder.Services.AddSingleton<IWebApplicationServer>(serviceProvider =>
@@ -250,11 +256,14 @@ public sealed class WebApplicationServerBuilder
     /// <param name="configure">The listener configuration callback.</param>
     /// <returns>The same builder instance for chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="configure"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">The application builder has been consumed.</exception>
     public WebApplicationServerBuilder UseServer(Action<HttpConnectionListenerOptions> configure)
     {
+        EnsureMutable();
         ArgumentNullException.ThrowIfNull(configure);
 
-        return UseServer((_, options) => configure.Invoke(options));
+        _configurations.Add((_, options) => configure.Invoke(options));
+        return this;
     }
 
     /// <summary>
@@ -268,13 +277,23 @@ public sealed class WebApplicationServerBuilder
     /// <param name="configure">The callback that receives the service provider and listener options.</param>
     /// <returns>The same builder instance for chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="configure"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">The application builder has been consumed.</exception>
     public WebApplicationServerBuilder UseServer(Action<IServiceProvider, HttpConnectionListenerOptions> configure)
     {
+        EnsureMutable();
         ArgumentNullException.ThrowIfNull(configure);
 
         _configurations.Add(configure);
 
         return this;
+    }
+
+    internal void EnsureMutable()
+    {
+        if (_builder.IsBuilt)
+        {
+            throw new InvalidOperationException(ErrorMessages.ApplicationAlreadyBuilt);
+        }
     }
 
     /// <summary>
@@ -285,14 +304,13 @@ public sealed class WebApplicationServerBuilder
     /// <summary>
     /// Configures the default server from the <c>Http</c> configuration section, binding
     /// <paramref name="developmentEndPoint"/> when the section declares no endpoint. The
-    /// configuration is read when the server is created at host start, so sources added after
-    /// this call still apply.
+    /// configuration values are read when the server is created at host start.
     /// </summary>
     /// <param name="configuration">The application configuration.</param>
     /// <param name="developmentEndPoint">The endpoint bound when no endpoint is configured.</param>
     internal void UseDefaultEndpoints(IConfiguration configuration, IPEndPoint developmentEndPoint)
     {
-        UseServer((_, options) => HttpServerConfiguration.BindOrDefault(
+        _configurations.Add((_, options) => HttpServerConfiguration.BindOrDefault(
             configuration,
             HttpServerConfiguration.DefaultSectionKey,
             options,
