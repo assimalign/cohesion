@@ -5,16 +5,11 @@ namespace Assimalign.Cohesion.Database.Graph.Language;
 /// <summary>A node in the executable GQL expression tree.</summary>
 public abstract class GqlExpression : QueryExpression
 {
-    private string? _text;
+    /// <summary>
+    /// Initializes a GQL expression with an optional source span.
+    /// </summary>
+    /// <param name="location">The source span with an exclusive end offset, or null when unavailable.</param>
+    protected GqlExpression(Location? location = null) : base(null, location) { }
 
-    /// <summary>Initializes an expression with its source span.</summary>
-    /// <param name="location">The optional span, using exclusive end offsets.</param>
-    protected GqlExpression(Location? location = null) => Location = location;
-
-    /// <inheritdoc />
-    public override string? Text => _text;
-    /// <inheritdoc />
-    public override Location? Location { get; }
-
-    internal void SetStatementText(string text) => _text = text;
+    internal void SetStatementText(string text) => SetText(text);
 }
