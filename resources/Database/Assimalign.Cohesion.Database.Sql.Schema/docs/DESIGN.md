@@ -224,7 +224,9 @@ These formats do not depend on the current culture or local time zone.
 `Default(selector, string)` overload is removed with no shim. The raw text is kept as written
 in `CompiledSchemaColumn.DefaultLiteral`. This package requires nonblank text; the SQL engine
 validates exactly one supported literal and its column bounds before touching any file.
-Expressions and function calls remain unsupported. Custom CLR domain structs have no implicit
+Compiled `DefaultSql` stays literal-only. Supporting DDL expressions requires both migration
+writers to render them and awaits shared lowering (#1860, #1861) and the API review.
+Custom CLR domain structs have no implicit
 value conversion; declare their defaults through `DefaultSql`. Both verbs compose with
 `Column(selector, sqlType)`, a domain, a key and an index without changing column order.
 Repeating the same rendered literal is harmless; two different literals fail at the second call.

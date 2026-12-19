@@ -2576,8 +2576,10 @@ and identity CACHE default to 1; the established durable reservation limit remai
 Column DEFAULT nextval/NEXT VALUE FOR retains an S:object-id dependency in the existing
 persisted call vector. Reopen validates these S: identities through the same sequence-default
 validator as DDL (#1770); ordinary F: function pins keep their strict name/signature validation.
-The catalog still refuses dangling or replaced sequence ids and malformed default vectors with
-CS06061. RESTRICT identifies the dependent default; CASCADE clears defaults
+The sequence directory still rejects dangling or replaced sequence ids with CS06061 before
+binding. If the sequence exists but its call vector disagrees with the parsed column DEFAULT,
+assignment reports CS01111 with the sequence metadata error. RESTRICT identifies the
+dependent default. CASCADE clears defaults
 atomically. Compound and dynamic sequence defaults, views and other persisted contexts keep
 CS03074. Schema CASCADE clears cross-schema defaults. Default DDL takes Shared sequence grants before
 table grants and revalidates every S:id under the publication monitor; deletion during a wait
@@ -9387,9 +9389,8 @@ and add it again" as the only remedy.
   cached values; INSERT evaluates a cached scalar-call tree or reads its cached literal.
   `EnsureCanDropColumn` re-binds
   the cached predicates against the remaining columns. A literal DEFAULT
-  binds as its value, converted once (`SqlPlanExecutor.BindDefault`) by exactly
-  the conversion each use applied to its text before; one that does not convert binds
-  as a failure that each use raises, as before. No write, read or DML statement parses
+  binds as its value, converted once by `SqlPlanExecutor.BindStoredDefault`. A conversion
+  failure binds as a failure that each use raises. No write, read or DML statement parses
   catalog text or reconverts a literal DEFAULT; `BindCount` lets tests prove it.
 - **Binding is not re-validation.** DDL accepts a CHECK through
   `SqlPlanExecutor.ValidateCheck`. It binds the expression, restricts casts to array
@@ -9477,22 +9478,31 @@ and add it again" as the only remedy.
   version it came from (`Adopt`) without parsing again. A version that reaches a
   statement unbound (a table a test created through the catalog directly) binds on
   first use.
-- **Fail fast at open.** Canonical text always reloads, so a definition that does
-  not parse, is more than one expression, has an unsupported DEFAULT shape, or no longer
-  binds to its table means the catalog is damaged or came from an incompatible
-  engine build. The open fails with `Database '<name>' cannot be opened.`, naming
-  the table and the constraint or column and telling the operator to restore from
-  a backup (a call that fails its signature has its own hint, above, and a call of
-  an application function that no longer resolves is not damage at all: it opens,
-  see the amendment above); nothing is half-opened, because binding precedes every other
-  component. Canonical storage is part of data-storage format 4, which is
-  unreleased, so there is no further version bump and earlier text is not
-  migrated.
+- **Open and repair.** A stored CHECK or column DEFAULT must parse as exactly one
+  expression. Malformed text stops open with `CS06058` and the damaged-catalog hint.
+  A CHECK that cannot bind still follows the CHECK rules above.
+  Once a column DEFAULT parses, `BindStoredDefault` caches either its value or tree,
+  or a deferred failure. An unavailable call or an application result that no longer
+  fits binds as unresolved under decision 65. Declared-database validation uses the
+  same binding. Other errors, such as a missing CAST or JSON RETURNING type, stay
+  local to the default. Reads, including frozen ADD COLUMN values, and writes that
+  supply the column proceed. Every assignment of the default raises a fresh exception
+  naming the column, table, stored text and cause. Repair it with
+  `ALTER TABLE t ALTER COLUMN c SET DEFAULT ...` or
+  `ALTER TABLE t ALTER COLUMN c DROP DEFAULT` before changing the column type.
+  Declaration and function replacement still reject incompatible definitions before publication.
+
+  | Code | Stored column DEFAULT condition | SQLSTATE |
+  |---|---|---|
+  | CS01009 | A recorded function is unavailable or its result no longer fits | 42883 (`undefined_function`) |
+  | CS01111 | Other binding or literal conversion failure after parsing | 42P17 (`invalid_object_definition`) |
+  | CS06058 | Stored text does not parse as one expression | XX001 (`data_corrupted`) |
+
 - **Earlier formats are refused before binding.** A format 1–3 catalog holds
   definitions as written — a DEFAULT as the literal's bare value — which binding
   would misread: `true` reloads as the Boolean literal `TRUE` (silently changing a
   TEXT default, even for old rows that lack the field), `+5` as `5`, and `abc` as
-  a column reference reported as catalog damage. The format gate
+  a column reference instead of a literal. The format gate
   (`ThrowIfFormatIsNotCurrent`, see "Format rule") refuses every database not on
   the current format (`SqlRowCodec.RecordSpaceFormatVersion`; canonical since 4) before `BindCatalog` runs, so no
   pre-canonical definition is ever bound.
@@ -9649,7 +9659,7 @@ mapped to SQLSTATE 54000 (program_limit_exceeded), naming the table, byte size a
 Catalog definition records and exhausted catalog DDL generations use the same code. Index-name
 collisions use 42P07, constraint names retain 42710, and FK collation mismatches use CS02063 /
 42P21. A replaced table uses CS04064 / 40001. Unknown declaration collations use 42704;
-only loaded persisted collation failures imply XX001. Fresh CREATE VIEW rendering failures use XX000.
+an unknown collation in a stored column DEFAULT raises CS01111 on assignment. Fresh CREATE VIEW rendering failures use XX000.
 `SqlRowCodec.Encode` enforces `SlottedPage.MaxRecordSize` (8,092 bytes), covering every caller,
 including script receipts. Referential SET NULL/SET DEFAULT records are encoded only after all
 assignments to their final rows are collected, before the apply bracket. The checked index-key
@@ -9811,13 +9821,12 @@ numeric modifier overflow, after scale rounding, reuses `CS02002` (SQLSTATE 2200
 including under CAST and DEFAULT. A built-in NUMERIC conversion that cannot represent its
 text exactly as Decimal after any target-scale rounding uses the same code
 ([Declared column bounds](#declared-column-bounds-1418)).
-The codes are published in the dialect's diagnostics table. A persisted CHECK or DEFAULT that
-does not load fails the open with a `DatabaseException` naming the database, table
-and constraint or column; one whose call fails its signature carries the
-`CS01006` error in its message and as its inner exception; one whose call names an
-application function the engine no longer resolves does not fail the open (it binds as
-unresolved, above), but fails the build of an engine that declares the database with a
-`SqlSchemaMigrationException` led by `CS01009`. No runtime
+The dialect's diagnostics table lists the codes. Malformed CHECK or DEFAULT text
+fails open with a `DatabaseException` naming the database, table and constraint or
+column. A stored CHECK with an invalid special-form signature carries `CS01006`.
+A parseable column DEFAULT that fails to bind raises `CS01111` on use, except for
+unresolved calls. An unresolved call in either definition raises `CS01009` on use
+and fails a declaring build with a `SqlSchemaMigrationException` led by `CS01009`. No runtime
 `ArithmeticException` escapes expression evaluation. Provisioning a declared database fails with
 `SqlSchemaMigrationException` carrying a code from `Internal/Provisioning/SqlProvisioningCodes`.
 `CS03101` means the engine refused a declaration before touching any file. `CS03102` reports

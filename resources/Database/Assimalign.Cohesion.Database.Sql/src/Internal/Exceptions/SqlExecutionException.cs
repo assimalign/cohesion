@@ -19,6 +19,8 @@ internal sealed class SqlExecutionException : DatabaseException
     internal const string DuplicateObjectCode = "CS03050";
     internal const string UndefinedTableCode = "CS01051";
     internal const string UndefinedObjectCode = "CS01052";
+    // SQLSTATE 42P17 (invalid_object_definition).
+    internal const string DefaultBindingFailedCode = "CS01111";
     internal const string InvalidTableCode = "CS03053";
     internal const string InvalidForeignKeyCode = "CS03054";
     internal const string DatatypeMismatchCode = "CS02055";
