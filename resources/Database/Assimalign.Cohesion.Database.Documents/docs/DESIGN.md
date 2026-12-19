@@ -433,7 +433,7 @@ executing OQL or CRUD never interprets it as session authority over other databa
 
 Each statement uses one `TransactionContext`. Automatic operations commit on
 success and roll back on failure. Explicit transaction operations leave commit
-to the caller; a failing operation aborts the whole explicit transaction, which
+to the caller. Except for undo limit refusals, failure aborts the explicit transaction, which
 then refuses ordinary statements until the caller ends it, as
 [Failed statements in explicit transactions](#failed-statements-in-explicit-transactions-1225)
 describes.
@@ -518,8 +518,11 @@ not this interactive session protocol. No reference-engine code was copied.
 
 ### Failed statements in explicit transactions (#1225)
 
-A statement that fails inside an explicit transaction aborts the whole transaction. Document
-writes can span separate physical brackets. The owner retained this failure rule with named
+A failed statement aborts the whole explicit transaction. This includes a write
+that would exceed the 64 MiB undo ledger limit. Documents reports CD05018 with
+the charged byte count and advises committing in smaller transactions. An
+auto-commit failure leaves no writes. Document writes can span separate physical
+brackets. The owner retained this failure rule with named
 savepoints (#1726, 2026-10-25); a failed statement is recovered only by whole ROLLBACK. Until
 #1225 the session then dropped the rolled-back transaction from view, so the next statement
 silently ran in autocommit and the caller's `RollbackAsync` threw. The session now follows the
@@ -3319,7 +3322,7 @@ The engine, database, session and transaction are sealed leaves of the root base
   transaction base owns the whole end state machine, the admission of statements (the model's
   former operation counter) and the abort. The model supplies its vocabulary: `CD04101`,
   `CD06102`, the kernel calls and the translation of the kernel's exceptions. It keeps its
-  per-statement rule (#1225): a failed statement aborts the explicit transaction through the
+  per-statement rule (#1225) except for undo limit refusals. Other failures abort through the
   base's `AbortAsync`, and a statement holds the session from its start to its end.
 - **What changed for a caller** (#1260): a closed session fails every operation with "The
   session is closed." (was "The document session is closed."); BEGIN refuses a closed session,
@@ -4584,7 +4587,7 @@ the former form without a compatibility reader; see Database.Protocol DESIGN.
 Open discovers orphan owners through bounded Storage.GetIndexOwners batches rather than reading every allocated page again. Its detach brackets and orphan-receipt inserts are durable crash boundaries, before operations are admitted. DROP schedules its owner for retirement; a confirmed live candidate leaves the queue and is scheduled again only by a later DROP. A retired definition whose receipt was already deleted releases its owner-directory reference on the next pass. Ordinary writes keep the original apply helper; only build chunks use the durable helper. Per-checkpoint journal peaks include final publication metadata and must fit the configured trigger plus the largest measured chunk delta.
 A short snapshot fence advances the coordinator's idle horizon beyond each reserved build owner before allocation. The older logical creator pins that owner for the entire build; after a failed creator ends, committed chunks can retire without waiting for another user transaction. Open-time detach commits and orphan-receipt inserts are explicit crash boundaries.
 
-Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for name references, resolved source chunks, posting chunks and extracted-key sets. Release fresh-process PUT/DELETE minima match d33f62363 on ARM64 and x64: 23,224/14,160 bytes without an index and 35,920/26,736 with one. Guards allow 128 bytes of runtime headroom and reject an injected 129-byte allocation.
+Forced-GC marginal retained-state checks use LiveHeap.Read at two populations for name references, resolved source chunks, posting chunks and extracted-key sets. The packed-undo Release fixture on .NET 11 Arm64 measures PUT/DELETE minima of 23,072/14,016 bytes without an index and 35,936/26,760 bytes with one. Guards allow 128 bytes of runtime headroom and reject an injected 129-byte allocation.
 
 For a file with at least 1 GiB of valid allocated pages under an unrelated owner, the minimum of three Release opens on the same ARM64 host was 4.871 s at d33f62363 and 2.732 s with bounded owner-directory discovery. This measures removal of the second page scan, rather than a document/node/value workload.
 

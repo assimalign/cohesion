@@ -20,6 +20,9 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.KeyValuePair.KeyValueDatabaseEngineOptions.DebugView))]
 public sealed class KeyValueDatabaseEngineOptions
 {
+    // Test override. Production uses the shared transaction limit.
+    internal int? UndoLedgerLimit { get; set; }
+
     /// <summary>
     /// Gets or sets how commits reach stable storage across every database this
     /// engine opens. When unset, each storage file set selects
@@ -207,6 +210,7 @@ public sealed class KeyValueDatabaseEngineOptions
         PageWriteBackInterval = PageWriteBackInterval,
         PageWriteBackBatchSize = PageWriteBackBatchSize,
         MaintenanceInterval = MaintenanceInterval,
+        UndoLedgerLimit = UndoLedgerLimit,
         DeferredUndoRetryDelay = DeferredUndoRetryDelay,
         TimeProvider = TimeProvider,
         RootPath = RootPath,

@@ -178,7 +178,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         }
 
         _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, new SqlTransactionRecordSpace(storage),
-            PruneIndexesAsync)
+            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit)
         {
             // A deferred undo is retried on its own backoff, from about 100 ms up to the
             // maintenance interval, and the purge worker wakes for it (#1226).
@@ -577,6 +577,9 @@ public sealed partial class SqlDatabase : DatabaseInstance
         return error switch
         {
             _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
+            _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
+                new SqlExecutionException(SqlExecutionException.StatementMemoryBudgetCode,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes), innerException: error),
             _ when DatabaseFailure.IsStorageFailure(error) => new DatabaseException(error.Message, [new Types.Diagnostic
             { Code = "CS06041", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
             _ => error,

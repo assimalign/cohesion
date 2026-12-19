@@ -49,4 +49,5 @@
   <data name="IsolationSavepointActive" xml:space="preserve"><value>Isolation cannot change while savepoint tokens are live.</value></data>
   <data name="CheckpointInterlockAlreadyBound" xml:space="preserve"><value>A live transaction coordinator is already bound to this storage.</value></data>
   <data name="CheckpointInterlockWrongThread" xml:space="preserve"><value>A checkpoint lease must be disposed on its entering thread.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit of {0} bytes was reached with {1} bytes charged.</value></data>
 </root>

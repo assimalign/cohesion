@@ -1760,6 +1760,16 @@ undo brackets have committed. Each requires a separate physical-progress observa
 adapter failure, followed by exact target, outer and root recovery. The Transactions design
 records the covered cells and transport-specific exclusions.
 
+## Transaction undo limit
+
+CS05067 also covers the shared 64 MiB transaction undo ledger limit.
+The diagnostic advises committing in smaller transactions. The coordinator
+rolls back the physical statement and discards its undo suffix. Earlier writes
+remain available for commit or rollback. The ledger includes row locations,
+encoded keys, full-text receipts and a fixed charge for each retained row-link
+or deferred-state before-image. A successful statement retains that charge,
+independently of its statement memory grant.
+
 ## Savepoint conformance (#1726, XT-5)
 
 SavepointMatrixTests applies the shared undo-failure schedule to real Sql mutations,
