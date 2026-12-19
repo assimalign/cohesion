@@ -206,7 +206,12 @@ internal sealed partial class SqlPlanExecutor
             }
             foreach (var column in table.Columns)
             {
-                if (column.Generation is { } generated && generated.Calls.Any(changed.Contains)) { affected = true; }
+                if (column.Generation is { } generated && generated.Calls.Any(changed.Contains))
+                {
+                    BindGeneration(table, FindColumnOrdinal(table, column.Name), _catalog.DefaultCollation,
+                        environment, cancellationToken, out _);
+                    affected = true;
+                }
                 if (column.DefaultLiteral is null || !column.DefaultFunctionCalls.Any(changed.Contains)) { continue; }
                 BindDefaultExpression(column, column.Name, environment, _catalog.DefaultCollation, cancellationToken);
                 affected = true;

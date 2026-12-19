@@ -22,7 +22,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// <c>SELECT ABS(1, 2), UPPER(), COALESCE()</c> returned three NULLs and a CHECK built on one
 /// never fired. It now fails with <c>CS01006</c> while planning, in every expression position
 /// and over an empty table as over a populated one; the evaluator refuses one that reaches it
-/// without planning, and a stored definition holding one fails the database's open.
+/// without planning, and a stored definition holding one fails on use.
 /// </summary>
 public sealed class SqlFunctionArityTests : IDisposable
 {
@@ -377,18 +377,12 @@ public sealed class SqlFunctionArityTests : IDisposable
     }
 
     /// <summary>
-    /// A format-4 catalog written before #1189 can hold a CHECK whose call has the wrong number of
-    /// arguments, which never had a value. Format 4 is unreleased and has no upgrade path (#1152),
-    /// so such a definition is not carried: the open fails with the coded error, naming the
-    /// constraint, and points at the build that stored it rather than at a backup holding the
-    /// same definition. This applies to the special form <c>COALESCE</c>. Catalog functions
-    /// bind by recorded signature and follow the unavailable function rule.
+    /// A stored special form has no recorded signature. An arity error therefore
+    /// fails a checked write as an invalid definition and retains the original cause.
     /// </summary>
-    /// <param name="predicate">The persisted predicate.</param>
-    /// <param name="call">The start of the coded error the open reports.</param>
-    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Functions: a stored wrong-arity CHECK fails the open with the coded error and the constraint's name")]
-    [InlineData("COALESCE() IS NULL", "CS01006: Function 'COALESCE' takes 1 or more arguments but was called with none.")]
-    [InlineData("qty > 0 AND COALESCE() IS NOT NULL", "CS01006: Function 'COALESCE' takes 1 or more arguments but was called with none.")]
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - An invalid stored COALESCE identifies the CHECK on write")]
+    [InlineData("COALESCE() IS NULL", "Function 'COALESCE' takes 1 or more arguments but was called with none.")]
+    [InlineData("qty > 0 AND COALESCE() IS NOT NULL", "Function 'COALESCE' takes 1 or more arguments but was called with none.")]
     public async Task Open_StoredWrongArityCheck_ShouldFailWithTheCodedErrorNamingTheConstraint(string predicate, string call)
     {
         // Arrange: a healthy format-4 database, then the predicate written straight to its catalog,
@@ -407,14 +401,20 @@ public sealed class SqlFunctionArityTests : IDisposable
 
         // Act
         await using var reopenedEngine = CreateEngine();
-        var failure = await Should.ThrowAsync<DatabaseException>(async () => await reopenedEngine.OpenDatabaseAsync("shop"));
+        var databaseAfterOpen = await reopenedEngine.OpenDatabaseAsync("shop", CancellationToken.None);
+        await using var writer = await databaseAfterOpen.CreateSessionAsync(CancellationToken.None);
+        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
+            await writer.ExecuteAsync("INSERT INTO orders(id,qty) VALUES(1,0)", cancellationToken: CancellationToken.None));
 
         // Assert
-        failure.Message.ShouldStartWith("Database 'shop' cannot be opened. CHECK constraint 'ck_arity' on table 'dbo.orders' cannot be loaded", Case.Sensitive);
-        failure.ShouldContainMessage(call, Case.Sensitive);
-        failure.Message.ShouldContain("open the database with that build and drop the constraint", Case.Sensitive);
-        failure.Message.ShouldNotContain("restore the database from a backup", Case.Sensitive);
-        var coded = failure.InnerException.ShouldNotBeNull().InnerException.ShouldBeOfType<SqlEvaluationException>();
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
+        failure.Message.ShouldContain("CHECK constraint 'ck_arity' on table 'dbo.orders'", Case.Sensitive);
+        failure.Message.ShouldContain(call, Case.Sensitive);
+        failure.Message.ShouldContain(predicate, Case.Sensitive);
+        failure.Message.ShouldContain("SQLSTATE 42P17", Case.Sensitive);
+        failure.Message.ShouldContain("DROP CONSTRAINT", Case.Sensitive);
+        failure.Message.ShouldNotContain("backup");
+        var coded = failure.InnerException.ShouldBeOfType<SqlEvaluationException>();
         coded.Code.ShouldBe(functionSignatureMismatch);
     }
 

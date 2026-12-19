@@ -205,8 +205,8 @@ public sealed class SqlFunctionExtensibilityWireTests
             refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01009");
             refused.Message.ShouldBe(
                 "CHECK constraint 'ck_email' on table 'dbo.contacts' calls function 'is_email(TEXT)', which this engine does not " +
-                "register, so the constraint cannot be evaluated and the write is refused. Register the function on the engine's builder " +
-                "(SqlDatabaseEngineBuilder.Functions), or drop the constraint.");
+                "register. The stored CHECK is is_email(email) (SQLSTATE 42883). Register the function as it was on SqlDatabaseEngineBuilder.Functions. " +
+                "Use ALTER TABLE \"dbo\".\"contacts\" DROP CONSTRAINT \"ck_email\" to remove the constraint.");
             stillReadable.ShouldHaveSingleItem()["c"].ShouldBe(2L);
             (await reader.QueryAsync("SELECT COUNT(*) AS c FROM contacts", cancellationToken: Timeout())).ShouldHaveSingleItem()["c"].ShouldBe(3L);
         }
@@ -223,6 +223,52 @@ public sealed class SqlFunctionExtensibilityWireTests
                     // Best-effort cleanup.
                 }
             }
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql.Client] - A changed CHECK result reports SQLSTATE and keeps the connection ready")]
+    public async Task ExecuteAsync_ChangedCheckResult_ShouldReportFailureAndKeepConnectionReady()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "cohesion-check-wire", Guid.NewGuid().ToString("N"));
+        try
+        {
+            // Arrange
+            var original = SqlDatabaseEngine.CreateBuilder("check-wire");
+            original.Options.RootPath = root;
+            original.Functions.Add(SqlScalarFunction.Create("rating", static (int n) => n, SqlFunctionVolatility.Immutable));
+            await using (var first = await SqlClientTestHarness.StartAsync(engine: await original.BuildAsync(Timeout())))
+            {
+                await using var writer = await first.Client.ConnectAsync(Timeout());
+                await writer.ExecuteAsync("CREATE TABLE marks(c INT, CONSTRAINT ck_rating CHECK (COALESCE(rating(c),1)>0))",
+                    cancellationToken: Timeout());
+                await writer.ExecuteAsync("INSERT INTO marks VALUES(7)", cancellationToken: Timeout());
+            }
+            var changed = SqlDatabaseEngine.CreateBuilder("check-wire");
+            changed.Options.RootPath = root;
+            changed.Functions.Add(SqlScalarFunction.Create("rating", static (int _) => "text", SqlFunctionVolatility.Immutable));
+
+            // Act
+            await using var reopened = await SqlClientTestHarness.StartAsync(reopen: true, engine: await changed.BuildAsync(Timeout()));
+            await using var connection = await reopened.Client.ConnectAsync(Timeout());
+            var failure = await Should.ThrowAsync<SqlClientException>(async () =>
+                await connection.ExecuteAsync("INSERT INTO marks VALUES(9)", cancellationToken: Timeout()));
+            var rows = await connection.QueryAsync("SELECT c FROM marks", cancellationToken: Timeout());
+
+            // Assert
+            var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+            diagnostic.Code.ShouldBe("CS01009");
+            diagnostic.Message.ShouldNotBeNull().ShouldContain("SQLSTATE 42883", Case.Sensitive);
+            failure.Message.ShouldContain("ck_rating");
+            failure.Message.ShouldContain("dbo.marks");
+            failure.Message.ShouldContain("COALESCE");
+            failure.Message.ShouldContain("DROP CONSTRAINT");
+            failure.Message.ShouldNotContain("backup");
+            failure.ConnectionUsable.ShouldBeTrue();
+            rows.ShouldHaveSingleItem()[0].ShouldBe(7);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); }
         }
     }
 

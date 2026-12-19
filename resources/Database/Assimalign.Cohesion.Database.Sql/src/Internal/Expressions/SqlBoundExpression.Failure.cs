@@ -5,9 +5,9 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// <summary>
 /// A node the evaluator cannot compute: an unsupported construct, a declared function that does not
 /// execute yet, a call whose arguments its signature refuses, a parameter with no supplied value, an
-/// unresolvable column, a literal its type cannot hold, or a persisted DEFAULT that fails to bind
-/// (<see cref="SqlPlanExecutor.BindStoredDefault"/>). A statement raises a fresh exception only
-/// if it evaluates the node. An untaken CASE branch or an empty input never does.
+/// unresolvable column, a literal its type cannot hold, or a stored definition that fails to bind.
+/// Evaluation raises a fresh exception. A write can also require a valid predicate before it
+/// begins processing rows.
 /// </summary>
 /// <remarks>
 /// The raise is a delegate that reruns the failing step (the literal's parse, the column's
@@ -17,7 +17,7 @@ namespace Assimalign.Cohesion.Database.Sql.Internal;
 /// </remarks>
 [global::System.Diagnostics.DebuggerDisplay("SqlBoundFailure")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlBoundFailure.DebugView))]
-internal sealed class SqlBoundFailure : SqlBoundExpression
+internal class SqlBoundFailure : SqlBoundExpression
 {
     private readonly Func<object?> _raise;
 

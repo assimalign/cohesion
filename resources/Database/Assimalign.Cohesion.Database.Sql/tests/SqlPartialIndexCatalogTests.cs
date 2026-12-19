@@ -87,8 +87,8 @@ public sealed partial class SqlPartialIndexCatalogTests
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Partial predicates: changed registration opens for reads and index removal but refuses writes (#1630)")]
-    [InlineData("result", "positive(k)", "returns")]
-    [InlineData("result", "positive(k)=TRUE", "returns")]
+    [InlineData("result", "positive(k)", "registers returning INTEGER, where the index predicate needs BOOLEAN")]
+    [InlineData("result", "positive(k)=TRUE", "registers returning INTEGER, where the index predicate needs a value that compares with BOOLEAN")]
     [InlineData("cast", "CAST(k AS INT)>0", "cast")]
     [InlineData("cast", "TRUE OR CAST(k AS INT)>0", "cast")]
     public async Task OpenDatabaseAsync_ChangedRegistration_ShouldDeferNamedFailure(string change, string predicate, string reason)
@@ -272,19 +272,19 @@ public sealed partial class SqlPartialIndexCatalogTests
         int before = database.Definitions.ValidationWalkCount;
 
         // Act
-        database.Definitions.EnsureIndexPredicatesResolved(table, CancellationToken.None);
+        database.Definitions.EnsurePredicatesResolved(table, CancellationToken.None);
         await SqlPartialIndexTests.Execute(session, "INSERT INTO t VALUES(1)");
 
         // Assert
         database.Definitions.ValidationWalkCount.ShouldBe(before);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Partial predicates: damaged persisted dependencies fail open instead of becoming unresolved (#1630)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - A damaged partial predicate refuses open for syntax and maintenance for dependencies")]
     [InlineData("columns", "CS06059")]
     [InlineData("functions", "CS06059")]
     [InlineData("missing-column", "CS06059")]
     [InlineData("syntax", "CS06058")]
-    public async Task OpenDatabaseAsync_DamagedPredicate_ShouldRefuseAsCatalogDamage(string damage, string code)
+    public async Task OpenDatabaseAsync_DamagedPredicate_ShouldDistinguishParsingFromBinding(string damage, string code)
     {
         // Arrange: replace catalog metadata only, retaining the real published tree.
         var storage = new CrashCaptureSqlStorageStrategy();
@@ -335,9 +335,26 @@ public sealed partial class SqlPartialIndexCatalogTests
         await using var reopened = await next.BuildAsync(CancellationToken.None);
 
         // Act
-        var failure = await Should.ThrowAsync<DatabaseException>(async () => await reopened.OpenDatabaseAsync("db", CancellationToken.None));
+        if (damage == "syntax")
+        {
+            var failure = await Should.ThrowAsync<DatabaseException>(async () => await reopened.OpenDatabaseAsync("db", CancellationToken.None));
+
+            // Assert
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+            failure.Message.ShouldContain("restore the database from a backup");
+            return;
+        }
+        var database = await reopened.OpenDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        var refused = await Should.ThrowAsync<DatabaseException>(() => SqlPartialIndexTests.Execute(session, "INSERT INTO t VALUES(1)"));
 
         // Assert
-        failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == code);
+        refused.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
+        refused.InnerException.ShouldBeAssignableTo<DatabaseException>().ShouldNotBeNull().Diagnostics.ShouldHaveSingleItem().Code.ShouldBe(code);
+        refused.Message.ShouldContain("SQLSTATE 42P17");
+        refused.Message.ShouldContain("DROP INDEX");
+        refused.Message.ShouldNotContain("backup");
+        await SqlPartialIndexTests.Execute(session, "DROP INDEX ix ON t");
+        await SqlPartialIndexTests.Execute(session, "INSERT INTO t VALUES(1)");
     }
 }

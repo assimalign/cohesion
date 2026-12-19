@@ -203,7 +203,7 @@ internal sealed partial class SqlPlanExecutor
                 case SqlCorrelatedSubqueryPlan correlated:
                     return await ExecuteSubqueriesAsync(correlated.Input, correlated.Queries, statement, cancellationToken).ConfigureAwait(false);
                 case SqlInsertSelectPlan insertSelect:
-                    _definitions.EnsureIndexPredicatesResolved(insertSelect.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(insertSelect.Table, cancellationToken);
                     return await ExecuteInsertSelectAsync(insertSelect, statement, cancellationToken).ConfigureAwait(false);
                 case SqlGroupPlan group:
                     return await ExecuteGroupAsync(group, statement, cancellationToken, (SqlGroupPlan)plan).ConfigureAwait(false);
@@ -226,16 +226,16 @@ internal sealed partial class SqlPlanExecutor
                         ? ExecutePipelinedJoinAsync(join, statement, cancellationToken).AsTask()
                         : ExecuteJoinAsync(join, statement, cancellationToken)).ConfigureAwait(false);
                 case SqlInsertPlan insert:
-                    _definitions.EnsureIndexPredicatesResolved(insert.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(insert.Table, cancellationToken);
                     return await ExecuteInsertAsync(insert, statement, cancellationToken).ConfigureAwait(false);
                 case SqlUpdatePlan update:
-                    _definitions.EnsureIndexPredicatesResolved(update.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(update.Table, cancellationToken);
                     return await ExecuteUpdateAsync(update, statement, cancellationToken).ConfigureAwait(false);
                 case SqlDeletePlan delete:
-                    _definitions.EnsureIndexPredicatesResolved(delete.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(delete.Table, cancellationToken, checkConstraints: false);
                     return await ExecuteDeleteAsync(delete, statement, cancellationToken).ConfigureAwait(false);
                 case SqlMergePlan merge:
-                    _definitions.EnsureIndexPredicatesResolved(merge.Table, cancellationToken);
+                    _definitions.EnsurePredicatesResolved(merge.Table, cancellationToken);
                     return await ExecuteMergeAsync(merge, statement, cancellationToken).ConfigureAwait(false);
                 case SqlSequencePlan sequence:
                     return await ExecuteSequenceDdlAsync(sequence, statement, cancellationToken).ConfigureAwait(false);
