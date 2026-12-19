@@ -120,7 +120,7 @@ public sealed class SqlJoinExecutionTests
     [InlineData("SELECT id FROM a JOIN b ON a.id = b.id;")]
     [InlineData("SELECT a.id FROM a JOIN b ON id = b.id;")]
     [InlineData("SELECT a.id FROM a JOIN b ON a.id = b.id WHERE id > 0;")]
-    [InlineData("SELECT a.id FROM a JOIN b ON a.id = b.id ORDER BY id;")]
+    [InlineData("SELECT a.id FROM a JOIN b ON a.id = b.id ORDER BY id + 0 NULLS LAST;")]
     public async Task Join_AmbiguousColumn_ShouldRejectBeforeReadingRows(string statement)
     {
         // Arrange

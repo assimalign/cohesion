@@ -144,8 +144,7 @@ def corpus():
     for ordinal, state in [("0", "42P10"), ("-1", "42P10"), ("3", "42P10"), ("1.0", "42601")]:
         add(f"SELECT DISTINCT ON ({ordinal}) id,k FROM points", state=state, code="CS02018")
     add("SELECT DISTINCT ON (q) id AS q,k AS q FROM points", state="42702", code="CS01019")
-    add("SELECT DISTINCT ON (q) k AS q,k AS q FROM points ORDER BY q NULLS LAST",
-        code="CS01019", departure="ambiguous-alias")
+    add("SELECT DISTINCT ON (q) k AS q,k AS q FROM points ORDER BY q NULLS LAST")
     add("SELECT DISTINCT ON () k FROM points", state="42601", code="CS00003")
     add("SELECT DISTINCT ON (k) ALL k FROM points", state="42601", code="CS00003")
     add("SELECT ALL DISTINCT ON (k) k FROM points", state="42601", code="CS00003")

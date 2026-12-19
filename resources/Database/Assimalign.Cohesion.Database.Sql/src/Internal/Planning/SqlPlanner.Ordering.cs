@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -18,12 +17,11 @@ internal sealed partial class SqlPlanner
     };
 
     /// <summary>
-    /// Binds ORDER BY aliases and standalone numeric ordinals to completed output
-    /// slots. Shared by stored, joined, virtual and grouped relations. Compound
-    /// numeric expressions remain expressions: ORDER BY 1 + 1 is not ordinal 2.
+    /// Binds ORDER BY and DISTINCT ON names and ordinals after wildcard expansion.
+    /// Only explicit aliases are visible inside a larger key expression.
     /// </summary>
     private Dictionary<SqlExpression, int> BindOrderByProjections(
-        SqlSelectExpression select, IReadOnlyList<SqlProjection> projections, int wildcardColumnCount, SqlExpressionEvaluator? scope = null)
+        SqlSelectExpression select, IReadOnlyList<SqlProjection> projections, int wildcardColumnCount, SqlExpressionEvaluator scope)
     {
         var aliases = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int projectionIndex = 0;
@@ -31,14 +29,14 @@ internal sealed partial class SqlPlanner
         {
             if (column.Expression is not (SqlStarExpression or SqlQualifiedStarExpression) && column.Alias is { } alias)
             {
-                // An unused duplicate is harmless; referencing it is ambiguous.
+                // Nested references retain the explicit-alias ambiguity rule.
                 if (!aliases.TryAdd(alias, projectionIndex))
                 {
                     aliases[alias] = -1;
                 }
             }
             projectionIndex += column.Expression is SqlStarExpression ? wildcardColumnCount
-                : column.Expression is SqlQualifiedStarExpression star ? QualifiedStarColumns(scope!, star, out _).Count : 1;
+                : column.Expression is SqlQualifiedStarExpression star ? QualifiedStarColumns(scope, star, out _).Count : 1;
         }
 
         var slots = new Dictionary<SqlExpression, int>();
@@ -48,6 +46,11 @@ internal sealed partial class SqlPlanner
 
         void BindTerm(SqlExpression expression)
         {
+            if (expression is SqlColumnReferenceExpression { TableAlias: null, SchemaName: null } reference)
+            {
+                BindOutputName(reference);
+                return;
+            }
             var literal = expression as SqlLiteralExpression;
             bool negative = expression is SqlUnaryExpression
             {
@@ -81,6 +84,53 @@ internal sealed partial class SqlPlanner
             }
         }
 
+        void BindOutputName(SqlColumnReferenceExpression reference)
+        {
+            // As in findTargetlistEntrySQL92, keep the first matching target if all
+            // matches denote the same expression. Unused duplicate names are harmless.
+            string name = reference.ColumnName;
+            int first = -1;
+            for (int i = 0; i < projections.Count; i++)
+            {
+                if (!string.Equals(projections[i].Name, name, StringComparison.OrdinalIgnoreCase)) { continue; }
+                if (first < 0) { first = i; }
+                else if (!SameOrderingOutput(projections[first], projections[i]))
+                {
+                    string message = aliases.TryGetValue(name, out int alias) && alias < 0
+                        ? ErrorMessages.OrderByAliasAmbiguous : ErrorMessages.OrderByOutputAmbiguous;
+                    throw new SqlPlanningException("CS01019", string.Format(CultureInfo.CurrentCulture, message, name), reference.Location);
+                }
+            }
+            if (first < 0) { return; }
+
+            // A simple pass-through or bare group key already reads exactly this
+            // value. Avoid building a second row for it. DISTINCT ON needs the
+            // target index even when another output reads the same column.
+            var projection = projections[first];
+            if (select.DistinctOn.Count == 0 && !aliases.ContainsKey(name) &&
+                (projection.ColumnOrdinal is not null && scope.RelationBindings is null ||
+                 projection.Expression is SqlColumnReferenceExpression { TableAlias: null, SchemaName: null } column &&
+                    string.Equals(column.ColumnName, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+            slots.Add(reference, first);
+        }
+
+        bool SameOrderingOutput(SqlProjection left, SqlProjection right)
+        {
+            if (left.Expression is { } a && right.Expression is { } b)
+            {
+                return SameOrderingExpression(a, b, scope, projections);
+            }
+            // A cast or COLLATE can evaluate to its operand but is a distinct target.
+            // Only column references can match an expanded wildcard column.
+            if (left.Expression is not (null or SqlColumnReferenceExpression) ||
+                right.Expression is not (null or SqlColumnReferenceExpression)) { return false; }
+            if (left.ColumnOrdinal is int x && right.ColumnOrdinal is int y) { return x == y; }
+            return SameColumnValue(ProjectionValue(left), ProjectionValue(right));
+        }
+
         void BindAliases(SqlExpression expression)
         {
             RuntimeHelpers.EnsureSufficientExecutionStack();
@@ -89,7 +139,7 @@ internal sealed partial class SqlPlanner
             {
                 if (index < 0)
                 {
-                    throw new SqlPlanningException("CS01019", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.BindOrderByProjectionsSqlPlanning4, reference.ColumnName), reference.Location);
+                    throw new SqlPlanningException("CS01019", string.Format(CultureInfo.CurrentCulture, ErrorMessages.OrderByAliasAmbiguous, reference.ColumnName), reference.Location);
                 }
                 slots.Add(expression, index);
                 return;

@@ -78,75 +78,82 @@ internal sealed partial class SqlPlanner
             {
                 var projection = projections[i];
                 bool matches = projection.Expression is { } target
-                    ? SameKey(expression, target, true, false)
-                    : expression is SqlColumnReferenceExpression column && SameColumnValue(ColumnValue(column), ProjectionValue(projection));
+                    ? SameOrderingExpression(expression, target, scope, projections, outputs)
+                    : expression is SqlColumnReferenceExpression column && SameColumnValue(ColumnValue(column, scope), ProjectionValue(projection));
                 if (matches) { outputs.Add(expression, i); return; }
             }
         }
 
-        bool Same(SqlExpression left, SqlExpression right) => SameKey(left, right, true, true);
+        bool Same(SqlExpression left, SqlExpression right)
+            => SameOrderingExpression(left, right, scope, projections, outputs, outputs);
+    }
 
-        bool SameKey(SqlExpression left, SqlExpression right, bool leftOutput, bool rightOutput)
+    // Only ordering keys can contain output references. Once a side resolves to a
+    // target expression, its children bind entirely in the input scope.
+    private static bool SameOrderingExpression(SqlExpression left, SqlExpression right, SqlExpressionEvaluator scope,
+        IReadOnlyList<SqlProjection> projections, Dictionary<SqlExpression, int>? leftOutputs = null,
+        Dictionary<SqlExpression, int>? rightOutputs = null)
+    {
+        RuntimeHelpers.EnsureSufficientExecutionStack();
+        if (leftOutputs is not null && rightOutputs is not null &&
+            leftOutputs.TryGetValue(left, out int l) && rightOutputs.TryGetValue(right, out int r))
+        { return l == r; }
+        var leftValue = ResolveOutput(ref left, ref leftOutputs);
+        var rightValue = ResolveOutput(ref right, ref rightOutputs);
+        if (leftValue is not null || rightValue is not null ||
+            left is SqlColumnReferenceExpression && right is SqlColumnReferenceExpression)
         {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
-            if (leftOutput && rightOutput && outputs.TryGetValue(left, out int l) && outputs.TryGetValue(right, out int r))
-            { return l == r; }
-            var leftValue = ResolveOutput(ref left, ref leftOutput);
-            var rightValue = ResolveOutput(ref right, ref rightOutput);
-            if (leftValue is not null || rightValue is not null ||
-                left is SqlColumnReferenceExpression && right is SqlColumnReferenceExpression)
-            {
-                leftValue ??= left is SqlColumnReferenceExpression a ? ColumnValue(a) : null;
-                rightValue ??= right is SqlColumnReferenceExpression b ? ColumnValue(b) : null;
-                return leftValue is not null && SameColumnValue(leftValue, rightValue);
-            }
-            if (ReferenceEquals(left, right)) { return true; }
-            if (left is SqlLiteralExpression { LiteralType: SqlLiteralType.Integer or SqlLiteralType.Float } number &&
-                right is SqlLiteralExpression other && number.LiteralType == other.LiteralType)
-            {
-                // Leading zeros do not change the literal. Preserve its type and scale.
-                return number.Value.AsSpan().TrimStart('0').SequenceEqual(other.Value.AsSpan().TrimStart('0'));
-            }
-            if (!SameGroupNode(left, right, scope)) { return false; }
-            using var aChildren = Children(left).GetEnumerator();
-            using var bChildren = Children(right).GetEnumerator();
-            while (aChildren.MoveNext())
-            {
-                if (!bChildren.MoveNext() || !SameKey(aChildren.Current, bChildren.Current, leftOutput, rightOutput)) { return false; }
-            }
-            return !bChildren.MoveNext();
+            leftValue ??= left is SqlColumnReferenceExpression a ? ColumnValue(a, scope) : null;
+            rightValue ??= right is SqlColumnReferenceExpression b ? ColumnValue(b, scope) : null;
+            return leftValue is not null && SameColumnValue(leftValue, rightValue);
         }
-
-        SqlBoundExpression? ResolveOutput(ref SqlExpression expression, ref bool useOutputs)
+        if (ReferenceEquals(left, right)) { return true; }
+        if (left is SqlLiteralExpression { LiteralType: SqlLiteralType.Integer or SqlLiteralType.Float } number &&
+            right is SqlLiteralExpression other && number.LiteralType == other.LiteralType)
         {
-            if (!useOutputs || !outputs.TryGetValue(expression, out int index)) { return null; }
+            // Leading zeros do not change the literal. Preserve its type and scale.
+            return number.Value.AsSpan().TrimStart('0').SequenceEqual(other.Value.AsSpan().TrimStart('0'));
+        }
+        if (!SameGroupNode(left, right, scope)) { return false; }
+        using var aChildren = Children(left).GetEnumerator();
+        using var bChildren = Children(right).GetEnumerator();
+        while (aChildren.MoveNext())
+        {
+            if (!bChildren.MoveNext() || !SameOrderingExpression(aChildren.Current, bChildren.Current, scope, projections,
+                leftOutputs, rightOutputs)) { return false; }
+        }
+        return !bChildren.MoveNext();
+
+        SqlBoundExpression? ResolveOutput(ref SqlExpression expression, ref Dictionary<SqlExpression, int>? outputs)
+        {
+            if (outputs is null || !outputs.TryGetValue(expression, out int index)) { return null; }
             var projection = projections[index];
-            useOutputs = false;
+            outputs = null;
             if (projection.Expression is { } target) { expression = target; return null; }
             return ProjectionValue(projection);
         }
-
-        SqlBoundExpression ColumnValue(SqlColumnReferenceExpression column)
-        {
-            int ordinal = scope.ResolveColumn(column);
-            if (ordinal < 0) { return scope.Bind(column); }
-            return column.TableAlias is null && column.SchemaName is null && scope.MergedColumn(ordinal) is { } merged
-                ? merged.Value : scope.BindSourceColumn(ordinal);
-        }
-
-        static SqlBoundExpression? ProjectionValue(SqlProjection projection)
-            => projection.ColumnOrdinal is int ordinal ? new SqlBoundColumn(ordinal) : projection.Value;
-
-        static bool SameColumnValue(SqlBoundExpression? a, SqlBoundExpression? b) => (a, b) switch
-        {
-            (SqlBoundVirtualColumn a1, SqlBoundVirtualColumn b1) => a1.Ordinal == b1.Ordinal,
-            (SqlBoundColumn x, SqlBoundColumn y) => x.Ordinal == y.Ordinal,
-            (SqlBoundOuterColumn x, SqlBoundOuterColumn y) => x.Reference.Scope == y.Reference.Scope
-                && SameColumnValue(x.Reference.Value, y.Reference.Value),
-            (SqlBoundSlot x, SqlBoundSlot y) => x.Ordinal == y.Ordinal,
-            _ => a is not null && ReferenceEquals(a, b),
-        };
     }
+
+    private static SqlBoundExpression ColumnValue(SqlColumnReferenceExpression column, SqlExpressionEvaluator scope)
+    {
+        int ordinal = scope.ResolveColumn(column);
+        if (ordinal < 0) { return scope.Bind(column); }
+        return column.TableAlias is null && column.SchemaName is null && scope.MergedColumn(ordinal) is { } merged
+            ? merged.Value : scope.BindSourceColumn(ordinal);
+    }
+
+    private static SqlBoundExpression? ProjectionValue(SqlProjection projection)
+        => projection.ColumnOrdinal is int ordinal ? new SqlBoundColumn(ordinal) : projection.Value;
+
+    private static bool SameColumnValue(SqlBoundExpression? a, SqlBoundExpression? b) => (a, b) switch
+    {
+        (SqlBoundVirtualColumn a1, SqlBoundVirtualColumn b1) => a1.Ordinal == b1.Ordinal,
+        (SqlBoundColumn x, SqlBoundColumn y) => x.Ordinal == y.Ordinal,
+        (SqlBoundOuterColumn x, SqlBoundOuterColumn y) => x.Reference.Scope == y.Reference.Scope
+            && SameColumnValue(x.Reference.Value, y.Reference.Value),
+        (SqlBoundSlot x, SqlBoundSlot y) => x.Ordinal == y.Ordinal,
+        _ => a is not null && ReferenceEquals(a, b),
+    };
 
     private static Location? KeyLocation(SqlExpression expression)
     {

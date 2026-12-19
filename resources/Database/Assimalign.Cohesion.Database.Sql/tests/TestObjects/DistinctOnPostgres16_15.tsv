@@ -100,7 +100,7 @@ ordered	42P10	CS02018					SELECT DISTINCT ON (-1) id,k FROM points
 ordered	42P10	CS02018					SELECT DISTINCT ON (3) id,k FROM points
 ordered	42601	CS02018					SELECT DISTINCT ON (1.0) id,k FROM points
 ordered	42702	CS01019					SELECT DISTINCT ON (q) id AS q,k AS q FROM points
-ordered	00000	CS01019		ambiguous-alias	0,0;1,1;2,2;NULL,NULL		SELECT DISTINCT ON (q) k AS q,k AS q FROM points ORDER BY q NULLS LAST
+ordered	00000				0,0;1,1;2,2;NULL,NULL		SELECT DISTINCT ON (q) k AS q,k AS q FROM points ORDER BY q NULLS LAST
 ordered	42601	CS00003					SELECT DISTINCT ON () k FROM points
 ordered	42601	CS00003					SELECT DISTINCT ON (k) ALL k FROM points
 ordered	42601	CS00003					SELECT ALL DISTINCT ON (k) k FROM points

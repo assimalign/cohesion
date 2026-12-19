@@ -10,6 +10,27 @@ namespace Assimalign.Cohesion.Database.Sql.Client.Tests;
 /// <summary>Verifies complete ORDER BY results through SqlDatabaseServer and the production typed client.</summary>
 public sealed class SqlOrderByWireTests
 {
+    [Theory(DisplayName = "Cohesion Test [Database.Sql.Client] - ORDER BY: a bare name sorts the null-extended wildcard over the wire")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_NaturalLeftJoin_ShouldOrderByWildcardOutput(bool tcp)
+    {
+        // Arrange
+        await using var harness = await SqlClientTestHarness.StartAsync(tcp: tcp);
+        await using var connection = await harness.Client.ConnectAsync(SqlClientTestHarness.Timeout());
+        await ExecuteAsync(connection, "CREATE TABLE a(x INT NOT NULL)");
+        await ExecuteAsync(connection, "CREATE TABLE b(x INT NOT NULL)");
+        await ExecuteAsync(connection, "INSERT INTO a VALUES (1),(2),(3)");
+        await ExecuteAsync(connection, "INSERT INTO b VALUES (2)");
+
+        // Act
+        var rows = await QueryAsync(connection, "SELECT b.* FROM a NATURAL LEFT JOIN b ORDER BY x DESC NULLS LAST");
+
+        // Assert
+        rows.Columns.ShouldHaveSingleItem().Name.ShouldBe("x");
+        rows.Select(row => row[0]).ShouldBe(new object?[] { 2, null, null });
+    }
+
     /// <summary>The motivating single-column alias query sorts ascending, descending and inside arithmetic.</summary>
     /// <param name="ordering">The alias ordering expression.</param>
     /// <param name="expectedAges">The complete expected projected values.</param>

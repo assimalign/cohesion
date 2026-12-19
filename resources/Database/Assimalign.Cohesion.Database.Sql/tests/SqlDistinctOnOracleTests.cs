@@ -86,7 +86,7 @@ public sealed class SqlDistinctOnOracleTests
 
         // Assert
         cases.Length.ShouldBe(105);
-        cases.Count(entry => entry[4].Length > 0).ShouldBe(12);
+        cases.Count(entry => entry[4].Length > 0).ShouldBe(11);
         differences.ShouldBeEmpty(string.Join("\n", differences));
     }
 
