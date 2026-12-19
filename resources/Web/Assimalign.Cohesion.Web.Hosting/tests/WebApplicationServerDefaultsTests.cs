@@ -5,6 +5,9 @@ using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Shouldly;
+using Xunit;
+
 using Assimalign.Cohesion.Connections.InMemory;
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
@@ -13,10 +16,6 @@ using Assimalign.Cohesion.Http.Connections;
 using Assimalign.Cohesion.Web;
 using Assimalign.Cohesion.Web.Hosting.Tests.TestObjects;
 
-using Shouldly;
-
-using Xunit;
-
 using HttpStatusCode = Assimalign.Cohesion.Http.HttpStatusCode;
 using HttpVersion = Assimalign.Cohesion.Http.HttpVersion;
 
@@ -24,6 +23,34 @@ namespace Assimalign.Cohesion.Web.Hosting.Tests;
 
 public class WebApplicationServerDefaultsTests
 {
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Build: The server builder rejects every change before host start")]
+    public async Task Build_WithRetainedServerBuilder_ShouldRejectAllServerChanges()
+    {
+        // Arrange
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        WebApplicationServerBuilder server = builder.Server;
+        TrackingApplicationServer custom = new();
+
+        // Act
+        await using WebApplication application = builder.Build();
+
+        // Assert
+        Should.Throw<InvalidOperationException>(() => server.LimitConcurrentConnections(1))
+            .Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+        Should.Throw<InvalidOperationException>(() => server.AllowQueryValuesInTelemetry("page"))
+            .Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+        Should.Throw<InvalidOperationException>(() => server.UseServer(custom))
+            .Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+        Should.Throw<InvalidOperationException>(() => server.UseServer<TrackingApplicationServer>(_ => custom))
+            .Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+        Should.Throw<InvalidOperationException>(() => server.UseServer(_ => { }))
+            .Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+        Should.Throw<InvalidOperationException>(() => server.UseServer((_, _) => { }))
+            .Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+        Should.Throw<InvalidOperationException>(() => server.UseConfiguration(application.Configuration))
+            .Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Server defaults: Root AddServer overloads adapt lifecycle in registration order")]
     public async Task AddServer_WithRootOverloads_ShouldAdaptLifecycleInRegistrationOrder()
     {
@@ -343,7 +370,9 @@ public class WebApplicationServerDefaultsTests
         _ => HttpVersion.Http11,
     };
 
-    /// <summary>Records whether a request hook ran on the active receive call's synchronous stack.</summary>
+    /// <summary>
+    /// Records whether a request hook ran on the active receive call's synchronous stack.
+    /// </summary>
     private sealed class InlineRequestProbe : HttpExchangeInterceptor
     {
         private int _receiveThread;
@@ -367,7 +396,9 @@ public class WebApplicationServerDefaultsTests
         }
     }
 
-    /// <summary>An exchange control that reports a client fault and offers no wire mechanism.</summary>
+    /// <summary>
+    /// An exchange control that reports a client fault and offers no wire mechanism.
+    /// </summary>
     private sealed class ClientFaultControl : IHttpExchangeControl
     {
         public HttpStatusCode? ClientFaultStatusCode { get; set; }
@@ -392,7 +423,9 @@ public class WebApplicationServerDefaultsTests
             => throw new NotSupportedException();
     }
 
-    /// <summary>An exchange control whose only capability is a takeover that was never exercised.</summary>
+    /// <summary>
+    /// An exchange control whose only capability is a takeover that was never exercised.
+    /// </summary>
     private sealed class TakeoverOnlyControl : IHttpExchangeControl
     {
         public bool HasResponseStarted => false;
@@ -418,7 +451,9 @@ public class WebApplicationServerDefaultsTests
             => throw new NotSupportedException();
     }
 
-    /// <summary>An exchange control whose only capability is an extended CONNECT tunnel accept, counted.</summary>
+    /// <summary>
+    /// An exchange control whose only capability is an extended CONNECT tunnel accept, counted.
+    /// </summary>
     private sealed class TunnelOnlyControl : IHttpExchangeControl
     {
         public int AcceptCount { get; private set; }

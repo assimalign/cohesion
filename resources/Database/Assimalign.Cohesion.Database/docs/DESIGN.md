@@ -710,6 +710,9 @@ ordinary storage transaction contention is retried as busy.
   and size thresholds sampled there (lengths can change concurrently). SQL and KeyValuePair
   short-circuit the catalog due check when data is due. An attempted due visit and a collected
   lane outcome are explicit; a statement's checkpoint header write is not worker progress.
+  When a pass collects a detached checkpoint and finds no further work due, the visit keeps
+  the collected reason (`Completed` or `Deferred`). The due flags describe the recheck.
+  An idle visit with nothing to collect reports `NotDue`.
   Give-up requests and the database's sampled offline state are separate, because taking a
   database offline is queued. `_giveUpFaultPass` and its settlement policy are unchanged.
   #1277's observational purge refusals remain the purge worker's reporting policy; observations do not change it.
@@ -1060,10 +1063,10 @@ ordinary storage transaction contention is retried as busy.
   `AddSqlServer(...)` as `extension(IDatabaseApplicationBuilder)` members and
   never references `Database.Hosting` (COHRES001 intact); the hosting module
   ships the implementation (`DatabaseApplicationBuilder`) and the creation
-  entry point (`DatabaseApplication.CreateBuilder()`). The concrete
-  `DatabaseApplicationBuilder.AddService` in `Database.Hosting` accepts plain Hosting
-  service instances and context factories; those services start before servers and
-  stop after them in reverse order. The root references no hosting library and
+  entry point (`DatabaseApplication.CreateBuilder()`). Applications register lifecycle
+  service instances or factories with `builder.Services.AddSingleton<IHostService>(...)`.
+  Factories can resolve `DatabaseApplicationContext` from the provider. Services start
+  before servers and stop after them in reverse order. The root references no hosting library and
   exposes no service-registration verb (O34). Multiple `AddServer` registrations are
   allowed — servers are per-model. This mirrors the Web area's placement
   (the root seam `IWebApplicationBuilder` in the `Web` root, the creation entry
@@ -1240,6 +1243,12 @@ stuck lane report observational failures and root event 35, naming the database 
 these reports never take a database offline or replace an unresolved operational fault.
 Warnings repeat at most once per second per database. At the hard ceiling progress waits for a
 runner to return, with an explicit health signal rather than silent loss of maintenance.
+
+With 70 blocked databases followed by 30 healthy ones, the first pass admits 64 blocked
+lanes. The first pass after all 64 reach the stuck threshold has room for the remaining
+six and all 30 healthy databases, even if every operation needs a separate thread.
+A detached checkpoint is collected on the first visit after it finishes. The threshold
+uses elapsed time, so there is no fixed count of passes before slots become available.
 
 Idle visits check pending grouped commits, the constant-time dirty-page count, deferred undo,
 and owed full purge passes on the pump. They allocate nothing and dispatch no lane. SQL/Key-Value

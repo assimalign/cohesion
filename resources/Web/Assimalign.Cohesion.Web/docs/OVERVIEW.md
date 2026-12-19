@@ -35,7 +35,8 @@ hosting-isolation rule that keeps those two directions apart is documented in
 ## Dependencies
 
 `Assimalign.Cohesion.Http`. The root references no `Assimalign.Cohesion.Hosting*`
-library; `AddService` belongs to the concrete `Web.Hosting` builder. The root
+library. Applications register background work through
+`builder.Services.AddSingleton<IHostService>(...)` in `Web.Hosting`. The root
 has no DI, configuration, or logging reference, and it absorbs no
 feature models, so referencing it never drags a feature surface along.
 

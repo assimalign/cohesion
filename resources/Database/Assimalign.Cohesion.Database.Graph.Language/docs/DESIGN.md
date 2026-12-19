@@ -4,7 +4,11 @@
 
 GQL uses the shared non-virtual QueryParser.Parse template. The model supplies protected
 grammar core; the base constructs the profile lexer and runs analyzers.
-The grammar stamps the complete statement text before analyzers read it, including CALL bodies.
+The grammar sets the complete statement text once on the root and each CALL body before analysis.
+Parentheses reuse the enclosed query node. The parser assigns operand text only when a conjunction
+retains that node as a child. Grouped operands and operands inside CALL share the complete source.
+Plain operands outside CALL retain the source from their first token through their last.
+Intermediate nodes created while folding a chain of conjunctions have no text of their own.
 GQL opts into base-owned serialization through analyzer completion, preserving its existing per-instance gate.
 The [Language audit](../../Assimalign.Cohesion.Database.Language/docs/DESIGN.md#parser-and-analyzer-type-shape-audit-1264)
 records the constructor, options and analyzer decisions. Grammar, diagnostics and conformance
@@ -87,20 +91,18 @@ contract and validates scalars while planning.
 
 ## Standard decision (#193)
 
-The owner selected **ISO/IEC 39075:2024 GQL** on **2026-09-17**, following
-`DATABASE_PROGRAM_PLAN.md`. ISO GQL provides a ratified, independently governed standard and a
-portability target for the graph engine; openCypher's vendor-centered governance was the rejected
-alternative. This records the owner decision independently of the feature list and chat transcript.
-The GitHub issue may still require an administrative close; this implementation does not post to it.
+The owner selected **ISO/IEC 39075:2024 GQL** as the graph query standard on 2026-09-17. Its
+independent governance gives the engine a stable portability target. openCypher was the rejected
+alternative because its governance centers on one vendor. The [supported-clause matrix](#supported-clause-matrix)
+defines the executable subset and identifies Cohesion extensions.
 
 [ISO's publication record](https://www.iso.org/standard/76120.html) identifies the first edition as
 published in April 2024 and describes its property-graph data structures and operations. The
 [standard editors' status page](https://www.gqlstandards.org/) records publication and the standards
-committee process. These are the standard-selection references, not a claim that this MVP implements
-every mandatory ISO feature.
+committee process.
 
-The implemented syntax is an explicitly bounded subset. **`INSERT` is the only statement for
-inserting graph patterns.** The parser builds a `GqlInsertStage` and the renderer writes `INSERT`.
+**`INSERT` is the only statement for inserting graph patterns.** The parser builds a
+`GqlInsertStage` and the renderer writes `INSERT`.
 Schema definitions and `MERGE ... ON CREATE SET` use the `CREATE` keyword.
 Database-scoped catalog `SHOW` statements are a Cohesion extension. Repeated colon labels and `!=` are accepted conveniences: `:A:B`
 builds the same tree as ISO `:A&B`. The convenience repeats plain names only, so mixing repeated
@@ -139,7 +141,7 @@ uses of the identifiers keep their token classes, including the constructor
 `point(…)`, the field `point.distance` and chained point member access.
 The functions produce ordinary scalar calls in expressions.
 
-`GqlSchemaCommand.IsPoint` selects the single-owner, single-property grammar
+The `Point` method selects the single-owner, single-property grammar
 shared with vector indexes. Nullable coordinate pairs `CartesianMin` and
 `CartesianMax` retain explicit options. Canonical text uses invariant round-trip
 numbers, minimum first, an undirected edge and a parenthesized property.
@@ -149,11 +151,10 @@ lists refusals and access paths. No reserved word or SEARCH variant is added.
 
 ## Text index grammar (#1644)
 
-CREATE TEXT INDEX uses a contextual TEXT modifier and the existing standalone schema AST,
-with GqlSchemaCommand.IsText retained by semantic rendering. TEXT is recognized only after
-CREATE; DROP TEXT INDEX keeps its own unsupported DROP diagnostic. Programmatic IsText
-commands are admitted only for a CREATE INDEX, never constraints or drops. It shares the CREATE INDEX
-node-only, single-property grammar, name and conditional rules; unsupported composite and
+CREATE TEXT INDEX uses a contextual TEXT modifier. The parser records `GqlIndexMethod.Text`
+and the renderer writes TEXT from that method. TEXT is recognized only after CREATE.
+DROP TEXT INDEX keeps its own unsupported DROP diagnostic. Text indexes share the CREATE INDEX
+node-only, single-property grammar, name and conditional rules. Unsupported composite and
 relationship forms keep CK00001. CreateTextIndex is advertised beside CreateIndex and has
 parser, profile execution, Unicode differential and InMemory/TCP conformance cases. No
 ordinary query-expression layout, lexer keyword or wire encoding changes. Graph DESIGN owns
@@ -204,8 +205,14 @@ also covers unlabeled entities and undeclared keys on schema-owned definitions, 
 of their declared property metadata; writing statements suppress analysis in nested reads too.
 
 Standalone CREATE/DROP INDEX and CONSTRAINT plus Cohesion LABEL/RELATIONSHIP TYPE definition
-commands use GqlSchemaCommand, GqlSchemaObjectKind and GqlSchemaPropertyType. The FOR variable
-must match its property reference (CG01022). The dedicated parser branch skips ordinary-query
+commands use GqlSchemaCommand, GqlSchemaObjectKind and GqlSchemaPropertyType.
+`GqlSchemaCommand.Method` identifies the requested index method directly. Plain CREATE INDEX
+selects `Exact`. The TEXT, FULLTEXT, VECTOR and POINT modifiers select `Text`, `FullText`,
+`Vector` and `Point` respectively. This keeps method selection independent of which options
+are present. DROP INDEX supplies only a name, so its method is null. Constraints, labels,
+relationship types and graph-type commands also leave it null.
+
+The FOR variable must match its property reference (CG01022). The parser skips ordinary-query
 unsupported-function discovery, preserving one CK00001 for T3 forms and removing ON noise.
 SchemaCommand.ToString renders semantic fields with escaped double-quoted identifiers and
 canonical scalar names; it never depends on retained source text. The command is an optional
@@ -366,6 +373,7 @@ The function table advertises the aggregates and core scalar functions listed be
 | `DELETE` | Bound node/relationship variables following a match | Refuses deleting a node that still has incident relationships |
 | `DETACH DELETE` | Bound node/relationship variables following a match | Deletes incident relationships with the node in one transaction |
 | `SHOW` | `LABELS`, `RELATIONSHIP TYPES`, `PROPERTY KEYS`, `INDEXES`, `CONSTRAINTS`, `CURRENT GRAPH TYPE`, or `OBJECT OWNERSHIP`; Cohesion extension | Returns typed, read-only metadata from the session database's catalog snapshot |
+| `SAVEPOINT`, `RELEASE [SAVEPOINT]`, `ROLLBACK TO [SAVEPOINT]` | Standalone named controls, a Cohesion extension | Operate on the session's explicit transaction through [Execute](#explicit-transaction-text-1540-d5) |
 | `ALTER CURRENT GRAPH TYPE` | Mode alone or SET, ADD, ALTER or DROP with a flat type body and optional mode suffix | Validates and atomically publishes declarations and mode |
 | `CREATE/DROP INDEX` | Exact and text node indexes, full-text, vector and point indexes on nodes or relationships, optional names and conditionals | Transactional discovery and physical/catalog coordination |
 | `SEARCH` | One named element after MATCH, an index identifier, a FOR expression and optional score alias | Full-text accepts an optional limit. Vector requires a limit and allows a predicate inside the scan |
@@ -395,7 +403,10 @@ return-after-delete are not accepted.
 The executable grammar is:
 
 ```text
-statement    := (query | EXPLAIN query | catalog | schema-ddl) [';']
+statement    := (query | EXPLAIN query | catalog | schema-ddl | transaction) [';']
+transaction  := START TRANSACTION | BEGIN [TRANSACTION] | COMMIT | ROLLBACK
+              | SAVEPOINT name | RELEASE [SAVEPOINT] name
+              | ROLLBACK [WORK | TRANSACTION] TO [SAVEPOINT] name
 schema-ddl   := ALTER CURRENT GRAPH TYPE (graph-type-mode | graph-type-body [graph-type-mode])
               | standalone-schema-object
 graph-type-body := (SET | ADD | ALTER | DROP) '{' [graph-type-elements] '}'
@@ -2029,8 +2040,9 @@ CG05020/CG08021 and the preserved 64-hop path limit.
 ## Explicit transaction text (#1540, D5)
 
 START TRANSACTION, COMMIT and ROLLBACK are standalone ISO statements on Execute, using the
-existing session transaction objects. BEGIN [TRANSACTION] is a standalone alias of START TRANSACTION
-(#1725, owner decision 2026-10-25); both use Snapshot. Savepoints, transaction options,
+existing session transaction objects. BEGIN [TRANSACTION] is an alias for START TRANSACTION.
+Both start a Snapshot transaction. Execute also accepts the
+[named savepoint controls](#savepoint-grammar-and-rendering-1726-xt-4). Transaction options,
 statement composition and EXPLAIN of transaction controls remain outside this profile.
 A failed statement aborts the transaction; subsequent work is refused with CG04007 until
 ROLLBACK. Failed COMMIT rolls back and reports failure, never silently commits. Duplicate START
@@ -2043,14 +2055,15 @@ An idle open wire transaction holds the database writer lock once it has acquire
 COMMIT, ROLLBACK, disconnect, pool return or IdleTimeout (30 minutes by default). Keep transactions
 short: an idle writer blocks other writers.
 
-The parser exposes GqlQueryExpression.TransactionCommand (GqlTransactionCommand None/Start/Commit/Rollback).
+The parser records the control in `GqlQueryExpression.TransactionCommand` and the
+target of a named control in `SavepointName`.
 The server owns the connection's existing transaction, following Neo4j's
 community/bolt/src/main/java/org/neo4j/bolt/protocol/common/fsm/transition/ready/CreateTransactionStateTransition.java:63-81
 (local Neo4j clone). No code is copied, and no transaction wire message is added.
 
 The optional TRANSACTION spelling follows the local PostgreSQL grammar at
 `C:/Source/repos/postgres/postgres/src/backend/parser/gram.y:11462-11469` and
-`:11483-11485`. Graph admits only the optional TRANSACTION word: WORK, TRAN, access modes,
+`:11483-11485`. After BEGIN, Graph admits only the optional TRANSACTION word. WORK, TRAN, access modes,
 isolation levels and deferrability still report CG00002 at the first trailing token.
 
 ## Graph diagnostic conventions (#1470)

@@ -6,14 +6,19 @@ using System.Threading.Tasks;
 using Shouldly;
 using Xunit;
 
+using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
-/// <summary>Verifies nested endpoint lifecycle and complete host-run integration.</summary>
+/// <summary>
+/// Verifies nested endpoint lifecycle and complete host-run integration.
+/// </summary>
 public sealed class DatabaseApplicationLifetimeTests
 {
-    /// <summary>Verifies a listenerless application's run waits for a shutdown request.</summary>
+    /// <summary>
+    /// Verifies a listenerless application's run waits for a shutdown request.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Run: listenerless application waits for shutdown")]
     public async Task Run_WithoutServers_ShouldWaitForShutdown()
     {
@@ -35,7 +40,9 @@ public sealed class DatabaseApplicationLifetimeTests
         application.Context.State.ShouldBe(HostState.Stopped);
     }
 
-    /// <summary>Verifies engines remain usable after stop but endpoints cannot be restarted.</summary>
+    /// <summary>
+    /// Verifies engines remain usable after stop but endpoints cannot be restarted.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Lifecycle: nested servers run once and restart is rejected")]
     public async Task Start_AfterStop_ShouldRejectRestartWithoutRestartingServers()
     {
@@ -55,7 +62,9 @@ public sealed class DatabaseApplicationLifetimeTests
         log.ShouldBe(["nested:start", "nested:stop"]);
     }
 
-    /// <summary>Verifies failed startup rolls back prior services and consumes the start lifecycle.</summary>
+    /// <summary>
+    /// Verifies failed startup rolls back prior services and consumes the start lifecycle.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Lifecycle: nested startup failure rolls back and prevents retry")]
     public async Task Start_WhenNestedServerFails_ShouldRollbackAndRejectRetry()
     {
@@ -65,7 +74,7 @@ public sealed class DatabaseApplicationLifetimeTests
         engine.AddServer(owner => new RecordingServer(log, "first", owner));
         engine.AddServer(owner => new RecordingServer(log, "failing", owner) { StartException = failure });
         var builder = DatabaseApplication.CreateBuilder();
-        builder.AddService(new RecordingService(log, "service"));
+        builder.Services.AddSingleton<IHostService>(new RecordingService(log, "service"));
         builder.AddEngine(engine.Name, _ => engine);
         await using var application = builder.Build();
 
@@ -81,7 +90,9 @@ public sealed class DatabaseApplicationLifetimeTests
             await ((IHost)application).StartAsync(DatabaseHostTestHarness.Timeout()));
     }
 
-    /// <summary>Verifies stop errors do not prevent cleanup of independent owned roots.</summary>
+    /// <summary>
+    /// Verifies stop errors do not prevent cleanup of independent owned roots.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Dispose: stop failure still disposes all owned engines")]
     public async Task Dispose_WhenServerStopFails_ShouldDisposeIndependentOwnedEngines()
     {

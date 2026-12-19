@@ -8,6 +8,7 @@ namespace Assimalign.Cohesion.Configuration;
 
 /// <summary>
 /// Represents a mutable configuration root that loads providers as they are added.
+/// Provider registration closes when the manager is built through <see cref="IConfigurationBuilder"/>.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("ConfigurationManager")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
@@ -19,6 +20,7 @@ public sealed class ConfigurationManager : IConfigurationManager
     private readonly ConfigurationBuilderContext _context;
     private readonly Configuration _root;
 
+    private bool _isBuilt;
     private bool _isDisposed;
 
     /// <summary>
@@ -88,6 +90,12 @@ public sealed class ConfigurationManager : IConfigurationManager
     /// </summary>
     /// <param name="provider">The provider to add.</param>
     /// <returns>The current manager.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="provider"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The manager has been built, a provider with the same name is already registered, or the provider failed to load.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The manager has been disposed.</exception>
+    /// <exception cref="TimeoutException">Loading the provider timed out.</exception>
     public ConfigurationManager AddProvider(IConfigurationProvider provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
@@ -100,6 +108,12 @@ public sealed class ConfigurationManager : IConfigurationManager
     /// </summary>
     /// <param name="configure">The provider factory.</param>
     /// <returns>The current manager.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/> or returns a null provider.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The manager has been built, a provider with the same name is already registered, or the provider failed to load.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The manager has been disposed.</exception>
+    /// <exception cref="TimeoutException">Creating or loading the provider timed out.</exception>
     public ConfigurationManager AddProvider(Func<IConfigurationBuilderContext, IConfigurationProvider> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
@@ -111,6 +125,17 @@ public sealed class ConfigurationManager : IConfigurationManager
             .GetResult();
     }
 
+    /// <summary>
+    /// Waits for the asynchronous factory to create a provider, then loads and adds it to the current configuration view.
+    /// </summary>
+    /// <param name="configure">The asynchronous provider factory.</param>
+    /// <returns>The current manager.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <see langword="null"/> or returns a null provider.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The manager has been built, a provider with the same name is already registered, or the provider failed to load.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The manager has been disposed.</exception>
+    /// <exception cref="TimeoutException">Creating or loading the provider timed out.</exception>
     public ConfigurationManager AddProvider(Func<IConfigurationBuilderContext, Task<IConfigurationProvider>> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
@@ -138,6 +163,11 @@ public sealed class ConfigurationManager : IConfigurationManager
         try
         {
             ThrowIfDisposed();
+
+            if (_isBuilt)
+            {
+                throw new InvalidOperationException(ErrorMessages.ManagerRegistrationClosed);
+            }
 
             using CancellationTokenSource cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
@@ -393,12 +423,34 @@ public sealed class ConfigurationManager : IConfigurationManager
 
     IConfiguration IConfigurationBuilder.Build()
     {
-        return this;
+        _updateLock.Wait();
+
+        try
+        {
+            ThrowIfDisposed();
+            _isBuilt = true;
+            return this;
+        }
+        finally
+        {
+            _updateLock.Release();
+        }
     }
 
-    ValueTask<IConfiguration> IConfigurationBuilder.BuildAsync(CancellationToken cancellationToken)
+    async ValueTask<IConfiguration> IConfigurationBuilder.BuildAsync(CancellationToken cancellationToken)
     {
-        return ValueTask.FromResult<IConfiguration>(this);
+        await _updateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            ThrowIfDisposed();
+            _isBuilt = true;
+            return this;
+        }
+        finally
+        {
+            _updateLock.Release();
+        }
     }
 
     private sealed class DebugView

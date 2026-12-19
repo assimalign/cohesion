@@ -827,7 +827,7 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
 
     /// <summary>
     /// Binding a table version on a thread too small for its CHECK fails differently for the two
-    /// callers (#1151 review): the open says to open the database on a thread with a larger stack,
+    /// callers (#1151): the open says to open the database on a thread with a larger stack,
     /// while binding on first use, which runs inside a statement, raises the exhausted-stack
     /// signal itself, which the session reports as CS05004 like any walk out of stack (see
     /// the statement tests above), never advice about opening the database.
@@ -864,7 +864,7 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
     /// less stack per level than the parser, so the parser is what limits how deeply a statement
     /// nests on a thread: the first depth a thread cannot run fails in the parser (CS00007), never in
     /// a later walk. A binder that kept every case of its walk in one recursive frame once refused
-    /// statements 10 to 23% shallower than the parser had read them (E1 review). The thread is 1 MB,
+    /// statements 10 to 23% shallower than the parser had read them (E1). The thread is 1 MB,
     /// where an optimized build nests about a thousand levels; the debug build's parser frames are
     /// so large that only an optimized build, which CI runs, can expose a later walk costlier than
     /// the parser.
@@ -921,7 +921,7 @@ public sealed class SqlExpressionDepthExecutionTests : IDisposable
     /// <summary>
     /// A persisted CHECK binds when the database opens on any thread that can read its definition
     /// back: binding needs less stack per level than the parser, so the open never refuses a
-    /// definition it could load (E1 review: a binder whose recursive frame held every case refused
+    /// definition it could load (an earlier binder whose recursive frame held every case refused
     /// a CHECK the parser had read, and the database did not open). The definition is the deepest
     /// the parser reads back on a 1 MB thread, less 5% for the frames between the open and its parse.
     /// </summary>

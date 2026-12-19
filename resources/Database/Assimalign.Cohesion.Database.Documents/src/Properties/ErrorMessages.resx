@@ -183,6 +183,7 @@
   <data name="DocumentStorageReadContentFailure" xml:space="preserve"><value>Document content length must be positive and fit in a memory buffer.</value></data>
   <data name="DocumentStorageReadContentFailure2" xml:space="preserve"><value>Stored document is outside the JSON format: {0}</value></data>
   <data name="DocumentStorageValidateJson" xml:space="preserve"><value>Duplicate document property '{0}'.</value></data>
+  <data name="DocumentUnicodeInvalid" xml:space="preserve"><value>Document strings and property names must contain valid Unicode.</value></data>
   <data name="DocumentStorageValidateJson2" xml:space="preserve"><value>Document numbers must be exactly representable as System.Decimal without rounding or underflow.</value></data>
   <data name="StorageTombstoneContentAsyncFailure" xml:space="preserve"><value>Document chain ends before its catalog length.</value></data>
   <data name="CatalogCodecDecodeDocumentCatalog" xml:space="preserve"><value>Catalog names cannot be null.</value></data>

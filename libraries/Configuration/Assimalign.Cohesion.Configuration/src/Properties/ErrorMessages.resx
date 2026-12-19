@@ -10,4 +10,7 @@
   <data name="KeyStringTokenRequired" xml:space="preserve">
     <value>Key expected a string token type.</value>
   </data>
+  <data name="ManagerRegistrationClosed" xml:space="preserve">
+    <value>The configuration manager has been built. No more providers can be added.</value>
+  </data>
 </root>
