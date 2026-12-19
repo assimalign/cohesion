@@ -51,7 +51,7 @@ public sealed class WebDefaultEventSourceForwardingTests
         await using WebApplication application = builder.Build();
         ILoggerFactory factory = application.Context.ServiceProvider.GetRequiredService<ILoggerFactory>();
         using EventSourceRecorder containerEvents = new(GetSource(dependencyInjectionSource), EventLevel.Verbose);
-        using ServiceProviderBuilder containerBuilder = new();
+        ServiceProviderBuilder containerBuilder = new();
 
         // Act
         using ServiceProvider container = (ServiceProvider)((IServiceProviderBuilder)containerBuilder).Build();

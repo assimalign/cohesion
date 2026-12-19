@@ -68,42 +68,43 @@ Four properties fall out of that intent and shape the whole implementation:
 
 ## Application lifecycle composition
 
-`WebApplicationBuilder.Services` is the application's one composition registry. Every
-dependency the host runs with is a registration in it, and the root
-`IWebApplicationBuilder` verbs are explicit-interface shims over those registrations:
+`WebApplicationBuilder.Services` is the application's one composition registry.
+The root `IWebApplicationBuilder` registration methods add to the same container.
 
 | Verb | Registration |
 | --- | --- |
-| `AddService(IHostService)` / `AddService(Func<WebApplicationContext, IHostService>)` | `IHostService` |
+| `builder.Services.AddSingleton<IHostService>(...)` | `IHostService` instance or factory |
 | `IWebApplicationBuilder.AddServer(...)`, `Server.UseServer<TServer>(...)` | `IWebApplicationServer` |
 | `IWebApplicationBuilder.AddFeature(...)`, the feature packages' `builder.Services.Add<Feature>(...)` verbs | `IHttpFeature` (singleton only) |
 | `IWebApplicationBuilder.AddSetting(...)`, setting registrations such as `builder.Services.AddCors(...)` | `IWebApplicationSetting` (singleton), listed on `WebApplicationContext.Settings` |
 | HTTP policy defaults, `Services.AddSingleton<IHttpExchangeInterceptor>(...)` | `IHttpExchangeInterceptor` (singleton only; default server) |
 
-A value becomes an instance registration, which stays owned by its caller; a
-`Func<IWebApplicationContext, T>` becomes a factory registration invoked once with the
-final context, and the application owns what it returns. Factories receive the context,
-never the provider, which is what keeps the container out of the feature libraries that
-call these verbs. A direct `Services.AddSingleton<IHostService>(...)` or
-`AddSingleton<IWebApplicationServer>(...)` is equivalent to the matching verb.
+Callers retain ownership of registered instances. The application owns factory products.
+Root factories receive `IWebApplicationContext` so feature libraries need no container
+reference. Lifecycle service factories receive the provider and can resolve that context
+with `services.GetRequiredService<IWebApplicationContext>()`. A null lifecycle service
+fails `Build` with `InvalidOperationException`.
 
-**The service type is the lifecycle phase.** The host runs two phases, each in its own
-registration order: every `IHostService` registration (the application services), then
-every `IWebApplicationServer` registration (the servers). Because the phases are distinct
-service types, registration order across them is irrelevant, so the default server
-(registered when the builder is constructed) never precedes a later `AddService` call.
+**What `Build` closes.** After validation and default endpoint selection, `Build` consumes
+the builder even if construction fails. It closes service registration, configuration
+provider registration, logging, the server builder, `AddPipeline` and
+`EnableEventSourceForwarding`. Later changes throw `InvalidOperationException`.
+The application exposes the same environment and configuration manager through
+`Environment` and `Configuration`, and the built provider and logger factory through
+`Services` and `Logging`. Values remain readable and existing values can still be updated.
+
+**The service type is the lifecycle phase.** The host starts all `IHostService` registrations
+in order, then all `IWebApplicationServer` registrations in order. Even the default server,
+registered when the builder is created, starts after the last application service.
 `WebApplicationContext.HostedServices` concatenates the two snapshots, wrapping each
 server exactly once in `WebApplicationServerHostService`, including servers that implement
-`IHostService`. The Web host rejects concurrent service start or stop, so every application
-service starts before any Web server and
-reverse shutdown drains every server before stopping application services. Before this
-registry held everything, `AddService` kept a private list beside the DI-owned server
-slot to get the same guarantee.
+`IHostService`. The Web host rejects concurrent service start or stop. Shutdown reverses
+the sequence so every server drains before application services stop.
 
 **Resolve once, at the boundary that consumes it.** `Build` makes the container read-only
 (a later registration throws instead of silently missing the provider), creates the
 provider once, and resolves the application services, running each factory exactly once
-against the final context. Servers resolve once at host start, because the default
+with the final provider. Servers resolve once at host start, because the default
 server captures the composed pipeline and middleware is added to the built application.
 Features resolve once at pipeline build (below). HTTP exchange interceptors resolve once
 inside the default server factory, before its listener configurations run. Custom servers own
@@ -113,9 +114,9 @@ their listeners and do not consume that aggregate. Nothing resolves per request.
 disposes the provider, which disposes every factory-created service in reverse creation
 order. A failed `Build` disposes the provider before rethrowing.
 
-`AddPipeline` is the one root verb that is not a registration: it replaces the default
-pipeline with a single value, which the hosted `IWebApplicationPipeline` registered at
-`Build` wraps with the enabled-resource terminals.
+`AddPipeline` replaces the default pipeline with a caller-owned pipeline before `Build`.
+The registered `IWebApplicationPipeline` factory reads this choice when it first runs.
+Middleware registration on the built application stays open until its pipeline is built.
 
 ## Server engine and host wrapper (decision 57 (b), #1458)
 
@@ -884,8 +885,8 @@ A **plain entry-point application** — `WebApplication.CreateBuilder(args)` —
 "Configured no listener" means no `Server.UseServer`/`UseConfiguration` call and no server
 registered beside the default one (`AddServer`, `Server.UseServer<TServer>`, or a direct
 `IWebApplicationServer` registration), checked in `Build` against the service container. The
-configuration is read when the default server is created at host start, so sources added after
-`CreateBuilder` still apply.
+configuration is read when the default server is created at host start, so sources added
+between `CreateBuilder` and `Build` still apply.
 
 Before 2026-09 the default server was silently inactive in that case, so `dotnet new cohesion-web
 && dotnet run` started and listened on nothing. Explicit compositions keep that behavior on purpose:

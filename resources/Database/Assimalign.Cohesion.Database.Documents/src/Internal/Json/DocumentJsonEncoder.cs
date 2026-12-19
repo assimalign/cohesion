@@ -20,15 +20,25 @@ internal sealed class DocumentJsonEncoder : JavaScriptEncoder
 
     public override unsafe int FindFirstCharacterToEncode(char* text, int textLength)
     {
+        // TextEncoder replaces an unpaired surrogate with U+FFFD. Check the
+        // entire input, including any suffix after the first character to escape.
+        int first = -1;
         for (int i = 0; i < textLength; i++)
         {
             char value = text[i];
-            if (value < 0x20 || value is '"' or '\\') { return i; }
+            if (value < 0x20 || value is '"' or '\\')
+            {
+                if (first < 0) { first = i; }
+                continue;
+            }
             if (!char.IsSurrogate(value)) { continue; }
-            if (!char.IsHighSurrogate(value) || i + 1 == textLength || !char.IsLowSurrogate(text[i + 1])) { return i; }
+            if (!char.IsHighSurrogate(value) || i + 1 == textLength || !char.IsLowSurrogate(text[i + 1]))
+            {
+                throw new DocumentPlanningException("CD02008", ErrorMessages.DocumentUnicodeInvalid);
+            }
             i++;
         }
-        return -1;
+        return first;
     }
 
     public override unsafe bool TryEncodeUnicodeScalar(int unicodeScalar, char* buffer, int bufferLength, out int numberOfCharactersWritten)

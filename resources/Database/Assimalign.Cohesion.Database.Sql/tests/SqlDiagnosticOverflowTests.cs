@@ -79,7 +79,7 @@ public sealed class SqlDiagnosticOverflowTests
         success.Diagnostics[^1].Message!.ShouldContain("first 1 of 3", Case.Sensitive);
         new ProtocolDiagnosticsMessage(success.Diagnostics).Encode().Length.ShouldBeLessThanOrEqualTo(ProtocolDiagnosticsMessage.MaxPayloadLength);
 
-        // Act: the review's single 1 MiB warning leaves only the bounded notice.
+        // Act: a single 1 MiB warning leaves only the bounded notice.
         var singleRows = (DatabaseResultSet)await execution.ExecuteAsync("SELECT id FROM numbers;", cancellationToken: TestTimeout.Token());
         session.ExecuteResultOverride = () => new DiagnosticOverflowResult(singleRows, [warnings[1]]);
         var single = await connection.QueryAsync("SELECT 7;", cancellationToken: TestTimeout.Token());

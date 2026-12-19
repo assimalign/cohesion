@@ -19,14 +19,22 @@ public sealed partial class GqlQueryParser
         if (Is("ALTER")) { return ParseGraphType(); }
         var start = Current;
         bool drop = Take("DROP");
-        if (!drop) { Expect("CREATE"); }
-        bool fullText = !drop && Take("FULLTEXT");
-        bool text = !drop && !fullText && Take("TEXT");
-        bool vector = !drop && !fullText && !text && Take("VECTOR");
-        bool point = !drop && !fullText && !text && !vector && Take("POINT");
+        GqlIndexMethod? method = null;
+        if (!drop)
+        {
+            Expect("CREATE");
+            if (Take("TEXT")) { method = GqlIndexMethod.Text; }
+            else if (Take("FULLTEXT")) { method = GqlIndexMethod.FullText; }
+            else if (Take("VECTOR")) { method = GqlIndexMethod.Vector; }
+            else if (Take("POINT")) { method = GqlIndexMethod.Point; }
+        }
         GqlSchemaObjectKind kind;
-        if (fullText || text || vector || point) { Expect("INDEX"); kind = GqlSchemaObjectKind.Index; }
-        else if (Take("INDEX")) { kind = GqlSchemaObjectKind.Index; }
+        if (method is not null) { Expect("INDEX"); kind = GqlSchemaObjectKind.Index; }
+        else if (Take("INDEX"))
+        {
+            kind = GqlSchemaObjectKind.Index;
+            method = drop ? null : GqlIndexMethod.Exact;
+        }
         else if (Take("CONSTRAINT")) { kind = GqlSchemaObjectKind.Constraint; }
         else if (Take("LABEL")) { kind = GqlSchemaObjectKind.Label; }
         else if (Take("RELATIONSHIP")) { Expect("TYPE"); kind = GqlSchemaObjectKind.RelationshipType; }
@@ -36,7 +44,7 @@ public sealed partial class GqlQueryParser
         { name = Identifier(allowKeyword: true); }
         bool conditional = Take("IF");
         if (conditional) { if (!drop) { Expect("NOT"); } Expect("EXISTS"); }
-        var command = new GqlSchemaCommand { Drop = drop, Kind = kind, IsText = text, IsPoint = point, Name = name, IfExists = conditional };
+        var command = new GqlSchemaCommand { Drop = drop, Kind = kind, Method = method, Name = name, IfExists = conditional };
         if (!drop && kind is GqlSchemaObjectKind.Index or GqlSchemaObjectKind.Constraint)
         {
             Expect("FOR");
@@ -50,10 +58,10 @@ public sealed partial class GqlQueryParser
             string variable = Identifier();
             Expect(TokenType.Colon, "':'");
             string definition = Identifier(allowKeyword: true);
-            if ((point || vector) && Current.Type is TokenType.Pipe or TokenType.Colon or TokenType.Ampersand)
-            { Unsupported(point ? "MULTIPLE POINT INDEX OWNERS" : "MULTIPLE VECTOR INDEX OWNERS", Current); return EmptyExpression(); }
+            if (method is GqlIndexMethod.Point or GqlIndexMethod.Vector && Current.Type is TokenType.Pipe or TokenType.Colon or TokenType.Ampersand)
+            { Unsupported(method == GqlIndexMethod.Point ? "MULTIPLE POINT INDEX OWNERS" : "MULTIPLE VECTOR INDEX OWNERS", Current); return EmptyExpression(); }
             List<string>? owners = null;
-            if (fullText)
+            if (method == GqlIndexMethod.FullText)
             {
                 owners = [definition];
                 while (!Failed && Take(TokenType.Pipe))
@@ -71,7 +79,7 @@ public sealed partial class GqlQueryParser
                 Expect(TokenType.LeftParen, "'('"); Expect(TokenType.RightParen, "')'");
             }
             else { Expect(TokenType.RightParen, "')'"); }
-            if (relationship && !fullText && !vector && !point && kind == GqlSchemaObjectKind.Index)
+            if (relationship && method is GqlIndexMethod.Exact or GqlIndexMethod.Text)
             { Unsupported("RELATIONSHIP PROPERTY INDEX", start); return EmptyExpression(); }
             Expect(kind == GqlSchemaObjectKind.Index ? "ON" : "REQUIRE");
             if (owners is not null)
@@ -90,11 +98,13 @@ public sealed partial class GqlQueryParser
             if (!Failed && Current.Type == TokenType.Comma)
             { Unsupported(kind == GqlSchemaObjectKind.Index ? "COMPOSITE INDEX" : "COMPOSITE CONSTRAINT", Current); return EmptyExpression(); }
             if (parens) { Expect(TokenType.RightParen, "')'"); }
-            else if (!vector && !point && kind == GqlSchemaObjectKind.Index) { Error("CG00002", ErrorMessages.SchemaIndexParentheses, Current); }
-            if (vector) { command = ParseVectorOptions(command); }
-            if (point && Current.Type == TokenType.Comma)
-            { Unsupported("COMPOSITE INDEX", Current); return EmptyExpression(); }
-            if (point) { command = ParsePointOptions(command); }
+            else if (method is GqlIndexMethod.Exact or GqlIndexMethod.Text) { Error("CG00002", ErrorMessages.SchemaIndexParentheses, Current); }
+            if (method == GqlIndexMethod.Vector) { command = ParseVectorOptions(command); }
+            if (method == GqlIndexMethod.Point)
+            {
+                if (Current.Type == TokenType.Comma) { Unsupported("COMPOSITE INDEX", Current); return EmptyExpression(); }
+                command = ParsePointOptions(command);
+            }
             GqlSchemaPropertyType? type = null;
             if (kind == GqlSchemaObjectKind.Constraint)
             {

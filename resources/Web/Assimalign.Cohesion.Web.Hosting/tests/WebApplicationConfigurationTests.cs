@@ -1,18 +1,36 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-
-using Assimalign.Cohesion.FileSystem;
-using Assimalign.Cohesion.Hosting;
+using System.Threading.Tasks;
 
 using Shouldly;
-
 using Xunit;
+
+using Assimalign.Cohesion.Configuration.Json;
+using Assimalign.Cohesion.FileSystem;
+using Assimalign.Cohesion.Hosting;
 
 namespace Assimalign.Cohesion.Web.Hosting.Tests;
 
 public sealed class WebApplicationConfigurationTests
 {
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Build: Configuration rejects new providers and keeps loaded values readable")]
+    public async Task Build_WithLoadedConfiguration_ShouldCloseProviderRegistrationAndKeepValuesReadable()
+    {
+        // Arrange
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        var configuration = builder.Configuration;
+        configuration.AddProvider(new ConfigurationJsonStreamProvider(new MemoryStream("""{"Color":"blue"}"""u8.ToArray())));
+        using var late = new ConfigurationJsonStreamProvider(new MemoryStream("""{"Color":"red"}"""u8.ToArray()));
+
+        // Act
+        await using WebApplication application = builder.Build();
+
+        // Assert
+        Should.Throw<InvalidOperationException>(() => builder.Configuration.AddProvider(late));
+        application.Configuration["Color"].ShouldBe("blue");
+    }
+
     [Theory(DisplayName = "Cohesion Test [Web.Hosting] - Configuration: Local and Development load distinct environment files")]
     [InlineData(AppEnvironment.Keys.Local, "local-machine")]
     [InlineData(AppEnvironment.Keys.Development, "development-deployment")]

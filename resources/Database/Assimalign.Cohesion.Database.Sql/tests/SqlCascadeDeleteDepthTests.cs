@@ -385,7 +385,7 @@ public sealed class SqlCascadeDeleteDepthTests
 
     private static SqlDatabaseEngine CreateEngine()
         // These are depth/atomicity tests. The 100,000-row closure now owns a real
-        // memory grant; small-budget refusal is covered by SqlOnUpdateFixTests.
+        // memory grant; small-budget refusal is covered by SqlOnUpdateCascadeTests.
         => SqlDatabaseEngine.Create("cascade-depth", new SqlDatabaseEngineOptions { StatementMemoryBudget = 128L * 1024 * 1024 });
 
     private static (T? Result, Exception? Failure) RunOnThread<T>(int stackKilobytes, Func<T> work)

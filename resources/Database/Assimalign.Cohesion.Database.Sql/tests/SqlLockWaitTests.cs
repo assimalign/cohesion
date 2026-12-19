@@ -23,7 +23,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// see every such cycle. It read its wait-for edges from a graph recorded when each request queued,
 /// so a waiter whose holder changed while it waited (a release woke the request queued ahead of
 /// it, or a compatible request was granted past it) kept an edge to a transaction that had left
-/// and none to the one it now waited for. The #1370 review's stress runs saw two to five waits per
+/// and none to the one it now waited for. The stress tests for #1370 saw two to five waits per
 /// run pass 10 s; every one was such a cycle, or waited behind one.
 /// </summary>
 [Collection(SqlLockWaitCollection.Name)]
@@ -169,7 +169,7 @@ public sealed class SqlLockWaitTests
     }
 
     /// <summary>
-    /// The stress probe (<see cref="SqlLockWaitProbe"/>): the #1370 review's workload, run until the
+    /// The stress probe (<see cref="SqlLockWaitProbe"/>): the workload from #1370, run until the
     /// lock manager has broken enough of its deadlocks, then drained. No wait may last 10 s; before
     /// the fix each 60-second run on the base saw 40 that did. Set
     /// <c>COHESION_DATABASE_LOCK_WAIT_PROBE_SECONDS</c> to run it longer,

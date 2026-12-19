@@ -936,8 +936,8 @@ record this later approved decision, not rewrite its review history.
 
 Fourteen current markdown files need wording review: the four above; root Database DESIGN and
 OVERVIEW; `docs/resources/Database/DESIGN.md`; Blob OVERVIEW; Documents OVERVIEW; Graph DESIGN,
-OVERVIEW and its namespace Assembly OVERVIEW; Hosting DESIGN; SQL DESIGN. The historical
-DATABASE_PROGRAM_PLAN is a ledger: append a supersession note rather than changing past claims.
+OVERVIEW and its namespace Assembly OVERVIEW; Hosting DESIGN; SQL DESIGN. Work item #1070
+retired the Database program plan, whose history remains in git.
 
 **CI gap:** [.github/workflows/tooling-templates.yml](../../.github/workflows/tooling-templates.yml)
 has no `resources/**` push or pull-request trigger. A Database-only signature break can stay green

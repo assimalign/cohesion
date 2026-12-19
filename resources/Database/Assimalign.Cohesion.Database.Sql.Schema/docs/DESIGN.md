@@ -96,9 +96,8 @@ are refused without normalization or compatibility readers. Runtime and SDK rend
 CHAR(n) and retain the author-provided CustomType name when present.
 
 This package owns SQL schema declarations, immutable compiled relational shapes,
-canonical JSON, validation, and migration planning. Feature A3 of
-[DATABASE_MVP_FEATURES.md](../../../../docs/programs/DATABASE_MVP_FEATURES.md)
-moves that vocabulary out of the model-agnostic Database area root.
+canonical JSON, validation, and migration planning. The [area root](../../../../docs/resources/Database/DESIGN.md#32-the-kernel)
+keeps only the contracts shared across models.
 
 The package directly references only `Assimalign.Cohesion.Database` and
 `Assimalign.Cohesion.Database.Types`. The SDK's build task can compile a schema

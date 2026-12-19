@@ -295,7 +295,7 @@ Compose kernel pieces, never re-implement them — and compose them in a
 | Primary structure | the record space (scan-primary; indexes are secondary accelerators) | **the B+Tree primary key index** (index-primary; every read is a seek) |
 | Record payload | object-id-prefixed typed tuple, schema from the catalog | key + value as two binary tuple components, self-describing |
 | Conflict grain | table intent locks + per-row location locks + unique-key locks | **key locks only** (one per command) |
-| Statement surface | the SQL dialect | data commands plus `KEYSPACES` discovery (docs/COMMANDS.md) |
+| Statement surface | the SQL dialect | [commands](COMMANDS.md#grammar) for data access, key-space discovery and function calls |
 | Catalog | schemas/tables/columns/indexes | registrations + format marker only |
 
 Both engines share, unchanged: the storage substrate (slotted pages, per-owner
@@ -592,9 +592,9 @@ frames, command grammar, result framing and error codes are unchanged. Root stat
 events name the parsed verb request type; parse failures use this model's event 10, and
 pre-parse refusals produce no root statement event.
 
-The 2026-07-14 choice of a minimal grammar reused Execute frames without adding binary
-command frames. That remains the wire contract: parser, COMMANDS.md and corpus tests change
-together. Model-specific binary frames remain a measured-need optimization.
+`Execute` accepts `GET`, `PUT`, `DELETE`, `EXISTS`, `SCAN`, `KEYSPACES` and `CALL`.
+`ListFunctions` and `Statistics` have their own request frames. The parser,
+[command grammar](COMMANDS.md#grammar) and corpus tests change together.
 
 ## Key-space catalog introspection (C2)
 
@@ -1223,9 +1223,9 @@ snapshot-based safe prune bound as the extracted copies.
 
 ## Non-goals (current cut)
 
-- **TTL/expiration** — the area model table lists TTL for this model; it is
-  deferred (#919), and the surface was deliberately shipped without
-  `ExpiresAt` so etag semantics landed clean first.
+- **TTL/expiration** — entries have no expiration time. The etag identifies
+  the writing transaction's sequence. Per-entry expiration is tracked by
+  [#919](https://github.com/assimalign/cohesion/issues/919).
 - Named key spaces (multiple ordered key spaces per database) — the catalog
   reserves the concept; the engine currently owns one implicit key space.
 - Multi-key atomic batches, `Serializable` isolation, secondary value indexes,
@@ -1234,8 +1234,8 @@ snapshot-based safe prune bound as the extracted copies.
 ## Database scope conformance (A5)
 
 Each session captures one database instance and its operation executor.
-`KeyValueDatabase` validates that instance identity before all five typed
-operations, including deferred scan enumeration; they take a `KeyValueDatabaseSession`,
+`KeyValueDatabase` validates that instance identity before entry
+operations, including deferred scan enumeration. They take a `KeyValueDatabaseSession`,
 so a session of another model cannot be passed at all. Typed requests carry no database
 selector; key bytes are data even when they resemble qualified names. The text
 grammar has no database selector or server administration verb. Database lifecycle
@@ -1950,7 +1950,7 @@ CALL enters it once. There is no optimizer folding or repeated evaluation.
 The strict-function dispatch principle follows PostgreSQL's
 `C:/Source/repos/postgres/postgres/src/backend/executor/execExprInterp.c:944–1027`:
 strict NULL input skips callback evaluation. No code was copied. KV deliberately uses exact
-native primitive signatures rather than SQL overload casts; its six commands are not functions.
+native primitive signatures. The command verbs are reserved as function names.
 No built-in scalar functions or aggregate framework is invented for this model.
 
 Requests snapshot argument lists and binary bytes. Manual access exposes binary as read-only

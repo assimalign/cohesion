@@ -3,22 +3,22 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Shouldly;
+using Xunit;
+
 using Assimalign.Cohesion.DependencyInjection;
 using Assimalign.Cohesion.Hosting;
 using Assimalign.Cohesion.Http;
 using Assimalign.Cohesion.Http.Connections;
+using Assimalign.Cohesion.Logging;
 using Assimalign.Cohesion.Web;
-
-using Shouldly;
-
-using Xunit;
 
 namespace Assimalign.Cohesion.Web.Hosting.Tests;
 
 public class WebApplicationDependencyInjectionTests
 {
-    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Dependency injection: Registration should close when the application is built")]
-    public async Task Build_ShouldCloseServiceRegistration()
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Dependency injection: Build closes service registration and logging")]
+    public async Task Build_WithServiceAndLoggingBuilders_ShouldCloseBothRegistrations()
     {
         // Arrange
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -29,9 +29,59 @@ public class WebApplicationDependencyInjectionTests
         // Assert
         Should.Throw<InvalidOperationException>(() => builder.Services.AddSingleton<IHostService>(
             new RecordingHostService("late", new List<string>())));
-        Should.Throw<InvalidOperationException>(() => builder.AddService(
-            new RecordingHostService("late", new List<string>())));
+        Should.Throw<InvalidOperationException>(() => builder.Services.AddSingleton<IHostService>(
+            _ => new RecordingHostService("late", new List<string>())));
+        Should.Throw<InvalidOperationException>(() => builder.Logging.SetMinimumLevel(LogLevel.Debug));
+        Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Build: The application exposes the host instances used by its context and provider")]
+    public async Task Build_WithHostServices_ShouldExposeTheBuiltInstances()
+    {
+        // Arrange
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+
+        // Act
+        await using WebApplication application = builder.Build();
+
+        // Assert
+        application.Environment.ShouldBeSameAs(builder.Environment);
+        application.Services.ShouldBeSameAs(application.Context.ServiceProvider);
+        application.Logging.ShouldBeSameAs(application.Services.GetRequiredService<ILoggerFactory>());
+        application.Configuration.ShouldBeSameAs(builder.Configuration);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Build: A logger factory failure consumes the builder")]
+    public void Build_WhenLoggingWasAlreadyBuilt_ShouldRejectRetryAndLateRegistration()
+    {
+        // Arrange
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        using ILoggerFactory factory = builder.Logging.Build();
+
+        // Act
         Should.Throw<InvalidOperationException>(() => builder.Build());
+
+        // Assert
+        Should.Throw<InvalidOperationException>(() => builder.Build()).Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+        Should.Throw<InvalidOperationException>(() => builder.Services.AddSingleton<IHostService>(_ => new DisposableHostService()));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Build: Pipeline replacement and event forwarding close before host start")]
+    public async Task Build_BeforeHostStart_ShouldRejectPipelineAndForwardingChanges()
+    {
+        // Arrange
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        using DisposablePipeline pipeline = new();
+
+        // Act
+        await using WebApplication application = builder.Build();
+
+        // Assert
+        Should.Throw<InvalidOperationException>(() => ((IWebApplicationBuilder)builder).AddPipeline(pipeline))
+            .Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+        Should.Throw<InvalidOperationException>(() => builder.EnableEventSourceForwarding = false)
+            .Message.ShouldBe(ErrorMessages.ApplicationAlreadyBuilt);
+        builder.EnableEventSourceForwarding.ShouldBeTrue();
     }
 
     [Fact(DisplayName = "Cohesion Test [Web.Hosting] - Dependency injection: Direct registrations should join the lifecycle phase their service type names")]
@@ -67,8 +117,8 @@ public class WebApplicationDependencyInjectionTests
         DisposableHostService owned = new();
         DisposableHostService borrowed = new();
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
-        builder.AddService(borrowed);
-        builder.AddService(_ => owned);
+        builder.Services.AddSingleton<IHostService>(borrowed);
+        builder.Services.AddSingleton<IHostService>(_ => owned);
         WebApplication application = builder.Build();
 
         // Act
@@ -85,14 +135,15 @@ public class WebApplicationDependencyInjectionTests
         // Arrange
         DisposableHostService created = new();
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
-        builder.AddService(_ => created);
-        builder.AddService(_ => throw new InvalidOperationException("factory failure"));
+        var failure = new InvalidOperationException();
+        builder.Services.AddSingleton<IHostService>(_ => created);
+        builder.Services.AddSingleton<IHostService>(_ => throw failure);
 
         // Act
         InvalidOperationException exception = Should.Throw<InvalidOperationException>(() => builder.Build());
 
         // Assert
-        exception.Message.ShouldBe("factory failure");
+        exception.ShouldBeSameAs(failure);
         created.DisposeCount.ShouldBe(1);
     }
 
