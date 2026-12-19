@@ -3,14 +3,21 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
 /// Represents a parsed DELETE statement.
 /// </summary>
 public sealed class SqlDeleteExpression : SqlQueryExpression
 {
+    private SqlSyntaxList<SqlCommonTableExpression> _commonTables = [];
+    private readonly SqlSyntaxList<SqlFromItem> _using;
+    private readonly SqlSyntaxList<SqlSelectColumn>? _returning;
+
     /// <summary>Gets the statement's WITH definitions, in declaration order.</summary>
-    public IReadOnlyList<SqlCommonTableExpression> CommonTables { get; internal set; } = [];
+    public IReadOnlyList<SqlCommonTableExpression> CommonTables => _commonTables;
+
+    internal void SetCommonTables(SqlSyntaxList<SqlCommonTableExpression> definitions) => _commonTables = definitions;
 
     /// <summary>
     /// Initializes a new <see cref="SqlDeleteExpression"/>.
@@ -26,13 +33,13 @@ public sealed class SqlDeleteExpression : SqlQueryExpression
         SqlExpression? where,
         string? text,
         Location? location,
-        IReadOnlyList<SqlSelectColumn>? returning = null,
-        IReadOnlyList<SqlFromItem>? sources = null)
+        SqlSyntaxList<SqlSelectColumn>? returning = null,
+        SqlSyntaxList<SqlFromItem>? sources = null)
         : base(SqlQueryCommandType.Delete, text, location)
     {
         Table = table;
-        Using = sources ?? [];
-        Returning = returning;
+        _using = sources ?? [];
+        _returning = returning;
         Where = where;
     }
 
@@ -42,10 +49,10 @@ public sealed class SqlDeleteExpression : SqlQueryExpression
     public SqlTableReference Table { get; }
 
     /// <summary>Gets the comma-separated USING sources and their join trees; empty when absent.</summary>
-    public IReadOnlyList<SqlFromItem> Using { get; }
+    public IReadOnlyList<SqlFromItem> Using => _using;
 
     /// <summary>Gets the written-row projection, or null when RETURNING is absent.</summary>
-    public IReadOnlyList<SqlSelectColumn>? Returning { get; }
+    public IReadOnlyList<SqlSelectColumn>? Returning => _returning;
 
     /// <summary>
     /// Gets the WHERE filter expression, if present.

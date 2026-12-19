@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -11,7 +10,7 @@ public sealed partial class SqlQueryParser
         int start = lexer.Current.Position;
         Advance(ref lexer);
         if (IsWord(ref lexer, "TABLE")) { Advance(ref lexer); }
-        var tables = new List<SqlTruncateTable>();
+        var tables = new SqlSyntaxList<SqlTruncateTable>.Builder();
         do
         {
             bool only = IsWord(ref lexer, "ONLY");
@@ -30,6 +29,6 @@ public sealed partial class SqlQueryParser
         }
         bool cascade = IsWord(ref lexer, "CASCADE");
         if (cascade || IsWord(ref lexer, "RESTRICT")) { Advance(ref lexer); }
-        return new SqlTruncateExpression(tables, restart, cascade, Location.Create(1, 1, start, _lastTokenEnd));
+        return new SqlTruncateExpression(tables.Build(), restart, cascade, Location.Create(1, 1, start, _lastTokenEnd));
     }
 }

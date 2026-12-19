@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
@@ -51,14 +52,14 @@ public sealed partial class SqlQueryParser
 
         // Keep every SQL operand visible to the ordinary function walks, including
         // column DEFAULTs. The path tree supplies the grouping and ordinalities.
-        var expressions = new List<SqlExpression>();
+        var expressions = new SqlSyntaxList<SqlExpression>.Builder();
         Append(root);
-        var call = new SqlFunctionCallExpression("json_table", expressions.AsReadOnly(), Location.Create(1, 1, start, _lastTokenEnd));
+        var call = new SqlFunctionCallExpression("json_table", expressions.Build(), Location.Create(1, 1, start, _lastTokenEnd));
         Nest(ref lexer, call);
         if (IsWord(ref lexer, "WITH") && FollowsWithOrdinality(lexer))
         { AddSyntaxDiagnostic(ref lexer, ErrorMessages.JsonTableSource); }
         string? alias = ParseSourceAlias(ref lexer, allowAnonymousList: true, out bool anonymousList);
-        IReadOnlyList<string> aliases = [];
+        SqlSyntaxList<string> aliases = [];
         if ((alias is not null || anonymousList) && lexer.Current.Type == TokenType.LeftParen)
         {
             if (anonymousList || StartsResultColumns(lexer))
@@ -95,8 +96,8 @@ public sealed partial class SqlQueryParser
         var passing = context is null ? [] : ParseJsonPassing(ref lexer);
         ExpectWord(ref lexer, "COLUMNS");
         Expect(ref lexer, TokenType.LeftParen, "(");
-        var columns = new List<(string, SqlJsonFunctionExpression?)>();
-        var nested = new List<SqlJsonTablePath>();
+        var columns = new SqlSyntaxList<(string, SqlJsonFunctionExpression?)>.Builder();
+        var nested = new SqlSyntaxList<SqlJsonTablePath>.Builder();
         bool numbered = false;
         do
         {
@@ -145,7 +146,7 @@ public sealed partial class SqlQueryParser
             null, null, SqlJsonWrapper.Unconditional, false, SqlJsonBehavior.EmptyArray, null, error, null, path.Location);
         Nest(ref lexer, query);
         _expressionDepth--;
-        return new SqlJsonTablePath(name, query, columns.AsReadOnly(), nested.AsReadOnly());
+        return new SqlJsonTablePath(name, query, columns.Build(), nested.Build());
     }
 
     private static bool StartsNestedPath(TokenLexer lexer)

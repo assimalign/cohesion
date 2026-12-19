@@ -1,9 +1,9 @@
 using System;
-using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 public sealed partial class SqlQueryParser
 {
@@ -16,7 +16,7 @@ public sealed partial class SqlQueryParser
         var table = ParseRequiredTableReference(ref lexer);
 
         // SET is required: UPDATE t; used to execute with no assignments.
-        var assignments = new List<SqlAssignment>();
+        var assignments = new SqlSyntaxList<SqlAssignment>.Builder();
         if (ExpectKeyword(ref lexer, "SET", "SET after the UPDATE table"))
         {
             assignments.Add(ParseAssignment(ref lexer, SubqueryContext.UpdateValue));
@@ -28,7 +28,7 @@ public sealed partial class SqlQueryParser
             }
         }
 
-        IReadOnlyList<SqlFromItem> sources = [];
+        SqlSyntaxList<SqlFromItem> sources = [];
         if (IsKeyword(ref lexer, "FROM"))
         {
             Advance(ref lexer);
@@ -45,7 +45,7 @@ public sealed partial class SqlQueryParser
 
         var returning = ParseReturning(ref lexer, table, sources: sources);
 
-        return new SqlUpdateExpression(table, assignments, where, null,
+        return new SqlUpdateExpression(table, assignments.Build(), where, null,
             Location.Create(1, 1, pos, _lastTokenEnd), returning, sources);
     }
 

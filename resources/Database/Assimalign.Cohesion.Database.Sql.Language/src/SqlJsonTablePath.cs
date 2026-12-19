@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using System.Diagnostics;
+
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -8,14 +11,19 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </summary>
 public sealed class SqlJsonTablePath
 {
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<(string Name, SqlJsonFunctionExpression? Expression)> _columns;
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<SqlJsonTablePath> _nested;
+
     internal SqlJsonTablePath(string? name, SqlJsonFunctionExpression query,
-        IReadOnlyList<(string Name, SqlJsonFunctionExpression? Expression)> columns,
-        IReadOnlyList<SqlJsonTablePath> nested)
+        SqlSyntaxList<(string Name, SqlJsonFunctionExpression? Expression)> columns,
+        SqlSyntaxList<SqlJsonTablePath> nested)
     {
         Name = name;
         Query = query;
-        Columns = columns;
-        Nested = nested;
+        _columns = columns;
+        _nested = nested;
     }
 
     /// <summary>
@@ -33,10 +41,10 @@ public sealed class SqlJsonTablePath
     /// Gets the named column expressions. A null expression denotes FOR ORDINALITY.
     /// Each expression uses the row item in place of its NULL context placeholder.
     /// </summary>
-    public IReadOnlyList<(string Name, SqlJsonFunctionExpression? Expression)> Columns { get; }
+    public IReadOnlyList<(string Name, SqlJsonFunctionExpression? Expression)> Columns => _columns;
 
     /// <summary>
     /// Gets the sibling row patterns in declaration order.
     /// </summary>
-    public IReadOnlyList<SqlJsonTablePath> Nested { get; }
+    public IReadOnlyList<SqlJsonTablePath> Nested => _nested;
 }

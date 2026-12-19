@@ -10,18 +10,21 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 [DebuggerTypeProxy(typeof(DebugView))]
 public sealed class SqlOnConflictClause
 {
+    private readonly SqlSyntaxList<string> _columns;
+    private readonly SqlSyntaxList<SqlAssignment> _assignments;
+
     // Reuse the action-WHERE reference slot. Existing conflict syntax keeps its
     // object size and allocations; only the new form needs a predicate pair.
     private readonly object? _predicateState;
 
-    internal SqlOnConflictClause(SqlOnConflictTargetKind targetKind, IReadOnlyList<string> columns,
-        string? constraintName, SqlOnConflictAction action, IReadOnlyList<SqlAssignment> assignments, SqlExpression? where, SqlExpression? targetWhere = null)
+    internal SqlOnConflictClause(SqlOnConflictTargetKind targetKind, SqlSyntaxList<string> columns,
+        string? constraintName, SqlOnConflictAction action, SqlSyntaxList<SqlAssignment> assignments, SqlExpression? where, SqlExpression? targetWhere = null)
     {
         TargetKind = targetKind;
-        Columns = columns;
+        _columns = columns;
         ConstraintName = constraintName;
         Action = action;
-        Assignments = assignments;
+        _assignments = assignments;
         _predicateState = targetWhere is null ? where : new SqlOnConflictPredicates(targetWhere, where);
         Excluded = new SqlTableReference("EXCLUDED", null, "EXCLUDED");
     }
@@ -29,13 +32,13 @@ public sealed class SqlOnConflictClause
     /// <summary>Gets how the arbiter indexes are selected.</summary>
     public SqlOnConflictTargetKind TargetKind { get; }
     /// <summary>Gets the inference columns, empty when no column target is specified.</summary>
-    public IReadOnlyList<string> Columns { get; }
+    public IReadOnlyList<string> Columns => _columns;
     /// <summary>Gets the named unique index or constraint, if specified.</summary>
     public string? ConstraintName { get; }
     /// <summary>Gets the conflict action.</summary>
     public SqlOnConflictAction Action { get; }
     /// <summary>Gets the DO UPDATE assignments, empty for DO NOTHING.</summary>
-    public IReadOnlyList<SqlAssignment> Assignments { get; }
+    public IReadOnlyList<SqlAssignment> Assignments => _assignments;
     /// <summary>Gets the optional predicate used to infer partial unique indexes.</summary>
     public SqlExpression? TargetWhere => (_predicateState as SqlOnConflictPredicates)?.Target;
     /// <summary>Gets the optional DO UPDATE filter.</summary>

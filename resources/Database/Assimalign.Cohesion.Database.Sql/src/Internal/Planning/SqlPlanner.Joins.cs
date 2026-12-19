@@ -80,7 +80,11 @@ internal sealed partial class SqlPlanner
             allColumns.AddRange(first.Columns);
             output.AddRange(Enumerable.Range(0, first.Columns.Count));
         }
-        bool treeNeeded = forceTree || queryOwner?.Locking is not null || from.Any(NeedsJoinTree);
+        bool treeNeeded = forceTree || queryOwner?.Locking is not null;
+        for (int i = 0; !treeNeeded && i < from.Count; i++)
+        {
+            treeNeeded = NeedsJoinTree(from[i]);
+        }
         SqlJoinTree? whole = treeNeeded && target is not null ? new(0) : null;
         foreach (var item in from)
         {
@@ -458,8 +462,20 @@ internal sealed partial class SqlPlanner
         }
     }
 
-    private static bool NeedsJoinTree(SqlFromItem item) => item.Table is SqlJoinedTableReference ||
-        item.Joins.Any(join => join.JoinType is SqlJoinType.RightOuter or SqlJoinType.FullOuter || join.Table is SqlJoinedTableReference);
+    private static bool NeedsJoinTree(SqlFromItem item)
+    {
+        if (item.Table is SqlJoinedTableReference) { return true; }
+        var joins = item.Joins;
+        for (int i = 0; i < joins.Count; i++)
+        {
+            var join = joins[i];
+            if (join.JoinType is SqlJoinType.RightOuter or SqlJoinType.FullOuter || join.Table is SqlJoinedTableReference)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /// <summary>Selects the common USING type, retaining modifiers only when both inputs agree.</summary>
     private DatabaseTypeInfo UsingType(DatabaseTypeInfo left, DatabaseTypeInfo right, string name, SqlQueryExpression statement, bool setOperation = false)

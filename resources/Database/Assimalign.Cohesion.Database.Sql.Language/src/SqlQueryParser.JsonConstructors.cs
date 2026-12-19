@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
@@ -12,8 +11,8 @@ public sealed partial class SqlQueryParser
         Advance(ref lexer);
         bool isObject = name is "JSON_OBJECT" or "JSON_OBJECTAGG";
         bool aggregate = name is "JSON_OBJECTAGG" or "JSON_ARRAYAGG";
-        var arguments = new List<SqlExpression>();
-        var ordering = new List<SqlOrderByColumn>();
+        var arguments = new SqlSyntaxList<SqlExpression>.Builder();
+        var ordering = new SqlSyntaxList<SqlOrderByColumn>.Builder();
         SqlQueryBodyExpression? query = null;
         if (name == "JSON_ARRAY" && (IsKeyword(ref lexer, "SELECT") || IsKeyword(ref lexer, "WITH")))
         {
@@ -44,7 +43,7 @@ public sealed partial class SqlQueryParser
                 Advance(ref lexer);
             } while (!IsAtEnd(ref lexer));
             if (name == "JSON_ARRAYAGG" && IsKeyword(ref lexer, "ORDER"))
-            { ParseAggregateOrdering(ref lexer, ordering); }
+            { ParseAggregateOrdering(ref lexer, ref ordering); }
         }
 
         bool? absent = null;
@@ -93,7 +92,7 @@ public sealed partial class SqlQueryParser
             return Nest(ref lexer, new SqlSubqueryExpression(select, location));
         }
 
-        var call = new SqlFunctionCallExpression(name, arguments.AsReadOnly(), location, orderBy: ordering,
+        var call = new SqlFunctionCallExpression(name, arguments.Build(), location, orderBy: ordering.Build(),
             jsonConstructor: options);
         if (aggregate)
         {

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
 /// Represents a function call such as <c>COUNT(*)</c> or <c>UPPER(name)</c>.
@@ -12,9 +13,9 @@ using Assimalign.Cohesion.Database.Language;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Language.SqlFunctionCallExpression.DebugView))]
 public sealed class SqlFunctionCallExpression : SqlExpression
 {
-    // A filtered call alone pays for the optional payload. Ordinary calls retain
-    // the original object size and argument list, including their allocation budget.
-    private readonly object _arguments;
+    private readonly SqlSyntaxList<SqlOrderByColumn> _orderBy;
+    private readonly SqlSyntaxList<SqlExpression> _arguments;
+
     /// <summary>
     /// Initializes a new <see cref="SqlFunctionCallExpression"/>.
     /// </summary>
@@ -26,19 +27,20 @@ public sealed class SqlFunctionCallExpression : SqlExpression
     /// <param name="hasWithinGroupOrdering">Whether the ordering was written in WITHIN GROUP.</param>
     /// <param name="filter">The optional aggregate FILTER condition.</param>
     /// <param name="jsonConstructor">The clauses of a SQL/JSON constructor, if applicable.</param>
-    internal SqlFunctionCallExpression(string functionName, IReadOnlyList<SqlExpression> arguments, Location? location,
-        SqlSetQuantifier quantifier = SqlSetQuantifier.Default, IReadOnlyList<SqlOrderByColumn>? orderBy = null,
+    internal SqlFunctionCallExpression(string functionName, SqlSyntaxList<SqlExpression> arguments, Location? location,
+        SqlSetQuantifier quantifier = SqlSetQuantifier.Default, SqlSyntaxList<SqlOrderByColumn>? orderBy = null,
         bool hasWithinGroupOrdering = false, SqlExpression? filter = null, SqlJsonConstructorOptions? jsonConstructor = null)
         : base(location)
     {
         FunctionName = functionName;
-        _arguments = jsonConstructor is not null ? new JsonCallArguments(arguments, filter, jsonConstructor)
-            : filter is not null ? new FilteredArguments(arguments, filter) : arguments;
+        _arguments = arguments;
+        Filter = filter;
+        JsonConstructor = jsonConstructor;
         Quantifier = quantifier;
-        OrderBy = orderBy ?? [];
+        _orderBy = orderBy ?? [];
         HasWithinGroupOrdering = hasWithinGroupOrdering;
         int depth = DepthOf(arguments);
-        foreach (var key in OrderBy) { depth = Math.Max(depth, DepthOf(key.Expression)); }
+        foreach (var key in _orderBy) { depth = Math.Max(depth, DepthOf(key.Expression)); }
         if (filter is not null) { depth = Math.Max(depth, DepthOf(filter)); }
         Depth = 1 + depth;
     }
@@ -47,15 +49,15 @@ public sealed class SqlFunctionCallExpression : SqlExpression
     public SqlSetQuantifier Quantifier { get; }
 
     /// <summary>Gets the condition evaluated before this aggregate's input expressions.</summary>
-    public SqlExpression? Filter => (_arguments as FilteredArguments)?.Filter;
+    public SqlExpression? Filter { get; }
 
     /// <summary>
     /// Gets the SQL/JSON constructor clauses, or null for an ordinary call.
     /// </summary>
-    public SqlJsonConstructorOptions? JsonConstructor => (_arguments as JsonCallArguments)?.Options;
+    public SqlJsonConstructorOptions? JsonConstructor { get; }
 
     /// <summary>Gets the ordered input keys, also used for LISTAGG WITHIN GROUP.</summary>
-    public IReadOnlyList<SqlOrderByColumn> OrderBy { get; }
+    public IReadOnlyList<SqlOrderByColumn> OrderBy => _orderBy;
 
     /// <summary>Gets whether the input ordering was written after the call in WITHIN GROUP.</summary>
     public bool HasWithinGroupOrdering { get; }
@@ -68,12 +70,10 @@ public sealed class SqlFunctionCallExpression : SqlExpression
     /// <summary>
     /// Gets the list of arguments passed to the function.
     /// </summary>
-    public IReadOnlyList<SqlExpression> Arguments => _arguments is FilteredArguments clauses ? clauses.Arguments : (IReadOnlyList<SqlExpression>)_arguments;
+    public IReadOnlyList<SqlExpression> Arguments => _arguments;
 
-    private record FilteredArguments(IReadOnlyList<SqlExpression> Arguments, SqlExpression? Filter);
-
-    private sealed record JsonCallArguments(IReadOnlyList<SqlExpression> Arguments, SqlExpression? Filter, SqlJsonConstructorOptions Options)
-        : FilteredArguments(Arguments, Filter);
+    internal SqlFunctionCallExpression WithFilter(SqlExpression filter, Location location) =>
+        new(FunctionName, _arguments, location, Quantifier, _orderBy, HasWithinGroupOrdering, filter, JsonConstructor);
 
     private sealed class DebugView
     {

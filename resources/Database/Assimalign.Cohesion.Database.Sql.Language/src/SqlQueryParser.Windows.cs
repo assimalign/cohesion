@@ -1,7 +1,7 @@
 using System;
-using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -19,12 +19,12 @@ public sealed partial class SqlQueryParser
             Location.Create(1, 1, call.Location?.Start ?? 0, _lastTokenEnd), nullTreatment));
     }
 
-    private IReadOnlyList<SqlNamedWindow> ParseWindowClause(ref TokenLexer lexer)
+    private SqlSyntaxList<SqlNamedWindow> ParseWindowClause(ref TokenLexer lexer)
     {
         if (!IsKeyword(ref lexer, "WINDOW")) { return []; }
         RequireSkippedConstruct(lexer.Current.Position, CurrentTokenEnd(ref lexer), SqlClauses.Window);
         Advance(ref lexer);
-        var windows = new List<SqlNamedWindow>();
+        var windows = new SqlSyntaxList<SqlNamedWindow>.Builder();
         do
         {
             string name = ParseWindowName(ref lexer);
@@ -33,7 +33,7 @@ public sealed partial class SqlQueryParser
             if (lexer.Current.Type != TokenType.Comma) { break; }
             Advance(ref lexer);
         } while (!IsAtEnd(ref lexer));
-        return windows.AsReadOnly();
+        return windows.Build();
     }
 
     private string ParseWindowName(ref TokenLexer lexer)
@@ -52,8 +52,8 @@ public sealed partial class SqlQueryParser
         try
         {
             string? existing = null;
-            var partition = new List<SqlExpression>();
-            var order = new List<SqlOrderByColumn>();
+            var partition = new SqlSyntaxList<SqlExpression>.Builder();
+            var order = new SqlSyntaxList<SqlOrderByColumn>.Builder();
             if (IsIdentifierOrKeyword(ref lexer) && !IsKeyword(ref lexer, "PARTITION") && !IsKeyword(ref lexer, "ORDER") && !IsFrameWord(ref lexer))
             { existing = ParseWindowName(ref lexer); }
             if (IsKeyword(ref lexer, "PARTITION"))
@@ -68,7 +68,7 @@ public sealed partial class SqlQueryParser
                     Advance(ref lexer);
                 } while (!IsAtEnd(ref lexer));
             }
-            if (IsKeyword(ref lexer, "ORDER")) { ParseAggregateOrdering(ref lexer, order); }
+            if (IsKeyword(ref lexer, "ORDER")) { ParseAggregateOrdering(ref lexer, ref order); }
             SqlWindowFrame? frame = null;
             if (IsWord(ref lexer, "ROWS") || IsWord(ref lexer, "RANGE") || IsWord(ref lexer, "GROUPS"))
             {
@@ -106,7 +106,7 @@ public sealed partial class SqlQueryParser
                 }
             }
             Expect(ref lexer, TokenType.RightParen, "')' after window specification");
-            return new SqlWindowSpecification(existing, partition.AsReadOnly(), order.AsReadOnly(), frame);
+            return new SqlWindowSpecification(existing, partition.Build(), order.Build(), frame);
         }
         finally { _parenthesisDepth--; }
     }
