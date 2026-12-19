@@ -109,10 +109,12 @@ public sealed class DocumentInsertNumericTests
         { await items.PutAsync(session, "prior", "1"u8.ToArray(), cancellationToken: CancellationToken.None); }
 
         // Act
-        var failure = await Should.ThrowAsync<JsonException>(async () =>
+        var failure = await Should.ThrowAsync<DatabaseException>(async () =>
             await items.PutAsync(session, "seed", Encoding.UTF8.GetBytes(number), cancellationToken: CancellationToken.None));
 
         // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        failure.InnerException.ShouldBeOfType<JsonException>().Message.ShouldBe(failure.Message);
         failure.Message.ShouldContain("exactly representable", Case.Sensitive);
         if (transaction is not null)
         {

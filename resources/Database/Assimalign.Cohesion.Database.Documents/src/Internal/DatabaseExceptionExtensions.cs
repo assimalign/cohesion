@@ -1,3 +1,5 @@
+using System;
+
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Documents.Internal;
@@ -9,5 +11,8 @@ internal static partial class DatabaseExceptionExtensions
     {
         internal static DatabaseException CreateDocumentsFailure(string code, string message)
             => new(message, [new Diagnostic { Code = code, Message = message, Severity = DiagnosticSeverity.Error }]);
+
+        internal static DatabaseException InvalidDocumentContent(Exception error)
+            => new(error.Message, [new Diagnostic { Code = "CD02008", Message = error.Message, Severity = DiagnosticSeverity.Error }], error);
     }
 }

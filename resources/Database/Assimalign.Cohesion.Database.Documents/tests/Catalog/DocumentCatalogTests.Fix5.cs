@@ -10,6 +10,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Documents.Internal;
 using Assimalign.Cohesion.Database.Documents.Storage;
 using Assimalign.Cohesion.Database.Storage;
+using Assimalign.Cohesion.Database.Storage.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Documents.Catalog.Tests;
@@ -48,7 +49,7 @@ public sealed partial class DocumentCatalogTests
         finally { await fixture.Coordinator.RollbackAsync(context, guard.Token); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Documents] - Build shortcuts refuse invalid strings accepted by PUT (#1808)")]
+    [Theory(DisplayName = "Cohesion Test [Documents] - PUT and index build shortcuts both refuse unpaired surrogate escapes")]
     [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)]
     [InlineData(4)] [InlineData(5)] [InlineData(6)] [InlineData(7)]
     public async Task CreateIndexAsync_Fix5InvalidPutString_ShouldMatchStored(int shape)
@@ -69,7 +70,7 @@ public sealed partial class DocumentCatalogTests
             7 => "{\"variants\":[{\"name\":\"\\uD800\\\\uDC00\",\"price\":1}]}",
             _ => "{\"category\":\"" + new string('x', 3100) + "\",\"later\":\"\\uDC00\",\"variants\":[]}"
         };
-        await collection.PutAsync(session, "one", Encoding.UTF8.GetBytes(json), cancellationToken: CancellationToken.None);
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
         string key = shape switch
         {
             0 => "DISTINCT ARRAY v.price FOR v IN variants WHEN v.name != '' END",
@@ -78,7 +79,25 @@ public sealed partial class DocumentCatalogTests
             >= 4 => "DISTINCT ARRAY v.price FOR v IN variants WHEN v.name != '' END",
             _ => "category, later, DISTINCT ARRAY v.price FOR v IN variants END"
         };
-        // Act / Assert: the unmapped GetString exception is the stored-write contract.
+        // Act
+        var error = await Should.ThrowAsync<DatabaseException>(async () =>
+            await collection.PutAsync(session, "one", bytes, cancellationToken: CancellationToken.None));
+
+        // Assert
+        error.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CD02008");
+        (await collection.GetAsync(session, "one", CancellationToken.None)).ShouldBeNull();
+
+        // Inject the damaged chunk below document validation to exercise the same build shortcuts.
+        var writer = await database.Coordinator.BeginAsync(IsolationLevel.Snapshot, CancellationToken.None);
+        var metadata = database.Catalog.FindCollection("items", writer.Snapshot).ShouldNotBeNull();
+        var head = await database.Coordinator.ApplyStatementAsync(writer, bracket =>
+        {
+            var (page, slot) = database.DataStorage.InsertChunk(bracket, DocumentChunkCodec.Encode(bytes, writer.Sequence));
+            database.Coordinator.VersionStore.RecordCreated(writer.Sequence, page, slot);
+            return DocumentStorage.PackLocation(page, slot);
+        }, CancellationToken.None);
+        await database.Catalog.SaveDocumentAsync(new(metadata.Id, "one", 1, head, bytes.Length, Crc32C.Compute(bytes)), writer, CancellationToken.None);
+        await database.Coordinator.CommitAsync(writer, CancellationToken.None);
         await Should.ThrowAsync<InvalidOperationException>(async () =>
             await session.ExecuteAsync("CREATE INDEX ix ON items(" + key + ")", cancellationToken: CancellationToken.None));
     }
