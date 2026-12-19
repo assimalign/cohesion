@@ -1063,10 +1063,10 @@ ordinary storage transaction contention is retried as busy.
   `AddSqlServer(...)` as `extension(IDatabaseApplicationBuilder)` members and
   never references `Database.Hosting` (COHRES001 intact); the hosting module
   ships the implementation (`DatabaseApplicationBuilder`) and the creation
-  entry point (`DatabaseApplication.CreateBuilder()`). The concrete
-  `DatabaseApplicationBuilder.AddService` in `Database.Hosting` accepts plain Hosting
-  service instances and context factories; those services start before servers and
-  stop after them in reverse order. The root references no hosting library and
+  entry point (`DatabaseApplication.CreateBuilder()`). Applications register lifecycle
+  service instances or factories with `builder.Services.AddSingleton<IHostService>(...)`.
+  Factories can resolve `DatabaseApplicationContext` from the provider. Services start
+  before servers and stop after them in reverse order. The root references no hosting library and
   exposes no service-registration verb (O34). Multiple `AddServer` registrations are
   allowed — servers are per-model. This mirrors the Web area's placement
   (the root seam `IWebApplicationBuilder` in the `Web` root, the creation entry

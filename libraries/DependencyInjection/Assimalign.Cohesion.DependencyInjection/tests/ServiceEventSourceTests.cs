@@ -60,7 +60,7 @@ public sealed class ServiceEventSourceTests
     {
         // Arrange
         using var recorder = new EventSourceRecorder(ServiceEventSource.Log, EventLevel.Verbose);
-        using var builder = new ServiceProviderBuilder();
+        var builder = new ServiceProviderBuilder();
         builder.AddSingleton<ObservedSingleton>();
         builder.AddScoped<ObservedScopedDisposable>();
         var provider = (ServiceProvider)((IServiceProviderBuilder)builder).Build();
@@ -118,7 +118,7 @@ public sealed class ServiceEventSourceTests
         GC.Collect();
 
         // Act
-        using var builder = new ServiceProviderBuilder();
+        var builder = new ServiceProviderBuilder();
         using var provider = (ServiceProvider)((IServiceProviderBuilder)builder).Build();
 
         // Assert: pruning runs whenever the list has doubled since the last pruning, so it stays within
@@ -131,7 +131,7 @@ public sealed class ServiceEventSourceTests
     {
         for (int i = 0; i < count; i++)
         {
-            using var builder = new ServiceProviderBuilder();
+            var builder = new ServiceProviderBuilder();
             builder.AddSingleton<ObservedSingleton>();
             ((IServiceProviderBuilder)builder).Build();
 

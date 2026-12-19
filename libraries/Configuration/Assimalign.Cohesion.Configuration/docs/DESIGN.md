@@ -14,6 +14,18 @@ Examples below document the intended public shape; some members still throw NotI
 - ConfigurationManager extends that flow for longer-lived provider orchestration.
 - Keys, paths, sections, values, and provider abstractions keep the rest of the configuration family consistent.
 
+## ConfigurationManager lifecycle
+
+`ConfigurationManager` loads providers as they are added. Calling `Build` or `BuildAsync` through
+`IConfigurationBuilder` waits for any registration in progress to finish, then closes registration
+and returns the manager. `BuildAsync` honors its cancellation token while waiting. Repeated builds
+return the same manager, and building a disposed manager throws `ObjectDisposedException`.
+
+Once registration closes, every `AddProvider` overload checks for null arguments first, then
+throws `InvalidOperationException` without invoking a factory or loading or disposing a supplied
+provider. Reads, indexer writes, provider access, enumeration, and disposal all continue to work
+after a build.
+
 ## Key Identity
 
 `Key` compares its character span, so `default(Key)`, an empty string, a null string passed to

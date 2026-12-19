@@ -391,15 +391,18 @@ engine owns under `sql.AddDatabase(...)`. The other four models use the same eng
 the build returns, and never dropped while declared), `AddServer(options => ...)` beside
 `AddServer(engine => ...)` in all five models, `AddWorker` and `Build`/`BuildAsync`. The engine name is written once: no options type
 carries one, and a standalone engine is `XDatabaseEngine.Create(name, options)`, which copies its
-options too. Composition roots register ordered lifecycle services through the
-concrete `DatabaseApplicationBuilder.AddService` verb in `Database.Hosting`; the root
-contract references no hosting library (O34). `Database.Hosting` implements the builder and exposes
-`DatabaseApplication.CreateBuilder(args)`. The `args` overload loads the application's ordinary
-configuration.
-Build freezes engines and servers, creates AddService products, then resolves the container's
-IHostService aggregate once. Start order is AddService registrations, container services, the
-optional reopen service, then servers; stop reverses it. Container factory products remain
-provider-owned and instances remain borrowed. There is no generated manifest or accessor.
+options too. The root contract references no hosting library (O34). `Database.Hosting`
+implements the builder and exposes `DatabaseApplication.CreateBuilder(args)`, which loads
+the application's default configuration.
+
+Register ordered lifecycle services with `builder.Services.AddSingleton<IHostService>(...)`.
+`Build` closes configuration provider registration before the first engine factory runs.
+It freezes the engine and server registries, then resolves the `IHostService` aggregate once.
+Factories can resolve `DatabaseApplicationContext` from the provider. Application services
+start in registration order, followed by the optional health listener, the optional reopen
+service and the servers. Stop reverses that order. The provider owns factory products and
+callers own registered instances.
+
 Studio consumes the five model builders through typed engine fields and uses model-specific
 session accessors (owner decision D11, 2026-10-16). Its SQL builder registers application
 functions through the same catalog the SQL engine uses. This is the standalone composition
@@ -806,7 +809,13 @@ Section numbers in these citations, such as §6.4, refer to the retired files in
 
 The owner-approved [hosting design](../../programs/DATABASE_HOSTING_DESIGN.md), with its implementation corrections, is now Add intent → one-shot Build → engine access / Run. All five model verbs are deferred and return the application builder. No Use method is introduced. Each model owns a sealed engine builder with options and deferred worker/server factories. `DatabaseName` is the root and concrete engine name parameter for create/open/drop/lookup operations.
 
-Hosting snapshots engine-owned servers for start/stop, disposes factory-owned engines, borrows registered instances, and constructs one Configuration / interpreted DependencyInjection provider per application. AddService registrations start before container IHostService registrations, then the reopen service and servers; servers drain first. Application disposal closes owned products before infrastructure and aggregates cleanup failures. See the Hosting project DESIGN for ownership, configuration precedence and failure rules.
+Hosting snapshots engine-owned servers for start and stop, disposes factory-created engines,
+borrows registered instances and builds one configuration manager and interpreted service
+provider per application. Lifecycle services start in registration order before the optional
+health listener, reopen service and servers. Servers drain first. Application disposal closes
+owned products before infrastructure and aggregates cleanup failures. See the
+[Hosting design](../../../resources/Database/Assimalign.Cohesion.Database.Hosting/docs/DESIGN.md)
+for ownership, configuration precedence and failure rules.
 
 ## E4 persisted SQL extensions
 

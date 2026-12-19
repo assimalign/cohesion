@@ -21,10 +21,14 @@ using Assimalign.Cohesion.Logging;
 
 namespace Assimalign.Cohesion.Database.Hosting.Tests;
 
-/// <summary>Verifies the one-shot composition, infrastructure, and ownership boundary.</summary>
+/// <summary>
+/// Verifies the one-shot composition, infrastructure, and ownership boundary.
+/// </summary>
 public sealed class DatabaseCompositionTests
 {
-    /// <summary>Verifies the root's cross-area Build seam remains a parameterless member.</summary>
+    /// <summary>
+    /// Verifies the root's cross-area Build seam remains a parameterless member.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: the root seam is parameterless and supplies no construction token")]
     public async Task Build_ThroughParameterlessRootDelegate_ShouldUseNoCancellationToken()
     {
@@ -50,7 +54,9 @@ public sealed class DatabaseCompositionTests
         application.Context.GetEngine("root").Name.ShouldBe("root");
     }
 
-    /// <summary>Verifies the concrete builder preserves cancellation for both engine-factory contexts.</summary>
+    /// <summary>
+    /// Verifies the concrete builder preserves cancellation for both engine-factory contexts.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: the concrete token reaches root and hosting engine factories")]
     public async Task Build_WithCancellationToken_ShouldPropagateToBothFactoryContexts()
     {
@@ -80,7 +86,9 @@ public sealed class DatabaseCompositionTests
         application.Context.Engines.Count.ShouldBe(2);
     }
 
-    /// <summary>Verifies hosting composes repeated and unrelated engine models without model-specific branches.</summary>
+    /// <summary>
+    /// Verifies hosting composes repeated and unrelated engine models without model-specific branches.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: accepts two engines of one model and another model")]
     public async Task Build_WithRepeatedAndDifferentModels_ShouldRetainEveryNamedEngine()
     {
@@ -105,12 +113,13 @@ public sealed class DatabaseCompositionTests
     }
 
     /// <summary>
-    /// Verifies deferred engine construction and the registration Build closes. The configuration
-    /// is a manager, as Web's is: it loads a provider as it is added, and stays live after Build.
+    /// Verifies that providers load when added, engine factories run once at Build and
+    /// registration closes while configuration values remain readable.
     /// </summary>
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: defers factories and closes engine, service and logging registration")]
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: Defers engine construction and closes engine, service, provider and logging registration")]
     public async Task Build_WithDeferredFactories_ShouldConstructOnceAndCloseRegistrations()
     {
+        // Arrange
         var builder = DatabaseApplication.CreateBuilder([]);
         ConfigurationManager configuration = builder.Configuration;
         ServiceProviderBuilder services = builder.Services;
@@ -135,18 +144,71 @@ public sealed class DatabaseCompositionTests
         configuration["Phase29:Custom"].ShouldBe("custom");
         container.IsReadOnly.ShouldBeFalse();
 
+        // Act
         await using var application = builder.Build();
 
+        // Assert
         engineCalls.ShouldBe(1);
+        Should.Throw<InvalidOperationException>(() => configuration.AddProvider(_ =>
+        {
+            configurationCalls++;
+            return new TestConfigurationProvider();
+        }));
         configurationCalls.ShouldBe(1);
         container.IsReadOnly.ShouldBeTrue();
         Should.Throw<InvalidOperationException>(() => builder.Build());
         Should.Throw<InvalidOperationException>(() => builder.AddEngine("late", _ => new RecordingEngine("late")));
-        Should.Throw<InvalidOperationException>(() => builder.AddService(new RecordingService([])));
+        Should.Throw<InvalidOperationException>(() => builder.Services.AddSingleton<IHostService>(new RecordingService([])));
         Should.Throw<InvalidOperationException>(() => services.AddSingleton(new Marker()));
         Should.Throw<InvalidOperationException>(() => container.Clear());
         Should.Throw<InvalidOperationException>(() => logging.SetMinimumLevel(LogLevel.Debug));
         application.Context.Configuration.ShouldBeSameAs(configuration);
+        application.Configuration["Phase29:Custom"].ShouldBe("custom");
+    }
+
+    /// <summary>
+    /// Verifies that even the first engine factory sees a configuration closed to new providers.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: An engine factory cannot add a configuration provider")]
+    public void Build_WhenEngineFactoryAddsProvider_ShouldRejectRegistration()
+    {
+        // Arrange
+        var builder = DatabaseApplication.CreateBuilder();
+        using var provider = new TestConfigurationProvider();
+        ConfigurationManager? observed = null;
+        builder.AddEngine("recording-engine", context =>
+        {
+            observed = context.Configuration;
+            context.Configuration.AddProvider(provider);
+            return new RecordingEngine();
+        });
+
+        // Act
+        Should.Throw<InvalidOperationException>(() => builder.Build());
+
+        // Assert
+        observed.ShouldBeSameAs(builder.Configuration);
+        provider.LoadCount.ShouldBe(0);
+        Should.Throw<InvalidOperationException>(() => builder.Build());
+    }
+
+    /// <summary>
+    /// Verifies that the application exposes the host objects shared by its context and provider.
+    /// </summary>
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: The application exposes the host instances used by its context and provider")]
+    public async Task Build_WithHostServices_ShouldExposeTheBuiltInstances()
+    {
+        // Arrange
+        var builder = DatabaseApplication.CreateBuilder();
+
+        // Act
+        await using DatabaseApplication application = builder.Build();
+
+        // Assert
+        application.Environment.ShouldBeSameAs(builder.Environment);
+        application.Services.ShouldBeSameAs(application.Context.Services);
+        application.Logging.ShouldBeSameAs(application.Services.GetRequiredService<ILoggerFactory>());
+        application.Configuration.ShouldBeSameAs(builder.Configuration);
     }
 
     /// <summary>
@@ -170,7 +232,9 @@ public sealed class DatabaseCompositionTests
         ((ServiceContainer)builder.Services.Container).IsReadOnly.ShouldBeTrue();
     }
 
-    /// <summary>Verifies that failed construction compensates accepted products and consumes Build.</summary>
+    /// <summary>
+    /// Verifies that failed construction compensates accepted products and consumes Build.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: failure disposes owned products and preserves borrowed inputs")]
     public void Build_WhenLaterFactoryFails_ShouldRollbackOwnedProductsAndRejectRetry()
     {
@@ -203,7 +267,9 @@ public sealed class DatabaseCompositionTests
         Should.Throw<InvalidOperationException>(() => builder.AddEngine(new RecordingEngine("late")));
     }
 
-    /// <summary>Verifies compensation retains construction and cleanup errors and continues cleanup.</summary>
+    /// <summary>
+    /// Verifies compensation retains construction and cleanup errors and continues cleanup.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: rollback preserves failures and continues cleanup")]
     public void Build_WhenRollbackAlsoFails_ShouldPreserveBothFailures()
     {
@@ -226,7 +292,9 @@ public sealed class DatabaseCompositionTests
         second.DisposeCount.ShouldBe(1);
     }
 
-    /// <summary>Verifies ordinal engine identity and named-factory compensation.</summary>
+    /// <summary>
+    /// Verifies ordinal engine identity and named-factory compensation.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: rejects mismatched named engines and disposes their products")]
     public void Build_WhenNamedFactoryReturnsWrongName_ShouldDisposeRejectedProduct()
     {
@@ -315,7 +383,9 @@ public sealed class DatabaseCompositionTests
         documents.ShouldNotBeNull().State.ShouldBe(EngineState.Disposed);
     }
 
-    /// <summary>Verifies a factory that returns a borrowed engine is refused without disposing it.</summary>
+    /// <summary>
+    /// Verifies a factory that returns a borrowed engine is refused without disposing it.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: rejects a borrowed engine returned by a factory")]
     public void Build_WhenFactoryReturnsBorrowedEngine_ShouldPreserveBorrowedOwnership()
     {
@@ -329,7 +399,9 @@ public sealed class DatabaseCompositionTests
         borrowed.DisposeCount.ShouldBe(0);
     }
 
-    /// <summary>Verifies a nested server cannot also be registered as an independent lifecycle service.</summary>
+    /// <summary>
+    /// Verifies a nested server cannot also be registered as an independent lifecycle service.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Build: rejects one object registered as both nested server and service")]
     public void Build_WhenServerAlsoRegisteredAsService_ShouldRejectLifecycleAlias()
     {
@@ -338,12 +410,14 @@ public sealed class DatabaseCompositionTests
         engine.AddServer(_ => alias);
         var builder = DatabaseApplication.CreateBuilder();
         builder.AddEngine(engine.Name, _ => engine);
-        builder.AddService(alias);
+        builder.Services.AddSingleton<IHostService>(alias);
 
         Should.Throw<InvalidOperationException>(() => builder.Build());
     }
 
-    /// <summary>Verifies application disposal owns factories, including nested servers, and borrows instances.</summary>
+    /// <summary>
+    /// Verifies application disposal owns factories, including nested servers, and borrows instances.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Dispose: owned engines dispose nested servers once and borrowed inputs survive")]
     public async Task Dispose_WithOwnedAndBorrowedProducts_ShouldRespectOwnership()
     {
@@ -360,8 +434,8 @@ public sealed class DatabaseCompositionTests
         builder.Configuration.AddProvider(_ => configuration);
         builder.AddEngine("owned", _ => owned);
         builder.AddEngine(borrowed);
-        builder.AddService(_ => ownedService);
-        builder.AddService(borrowedService);
+        builder.Services.AddSingleton<IHostService>(_ => ownedService);
+        builder.Services.AddSingleton<IHostService>(borrowedService);
         var application = builder.Build();
 
         await ((IAsyncDisposable)application).DisposeAsync();
@@ -376,7 +450,9 @@ public sealed class DatabaseCompositionTests
         configuration.DisposeCount.ShouldBe(1);
     }
 
-    /// <summary>Verifies built registries retain snapshots even if the options or fake engines mutate.</summary>
+    /// <summary>
+    /// Verifies built registries retain snapshots even if the options or fake engines mutate.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Context: nested servers and options are frozen snapshots")]
     public async Task Build_WhenRetainedInputsMutate_ShouldPreserveRuntimeRegistries()
     {
@@ -506,7 +582,9 @@ public sealed class DatabaseCompositionTests
         application.Context.Environment.ContentRootPath.ShouldBe(root);
     }
 
-    /// <summary>Verifies hosting rejects reflective activation and open generic service descriptors.</summary>
+    /// <summary>
+    /// Verifies hosting rejects reflective activation and open generic service descriptors.
+    /// </summary>
     [Theory(DisplayName = "Cohesion Test [Database.Hosting] - Services: rejects constructor activation and open generic registrations")]
     [InlineData(false)]
     [InlineData(true)]
@@ -520,7 +598,9 @@ public sealed class DatabaseCompositionTests
         Should.Throw<InvalidOperationException>(() => builder.Build());
     }
 
-    /// <summary>Verifies the hosting provider enforces scopes and remains independent per application.</summary>
+    /// <summary>
+    /// Verifies the hosting provider enforces scopes and remains independent per application.
+    /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Services: validates scopes and isolates each application")]
     public async Task Build_WithScopedServices_ShouldRejectRootResolutionAndIsolateProviders()
     {
@@ -551,7 +631,7 @@ public sealed class DatabaseCompositionTests
             return;
         }
         using var listener = new CompilationListener();
-        using var controlBuilder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
+        var controlBuilder = new ServiceProviderBuilder(new ServiceProviderOptions { EnableDynamicCode = true });
         controlBuilder.AddTransient(_ => new Marker());
         using var control = (ServiceProvider)((IServiceProviderBuilder)controlBuilder).Build();
         var builder = DatabaseApplication.CreateBuilder();
@@ -585,7 +665,9 @@ public sealed class DatabaseCompositionTests
     // A server that is also a lifecycle service: the base's public start and stop implement both.
     private sealed class ServerService : DatabaseServer, IHostService
     {
-        /// <summary>Initializes a new instance of the <see cref="ServerService"/> class.</summary>
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ServerService"/> class.
+        /// </summary>
         /// <param name="engine">The engine the server fronts.</param>
         public ServerService(DatabaseEngine engine)
             : base(engine)

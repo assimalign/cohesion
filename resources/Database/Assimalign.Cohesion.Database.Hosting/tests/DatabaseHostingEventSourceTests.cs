@@ -35,7 +35,7 @@ public sealed partial class DatabaseHostingEventSourceTests
 {
     private const string appValue = "app";
 
-    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - ApplicationBuilt: Should count AddService, container and reopen services but exclude servers")]
+    [Fact(DisplayName = "Cohesion Test [Database.Hosting] - ApplicationBuilt: Should count application and reopen services but exclude servers")]
     public async Task Build_WithAllLifecycleKinds_ShouldReportTheNonServerServiceCount()
     {
         // Arrange
@@ -47,7 +47,7 @@ public sealed partial class DatabaseHostingEventSourceTests
             engine.AddServer(owner => new RecordingServer([], engine: owner));
             return engine;
         });
-        builder.AddService(new RecordingService([]));
+        builder.Services.AddSingleton<IHostService>(new RecordingService([]));
         builder.Services.AddSingleton<IHostService>(_ => new RecordingService([]));
 
         // Act
@@ -66,7 +66,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         using var recorder = new HostingEventRecorder(EventLevel.Informational);
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions { ReopenOfflineDatabases = false });
         builder.AddEngine("lifecycle", _ => SqlDatabaseEngine.Create("lifecycle", new SqlDatabaseEngineOptions()));
-        builder.AddService(new RecordingService([]));
+        builder.Services.AddSingleton<IHostService>(new RecordingService([]));
         await using var application = builder.Build();
 
         // Act
@@ -100,7 +100,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         engine.AddServer(owner => new RecordingServer(order, "first", owner));
         engine.AddServer(owner => new RecordingServer(order, "failing", owner) { StartException = failure });
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions { ReopenOfflineDatabases = false });
-        builder.AddService(new RecordingService(order));
+        builder.Services.AddSingleton<IHostService>(new RecordingService(order));
         builder.AddEngine(engine);
         await using var application = builder.Build();
         using var recorder = new HostingEventRecorder(EventLevel.Informational)
@@ -134,7 +134,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         // Arrange
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions { ReopenOfflineDatabases = false });
         var order = new List<string>();
-        builder.AddService(new RecordingService(order));
+        builder.Services.AddSingleton<IHostService>(new RecordingService(order));
         await using var application = builder.Build();
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
@@ -170,8 +170,8 @@ public sealed partial class DatabaseHostingEventSourceTests
             nested ? new AggregateException(new AggregateException(second)) : second);
         var order = new List<string>();
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions { ReopenOfflineDatabases = false });
-        builder.AddService(new RecordingService(order));
-        builder.AddService(new DelegateHostService(_ =>
+        builder.Services.AddSingleton<IHostService>(new RecordingService(order));
+        builder.Services.AddSingleton<IHostService>(new DelegateHostService(_ =>
         {
             order.Add("failing:start");
             if (cancelCaller) { cancellation.Cancel(); }
@@ -211,7 +211,7 @@ public sealed partial class DatabaseHostingEventSourceTests
         // Arrange
         var builder = new DatabaseApplicationBuilder(new DatabaseApplicationOptions { ReopenOfflineDatabases = false });
         var order = new List<string>();
-        builder.AddService(new RecordingService(order));
+        builder.Services.AddSingleton<IHostService>(new RecordingService(order));
         await using var application = builder.Build();
         await ((IHost)application).StartAsync(CancellationToken.None);
         await ((IHost)application).StopAsync(CancellationToken.None);
