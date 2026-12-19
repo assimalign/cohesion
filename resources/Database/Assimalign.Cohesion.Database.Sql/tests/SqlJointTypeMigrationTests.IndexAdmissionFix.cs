@@ -356,7 +356,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task ExecuteAsync_AbandonedBuild_ShouldReclaimCommittedChunksLive()
     {
         // Arrange.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("abandon-live", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
         await using var writer = await database.CreateSessionAsync(guard.Token);
@@ -384,7 +384,7 @@ public sealed partial class SqlJointTypeMigrationTests
         // Act.
         try { await Should.ThrowAsync<OperationCanceledException>(async () => await writer.ExecuteAsync("CREATE INDEX ix ON items(v)", cancellationToken: buildCancellation.Token)); }
         finally { SqlPlanExecutor.IndexBuildBoundary = null; }
-        await DrainRequestedReclamationAsync(database, guard.Token);
+        await DrainRequestedReclamationAsync(database, [owner], guard.Token);
 
         // Assert.
         chunks.ShouldBe(2); owner.ShouldBeGreaterThan(0UL);

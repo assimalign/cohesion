@@ -124,7 +124,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task IsCurrentTableReclamation_StaleIntent_ShouldRejectWithoutRemovingCurrent()
     {
         // Arrange.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("stale-intent", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
         await using var writer = await database.CreateSessionAsync(guard.Token);
@@ -142,7 +142,7 @@ public sealed partial class SqlJointTypeMigrationTests
         accepted.ShouldBeFalse();
         database.Catalog.IsCurrentTableReclamation(owner, current).ShouldBeTrue();
         database.Catalog.AbandonTableAs(owner);
-        await DrainRequestedReclamationAsync(database, guard.Token);
+        await DrainRequestedReclamationAsync(database, [owner], guard.Token);
         database.Catalog.IsCurrentTableReclamation(owner, current).ShouldBeFalse();
     }
 

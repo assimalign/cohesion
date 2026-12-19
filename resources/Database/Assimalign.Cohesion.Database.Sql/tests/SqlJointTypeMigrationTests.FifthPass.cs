@@ -116,8 +116,9 @@ public sealed partial class SqlJointTypeMigrationTests
                     database.TableReclamation.RunBatch(guard.Token);
                     batches.ShouldBe(0);
                 }
+                var retired = database.Catalog.GetPendingTableReclamations();
                 database.TableReclamation.Request();
-                while (database.TableReclamation.HasWork)
+                while (database.Catalog.CaptureTableReclamations().Length != 0)
                 {
                     guard.Token.ThrowIfCancellationRequested();
                     // The worker is deliberately paused. Acknowledge each crossing wake;
@@ -126,6 +127,7 @@ public sealed partial class SqlJointTypeMigrationTests
                     database.TableReclamation.RunBatch(guard.Token);
                     database.DataStorage.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
                 }
+                await ReclamationWait.WaitDoneAsync(database, retired, guard.Token);
 
                 // Assert: sample each actual checkpoint BEFORE truncation, including commit WAL.
                 var completed = checkpoints.Events.Where(e => e.EventId == 6 && Equals(e.Payload![0], (string)database.DataStorage.Name)
@@ -364,8 +366,9 @@ public sealed partial class SqlJointTypeMigrationTests
                 long peak = 0;
                 var checkpointSource = EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Storage");
                 using var drainCheckpoints = new Assimalign.Cohesion.Testing.EventSourceRecorder(checkpointSource, EventLevel.Verbose);
+                var retired = database.Catalog.GetPendingTableReclamations();
                 database.TableReclamation.Request();
-                while (database.TableReclamation.HasWork)
+                while (database.Catalog.CaptureTableReclamations().Length != 0)
                 {
                     guard.Token.ThrowIfCancellationRequested();
                     engine.CheckpointNeededSignal.Reset();
@@ -373,6 +376,7 @@ public sealed partial class SqlJointTypeMigrationTests
                     peak = Math.Max(peak, database.DataStorage.JournalLength);
                     database.DataStorage.IsCheckpointDue(TimeSpan.MaxValue).ShouldBeFalse();
                 }
+                await ReclamationWait.WaitDoneAsync(database, retired, guard.Token);
                 var completed = drainCheckpoints.Events.Where(e => e.EventId == 6 && Equals(e.Payload![0], (string)database.DataStorage.Name)
                     && Equals(e.Payload![1], "Success")).ToArray();
                 int checkpoints = completed.Length;

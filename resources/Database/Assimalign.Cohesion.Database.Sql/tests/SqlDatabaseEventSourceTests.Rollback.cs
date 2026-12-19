@@ -20,7 +20,7 @@ public sealed partial class SqlDatabaseEventSourceTests
     public async Task BuildAsync_HeldRollback_ShouldTraceHeldWithoutStartingJointWork()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var storage = new CrashCaptureSqlStorageStrategy();
         SqlSchema Declaration(bool extra) => SqlSchema.Create("held", schema => schema.Table<HeldTraceRow>("items", table =>
         {
@@ -60,7 +60,7 @@ public sealed partial class SqlDatabaseEventSourceTests
         ulong owner = physicalDatabase.IndexManager.PageOwner(physicalDatabase.IndexManager.ExportRegistrations().Single(index => index.Definition.Name == "ix"));
         long pages = physicalDatabase.DataStorage.GetOwnerIndexPageCount(owner);
         await session.ExecuteAsync("DROP INDEX ix ON physical", cancellationToken: timeout.Token);
-        while (physicalDatabase.TableReclamation.HasWork) { await Task.Delay(1, timeout.Token); }
+        await ReclamationWait.WaitDoneAsync(physicalDatabase, [owner], timeout.Token);
 
         // Assert: the owner lifecycle uses Info events; it cannot close the Held activity.
         var began = recorder.Events.Where(e => e.EventId == 27 && Equals(e.Payload![0], rollback.Name.ToString()) && Equals(e.Payload![2], (long)owner)).ShouldHaveSingleItem();

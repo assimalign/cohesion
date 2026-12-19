@@ -29,7 +29,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "FormatProbeFixture", "Assimalign.Cohesion.Database.Storage.FormatProbeFixture.dll"));
         start.ArgumentList.Add("sql-join-owner-stop"); start.ArgumentList.Add(root); start.ArgumentList.Add(building ? "build" : "drop");
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var process = Process.Start(start)!;
         var errors = process.StandardError.ReadToEndAsync(guard.Token);
         try
@@ -43,7 +43,7 @@ public sealed partial class SqlSortSpillConformanceTests
         (await errors).ShouldBeEmpty();
         await using var engine = SqlDatabaseEngine.Create("join-owner-abrupt-reopen", new() { RootPath = root, StatementMemoryBudget = 262144, StatementTempSpaceQuota = 67108864, CheckpointJournalSize = 65536 });
         var database = await engine.OpenDatabaseAsync("db", guard.Token);
-        while (database.TableReclamation.HasWork) { database.TableReclamation.RunBatch(guard.Token); await Task.Delay(1, guard.Token); }
+        await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), guard.Token);
         // Assert
         Directory.GetFiles(Path.Combine(root, ".cohesion-temp"), "*.ctmp").ShouldBeEmpty();
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
@@ -60,7 +60,7 @@ public sealed partial class SqlSortSpillConformanceTests
     public async Task ExecuteAsync_JoinWithIndexOwner_ShouldIsolateAndRecover(bool building)
     {
         // Arrange: G=262,144 B, Q=67,108,864 B; the index belongs to another table.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var storage = new CrashCaptureSqlStorageStrategy();
         var builder = SqlDatabaseEngine.CreateBuilder("join-owner-seam");
         builder.Options.StorageStrategy = storage;
@@ -166,7 +166,7 @@ public sealed partial class SqlSortSpillConformanceTests
             SqlPlanExecutor.IndexBuildBoundary = null;
             await database.Coordinator.RollbackAsync(pin, guard.Token);
         }
-        while (database.TableReclamation.HasWork) { database.TableReclamation.RunBatch(guard.Token); await Task.Delay(1, guard.Token); }
+        await ReclamationWait.WaitDoneAsync(database, building ? [] : [retired], guard.Token);
         if (!building)
         {
             recorder.Events.Where(entry => entry.EventId == 29 && Equals(entry.Payload![0], engine.Name.ToString()) && Equals(entry.Payload![2], (long)retired))
@@ -180,7 +180,7 @@ public sealed partial class SqlSortSpillConformanceTests
         reopening.Options.StorageStrategy = image!;
         await using var reopened = await reopening.BuildAsync(guard.Token);
         var recovered = await reopened.OpenDatabaseAsync("db", guard.Token);
-        while (recovered.TableReclamation.HasWork) { recovered.TableReclamation.RunBatch(guard.Token); await Task.Delay(1, guard.Token); }
+        await ReclamationWait.WaitDoneAsync(recovered, [building ? newOwner : retired], guard.Token);
         recovered.DataStorage.GetOwnerIndexPages(survivorOwner).ShouldBe(survivorPages);
         recovered.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         if (!building)

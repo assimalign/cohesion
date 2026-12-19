@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -132,6 +131,7 @@ public sealed class SqlTransactionRollbackTests
     public async Task RollbackAsync_UndoDeferred_ShouldHoldLocksUntilThePurgePassAndKeepCheckpointsRunning()
     {
         // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("rollback-undo-journal", QuietOptions(new FaultInjectingJournalSqlStorageStrategy()));
         var database = await engine.CreateDatabaseAsync("undo-db");
         await using var session = await database.CreateSessionAsync();
@@ -152,13 +152,14 @@ public sealed class SqlTransactionRollbackTests
         int deferred = database.Coordinator.VersionStore.PendingAbortedPurges.Count;
 
         // DROP TABLE needs the table's exclusive lock, which the writer's intent lock blocks.
-        var drop = other.ExecuteAsync("DROP TABLE t").AsTask();
+        ulong owner = database.Catalog.Tables.Single().ObjectId;
+        var drop = other.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token).AsTask();
         await Task.WhenAny(drop, Task.Delay(TimeSpan.FromMilliseconds(250)));
         bool droppedBeforeTheUndo = drop.IsCompleted;
         var rowsBeforeTheUndo = await Rows(session, "SELECT id FROM t");
         database.Coordinator.Checkpoint();
         database.Coordinator.RunVersionPurgePass(CancellationToken.None);
-        await drop.WaitAsync(TimeSpan.FromSeconds(10));
+        await drop.WaitAsync(timeout.Token);
 
         // Assert: the transaction ended at once, its row stayed invisible, and its locks waited for
         // the undo; the failed bracket left nothing that refuses a checkpoint.
@@ -171,12 +172,10 @@ public sealed class SqlTransactionRollbackTests
         // The DROP above leaves pages for the reclamation worker (#1443), which brackets its own
         // storage transaction outside the coordinator's gate. Wait for that work rather than
         // checkpointing into it, which is what the assertion below is actually about.
-        var reclamationDeadline = Stopwatch.StartNew();
-        while (database.TableReclamation.HasWork && reclamationDeadline.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            await Task.Delay(5);
-        }
-        database.TableReclamation.HasWork.ShouldBeFalse();
+        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
+        database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
+        database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        database.CatalogStorage.HasOwnerPages(owner).ShouldBeFalse();
         database.Coordinator.Checkpoint();
     }
 

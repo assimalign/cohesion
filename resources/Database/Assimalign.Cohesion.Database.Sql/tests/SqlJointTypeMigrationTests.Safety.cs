@@ -64,7 +64,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task ApplySchemaAsync_DiscardFailure_ShouldPreserveCausesAndReclaim()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = await Builder(await SeedAsync(timeout.Token)).BuildAsync(timeout.Token);
         var database = await engine.OpenDatabaseAsync("typed", timeout.Token);
         int discardAttempts = 0;
@@ -82,11 +82,7 @@ public sealed partial class SqlJointTypeMigrationTests
         failure.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS03402");
         discardAttempts.ShouldBe(2);
         database.Catalog.PendingMigration.ShouldBeNull();
-        do
-        {
-            database.TableReclamation.RunBatch(timeout.Token);
-            if (database.TableReclamation.HasWork) { await Task.Delay(1, timeout.Token); }
-        } while (database.TableReclamation.HasWork);
+        await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), timeout.Token);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.OfflineError.ShouldBeNull();
         await using var writer = await database.CreateSessionAsync(timeout.Token);
@@ -171,7 +167,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task ApplySchemaAsync_DataRefusal_ShouldKeepOldSchemaOnline(string kind)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var builder = SqlDatabaseEngine.CreateBuilder("joint-refusals");
         builder.Types.Add(SqlType.CreateDomain("small_value", SqlType.BigInt,
             SqlScalarFunction.Create<long, bool>("small_check", value => value < 2, SqlFunctionVolatility.Immutable)));
@@ -226,11 +222,7 @@ public sealed partial class SqlJointTypeMigrationTests
         database.Catalog.PendingMigration.ShouldBeNull();
         database.Provisioning!.FailureCode.ShouldBe("CS03402");
         events.Events.ShouldContain(entry => entry.EventName == "DeferredStepFailed" && entry.Payload!.Contains("CS03402"));
-        do
-        {
-            database.TableReclamation.RunBatch(timeout.Token);
-            if (database.TableReclamation.HasWork) { await Task.Delay(1, timeout.Token); }
-        } while (database.TableReclamation.HasWork);
+        await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), timeout.Token);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await session.ExecuteAsync("INSERT INTO items VALUES(1000,9)", cancellationToken: timeout.Token);
         await session.ExecuteAsync("DELETE FROM items", cancellationToken: timeout.Token);

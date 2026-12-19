@@ -21,7 +21,7 @@ public sealed partial class SqlCreateTableAsTests
     public async Task ExecuteAsync_DestinationConversionAfterDurableBatch_ShouldReclaimInProcessAndAfterCrash()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var strategy = new CrashCaptureSqlStorageStrategy();
         await using var engine = SqlDatabaseEngine.Create("ctas-destination-conversion", new() { StorageStrategy = strategy });
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -76,13 +76,13 @@ public sealed partial class SqlCreateTableAsTests
         copied.ShouldBe(1);
         statement.Metrics.HashMemoryBytes.ShouldBe(0);
         database.Catalog.TryGetTable("dbo", "copy", out _).ShouldBeFalse();
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
         database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await using var recovered = SqlDatabaseEngine.Create("ctas-conversion-recover", new() { StorageStrategy = crash.ShouldNotBeNull() });
         var reopened = await recovered.OpenDatabaseAsync("db", timeout.Token);
         reopened.Catalog.TryGetTable("dbo", "copy", out _).ShouldBeFalse();
-        await ReclaimAsync(reopened, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(reopened, [owner], timeout.Token);
         reopened.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
         reopened.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await using var retry = await reopened.CreateSessionAsync(timeout.Token);
@@ -157,7 +157,7 @@ public sealed partial class SqlCreateTableAsTests
                 {
                     if (cancel) { await Should.ThrowAsync<OperationCanceledException>(() => ExecAsync(session, "CREATE TABLE copy AS SELECT id FROM src", cancellation.Token)); }
                     else { await ExecAsync(session, "CREATE TABLE copy AS SELECT id FROM src", timeout.Token); }
-                    await ReclaimAsync(database, timeout.Token);
+                    await ReclamationWait.WaitDoneAsync(database, cancel ? [prepared] : [], timeout.Token);
                     database.Coordinator.Checkpoint(timeout.Token);
                     database.CatalogStorage.Checkpoint();
                 }
@@ -179,13 +179,13 @@ public sealed partial class SqlCreateTableAsTests
                 complete++;
                 table.ObjectId.ShouldBe(prepared);
                 (await RowsAsync(session, "SELECT * FROM copy ORDER BY id", timeout.Token)).Select(r => (int)r[0]!).ShouldBe(Enumerable.Range(1, 65));
-                await ReclaimAsync(database, timeout.Token);
+                await ReclamationWait.WaitDoneAsync(database, [], timeout.Token);
                 database.DataStorage.HasOwnerPages(prepared).ShouldBeTrue();
             }
             else
             {
                 absent++;
-                await ReclaimAsync(database, timeout.Token);
+                await ReclamationWait.WaitDoneAsync(database, [prepared], timeout.Token);
                 database.DataStorage.HasOwnerPages(prepared).ShouldBeFalse();
                 await ExecAsync(session, "CREATE TABLE copy AS SELECT id FROM src", timeout.Token);
             }

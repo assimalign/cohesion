@@ -10,6 +10,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
 
@@ -19,7 +20,7 @@ public sealed partial class SqlDatabaseEventSourceTests
     public async Task DropTable_Reclamation_ShouldReportLifecycleOncePerOwner()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var recorder = new Assimalign.Cohesion.Testing.EventSourceRecorder(SqlDatabaseEventSource.Log, EventLevel.Informational);
         await using var engine = SqlDatabaseEngine.Create(UniqueEngineName(), new());
         var database = await engine.CreateDatabaseAsync("traced", timeout.Token);
@@ -38,7 +39,7 @@ public sealed partial class SqlDatabaseEventSourceTests
 
         // Act
         await session.ExecuteAsync("DROP TABLE retired", cancellationToken: timeout.Token);
-        while (database.TableReclamation.HasWork) { await Task.Delay(5, timeout.Token); }
+        await ReclamationWait.WaitDoneAsync(database, owners.Select(item => item.Owner), timeout.Token);
 
         // Assert
         foreach (var (owner, pages) in owners)

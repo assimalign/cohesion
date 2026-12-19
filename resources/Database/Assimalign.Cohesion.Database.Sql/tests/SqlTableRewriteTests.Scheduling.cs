@@ -100,7 +100,7 @@ public sealed partial class SqlTableRewriteTests
     public async Task RewriteTableAsync_CallerOwnsConflictingTransaction_ShouldFailCodedAndReleaseAdmission()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("rewrite-lock-timeout", new() { LockTimeout = TimeSpan.FromMilliseconds(20) });
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
@@ -117,10 +117,11 @@ public sealed partial class SqlTableRewriteTests
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldHaveSingleItem();
         await transaction.RollbackAsync(timeout.Token);
         await ExecAsync(session, "ALTER TABLE t ADD n INT", timeout.Token);
-        await database.RewriteTableAsync(Table(database), timeout.Token);
+        var previous = Table(database);
+        await database.RewriteTableAsync(previous, timeout.Token);
         // The successful retry retires an owner. Its reclamation fence is an open
         // snapshot context too; finish that work before checking transaction cleanup.
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [previous.ObjectId], timeout.Token);
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
     }
 }

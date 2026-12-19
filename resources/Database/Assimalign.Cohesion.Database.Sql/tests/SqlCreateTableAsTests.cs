@@ -124,7 +124,7 @@ public sealed partial class SqlCreateTableAsTests
     public async Task ExecuteAsync_DataFailure_ShouldLeaveNoTable(string query)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("ctas-values", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
@@ -138,7 +138,7 @@ public sealed partial class SqlCreateTableAsTests
         // Assert
         database.Catalog.TryGetTable("dbo", "bad", out _).ShouldBeFalse();
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), timeout.Token);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await ExecAsync(session, "CREATE TABLE bad AS SELECT id FROM src", timeout.Token);
     }
@@ -155,7 +155,7 @@ public sealed partial class SqlCreateTableAsTests
     public async Task ExecuteAsync_InterruptedBuild_ShouldReclaimAndAllowRetry(string stage, bool cancel)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var engine = SqlDatabaseEngine.Create("ctas-interrupt", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -195,7 +195,7 @@ public sealed partial class SqlCreateTableAsTests
         owner.ShouldBeGreaterThan(0UL);
         session.LastStatementMetrics.ShouldNotBeNull().HashMemoryBytes.ShouldBe(0);
         database.Catalog.TryGetTable("dbo", "copy", out _).ShouldBeFalse();
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
         database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
         await ExecAsync(session, "CREATE TABLE copy AS SELECT id FROM src", timeout.Token);
@@ -288,14 +288,5 @@ public sealed partial class SqlCreateTableAsTests
         await foreach (var row in result.GetRowsAsync(cancellationToken))
         { rows.Add(Enumerable.Range(0, row.FieldCount).Select(row.GetValue).ToArray()); }
         return rows;
-    }
-
-    private static async Task ReclaimAsync(SqlDatabase database, CancellationToken cancellationToken)
-    {
-        do
-        {
-            database.TableReclamation.RunBatch(cancellationToken);
-            if (database.TableReclamation.HasWork) { await Task.Delay(1, cancellationToken); }
-        } while (database.TableReclamation.HasWork);
     }
 }

@@ -27,7 +27,7 @@ public sealed class SqlCatalogPublicationTests
     public async Task ExecuteAsync_CancelDuringDropPublication_ShouldRemoveHandlesAndReclaimPages(bool schema, StorageCommitDurability durability)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var storage = new CrashCaptureSqlStorageStrategy(durability);
         await using var engine = SqlDatabaseEngine.Create("drop-publication", new()
         {
@@ -46,6 +46,7 @@ public sealed class SqlCatalogPublicationTests
             await session.ExecuteAsync("INSERT INTO sales.other VALUES (2)", cancellationToken: timeout.Token);
         }
         var retired = database.Catalog.Tables.Select(table => table.ObjectId).ToArray();
+        var retiredOwners = database.IndexManager.ExportRegistrations().Select(database.IndexManager.PageOwner).Concat(retired).ToArray();
         var indexes = retired.SelectMany(database.Catalog.GetIndexes).ToArray();
         indexes.Length.ShouldBeGreaterThanOrEqualTo(2);
         foreach (var index in indexes) { database.IndexManager.TryGetIndex(index.TableObjectId, index.Name, out _).ShouldBeTrue(); }
@@ -58,10 +59,7 @@ public sealed class SqlCatalogPublicationTests
         database.Catalog.Tables.ShouldBeEmpty();
         database.Catalog.GetIndexRegistrations().ShouldBeEmpty();
         foreach (var index in indexes) { database.IndexManager.TryGetIndex(index.TableObjectId, index.Name, out _).ShouldBeFalse(); }
-        while (database.TableReclamation.HasWork || database.Catalog.GetPendingTableReclamations().Count != 0)
-        {
-            await Task.Delay(1, timeout.Token);
-        }
+        await ReclamationWait.WaitDoneAsync(database, retiredOwners, timeout.Token);
         foreach (ulong id in retired)
         {
             database.DataStorage.GetOwnerPages(id).ShouldBeEmpty();

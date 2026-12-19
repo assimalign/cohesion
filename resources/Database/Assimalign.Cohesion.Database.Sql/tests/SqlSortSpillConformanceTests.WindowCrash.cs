@@ -70,7 +70,9 @@ public sealed partial class SqlSortSpillConformanceTests
             if (database.Catalog.TryGetTable("dbo", "archive", out _)) { complete++; }
             else
             {
-                absent++; await ReclaimTableAsAsync(database, guard.Token); database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+                absent++;
+                await ReclaimTableAsAsync(database, [owner], guard.Token);
+                database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
                 (await session.ExecuteAsync(query, cancellationToken: guard.Token)).AffectedCount.ShouldBe(96);
             }
             await using var result = (DatabaseResultSet)await session.ExecuteAsync("SELECT id,note,n FROM archive ORDER BY id", cancellationToken: guard.Token);
