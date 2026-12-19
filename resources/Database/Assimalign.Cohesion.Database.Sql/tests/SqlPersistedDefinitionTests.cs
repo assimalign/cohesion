@@ -11,6 +11,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Schema;
+using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
 using Shouldly;
@@ -413,7 +414,7 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
     {
         // Arrange
         const int terms = 400;
-        string predicate = string.Join(" AND ", Enumerable.Range(1, terms).Select(term => $"qty <> {term.ToString(CultureInfo.InvariantCulture)}"));
+        string predicate = QuantityCheck(terms);
         var elapsed = Stopwatch.StartNew();
 
         // Act
@@ -435,6 +436,176 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
         reopened.Definitions.BindCount.ShouldBe(1);
         elapsed.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(30));
     }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - A CHECK just below or at the catalog limit reopens and enforces its last term")]
+    [InlineData("ck")]    // 8,089 bytes.
+    [InlineData("ckqty")] // 8,092 bytes.
+    public async Task Check_AtCatalogBoundary_ShouldDeclareReopenAndEnforce(string name)
+    {
+        // Arrange
+        string predicate = QuantityCheck(538);
+
+        // Act
+        await using (var engine = CreateEngine("persisted-boundary", _rootPath))
+        {
+            var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            await using var session = await database.CreateSessionAsync(CancellationToken.None);
+            await session.ExecuteAsync($"CREATE TABLE t (qty INT, CONSTRAINT {name} CHECK ({predicate}))", cancellationToken: CancellationToken.None);
+        }
+
+        await using var reopened = CreateEngine("persisted-boundary", _rootPath);
+        var restored = await reopened.OpenDatabaseAsync("db", CancellationToken.None);
+        await using var reader = await restored.CreateSessionAsync(CancellationToken.None);
+
+        // Assert
+        Check(restored, "t", name).CheckExpression.ShouldBe(predicate);
+        await WriteFailsAsync(restored, reader, "INSERT INTO t VALUES (538)");
+        await WriteAsync(restored, reader, "INSERT INTO t VALUES (539)");
+        (await RowsAsync(reader, "SELECT qty FROM t")).ShouldHaveSingleItem().ShouldBe([539]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - An oversized table CHECK reserves no name or identity and creates no sequence or index")]
+    [InlineData("qty INT", "ck", 539)]
+    [InlineData("qty INT", "ck_qty", 538)] // 8,093 bytes, one byte over the limit.
+    [InlineData("id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, qty INT", "ck", 539)]
+    public Task CreateTable_OversizedTableCheck_ShouldLeaveCatalogUnchanged(string columns, string name, int terms)
+        => AssertCreateRefusedAsync($"CREATE TABLE t ({columns}, CONSTRAINT {name} CHECK ({QuantityCheck(terms)}))");
+
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - An oversized column CHECK leaves the catalog unchanged")]
+    public Task CreateTable_OversizedColumnCheck_ShouldLeaveCatalogUnchanged()
+        => AssertCreateRefusedAsync($"CREATE TABLE t (qty INT CHECK ({QuantityCheck(539)}))");
+
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - A DEFAULT expression can exceed the catalog limit even when its value is an integer")]
+    public Task CreateTable_OversizedDefault_ShouldLeaveCatalogUnchanged()
+        => AssertCreateRefusedAsync($"CREATE TABLE t (qty INT DEFAULT LENGTH('{new string('x', 8_000)}'))");
+
+    private async Task AssertCreateRefusedAsync(string ddl)
+    {
+        // Arrange
+        ulong generation, nextIdentity;
+        await using (var engine = CreateEngine("persisted-create", _rootPath))
+        {
+            var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            await using var session = await database.CreateSessionAsync(CancellationToken.None);
+            generation = database.Catalog.DdlGeneration;
+            nextIdentity = database.Catalog.NextReservedIdentity;
+
+            // Act
+            var failure = await Should.ThrowAsync<SqlCatalogException>(async () =>
+                await session.ExecuteAsync(ddl, cancellationToken: CancellationToken.None));
+
+            // Assert
+            AssertSizeError(failure);
+            AssertNoCreation(database.Catalog, generation, nextIdentity);
+            (await RowsAsync(session, "SELECT 1")).ShouldHaveSingleItem().ShouldBe([1L]);
+        }
+
+        await using var reopened = CreateEngine("persisted-create", _rootPath);
+        var restored = await reopened.OpenDatabaseAsync("db", CancellationToken.None);
+        AssertNoCreation(restored.Catalog, generation, nextIdentity);
+        await using var reader = await restored.CreateSessionAsync(CancellationToken.None);
+        (await reader.ExecuteAsync("CREATE TABLE t (qty INT)", cancellationToken: CancellationToken.None)).Status.ShouldBe(DatabaseResultStatus.Success);
+    }
+
+    private static void AssertSizeError(SqlCatalogException failure)
+    {
+        var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe("CS05042");
+        diagnostic.Message.ShouldBe(failure.Message);
+        failure.Message.ShouldStartWith("The definition of table 'dbo.t' encodes to ", Case.Sensitive);
+        failure.Message.ShouldContain("more than the 8092 bytes a catalog record can hold.", Case.Sensitive);
+    }
+
+    private static void AssertNoCreation(SqlCatalog catalog, ulong generation, ulong nextIdentity)
+    {
+        catalog.RelationNameExists("dbo", "t", includeOrphans: true).ShouldBeFalse();
+        catalog.DdlGeneration.ShouldBe(generation);
+        catalog.NextReservedIdentity.ShouldBe(nextIdentity);
+        catalog.HasSequences.ShouldBeFalse();
+        catalog.GetIndexes(nextIdentity).ShouldBeEmpty();
+        catalog.GetIndexRegistrations().ShouldBeEmpty();
+    }
+
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - An oversized ADD CONSTRAINT preserves the definition and rows")]
+    public async Task AlterTable_OversizedCheck_ShouldPreserveDefinitionAndRows()
+    {
+        // Arrange
+        ulong generation;
+        await using (var engine = CreateEngine("persisted-alter", _rootPath))
+        {
+            var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            await using var session = await database.CreateSessionAsync(CancellationToken.None);
+            await session.ExecuteAsync("CREATE TABLE t (qty INT)", cancellationToken: CancellationToken.None);
+            await session.ExecuteAsync("INSERT INTO t VALUES (-1), (0)", cancellationToken: CancellationToken.None);
+            var original = Table(database, "t");
+            generation = database.Catalog.DdlGeneration;
+
+            // Act
+            var failure = await Should.ThrowAsync<SqlCatalogException>(async () => await session.ExecuteAsync(
+                $"ALTER TABLE t ADD CONSTRAINT ck CHECK ({QuantityCheck(539)})", cancellationToken: CancellationToken.None));
+
+            // Assert
+            AssertSizeError(failure);
+            Table(database, "t").ShouldBeSameAs(original);
+            database.Catalog.DdlGeneration.ShouldBe(generation);
+            // The refused CHECK would reject this row.
+            (await session.ExecuteAsync("INSERT INTO t VALUES (1)", cancellationToken: CancellationToken.None)).AffectedCount.ShouldBe(1);
+            (await RowsAsync(session, "SELECT qty FROM t ORDER BY qty")).Select(row => row[0]).ShouldBe([-1, 0, 1]);
+        }
+
+        await using var reopened = CreateEngine("persisted-alter", _rootPath);
+        var restored = await reopened.OpenDatabaseAsync("db", CancellationToken.None);
+        restored.Catalog.DdlGeneration.ShouldBe(generation);
+        Table(restored, "t").Constraints.ShouldBeEmpty();
+        await using var reader = await restored.CreateSessionAsync(CancellationToken.None);
+        (await RowsAsync(reader, "SELECT qty FROM t ORDER BY qty")).Select(row => row[0]).ShouldBe([-1, 0, 1]);
+    }
+
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Inside BEGIN the DDL guard precedes the catalog limit and leaves the transaction usable")]
+    [InlineData("COMMIT", 2L)]
+    [InlineData("ROLLBACK", 0L)]
+    public async Task CreateTable_OversizedCheckInTransaction_ShouldKeepTransactionUsable(string end, long expectedRows)
+    {
+        // Arrange
+        ulong generation, nextIdentity;
+        await using (var engine = CreateEngine("persisted-transaction", _rootPath))
+        {
+            var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+            await using var session = await database.CreateSessionAsync(CancellationToken.None);
+            await session.ExecuteAsync("CREATE TABLE marker (id INT)", cancellationToken: CancellationToken.None);
+            generation = database.Catalog.DdlGeneration;
+            nextIdentity = database.Catalog.NextReservedIdentity;
+            await session.ExecuteAsync("BEGIN", cancellationToken: CancellationToken.None);
+            var transaction = session.CurrentTransaction.ShouldNotBeNull();
+            await session.ExecuteAsync("INSERT INTO marker VALUES (1)", cancellationToken: CancellationToken.None);
+
+            // Act
+            var result = await session.ExecuteAsync($"CREATE TABLE t (qty INT, CONSTRAINT ck CHECK ({QuantityCheck(539)}))",
+                cancellationToken: CancellationToken.None);
+
+            // Assert
+            result.Status.ShouldBe(DatabaseResultStatus.Error);
+            var diagnostic = result.Diagnostics.ShouldHaveSingleItem();
+            diagnostic.Code.ShouldBe("CS04003");
+            diagnostic.Message.ShouldNotBeNull().ShouldContain("DDL requires auto-commit mode", Case.Sensitive);
+            session.CurrentTransaction.ShouldBeSameAs(transaction);
+            transaction.State.ShouldBe(TransactionState.Active);
+            AssertNoCreation(database.Catalog, generation, nextIdentity);
+            (await session.ExecuteAsync("INSERT INTO marker VALUES (2)", cancellationToken: CancellationToken.None)).AffectedCount.ShouldBe(1);
+            (await session.ExecuteAsync(end, cancellationToken: CancellationToken.None)).Status.ShouldBe(DatabaseResultStatus.Success);
+            session.CurrentTransaction.ShouldBeNull();
+            (await RowsAsync(session, "SELECT COUNT(*) FROM marker")).ShouldHaveSingleItem().ShouldBe([expectedRows]);
+        }
+
+        await using var reopened = CreateEngine("persisted-transaction", _rootPath);
+        var restored = await reopened.OpenDatabaseAsync("db", CancellationToken.None);
+        AssertNoCreation(restored.Catalog, generation, nextIdentity);
+        await using var reader = await restored.CreateSessionAsync(CancellationToken.None);
+        (await RowsAsync(reader, "SELECT COUNT(*) FROM marker")).ShouldHaveSingleItem().ShouldBe([expectedRows]);
+    }
+
+    private static string QuantityCheck(int terms)
+        => string.Join(" AND ", Enumerable.Range(1, terms).Select(term => $"qty <> {term.ToString(CultureInfo.InvariantCulture)}"));
 
     /// <summary>
     /// Opening binds a stored CHECK — columns, collations, a Boolean row predicate the evaluator
