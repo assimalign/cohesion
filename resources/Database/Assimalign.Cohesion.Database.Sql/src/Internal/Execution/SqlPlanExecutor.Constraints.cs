@@ -1555,7 +1555,7 @@ internal sealed partial class SqlPlanExecutor
         /// before is refused.
         /// </summary>
         /// <exception cref="SqlFunctionResultMismatchException">An application function's result does not fit.</exception>
-        private void CheckApplicationResults(SqlExpression expression)
+        internal void CheckApplicationResults(SqlExpression expression)
         {
             switch (expression)
             {

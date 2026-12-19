@@ -222,6 +222,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS01096 | FORMAT JSON on a JSON constructor argument, query or output (0A000) |
 | CS01097 | Duplicate JSON_TABLE column or path name anywhere in the same source (42712) |
 | CS01110 | ALTER TYPE requires an enum and the named type is a domain or built-in type (42809) |
+| CS01111 | A stored column DEFAULT parses but cannot bind. Replace or drop the default (42P17, invalid_object_definition). Unresolved function calls use CS01009. |
 | CS02001 | Division or remainder by zero, including SQL/JSON path arithmetic outside a predicate (22012) |
 | CS02002 | Values/types — identity or standalone sequence range exhaustion (#1717) |
 | CS02003 | Values/types |

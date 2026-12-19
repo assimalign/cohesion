@@ -21,8 +21,7 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 /// <summary>
 /// Production persistence of SQL expression definitions (#1068 follow-up): CHECK and DEFAULT are
 /// stored as canonical text rendered from the parsed tree, parsed and bound once per table
-/// version, never on the write path, and a stored definition that does not load fails the open
-/// with an error naming its table instead of failing later writes.
+/// version. Malformed definitions fail the open with an error naming the table.
 /// </summary>
 public sealed class SqlPersistedDefinitionTests : IDisposable
 {
@@ -353,7 +352,7 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
     [InlineData("unparseable-check", "CHECK constraint 'ck_qty' on table 'dbo.orders'")]
     [InlineData("check-with-trailing-clause", "CHECK constraint 'ck_qty' on table 'dbo.orders'")]
     [InlineData("unbound-check", "CHECK constraint 'ck_qty' on table 'dbo.orders'")]
-    [InlineData("non-literal-default", "DEFAULT of column 'note' on table 'dbo.orders'")]
+    [InlineData("unparseable-default", "DEFAULT of column 'note' on table 'dbo.orders'")]
     public async Task Open_UnloadableDefinition_ShouldFailTheOpenNamingTheTable(string damage, string named)
     {
         // Arrange: a healthy database, then a damaged definition written straight to the catalog.
@@ -379,7 +378,7 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
                     constraints[0] = new SqlCatalogConstraint("ck_qty", SqlCatalogConstraintKind.Check, [], checkExpression: "missing > 0");
                     break;
                 default:
-                    columns[2] = new SqlCatalogColumn("note", columns[2].Type, columns[2].IsNullable, "n");
+                    columns[2] = new SqlCatalogColumn("note", columns[2].Type, columns[2].IsNullable, "1 +");
                     break;
             }
 
@@ -394,6 +393,7 @@ public sealed class SqlPersistedDefinitionTests : IDisposable
 
         // Assert
         failure.Message.ShouldStartWith("Database 'shop' cannot be opened.", Case.Sensitive);
+        if (damage == "unparseable-default") { failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS06058"); }
         failure.ShouldContainMessage(named, Case.Sensitive);
         failure.Message.ShouldContain("cannot be loaded", Case.Sensitive);
         failure.Message.ShouldContain("restore the database from a backup", Case.Sensitive);
