@@ -101,6 +101,7 @@ public sealed partial class SqlSortSpillConformanceTests
         var calls = new List<long>();
         string name = $"window-probe-{shape}-{grant}-{forceBase}-{quotaZero}";
         await using var engine = await CreateWindowAsync(name, grant, calls, quotaZero ? 0 : 134217728);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db");
         // The general retention switch also changes independent membership admission.
         // That shape uses the separately recorded 9973a4e36 execution as its reference.

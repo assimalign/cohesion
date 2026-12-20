@@ -110,6 +110,7 @@ public sealed partial class SqlSetInnerSpillTests : IDisposable
         builder.Options.CheckpointJournalSize = 65536;
         builder.Functions.Add(SqlScalarFunction.Create("tap", (long value) => { calls.Add(value); return value; }));
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await SeedAsync(session, count);
         string code = "ok", detail = "";

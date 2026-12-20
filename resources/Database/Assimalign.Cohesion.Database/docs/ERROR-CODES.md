@@ -238,7 +238,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS02055 | Incompatible value types, including distinct enums, COLLATE on an enum, an undeclared enum result, JSONB containment and key operands, array operand or element types, and an array index, dimension or start argument of the wrong SQL type (42804) |
 | CS02062 | Values/types |
 | CS02063 | Values/types |
-| CS02064 | ALTER COLUMN TYPE old value, USING result, dependent DEFAULT or generation expression lacks an assignment cast, including an array element coercion (42804) |
+| CS02064 | An old column value, USING result, dependent DEFAULT or generation expression lacks an assignment cast (42804). This includes array elements. For ALTER COLUMN TYPE, both migration writers check only built-in casts. They refuse changes that require an application cast. Joint publication can use that cast. |
 | CS02065 | Values/types — Recursive anchor, recursive output or declared column-list width mismatch (42601) |
 | CS02066 | Values/types — Recursive UNION changes the anchor type, domain or type modifiers; cast hint (42804) |
 | CS02067 | Values/types — Recursive UNION changes or conflicts with the anchor collation; COLLATE hint (42P21) |
@@ -426,6 +426,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05111 | SPATIAL requires a stored geometry or geography column of the indexed family (42804) |
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
+| CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 50. The marker check precedes any file write |
 | CS06058 | Storage/durability |
 

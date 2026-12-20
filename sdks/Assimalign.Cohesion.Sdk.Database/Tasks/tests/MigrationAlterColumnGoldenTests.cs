@@ -42,7 +42,9 @@ public sealed class MigrationAlterColumnGoldenTests
         // change under test, then run this test against that build and the changed build.
         var actual = new StringBuilder();
         var plans = MigrationAlterColumnCases.All().Select(item => (item.Name, Plan: MigrationAlterColumnCases.Plan(item.Previous, item.Desired)))
-            .Concat(MigrationAlterColumnCases.RawPlans()).Concat(MigrationAlterColumnCases.DdlPlans());
+            .Concat(MigrationAlterColumnCases.RawPlans()).Concat(MigrationAlterColumnCases.DdlPlans())
+            .Concat(MigrationAlterColumnCases.AssignmentRefusals().Select(item =>
+                (item.Name, Plan: MigrationAlterColumnCases.Plan(item.Previous, item.Desired))));
         foreach (var item in plans)
         {
             actual.Append(item.Name).Append('\n');

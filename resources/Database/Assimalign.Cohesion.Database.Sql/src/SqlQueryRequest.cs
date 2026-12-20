@@ -68,11 +68,11 @@ public sealed class SqlQueryRequest : DatabaseRequest
     public IReadOnlyDictionary<string, object?>? Parameters => _parameters;
 
     /// <summary>
-    /// Parses SQL text into a request, with the dialect's default expression nesting limit
-    /// (<see cref="SqlQueryParserOptions.DefaultExpressionNestingLimit"/>). Parse errors surface as
+    /// Parses SQL text into a request with the default nesting and parse memory limits.
+    /// Parse errors surface as
     /// <see cref="DatabaseParseException"/> — callers wanting diagnostics-level
     /// control parse with <see cref="SqlQueryParser"/> directly, and callers targeting an engine
-    /// configured with another nesting limit pass it through
+    /// configured with other limits pass them through
     /// <see cref="FromSql(string, IReadOnlyDictionary{string, object?}?, SqlQueryParserOptions?)"/>.
     /// </summary>
     /// <param name="sql">The SQL statement text.</param>
@@ -88,16 +88,16 @@ public sealed class SqlQueryRequest : DatabaseRequest
         => FromSql(sql, parameters, parserOptions: null);
 
     /// <summary>
-    /// Parses SQL text into a request with the given parser options (#1151). Pass the expression
-    /// nesting limit of the engine that will execute the request
-    /// (<see cref="SqlDatabaseEngineOptions.ExpressionNestingLimit"/>), so the typed path accepts
-    /// exactly what the engine accepts as text; the engine's own sessions parse text this way.
+    /// Parses SQL text into a request with the given parser options. To match a session,
+    /// use the engine's <see cref="SqlDatabaseEngineOptions.ExpressionNestingLimit"/> and set
+    /// <see cref="SqlQueryParserOptions.ParseMemoryLimit"/> to its
+    /// <see cref="SqlDatabaseEngineOptions.StatementMemoryBudget"/>.
     /// Parse errors surface as <see cref="DatabaseParseException"/>, as for
     /// <see cref="FromSql(string, IReadOnlyDictionary{string, object?}?)"/>.
     /// </summary>
     /// <remarks>
-    /// A limit above the engine's does not get a statement past it: the engine refuses a request
-    /// that nests deeper than its own limit with <c>CS00006</c>
+    /// The caller controls memory for this parse. The engine checks nesting on the existing
+    /// tree and refuses a request deeper than its own limit with <c>CS00006</c>
     /// (<see cref="SqlQueryStatement.ExpressionNestingDepth"/>).
     /// </remarks>
     /// <param name="sql">The SQL statement text.</param>
@@ -108,7 +108,8 @@ public sealed class SqlQueryRequest : DatabaseRequest
     /// <exception cref="ArgumentException"><paramref name="sql"/> is empty or white space.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="SqlQueryParserOptions.ExpressionNestingLimit"/> of <paramref name="parserOptions"/>
-    /// is outside <see cref="SqlQueryParserOptions.MinimumExpressionNestingLimit"/>..<see cref="SqlQueryParserOptions.MaximumExpressionNestingLimit"/>.
+    /// is outside <see cref="SqlQueryParserOptions.MinimumExpressionNestingLimit"/>..<see cref="SqlQueryParserOptions.MaximumExpressionNestingLimit"/>,
+    /// or <see cref="SqlQueryParserOptions.ParseMemoryLimit"/> is not positive.
     /// </exception>
     /// <exception cref="DatabaseParseException">The text failed to parse.</exception>
     /// <exception cref="DatabaseException">

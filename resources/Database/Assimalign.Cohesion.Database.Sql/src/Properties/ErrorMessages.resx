@@ -615,6 +615,7 @@
   <data name="TransactionControlAsyncDatabaseResult2" xml:space="preserve"><value>{0} requires an open transaction.</value></data>
   <data name="ScriptGeneratorGenerateFailure" xml:space="preserve"><value>Migration plan source hash '{0}' does not match the supplied current schema hash '{1}'.</value></data>
   <data name="MigrationScriptGeneratorRenderFailure" xml:space="preserve"><value>Cannot render SQL migration operation '{0}' for '{1}': {2}</value></data>
+  <data name="MigrationAssignmentCastMissing" xml:space="preserve"><value>A generated migration cannot change column '{0}' from {1} to {2}. No built-in assignment cast applies, and the migration cannot supply a conversion. Add and populate a replacement column in stages. For a SQL-managed table, you can also write a SQL step to convert the values.</value></data>
   <data name="ResolveAlterColumnTypeDatabase" xml:space="preserve"><value>Column '{0}' is declared with an invalid domain type '{1}'.</value></data>
   <data name="GeneratorRequireMatchingNameFailure" xml:space="preserve"><value>Migration operation '{0}' names '{1}' but carries a {2} definition named '{3}'.</value></data>
   <data name="ScriptGeneratorInvalidPayloadFailure" xml:space="preserve"><value>Migration operation '{0}' for '{1}' does not carry {2}.</value></data>

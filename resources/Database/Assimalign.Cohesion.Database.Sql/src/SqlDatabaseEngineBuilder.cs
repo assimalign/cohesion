@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
-using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
 
 namespace Assimalign.Cohesion.Database.Sql;
@@ -335,7 +334,7 @@ public sealed class SqlDatabaseEngineBuilder
 
         // Phase 3: every declaration's CHECKs and column types bound to the frozen catalogs; a
         // refusal touches no file.
-        var parserOptions = new SqlQueryParserOptions { ExpressionNestingLimit = options.ExpressionNestingLimit };
+        var parserOptions = options.CreateParserOptions();
         var declarations = new SqlDeclaredDatabase[_databases.Count];
         for (int index = 0; index < declarations.Length; index++)
         {

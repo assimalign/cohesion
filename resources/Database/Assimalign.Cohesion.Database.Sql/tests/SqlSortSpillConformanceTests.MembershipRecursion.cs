@@ -134,6 +134,7 @@ public sealed partial class SqlSortSpillConformanceTests
         const int population = 200000;
         const string source = " FROM big b WHERE b.i < 20000 AND b.i IN (SELECT i FROM big)";
         await using var engine = await CreateWindowAsync("membership-filtered-count", grant, quota: SqlRecursiveSpillCorpus.AmpleQuota);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE big(i BIGINT, c BIGINT, s VARCHAR(20))");
         for (int start = 0; start < population; start += 1000)

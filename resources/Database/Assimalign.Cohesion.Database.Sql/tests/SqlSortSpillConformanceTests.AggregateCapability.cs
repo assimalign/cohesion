@@ -55,6 +55,7 @@ public sealed partial class SqlSortSpillConformanceTests
             var builder = SqlDatabaseEngine.CreateBuilder("aggregate-boundary");
             builder.Options.StatementMemoryBudget = grant;
             await using var engine = await builder.BuildAsync(CancellationToken.None);
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
             await Setup(session);
             // Act / Assert

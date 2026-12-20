@@ -378,7 +378,7 @@ public sealed partial class CreateDatabaseMigrationTask : DatabaseTask
                             ParseMigrationStatement(statement);
                             if (rollback is not null) { ParseMigrationStatement(rollback); }
                             builder.Append(statement).Append('\n');
-                        }, SqlMigrationDefaultLiteral.CanonicalDefault);
+                        }, SqlMigrationDefaultLiteral.CanonicalDefault, SqlMigrationLowering.CanAssign);
                     break;
                 case SqlSchemaMigrationOperationKind.DropColumn:
                     builder.Append("ALTER TABLE ").Append(QualifiedTable(Required(operation.ParentName, operation)))

@@ -83,6 +83,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         const long budget = 1048576;
         await using var engine = await CreateFix2("fix3-nested-sql", budget, quota: 134217728);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var reference = await CreateFix2("fix3-nested-sql-reference", long.MaxValue);
         await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
         await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
@@ -196,6 +197,7 @@ public sealed partial class SqlSortSpillConformanceTests
     {
         // Arrange
         await using var engine = await CreateFix2("fix3-optional", 262144);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var reference = await CreateFix2("fix3-optional-reference", long.MaxValue);
         await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
         await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();

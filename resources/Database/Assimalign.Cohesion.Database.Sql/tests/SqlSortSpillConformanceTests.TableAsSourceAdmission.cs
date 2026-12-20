@@ -189,7 +189,9 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         var builder = SqlDatabaseEngine.CreateBuilder("ctas-window");
         builder.Options.RootPath = Path.Combine(_root, "window"); builder.Options.StatementMemoryBudget = grant;
-        await using var engine = await builder.BuildAsync(); var database = await engine.CreateDatabaseAsync("db");
+        await using var engine = await builder.BuildAsync();
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
+        var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)");
         for (int start = 0; start < last; start += 100)
@@ -225,6 +227,7 @@ public sealed partial class SqlSortSpillConformanceTests
     {
         // Arrange: ten grants of storable rows under three statement shapes.
         await using var engine = await Create("ctas-unspooled", 262144);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db"); await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT" + (index ? " PRIMARY KEY" : "") + ",note TEXT)");
         for (int first = 0; first < 1200; first += 100)

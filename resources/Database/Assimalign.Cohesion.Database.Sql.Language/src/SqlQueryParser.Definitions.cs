@@ -373,13 +373,15 @@ public sealed partial class SqlQueryParser
         {
             if (lexer.Current.Type != TokenType.RightParen)
             {
+                string subject = string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorFunctionParameterTypeSubject, name);
                 do
                 {
                     if (types.Count > 0)
                     {
                         Advance(ref lexer);
                     }
-                    types.Add(ParseDefinitionType(ref lexer, string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorFunctionParameterTypeSubject, name)));
+                    ChargeListEntry(ref lexer, types.Count);
+                    types.Add(ParseDefinitionType(ref lexer, subject));
                 } while (lexer.Current.Type == TokenType.Comma);
             }
             ExpectDdlToken(ref lexer, TokenType.RightParen, "')' after the function signature");

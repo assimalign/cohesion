@@ -58,6 +58,7 @@ public sealed class SqlWindowAggregateMemoryTests
         var builder = SqlDatabaseEngine.CreateBuilder("window-string-result-overlap");
         builder.Options.StatementMemoryBudget = 32768;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db",CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         string wide = new('x',8192);

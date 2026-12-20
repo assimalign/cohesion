@@ -314,12 +314,14 @@ DEFAULT-only SET/DROP changes retain the planner's destructive-change opt-in req
 Physical rewrites drop an old default before TYPE, set the target default next and change
 nullability last. Compatible facets keep the engine's full-definition ALTER. Files carry forward
 statements only, with no compensation text; the rollback text is validated but never written.
-Domain columns name the declared domain; registrations, conversions, stored values, default
-bounds and typed-literal DEFAULT kind remain engine validation. Typed joint publication and applying
-the file refuse a typed-literal DEFAULT on another storage type (CS05013) or a type change without an
-assignment cast (CS02064); both per-step writers emit these statements. Mirroring those refusals in
-the SDK would make it stricter than the engine's per-step generator. Moving them earlier, for both
-writers, is tracked by #1863 and #1864. ALTER TABLE metadata and constraints keep their existing refusals.
+Domain columns name the declared domain. The engine validates domain registrations, stored
+values and default bounds. ALTER TABLE metadata and constraints keep their existing refusals.
+
+The SDK writer and `SqlMigrationScriptGenerator.Generate` check for a built-in assignment
+path before emitting TYPE. They cannot supply a conversion expression. An explicit cast
+alone is insufficient. If the check fails, the lowering reports `CS02064` and the task
+reports `COHDBSDK206` without writing either file. Both writers refuse a change that needs
+an application cast. Joint publication can use that cast from the engine's catalog.
 
 Typed schema application publishes jointly, including empty, inline and DEFAULT-only plans (#1778).
 Every generated migration has a header explaining that the SQL file applies per statement.

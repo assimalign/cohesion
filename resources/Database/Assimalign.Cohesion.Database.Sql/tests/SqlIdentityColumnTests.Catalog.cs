@@ -67,6 +67,7 @@ public sealed partial class SqlIdentityColumnTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("backfill-budget-review", new() { StatementMemoryBudget = budget });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await Exec(session, "CREATE TABLE t(v TEXT)");

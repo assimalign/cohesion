@@ -23,6 +23,7 @@ public sealed class SqlJoinedDmlMemoryTests
         // Arrange
         using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         await using var engine = SqlDatabaseEngine.Create("joined-memory-probe", new() { StatementMemoryBudget = 1024 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", guard.Token);
         await using var session = await database.CreateSessionAsync(guard.Token);
         await using var other = await database.CreateSessionAsync(guard.Token);
@@ -85,6 +86,7 @@ public sealed class SqlJoinedDmlMemoryTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("joined-memory-target", new() { StatementMemoryBudget = 1024 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SetupAsync(session, CancellationToken.None);
@@ -231,6 +233,7 @@ public sealed class SqlJoinedDmlMemoryTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("joined-memory-input", new() { StatementMemoryBudget = 8192 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await SetupAsync(session, CancellationToken.None);
@@ -282,6 +285,7 @@ public sealed class SqlJoinedDmlMemoryTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("joined-memory-referential", new() { StatementMemoryBudget = 8192 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string setup in new[] { "CREATE TABLE t(id INT PRIMARY KEY,v INT)", "CREATE TABLE s(id INT,v INT)",

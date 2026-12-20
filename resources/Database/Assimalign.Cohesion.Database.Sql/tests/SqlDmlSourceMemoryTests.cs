@@ -31,6 +31,7 @@ public sealed class SqlDmlSourceMemoryTests
         {
             // Arrange
             await using var engine = SqlDatabaseEngine.Create("two-int-source", new() { StatementMemoryBudget = grant });
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await session.ExecuteAsync("CREATE TABLE src(id INT,k INT)", cancellationToken: CancellationToken.None);
@@ -69,6 +70,7 @@ public sealed class SqlDmlSourceMemoryTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("literal-insert-grant", new() { StatementMemoryBudget = 1 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE dst(k INT)", cancellationToken: CancellationToken.None);
@@ -137,6 +139,7 @@ public sealed class SqlDmlSourceMemoryTests
         builder.Functions.Add(SqlScalarFunction.Create("observe_input", (int k) => { evaluations++; return k; }, SqlFunctionVolatility.Volatile));
         builder.Functions.Add(SqlScalarFunction.Create("observe_output", (int k) => { returned++; return k; }, SqlFunctionVolatility.Volatile));
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string setup in new[]
@@ -334,6 +337,7 @@ public sealed class SqlDmlSourceMemoryTests
             builder.Options.StatementMemoryBudget = grant;
             builder.Functions.Add(SqlScalarFunction.Create("observe_value", (int k) => k, SqlFunctionVolatility.Volatile));
             await using var engine = await builder.BuildAsync(CancellationToken.None);
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             foreach (string setup in new[] { "CREATE SEQUENCE n", "CREATE TABLE src(k INT)", "CREATE TABLE dst(id INT)", "INSERT INTO src VALUES(1),(2),(3),(4)", "INSERT INTO dst VALUES(1)" })

@@ -337,6 +337,7 @@ public sealed partial class SqlQueryParser
             {
                 if (IsConstraintStart(ref lexer))
                 {
+                    ChargeListEntry(ref lexer, constraintBuilder.Count);
                     constraintBuilder.Add(ParseConstraint(ref lexer, null));
                 }
                 else
@@ -345,6 +346,7 @@ public sealed partial class SqlQueryParser
                     columnBuilder.Add(column);
                     for (int index = 0; index < column.Constraints.Count; index++)
                     {
+                        ChargeListEntry(ref lexer, constraintBuilder.Count);
                         constraintBuilder.Add(column.Constraints[index]);
                     }
                 }
@@ -468,6 +470,8 @@ public sealed partial class SqlQueryParser
             }
             else if (IsConstraintStart(ref lexer))
             {
+                // A column constraint also stores a one-name list for its column.
+                ChargeListEntry(ref lexer, constraints.Count, itemBytes: 64);
                 var constraint = ParseConstraint(ref lexer, columnName);
                 constraints.Add(constraint);
                 if (constraint.Kind == SqlConstraintKind.PrimaryKey)

@@ -103,6 +103,8 @@ public sealed partial class SqlCatalog
             _pendingReclamations.EnsureCapacity(_pendingReclamations.Count + 1);
             _preparedTruncateOwners.EnsureCapacity(_preparedTruncateOwners.Count + 1);
             transaction.Commit();
+            // The intent and all preceding table identities must precede any durable tree page.
+            _pendingReservationLsn = 0;
             _pendingReclamations.Add(owner, intent);
             _preparedTruncateOwners.Add(owner);
             _counterLocation = counter;

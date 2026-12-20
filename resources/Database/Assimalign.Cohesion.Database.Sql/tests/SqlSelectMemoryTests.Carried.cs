@@ -65,6 +65,7 @@ public sealed partial class SqlSelectMemoryTests
         var builder = SqlDatabaseEngine.CreateBuilder("sequence-predicate-refusal");
         builder.Options.StatementMemoryBudget = 1024;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE SEQUENCE s", cancellationToken: CancellationToken.None);

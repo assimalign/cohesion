@@ -300,7 +300,9 @@ public sealed class SqlCopyQueryDeliveryTests : IDisposable
         int castCount = 0;
         builder.Types.Add(domain).AddCast(SqlCast.Create<int, string>(domain, SqlType.Text,
             _ => ++castCount == RowCount ? "\ud800" : "ok", SqlCastContext.Assignment));
-        var harness = await SqlClientTestHarness.StartAsync(tcp: tcp, engine: builder.Build());
+        var engine = builder.Build();
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
+        var harness = await SqlClientTestHarness.StartAsync(tcp: tcp, engine: engine);
         try
         {
             harness.Engine.TryGetDatabase("app", out var database).ShouldBeTrue();

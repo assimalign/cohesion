@@ -261,6 +261,7 @@ public sealed class SqlWindowExecutionTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("window-budget", new() { StatementMemoryBudget = 4096 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TABLE t(id INT);");

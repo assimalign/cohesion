@@ -150,6 +150,7 @@ public sealed partial class SqlSortSpillConformanceTests : IDisposable
         builder.Options.StatementMemoryBudget = refusal == 1 ? 4096 : 262144;
         if (refusal != 0) { builder.Options.TempDirectory = Path.Combine(_root, "memory"); }
         await using var engine = await builder.BuildAsync();
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await Seed(session);
         string sql = refusal switch

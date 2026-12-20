@@ -394,11 +394,12 @@ public sealed partial class SqlQueryParser
             var values = new SqlSyntaxList<SqlExpression>.Builder();
             if (!IsAtEnd(ref lexer) && lexer.Current.Type != TokenType.RightParen)
             {
-                values.Add(ParseOperand(ref lexer, OperandRule.Expression));
-                while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
+                while (true)
                 {
-                    Advance(ref lexer);
+                    ChargeListEntry(ref lexer, values.Count);
                     values.Add(ParseOperand(ref lexer, OperandRule.Expression));
+                    if (lexer.Current.Type != TokenType.Comma) { break; }
+                    Advance(ref lexer);
                 }
             }
             Expect(ref lexer, TokenType.RightParen, _errorInListClosingParenthesisExpected);
@@ -461,7 +462,11 @@ public sealed partial class SqlQueryParser
     private void AdvanceBinaryOperator(ref TokenLexer lexer, SqlBinaryOperator op, int extraTokens)
     {
         if (op is SqlBinaryOperator.JsonExists or SqlBinaryOperator.JsonExistsAny or SqlBinaryOperator.JsonExistsAll)
-        { (_jsonExistenceOperatorPositions ??= []).Add(lexer.Current.Position); }
+        {
+            // Hash buckets and entries for positions checked by the lexical scan.
+            Charge(_jsonExistenceOperatorPositions is null ? 176 : 32, lexer.Current.Position, CurrentTokenEnd(ref lexer));
+            (_jsonExistenceOperatorPositions ??= []).Add(lexer.Current.Position);
+        }
         Advance(ref lexer);
         for (int i = 0; i < extraTokens; i++) { Advance(ref lexer); }
     }
@@ -786,6 +791,7 @@ public sealed partial class SqlQueryParser
         {
             while (!NestingExceeded)
             {
+                ChargeListEntry(ref lexer, elements.Count);
                 elements.Add(ParseOperand(ref lexer, OperandRule.Expression));
                 if (lexer.Current.Type != TokenType.Comma) { break; }
                 Advance(ref lexer);
@@ -910,7 +916,17 @@ public sealed partial class SqlQueryParser
         if (lexer.Current.Type == TokenType.Unrecognized && lexer.Current.Value.SequenceEqual("?"))
         {
             // Lexical preflight owns stray '?'; an operand replaces that generic diagnostic.
-            _parseDiagnostics.RemoveAll(diagnostic => diagnostic.Start == pos && diagnostic.Code == "CS00003");
+            if (HasErrorAt(pos))
+            {
+                // Avoid a captured predicate on every primary expression.
+                for (int i = _parseDiagnostics.Count - 1; i >= 0; i--)
+                {
+                    if (_parseDiagnostics[i].Start == pos && _parseDiagnostics[i].Code == "CS00003")
+                    { _parseDiagnostics.RemoveAt(i); }
+                }
+                _checkedDiagnostics = 0;
+            }
+            Charge(128, pos, pos + 1);
             _parseDiagnostics.Add(QueryDiagnostics.UnsupportedParameterForm("CS00003", Location.Create(1, 1, pos, pos + 1)));
             Advance(ref lexer);
             return new SqlLiteralExpression("NULL", SqlLiteralType.Null, Location.Create(1, 1, pos, pos + 1));
@@ -924,6 +940,7 @@ public sealed partial class SqlQueryParser
                 end += lexer.Current.Value.Length;
                 Advance(ref lexer);
             }
+            Charge(128, pos, end);
             _parseDiagnostics.Add(QueryDiagnostics.UnsupportedParameterForm("CS00003", Location.Create(1, 1, pos, end)));
             return new SqlLiteralExpression("NULL", SqlLiteralType.Null, Location.Create(1, 1, pos, end));
         }
@@ -1173,38 +1190,46 @@ public sealed partial class SqlQueryParser
 
     private SqlExpression ParseFunctionCallArgs(ref TokenLexer lexer, string name, int pos, bool quoted = false)
     {
-        if (!quoted || name == name.ToLowerInvariant())
+        bool canBeBuiltIn = !quoted || name == name.ToLowerInvariant();
+        if (canBeBuiltIn)
         {
-            if (!quoted && name.Equals("JSON_TABLE", StringComparison.OrdinalIgnoreCase) && HasJsonTableColumns(lexer))
+            string upper = name.ToUpperInvariant();
+            if (!quoted && upper == "JSON_TABLE" && HasJsonTableColumns(lexer))
             {
                 AddSyntaxDiagnostic(pos, pos + name.Length, ErrorMessages.JsonTableSource, "CS01094");
                 SkipParenthesized(ref lexer);
                 return new SqlLiteralExpression("NULL", SqlLiteralType.Null, Location.Create(1, 1, pos, _lastTokenEnd));
             }
-            if (!quoted && (name.Equals("JSON_VALUE", StringComparison.OrdinalIgnoreCase) || name.Equals("JSON_QUERY", StringComparison.OrdinalIgnoreCase) || name.Equals("JSON_EXISTS", StringComparison.OrdinalIgnoreCase)))
-            { return ParseJsonFunction(ref lexer, name.ToUpperInvariant(), pos); }
-            if (!quoted && name.ToUpperInvariant() is "JSON_OBJECT" or "JSON_ARRAY" or "JSON_OBJECTAGG" or "JSON_ARRAYAGG")
-            { return ParseJsonConstructor(ref lexer, name.ToUpperInvariant(), pos); }
+            if (!quoted && upper is "JSON_VALUE" or "JSON_QUERY" or "JSON_EXISTS")
+            { return ParseJsonFunction(ref lexer, upper, pos); }
+            if (!quoted && upper is "JSON_OBJECT" or "JSON_ARRAY" or "JSON_OBJECTAGG" or "JSON_ARRAYAGG")
+            { return ParseJsonConstructor(ref lexer, upper, pos); }
             if (SqlUnsupportedVocabulary.IsNiladicFunction(name)) { return ParseNiladic(ref lexer, name, pos); }
-            if (name.ToUpperInvariant() is "SUBSTRING" or "TRIM" or "POSITION" or "EXTRACT")
+            if (upper is "SUBSTRING" or "TRIM" or "POSITION" or "EXTRACT")
             {
-                return ParseCallFilter(ref lexer, (SqlFunctionCallExpression)ParseStandardForm(ref lexer, name.ToUpperInvariant(), pos));
+                return ParseCallFilter(ref lexer, (SqlFunctionCallExpression)ParseStandardForm(ref lexer, upper, pos));
             }
         }
         // PostgreSQL scan.l:773-783 preserves quoted case; namespace.c:1237 looks up that spelling.
         // The vocabulary stores uppercase display names; quoted built-ins use lowercase lookup names.
-        if ((!quoted || string.Equals(name, name.ToLowerInvariant(), StringComparison.Ordinal)) && SqlUnsupportedVocabulary.IsFunction(name))
+        if (canBeBuiltIn && SqlUnsupportedVocabulary.IsFunction(name))
         {
             // A deferred capability diagnostic takes precedence over an unsupported window
             // function's generic refusal, as the earlier preflight scan did.
             if (SqlUnsupportedVocabulary.IsWindowFunction(name))
-            { (_windowFunctionDiagnostics ??= []).Add(_parseDiagnostics.Count); }
+            {
+                Charge(_windowFunctionDiagnostics is null ? 72 : 8, pos, pos + name.Length);
+                (_windowFunctionDiagnostics ??= []).Add(_parseDiagnostics.Count);
+            }
             AddUnsupportedSurfaceDiagnostic(pos, pos + name.Length + (quoted ? 2 : 0),
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.QueryParserParseFunctionCallArgsVoid, name.ToUpperInvariant()));
             SkipParenthesized(ref lexer);
             SkipCallExtensions(ref lexer);
             return new SqlLiteralExpression("NULL", SqlLiteralType.Null, Location.Create(1, 1, pos, pos + name.Length));
         }
+        // The identifier charge covers a column reference. A call retains
+        // another 24 bytes even with empty argument and ordering lists.
+        Charge(24, lexer.Current.Position, CurrentTokenEnd(ref lexer));
         Advance(ref lexer); // consume (
 
         var args = new SqlSyntaxList<SqlExpression>.Builder();
@@ -1230,11 +1255,12 @@ public sealed partial class SqlQueryParser
             }
             else
             {
-                args.Add(ParseOperand(ref lexer, OperandRule.Expression));
-                while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
+                while (true)
                 {
-                    Advance(ref lexer);
+                    ChargeListEntry(ref lexer, args.Count);
                     args.Add(ParseOperand(ref lexer, OperandRule.Expression));
+                    if (lexer.Current.Type != TokenType.Comma) { break; }
+                    Advance(ref lexer);
                 }
             }
         }
@@ -1253,7 +1279,8 @@ public sealed partial class SqlQueryParser
             SkipQueryRemainder(ref lexer);
         }
         int callEnd = CurrentTokenEnd(ref lexer);
-        Expect(ref lexer, TokenType.RightParen, string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorFunctionArgumentsClosingExpected, name));
+        if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
+        else { AddExpectedDiagnostic(ref lexer, string.Format(System.Globalization.CultureInfo.CurrentCulture, _errorFunctionArgumentsClosingExpected, name)); }
         if (listagg)
         {
             if (IsWord(ref lexer, "WITHIN")) { Advance(ref lexer); }
@@ -1307,7 +1334,7 @@ public sealed partial class SqlQueryParser
         do
         {
             // A key is an operand of the call, just as an argument is (#1151).
-            ordering.Add(ParseOrderByColumn(ref lexer, aggregateInput: true));
+            ordering.Add(ParseOrderByColumn(ref lexer, ordering.Count, aggregateInput: true));
             if (lexer.Current.Type != TokenType.Comma) { break; }
             Advance(ref lexer);
         } while (!IsAtEnd(ref lexer));

@@ -27,6 +27,7 @@ public sealed partial class SqlSortSpillConformanceTests
             builder.Options.TempDirectory = Path.Combine(_root, ".unwind");
         }, async session =>
         {
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(session.Database.Engine);
             await session.ExecuteAsync("CREATE TABLE t(k INT)");
             await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Repeat("(1)", deferred ? 1000 : 2000)));
         }, engine => { TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0); });

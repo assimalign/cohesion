@@ -83,6 +83,7 @@ public sealed partial class SqlSortSpillConformanceTests
         long floor = shape switch { 0 => grant - 163840, 1 => 8192, 2 => 40960, _ => 24576 };
         int[] populations = inner ? [256, 4096] : [8192, 32768];
         await using var engine = await Create("set-inner-live-" + shape, grant, quota: 134217728);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE live(id INT,note TEXT)");
         if (inner)
