@@ -37,7 +37,7 @@ public sealed partial class DatabaseHostingEventSourceTests
                 await database.ApplySchemaAsync(second.Compile(), timeout.Token);
             }
             var builder = DatabaseApplication.CreateBuilder();
-            builder.AddSql("sql", sql => { sql.Options.RootPath = path; sql.AddDatabase(first); });
+            builder.AddSqlEngine("sql", sql => { sql.Options.RootPath = path; sql.AddDatabase(first); });
             using var recorder = new HostingEventRecorder(EventLevel.Informational);
             await using (var application = builder.Build(timeout.Token))
             {
@@ -61,7 +61,7 @@ public sealed partial class DatabaseHostingEventSourceTests
                 recorder.Events.ShouldNotContain(value => value.EventId == 0);
             }
             var redeploy = DatabaseApplication.CreateBuilder();
-            redeploy.AddSql("sql", sql => { sql.Options.RootPath = path; sql.AddDatabase(second); });
+            redeploy.AddSqlEngine("sql", sql => { sql.Options.RootPath = path; sql.AddDatabase(second); });
             await using var current = redeploy.Build(timeout.Token);
             (await current.Context.CheckAsync(timeout.Token)).Status.ShouldBe(HealthStatus.Healthy);
         }

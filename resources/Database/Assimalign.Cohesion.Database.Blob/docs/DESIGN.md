@@ -1259,7 +1259,7 @@ own retry, a `FailureBackoff` after the failure (owner decision 46).
 ## Phase 29: deferred hosting composition
 
 The owner-approved [Database hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md)
-is implemented as `AddBlob(name, engine => ...)` on
+is implemented as `AddBlobEngine(name, engine => ...)` on
 `IDatabaseApplicationBuilder`. This replaces `AddBlobDatabase`. The engine name is the
 verb's first argument (owner decision 52 of 2026-10-09): the verb reserves it through the root
 seam's named `AddEngine(name, factory)`, so a duplicate fails at the call, and the builder
@@ -2147,8 +2147,8 @@ Eligible types follow the [Database conventions](../../Assimalign.Cohesion.Datab
 
 ## Service registration verb (2026-11-23)
 
-`builder.Services.AddBlob(string name, Action<BlobDatabaseEngineBuilder> configure)` is the same registration as
-`builder.AddBlob(name, configure)`, projected onto `IServiceProviderBuilder` as a component
+`builder.Services.AddBlobEngine(string name, Action<BlobDatabaseEngineBuilder> configure)` is the same registration as
+`builder.AddBlobEngine(name, configure)`, projected onto `IServiceProviderBuilder` as a component
 integration (`src/Properties/ComponentIntegrations.cs`, `component-integration.md`), the way Web
 feature packages register on `builder.Services`. The package takes no DI reference: it compiles
 Core's `ComponentIntegration` shared-source module, and the generator emits the verb in every

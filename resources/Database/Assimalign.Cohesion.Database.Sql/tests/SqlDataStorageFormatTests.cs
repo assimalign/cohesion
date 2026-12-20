@@ -295,7 +295,7 @@ public sealed class SqlDataStorageFormatTests : IDisposable
                 if (route == 2)
                 {
                     var builder = Assimalign.Cohesion.Database.Hosting.DatabaseApplication.CreateBuilder();
-                    builder.AddSql("creation-build", sql =>
+                    builder.AddSqlEngine("creation-build", sql =>
                     {
                         sql.Options.StorageStrategy = image;
                         sql.AddDatabase(testDatabase);

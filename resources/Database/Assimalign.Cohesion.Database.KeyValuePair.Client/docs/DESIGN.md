@@ -195,7 +195,7 @@ liveness pings remain outside this surface.
 
 ## Phase 29 composition migration
 
-The TCP end-to-end fixture now registers `AddKeyValue` with a nested deferred
+The TCP end-to-end fixture now registers `AddKeyValueEngine` with a nested deferred
 `AddServer` factory. Build constructs the engine and listener/server, then the
 fixture retrieves the engine from the built context for provisioning. The
 application owns the engine and the engine owns its server/listener; disposing

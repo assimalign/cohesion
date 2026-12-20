@@ -260,7 +260,7 @@ this way. Web is the reference implementation (`resources/Web/Assimalign.Cohesio
 - **Database follows it since 2026-11-23.** An engine is a `DatabaseEngineRegistration` singleton
   instance (area root; name plus a borrowed engine or a factory over `IDatabaseApplicationContext`),
   so a model package registers one without a container: its `extension(IDatabaseApplicationBuilder)`
-  verb through the root shim, and its `builder.Services.Add<Model>(name, configure)` component
+  verb through the root shim, and its `builder.Services.Add<Model>Engine(name, configure)` component
   integration directly (`Factory` template, because the name is required). The name check reads
   `Services.Container` at the builder's verbs and again at `Build`, before any engine factory runs
   (owner decision 52 of 2026-10-09). `Build` turns each registration into a `DatabaseEngine`
@@ -347,7 +347,7 @@ feature's configuration on the registration verb.
   registration verbs there and made every `IHttpFeature` registration a singleton that
   `Web.Hosting` enforces at `Build`; `IWebApplicationBuilder.AddFeature` stays the raw path);
   `IDatabaseApplicationBuilder` (Database root) + `DatabaseApplication.CreateBuilder(args)`
-  (`Database.Hosting`) + `AddSql` (`Database.Sql`, an `extension(IDatabaseApplicationBuilder)`
+  (`Database.Hosting`) + `AddSqlEngine` (`Database.Sql`, an `extension(IDatabaseApplicationBuilder)`
   member with nested engine server factories). The root application exposes `Context`, `StartAsync`,
   and `StopAsync`. Its builder exposes area verbs and `Build()`. Background work stays off
   the root contract and uses `IHostService` (O34). Web and Database register it through `builder.Services`

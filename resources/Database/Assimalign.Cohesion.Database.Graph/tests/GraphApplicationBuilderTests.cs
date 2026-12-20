@@ -22,7 +22,7 @@ public sealed class GraphApplicationBuilderTests
         var builder = new RecordingBuilder();
         var context = new RecordingContext();
         int configured = 0;
-        builder.AddGraph("registered", options =>
+        builder.AddGraphEngine("registered", options =>
         {
             configured++;
             options.Name.ShouldBe("registered");
@@ -46,7 +46,7 @@ public sealed class GraphApplicationBuilderTests
     {
         var builder = new RecordingBuilder(reject: true);
         bool configured = false;
-        Should.Throw<InvalidOperationException>(() => builder.AddGraph("refused", _ => configured = true))
+        Should.Throw<InvalidOperationException>(() => builder.AddGraphEngine("refused", _ => configured = true))
             .Message.ShouldBe("Registration refused.");
         configured.ShouldBeFalse();
     }
@@ -188,7 +188,7 @@ public sealed class GraphApplicationBuilderTests
     {
         var builder = new RecordingBuilder();
         GraphDatabaseEngine? product = null;
-        builder.AddGraph("premature", engine =>
+        builder.AddGraphEngine("premature", engine =>
         {
             product = engine.Build();
             if (throwAfterBuild) { throw new InvalidOperationException("Configuration failed."); }
@@ -198,12 +198,12 @@ public sealed class GraphApplicationBuilderTests
         product.ShouldNotBeNull().State.ShouldBe(EngineState.Disposed);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Graph] - AddGraph: a declared database is open when the verb's factory returns, and the engine refuses to drop it")]
-    public async Task AddGraph_WithDeclaredDatabase_ShouldOpenItInsideBuildAndRefuseItsDrop()
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - AddGraphEngine: a declared database is open when the verb's factory returns, and the engine refuses to drop it")]
+    public async Task AddGraphEngine_WithDeclaredDatabase_ShouldOpenItInsideBuildAndRefuseItsDrop()
     {
         // Arrange
         var builder = new RecordingBuilder();
-        builder.AddGraph("graph-declared", graph => graph.AddDatabase("social"));
+        builder.AddGraphEngine("graph-declared", graph => graph.AddDatabase("social"));
 
         // Act: the verb's factory is what application Build runs.
         await using var engine = (GraphDatabaseEngine)builder.Factory.ShouldNotBeNull()(new RecordingContext());
@@ -215,13 +215,13 @@ public sealed class GraphApplicationBuilderTests
         refusal.Message.ShouldStartWith("Graph engine 'graph-declared' declares database 'social'", Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Graph] - AddGraph: a declared name the model refuses fails the verb's factory before the engine exists")]
-    public void AddGraph_WithInvalidDeclaredName_ShouldFailBeforeTheEngineExists()
+    [Fact(DisplayName = "Cohesion Test [Database.Graph] - AddGraphEngine: a declared name the model refuses fails the verb's factory before the engine exists")]
+    public void AddGraphEngine_WithInvalidDeclaredName_ShouldFailBeforeTheEngineExists()
     {
         // Arrange
         var builder = new RecordingBuilder();
         GraphDatabaseEngine? product = null;
-        builder.AddGraph("graph-invalid", graph =>
+        builder.AddGraphEngine("graph-invalid", graph =>
         {
             graph.AddWorker(engine => new RecordingWorker(product = engine));
             graph.AddDatabase("..");

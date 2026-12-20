@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Blob;
 /// </summary>
 /// <remarks>
 /// The options carry no engine name (B3 of the engine extensibility design): the engine is named
-/// once, by the first argument of <c>AddBlob(name, …)</c>, <see cref="BlobDatabaseEngine.CreateBuilder(string)"/>
+/// once, by the first argument of <c>AddBlobEngine(name, …)</c>, <see cref="BlobDatabaseEngine.CreateBuilder(string)"/>
 /// or <see cref="BlobDatabaseEngine.Create(string, BlobDatabaseEngineOptions)"/> (owner decision 52 of
 /// 2026-10-09).
 /// </remarks>

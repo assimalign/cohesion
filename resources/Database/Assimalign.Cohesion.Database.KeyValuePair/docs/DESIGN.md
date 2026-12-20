@@ -1291,7 +1291,7 @@ packet-beta
 
 ## Phase 29 hosting composition
 
-`AddKeyValue(string name, Action<KeyValueDatabaseEngineBuilder>)`
+`AddKeyValueEngine(string name, Action<KeyValueDatabaseEngineBuilder>)`
 replaces eager `AddKeyValueDatabase` and the sibling application `AddKeyValueServer`.
 The verb registers a dependency-free factory and returns the application builder. The engine name
 is its first argument (owner decision 52 of 2026-10-09): the verb reserves it through the root
@@ -1999,8 +1999,8 @@ Constructor orphan cleanup observes cancellation only after an unknown owner sup
 
 ## Service registration verb (2026-11-23)
 
-`builder.Services.AddKeyValue(string name, Action<KeyValueDatabaseEngineBuilder> configure)` is the same registration as
-`builder.AddKeyValue(name, configure)`, projected onto `IServiceProviderBuilder` as a component
+`builder.Services.AddKeyValueEngine(string name, Action<KeyValueDatabaseEngineBuilder> configure)` is the same registration as
+`builder.AddKeyValueEngine(name, configure)`, projected onto `IServiceProviderBuilder` as a component
 integration (`src/Properties/ComponentIntegrations.cs`, `component-integration.md`), the way Web
 feature packages register on `builder.Services`. The package takes no DI reference: it compiles
 Core's `ComponentIntegration` shared-source module, and the generator emits the verb in every

@@ -7,7 +7,7 @@
 
 `Assimalign.Cohesion.Database.Blob` implements named databases, containers, and streamed
 objects. Create an engine with `BlobDatabaseEngine.Create(name, options)`; a null `RootPath` selects memory,
-and a path selects durable files. `AddBlob(name, engine => ...)` captures
+and a path selects durable files. `AddBlobEngine(name, engine => ...)` captures
 construction through the root `IDatabaseApplicationBuilder` and returns that builder.
 At Build the callback configures the sealed `BlobDatabaseEngineBuilder`: its `Options` (copied at
 build), the databases and containers it declares with `AddDatabase(name, configure)`, a server
@@ -16,7 +16,7 @@ nested worker and server factories typed over `BlobDatabaseEngine`. The applicat
 resulting engine and its nested components. The feature has no Hosting reference.
 
 ```csharp
-builder.Services.AddBlob("BookstoreBlobEngine", engine =>
+builder.Services.AddBlobEngine("BookstoreBlobEngine", engine =>
 {
     engine.AddDatabase("OrdersBlob", database =>
     {

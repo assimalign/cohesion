@@ -13,7 +13,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Storage;
 
 /// <summary>
-/// Tests for the SQL model's application-builder verb: <c>AddSql</c>
+/// Tests for the SQL model's application-builder verb: <c>AddSqlEngine</c>
 /// registers a configured engine against the area root's
 /// <c>IDatabaseApplicationBuilder</c> seam without any hosting-layer knowledge.
 /// </summary>
@@ -41,14 +41,14 @@ public sealed class SqlDatabaseApplicationBuilderTests : IDisposable
         }
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Sql] - AddSql: Registers a configured engine on the root builder seam")]
-    public void AddSql_WithOptions_ShouldRegisterConfiguredEngine()
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - AddSqlEngine: Registers a configured engine on the root builder seam")]
+    public void AddSqlEngine_WithOptions_ShouldRegisterConfiguredEngine()
     {
         // Arrange
         var builder = new RecordingApplicationBuilder();
 
         // Act
-        builder.AddSql("verb-engine", sql =>
+        builder.AddSqlEngine("verb-engine", sql =>
         {
             sql.Options.RootPath = _rootPath;
             sql.Options.Durability = StorageCommitDurability.Grouped;
@@ -74,7 +74,7 @@ public sealed class SqlDatabaseApplicationBuilderTests : IDisposable
     {
         var builder = new RecordingApplicationBuilder();
         bool serverCreated = false;
-        builder.AddSql("server-verb", sql =>
+        builder.AddSqlEngine("server-verb", sql =>
         {
             sql.AddServer(engine =>
             {
@@ -93,12 +93,12 @@ public sealed class SqlDatabaseApplicationBuilderTests : IDisposable
         server.Sessions.ShouldBeEmpty();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.Sql] - AddSql: Defaults register an in-memory engine that serves SQL")]
-    public async Task AddSql_WithDefaults_ShouldServeSqlEndToEnd()
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - AddSqlEngine: Defaults register an in-memory engine that serves SQL")]
+    public async Task AddSqlEngine_WithDefaults_ShouldServeSqlEndToEnd()
     {
         // Arrange: no root path — the in-memory strategy.
         var builder = new RecordingApplicationBuilder();
-        builder.AddSql("defaults", _ => { });
+        builder.AddSqlEngine("defaults", _ => { });
         await using var engine = (SqlDatabaseEngine)builder.MaterializeEngine();
 
         // Act: drive the registered engine end-to-end through the root contracts —

@@ -21,7 +21,7 @@ internal sealed class LocalDatabaseProgram : IDisposable
         };
 
         // Supply the listener directly because Listen(Uri) requires a positive port.
-        builder.AddSql("orders", sql =>
+        builder.AddSqlEngine("orders", sql =>
         {
             sql.AddDatabase("store");
             sql.AddServer(options => options.Listener = TcpConnectionListener.Create(tcp =>

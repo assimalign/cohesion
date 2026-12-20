@@ -23,11 +23,11 @@ for (int attempt = 1; ; attempt++)
     Uri blobEndpoint = Uri.CreateEndpoint("cohesion-db", "127.0.0.1", blobPort);
 
     DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-    builder.AddKeyValue("tcp-key-value", engine =>
+    builder.AddKeyValueEngine("tcp-key-value", engine =>
         engine.AddDatabase("app").AddServer(server => server.Listen(keyValueEndpoint)));
-    builder.AddGraph("tcp-graph", engine =>
+    builder.AddGraphEngine("tcp-graph", engine =>
         engine.AddDatabase("app").AddServer(server => server.Listen(graphEndpoint)));
-    builder.AddBlob("tcp-blob", engine =>
+    builder.AddBlobEngine("tcp-blob", engine =>
         engine.AddDatabase("app").AddServer(server => server.Listen(blobEndpoint)));
 
     await using DatabaseApplication application = builder.Build(lifetime.Token);

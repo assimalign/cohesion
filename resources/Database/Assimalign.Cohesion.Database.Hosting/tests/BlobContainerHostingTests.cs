@@ -25,7 +25,7 @@ public sealed class BlobContainerHostingTests
         var token = timeout.Token;
         var listener = new InMemoryConnectionListener();
         var builder = DatabaseApplication.CreateBuilder();
-        builder.Services.AddBlob("BookstoreBlobEngine", engine =>
+        builder.Services.AddBlobEngine("BookstoreBlobEngine", engine =>
         {
             engine.AddDatabase("OrdersBlob", database =>
             {

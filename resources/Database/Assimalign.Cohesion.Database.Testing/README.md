@@ -13,7 +13,7 @@ The program stays an ordinary top-level `Program.cs`:
 
 ```csharp
 DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder(args);
-builder.AddSql("app-sql", sql =>
+builder.AddSqlEngine("app-sql", sql =>
 {
     sql.Options.RootPath = builder.Configuration["App:DataPath"] ?? "data";
     sql.AddDatabase("app", database => database.Schema(schema =>

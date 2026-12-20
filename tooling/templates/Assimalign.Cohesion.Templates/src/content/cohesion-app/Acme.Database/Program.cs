@@ -11,7 +11,7 @@ DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder(args);
 // The SQL engine, named once. Its callback runs while the application is built, so configuration
 // (appconfig.json, environment variables, --Database:DataPath=... or --Database:Endpoint=...
 // arguments) has its final values here. Acme.Api reads the same endpoint from its own configuration.
-builder.AddSql("acme-sql", sql =>
+builder.AddSqlEngine("acme-sql", sql =>
 {
     sql.Options.RootPath = builder.Configuration["Database:DataPath"] ?? Path.Combine(AppContext.BaseDirectory, "data");
     sql.AddServer(server => server.Listen(new Uri(builder.Configuration["Database:Endpoint"] ?? "cohesion-db://localhost:5740")));

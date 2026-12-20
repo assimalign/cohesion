@@ -3484,7 +3484,7 @@ it. Successful open/create/drop, absence or engine disposal clears that failure 
 OpenDatabases retains offline open instances and excludes closing ones.
 
 Names are single path components, directory lookup is case insensitive, and enumeration includes
-persisted databases not yet open in memory. Root-builder `AddGraph` captures a deferred
+persisted databases not yet open in memory. Root-builder `AddGraphEngine` captures a deferred
 engine factory without Hosting dependencies. Engine packages ship in the App.Database framework;
 Graph.Client ships separately as a NuGet-only package, with all solution, CI and release-inventory
 entries. Model security policies, replication and compiled-schema provisioning remain out of scope. The graph server uses the shared authenticator rather than adding
@@ -3882,7 +3882,7 @@ sequenceDiagram
 ## Phase 29: deferred hosting composition
 
 The owner-approved [Database hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md)
-is implemented as `AddGraph(name, engine => ...)` on
+is implemented as `AddGraphEngine(name, engine => ...)` on
 `IDatabaseApplicationBuilder`. This replaces `AddGraphDatabase`. The engine name is the
 verb's first argument (owner decision 52 of 2026-10-09): the verb reserves it through the root
 seam's named `AddEngine(name, factory)`, so a duplicate fails at the call, and the builder
@@ -5123,8 +5123,8 @@ Indexed-write allocation children warm and measure in a verified GC-free window,
 
 ## Service registration verb (2026-11-23)
 
-`builder.Services.AddGraph(string name, Action<GraphDatabaseEngineBuilder> configure)` is the same registration as
-`builder.AddGraph(name, configure)`, projected onto `IServiceProviderBuilder` as a component
+`builder.Services.AddGraphEngine(string name, Action<GraphDatabaseEngineBuilder> configure)` is the same registration as
+`builder.AddGraphEngine(name, configure)`, projected onto `IServiceProviderBuilder` as a component
 integration (`src/Properties/ComponentIntegrations.cs`, `component-integration.md`), the way Web
 feature packages register on `builder.Services`. The package takes no DI reference: it compiles
 Core's `ComponentIntegration` shared-source module, and the generator emits the verb in every

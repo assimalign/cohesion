@@ -177,10 +177,10 @@ internal static class IntegrationSurface
     internal static void ConfigureDatabase(IServiceProviderBuilder builder)
     {
         builder
-            .AddSql("sql", sql => sql.AddDatabase("orders"))
-            .AddDocuments("documents", documents => documents.AddDatabase("catalog"))
-            .AddGraph("graph", graph => { })
-            .AddKeyValue("key-value", keyValue => { })
-            .AddBlob("blob", blob => blob.AddDatabase("assets"));
+            .AddSqlEngine("sql", sql => sql.AddDatabase("orders"))
+            .AddDocumentsEngine("documents", documents => documents.AddDatabase("catalog"))
+            .AddGraphEngine("graph", graph => { })
+            .AddKeyValueEngine("key-value", keyValue => { })
+            .AddBlobEngine("blob", blob => blob.AddDatabase("assets"));
     }
 }

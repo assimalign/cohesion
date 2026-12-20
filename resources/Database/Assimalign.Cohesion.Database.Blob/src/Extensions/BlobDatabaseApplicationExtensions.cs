@@ -40,7 +40,7 @@ public static partial class BlobDatabaseApplicationExtensions
         /// built before it are disposed.
         /// </para>
         /// </remarks>
-        public IDatabaseApplicationBuilder AddBlob(string name, Action<BlobDatabaseEngineBuilder> configure)
+        public IDatabaseApplicationBuilder AddBlobEngine(string name, Action<BlobDatabaseEngineBuilder> configure)
         {
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentException.ThrowIfNullOrWhiteSpace(name);

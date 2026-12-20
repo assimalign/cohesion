@@ -30,7 +30,7 @@
 		<CohesionProjectReference Include="Assimalign.Cohesion.Web.StaticFiles" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Web.Validation" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Web.WebSockets" />
-		<!-- The Database model packages' builder.Services.Add<Model>(name, configure) engine verbs. -->
+		<!-- The Database model packages' builder.Services.Add<Model>Engine(name, configure) engine verbs. -->
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Blob" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Documents" />
 		<CohesionProjectReference Include="Assimalign.Cohesion.Database.Graph" />

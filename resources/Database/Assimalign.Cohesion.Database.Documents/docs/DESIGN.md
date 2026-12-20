@@ -3202,7 +3202,7 @@ smoke independently exercise the transport surface.
 ## Phase 29: deferred hosting composition
 
 The owner-approved [Database hosting composition](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md)
-is implemented as `AddDocuments(name, engine => ...)` on
+is implemented as `AddDocumentsEngine(name, engine => ...)` on
 `IDatabaseApplicationBuilder`. This replaces `AddDocumentDatabase`. The engine name is the
 verb's first argument (owner decision 52 of 2026-10-09): the verb reserves it through the root
 seam's named `AddEngine(name, factory)`, so a duplicate fails at the call, and the builder
@@ -4607,8 +4607,8 @@ During a build, extraction bounds scalar and composite encodings from borrowed J
 
 ## Service registration verb (2026-11-23)
 
-`builder.Services.AddDocuments(string name, Action<DocumentDatabaseEngineBuilder> configure)` is the same registration as
-`builder.AddDocuments(name, configure)`, projected onto `IServiceProviderBuilder` as a component
+`builder.Services.AddDocumentsEngine(string name, Action<DocumentDatabaseEngineBuilder> configure)` is the same registration as
+`builder.AddDocumentsEngine(name, configure)`, projected onto `IServiceProviderBuilder` as a component
 integration (`src/Properties/ComponentIntegrations.cs`, `component-integration.md`), the way Web
 feature packages register on `builder.Services`. The package takes no DI reference: it compiles
 Core's `ComponentIntegration` shared-source module, and the generator emits the verb in every

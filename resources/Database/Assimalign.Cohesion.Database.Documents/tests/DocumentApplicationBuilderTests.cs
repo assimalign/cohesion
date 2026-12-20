@@ -24,7 +24,7 @@ public sealed class DocumentApplicationBuilderTests
         var builder = new RecordingBuilder();
         var context = new RecordingContext();
         int configured = 0;
-        builder.AddDocuments("registered", options =>
+        builder.AddDocumentsEngine("registered", options =>
         {
             configured++;
             options.Name.ShouldBe("registered");
@@ -48,7 +48,7 @@ public sealed class DocumentApplicationBuilderTests
     {
         var builder = new RecordingBuilder(reject: true);
         bool configured = false;
-        Should.Throw<InvalidOperationException>(() => builder.AddDocuments("refused", _ => configured = true))
+        Should.Throw<InvalidOperationException>(() => builder.AddDocumentsEngine("refused", _ => configured = true))
             .Message.ShouldBe("Registration refused.");
         configured.ShouldBeFalse();
     }
@@ -190,7 +190,7 @@ public sealed class DocumentApplicationBuilderTests
     {
         var builder = new RecordingBuilder();
         DocumentDatabaseEngine? product = null;
-        builder.AddDocuments("premature", engine =>
+        builder.AddDocumentsEngine("premature", engine =>
         {
             product = engine.Build();
             if (throwAfterBuild) { throw new InvalidOperationException("Configuration failed."); }
