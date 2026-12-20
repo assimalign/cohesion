@@ -73,7 +73,7 @@ index/constraint drops preserve snapshot visibility. Its immutable GraphType mod
 typed set/add/alter/drop/get, text ALTER CURRENT GRAPH TYPE, canonical SHOW CURRENT GRAPH TYPE,
 and node/edge rules for implied labels, scalar types, NOT NULL and directed endpoints. A type
 starts OPEN. Closing it validates all stored elements and then refuses undeclared data and token
-discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. Catalog v9 refuses earlier catalogs. `AddGraph(name, graph => ...)` captures
+discovery. Reopening takes effect without a data scan. A refused close leaves the type OPEN. Catalog v9 refuses earlier catalogs. `AddGraphEngine(name, graph => ...)` captures
 construction through `IDatabaseApplicationBuilder` and returns that builder. At Build the callback
 configures the sealed `GraphDatabaseEngineBuilder`: its `Options` (copied at build), the databases
 it declares (`AddDatabase(name)`: opened or created by the build, never dropped while declared), a

@@ -11,20 +11,20 @@ namespace Assimalign.Cohesion.Database.KeyValuePair.Tests;
 using static KeyValueTestHarness;
 
 /// <summary>
-/// The key-value model's application-builder verbs: <c>AddKeyValue</c>
+/// The key-value model's application-builder verbs: <c>AddKeyValueEngine</c>
 /// and nested server factories compose against the area root's builder seam
 /// alone and defer construction until Build.
 /// </summary>
 public class KeyValueApplicationBuilderTests
 {
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - AddKeyValue: Registers a configured engine on the root builder seam")]
-    public async Task AddKeyValue_WithOptions_ShouldRegisterConfiguredEngine()
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - AddKeyValueEngine: Registers a configured engine on the root builder seam")]
+    public async Task AddKeyValueEngine_WithOptions_ShouldRegisterConfiguredEngine()
     {
         // Arrange
         var builder = new RecordingApplicationBuilder();
 
         // Act
-        builder.AddKeyValue("kv-verb", options => options.Options.RootPath = null);
+        builder.AddKeyValueEngine("kv-verb", options => options.Options.RootPath = null);
         builder.Factories.ShouldHaveSingleItem();
         builder.Names.ShouldBe(["kv-verb"]);
         await using var engine = (KeyValueDatabaseEngine)builder.MaterializeEngine();
@@ -41,7 +41,7 @@ public class KeyValueApplicationBuilderTests
     {
         var builder = new RecordingApplicationBuilder();
         bool serverCreated = false;
-        builder.AddKeyValue("kv-server-verb", options =>
+        builder.AddKeyValueEngine("kv-server-verb", options =>
         {
             options.AddServer(engine =>
             {
@@ -58,12 +58,12 @@ public class KeyValueApplicationBuilderTests
         server.Engine.ShouldBeSameAs(engine);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - AddKeyValue: Defaults register an in-memory engine that serves key-value commands")]
-    public async Task AddKeyValue_WithDefaults_ShouldServeCommandsEndToEnd()
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - AddKeyValueEngine: Defaults register an in-memory engine that serves key-value commands")]
+    public async Task AddKeyValueEngine_WithDefaults_ShouldServeCommandsEndToEnd()
     {
         // Arrange
         var builder = new RecordingApplicationBuilder();
-        builder.AddKeyValue("defaults", _ => { });
+        builder.AddKeyValueEngine("defaults", _ => { });
         await using var engine = (KeyValueDatabaseEngine)builder.MaterializeEngine();
 
         // Act: the registered engine is immediately usable (in-memory default).
@@ -77,12 +77,12 @@ public class KeyValueApplicationBuilderTests
         Text((await database.GetAsync(session, Bytes("k"), TestTimeout.Token()))!.Value.Value).ShouldBe("v");
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - AddKeyValue: a declared database is open when the verb's factory returns, and the engine refuses to drop it")]
-    public async Task AddKeyValue_WithDeclaredDatabase_ShouldOpenItInsideBuildAndRefuseItsDrop()
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - AddKeyValueEngine: a declared database is open when the verb's factory returns, and the engine refuses to drop it")]
+    public async Task AddKeyValueEngine_WithDeclaredDatabase_ShouldOpenItInsideBuildAndRefuseItsDrop()
     {
         // Arrange
         var builder = new RecordingApplicationBuilder();
-        builder.AddKeyValue("kv-declared", kv => kv.AddDatabase("sales"));
+        builder.AddKeyValueEngine("kv-declared", kv => kv.AddDatabase("sales"));
 
         // Act: the verb's factory is what application Build runs.
         await using var engine = (KeyValueDatabaseEngine)builder.MaterializeEngine();
@@ -94,13 +94,13 @@ public class KeyValueApplicationBuilderTests
         refusal.Message.ShouldStartWith("Key-value engine 'kv-declared' declares database 'sales'", Case.Sensitive);
     }
 
-    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - AddKeyValue: a declared name the model refuses fails the verb's factory before the engine exists")]
-    public void AddKeyValue_WithInvalidDeclaredName_ShouldFailBeforeTheEngineExists()
+    [Fact(DisplayName = "Cohesion Test [Database.KeyValuePair] - AddKeyValueEngine: a declared name the model refuses fails the verb's factory before the engine exists")]
+    public void AddKeyValueEngine_WithInvalidDeclaredName_ShouldFailBeforeTheEngineExists()
     {
         // Arrange
         var builder = new RecordingApplicationBuilder();
         KeyValueDatabaseEngine? product = null;
-        builder.AddKeyValue("kv-invalid", kv =>
+        builder.AddKeyValueEngine("kv-invalid", kv =>
         {
             kv.AddWorker(engine => new RecordingWorker(product = engine));
             kv.AddDatabase("../escaped");

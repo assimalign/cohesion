@@ -5,7 +5,7 @@ base Cohesion SDK. A database application keeps each database's schema in C# in 
 declared on the SQL engine builder that provisions it:
 
 ```csharp
-builder.AddSql("orders-sql", sql =>
+builder.AddSqlEngine("orders-sql", sql =>
 {
     sql.AddDatabase("sales", database => database.Schema(schema =>
     {

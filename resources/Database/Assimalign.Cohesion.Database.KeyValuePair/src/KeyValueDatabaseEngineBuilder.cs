@@ -13,7 +13,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 /// <para>
 /// <b>The engine level</b> of the three composition levels (B3 of the engine extensibility design,
 /// the SQL builder's shape). The engine name is written once, as the first argument of
-/// <see cref="KeyValueDatabaseEngine.CreateBuilder(string)"/> or the <c>AddKeyValue</c> verb. The engine's
+/// <see cref="KeyValueDatabaseEngine.CreateBuilder(string)"/> or the <c>AddKeyValueEngine</c> verb. The engine's
 /// settings are <see cref="Options"/>, values only, which <see cref="BuildAsync"/> copies, so a later
 /// change cannot reach the running engine. The builder holds no container, configuration binding or
 /// <see cref="IServiceProvider"/>.
@@ -45,7 +45,7 @@ namespace Assimalign.Cohesion.Database.KeyValuePair;
 /// </para>
 /// <para>
 /// <b>Shape (concrete-types plan, D5, phase 4, #1260).</b> Sealed, with an internal constructor:
-/// <see cref="KeyValueDatabaseEngine.CreateBuilder"/> and the <c>AddKeyValue</c> composition verb
+/// <see cref="KeyValueDatabaseEngine.CreateBuilder"/> and the <c>AddKeyValueEngine</c> composition verb
 /// create it. It replaces the former <c>IKeyValueDatabaseEngineBuilder</c> interface, and its
 /// factories are typed over the key-value engine instead of the root interfaces. The properties
 /// that mirrored the options type were replaced by <see cref="Options"/> in B3.
@@ -70,7 +70,7 @@ public sealed class KeyValueDatabaseEngineBuilder
     }
 
     /// <summary>
-    /// Gets the engine name: the first argument of <c>AddKeyValue</c> or
+    /// Gets the engine name: the first argument of <c>AddKeyValueEngine</c> or
     /// <see cref="KeyValueDatabaseEngine.CreateBuilder(string)"/>, written once (owner decision 52 of
     /// 2026-10-09).
     /// </summary>
@@ -244,7 +244,7 @@ public sealed class KeyValueDatabaseEngineBuilder
 
     /// <summary>
     /// Disposes the engine a completed build returned, when the composition that consumed it
-    /// failed afterwards (the <c>AddKeyValue</c> verb's compensation).
+    /// failed afterwards (the <c>AddKeyValueEngine</c> verb's compensation).
     /// </summary>
     /// <param name="failure">The failure that abandoned the engine.</param>
     internal void Abort(Exception failure) => _state.Abort(failure);

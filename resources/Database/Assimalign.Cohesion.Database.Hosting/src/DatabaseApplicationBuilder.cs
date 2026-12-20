@@ -37,7 +37,7 @@ namespace Assimalign.Cohesion.Database.Hosting;
 /// The root <see cref="IDatabaseApplicationBuilder"/> verbs are implemented explicitly as shims over
 /// those registrations, so model packages compose against the dependency-free root contract while
 /// this module owns the container. A model package also projects its verb onto
-/// <see cref="Services"/> as a component integration (<c>builder.Services.AddSql(name, ...)</c>),
+/// <see cref="Services"/> as a component integration (<c>builder.Services.AddSqlEngine(name, ...)</c>),
 /// which registers the same <see cref="DatabaseEngineRegistration"/>.
 /// </para>
 /// <para>
@@ -165,8 +165,8 @@ public sealed class DatabaseApplicationBuilder : IDatabaseApplicationBuilder
     /// </para>
     /// <para>
     /// An engine is a <see cref="DatabaseEngineRegistration"/> singleton instance, as
-    /// <see cref="AddEngine(DatabaseEngine)"/>, the root verbs (<c>builder.AddSql(...)</c>) and the
-    /// model packages' component integrations (<c>builder.Services.AddSql(...)</c>) register it. A
+    /// <see cref="AddEngine(DatabaseEngine)"/>, the root verbs (<c>builder.AddSqlEngine(...)</c>) and the
+    /// model packages' component integrations (<c>builder.Services.AddSqlEngine(...)</c>) register it. A
     /// registration added through a factory is refused, because its name must be known before any
     /// engine factory runs. Build creates the engines first, in registration order; each engine
     /// factory sees the engines registered before it.

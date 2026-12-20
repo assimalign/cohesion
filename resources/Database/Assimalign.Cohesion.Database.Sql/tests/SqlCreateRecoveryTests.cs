@@ -139,7 +139,7 @@ public sealed class SqlCreateRecoveryTests
         // Arrange
         var crashed = await CaptureCreationAsync(step);
         var builder = Assimalign.Cohesion.Database.Hosting.DatabaseApplication.CreateBuilder();
-        builder.AddSql("recover", sql =>
+        builder.AddSqlEngine("recover", sql =>
         {
             sql.Options.StorageStrategy = crashed;
             sql.AddDatabase("sales", database =>

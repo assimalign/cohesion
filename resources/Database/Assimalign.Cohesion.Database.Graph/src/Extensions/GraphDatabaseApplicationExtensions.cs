@@ -40,7 +40,7 @@ public static partial class GraphDatabaseApplicationExtensions
         /// built before it are disposed.
         /// </para>
         /// </remarks>
-        public IDatabaseApplicationBuilder AddGraph(string name, Action<GraphDatabaseEngineBuilder> configure)
+        public IDatabaseApplicationBuilder AddGraphEngine(string name, Action<GraphDatabaseEngineBuilder> configure)
         {
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentException.ThrowIfNullOrWhiteSpace(name);

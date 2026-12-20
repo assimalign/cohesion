@@ -253,13 +253,13 @@ await session.ExecuteAsync(SqlQueryRequest.FromSql(
 
 ### Registering on a database application
 
-`AddSql` captures engine intent through the area root's dependency-free builder
+`AddSqlEngine` captures engine intent through the area root's dependency-free builder
 contract, under the engine name it reserves at the call. The application builds and owns
 the engine; its declared databases are provisioned while it is built, and its optional
 server belongs to it. The callback and nested factories execute during Build:
 
 ```csharp
-builder.AddSql("orders", sql =>
+builder.AddSqlEngine("orders", sql =>
 {
     sql.Options.RootPath = dataDirectory;
     sql.Options.Durability = StorageCommitDurability.Grouped;

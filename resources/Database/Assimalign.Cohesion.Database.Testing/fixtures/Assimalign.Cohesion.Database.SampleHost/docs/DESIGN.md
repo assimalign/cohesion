@@ -3,7 +3,7 @@
 This non-packable acceptance fixture composes the SQL engine, its server and its one database in
 its ordinary `Program.cs`, through the three composition levels of the engine extensibility design
 (B1, owner decisions 49 to 59 of 2026-10-09): the application builder registers the engine
-`sample-sql` with `AddSql`, the engine builder sets its options, adds its TCP server with
+`sample-sql` with `AddSqlEngine`, the engine builder sets its options, adds its TCP server with
 `AddServer(server => server.Listen(...))` and declares the database `sample`, and the database
 builder declares its schema inline with `database.Schema(...)`.
 
@@ -36,7 +36,7 @@ sequenceDiagram
     participant Builder as DatabaseApplicationBuilder
     participant Sql as SqlDatabaseEngineBuilder
     participant Application as DatabaseApplication
-    Program->>Builder: AddSql("sample-sql", configure)
+    Program->>Builder: AddSqlEngine("sample-sql", configure)
     Program->>Builder: Build
     Builder->>Sql: configure: Options, AddServer, AddDatabase("sample")
     Builder->>Sql: Build

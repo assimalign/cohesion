@@ -1066,8 +1066,8 @@ vocabulary. No production algorithm consumes model options generically; the base
 because worker registration is genuinely model-agnostic. Internal one-shot attachment/compensation
 source lives in Database/shared and is compiled through CohesionSharedSource, with no shipped IVT.
 
-The model-package `extension(IDatabaseApplicationBuilder)` members are AddSql, AddDocuments,
-AddGraph, AddKeyValue, and AddBlob. Documents uses the existing package's plural noun; KeyValue
+The model-package `extension(IDatabaseApplicationBuilder)` members are AddSqlEngine, AddDocumentsEngine,
+AddGraphEngine, AddKeyValueEngine, and AddBlobEngine. Documents uses the existing package's plural noun; KeyValue
 uses its existing readable model name despite the historical KeyValuePair assembly name. Each takes
 `Action<IDatabaseApplicationContext, I<Model>DatabaseEngineBuilder>` and returns the supplied
 application builder. The callback executes at application Build because it receives the construction
@@ -1092,7 +1092,7 @@ observation that those three models lacked injection seams.
 
 ```csharp
 var builder = DatabaseApplication.CreateBuilder(args);
-builder.AddSql((_, engine) =>
+builder.AddSqlEngine((_, engine) =>
 {
     engine.EngineName = "orders";
     engine.RootPath = FileSystemPath.Parse("./data/orders");
@@ -1100,7 +1100,7 @@ builder.AddSql((_, engine) =>
         (SqlDatabaseEngine)value,
         new SqlDatabaseServerOptions().Listen(new Uri("tcp://127.0.0.1:5439"))));
 });
-builder.AddDocuments((_, engine) => engine.EngineName = "catalog");
+builder.AddDocumentsEngine((_, engine) => engine.EngineName = "catalog");
 await using var application = builder.Build();
 IDatabaseEngine orders = application.Context.GetEngine("orders");
 await application.RunAsync();
@@ -1194,14 +1194,14 @@ The composition example, as of B1:
 
 ```csharp
 var builder = DatabaseApplication.CreateBuilder(args);
-builder.AddSql("orders", sql =>
+builder.AddSqlEngine("orders", sql =>
 {
     sql.Options.RootPath = FileSystemPath.Parse("./data/orders");
     sql.AddDatabase("sales", database => database.Schema(schema =>
         schema.Table<Order>("orders", table => table.Key(order => order.Id))));
     sql.AddServer(server => server.Listen(new Uri("tcp://127.0.0.1:5439")));
 });
-builder.AddDocuments("catalog", _ => { });
+builder.AddDocumentsEngine("catalog", _ => { });
 await using var application = builder.Build();
 SqlDatabaseEngine orders = application.Context.GetEngine<SqlDatabaseEngine>("orders");
 await application.RunAsync();

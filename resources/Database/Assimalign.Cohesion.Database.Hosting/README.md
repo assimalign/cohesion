@@ -17,16 +17,16 @@ readiness for restarts can therefore cause a restart loop. See the
 [hosting design](docs/DESIGN.md#http-health-listener).
 
 The module provisions nothing and knows no schema. A model's engine builder declares
-the databases its engine owns (`sql.AddDatabase("orders", ...)` inside `AddSql`), and
+the databases its engine owns (`sql.AddDatabase("orders", ...)` inside `AddSqlEngine`), and
 the engine's own build opens or creates and provisions them before it returns, inside
 the application's `Build()`; servers start only when the application starts, so
 provisioning still precedes accept.
 
 Every composition input is a registration in `Services`, as in `WebApplicationBuilder`.
 An engine is a `DatabaseEngineRegistration` singleton instance carrying its name:
-`builder.AddSql(name, ...)`, `AddEngine(name, factory)`, `AddEngine(engine)` and the
-model packages' component integrations (`builder.Services.AddSql(name, ...)`,
-`AddDocuments`, `AddGraph`, `AddKeyValue`, `AddBlob`) all register one. A builder verb
+`builder.AddSqlEngine(name, ...)`, `AddEngine(name, factory)`, `AddEngine(engine)` and the
+model packages' component integrations (`builder.Services.AddSqlEngine(name, ...)`,
+`AddDocumentsEngine`, `AddGraphEngine`, `AddKeyValueEngine`, `AddBlobEngine`) all register one. A builder verb
 refuses a duplicate name at registration; Build refuses one registered through
 `Services` before any engine is built.
 Register a lifecycle service instance or factory with

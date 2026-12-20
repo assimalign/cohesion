@@ -39,7 +39,7 @@ on:
       - "resources/Web/Assimalign.Cohesion.Web.StaticFiles/src/**"
       - "resources/Web/Assimalign.Cohesion.Web.Validation/src/**"
       - "resources/Web/Assimalign.Cohesion.Web.WebSockets/src/**"
-      # The Database model packages declare the builder.Services.Add<Model> engine verbs, and the
+      # The Database model packages declare the builder.Services.Add<Model>Engine engine verbs, and the
       # area root owns the DatabaseEngineRegistration they register.
       - "resources/Database/Assimalign.Cohesion.Database/src/**"
       - "resources/Database/Assimalign.Cohesion.Database.Blob/src/**"

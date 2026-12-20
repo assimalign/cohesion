@@ -15,7 +15,7 @@ using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Hosting;
 
 var builder = DatabaseApplication.CreateBuilder(args);
-builder.AddSql("orders-sql", sql =>                        // the engine name, written once
+builder.AddSqlEngine("orders-sql", sql =>                        // the engine name, written once
 {
     sql.Options.RootPath = builder.Configuration["Orders:DataPath"] ?? "data";
     sql.AddDatabase("orders", database => database.Schema(schema =>
@@ -28,9 +28,9 @@ SqlDatabaseEngine orders = app.Context.GetEngine<SqlDatabaseEngine>("orders-sql"
 await app.RunAsync();                                      // services start, then servers accept
 ```
 
-Model verbs (`AddSql`, `AddDocuments`, `AddGraph`, `AddKeyValue`, `AddBlob`) take an engine name
-and a callback over its engine builder, on the builder (`builder.AddSql(...)`) or, as component
-integrations, on its services (`builder.Services.AddSql(...)`). Either registers a
+Model verbs (`AddSqlEngine`, `AddDocumentsEngine`, `AddGraphEngine`, `AddKeyValueEngine`, `AddBlobEngine`) take an engine name
+and a callback over its engine builder, on the builder (`builder.AddSqlEngine(...)`) or, as component
+integrations, on its services (`builder.Services.AddSqlEngine(...)`). Either registers a
 `DatabaseEngineRegistration` in `Services`, the one registry the builder keeps, as Web's does. Names
 are checked before factories run. Model builders
 declare servers, workers and databases; Build opens or creates the databases before servers accept.

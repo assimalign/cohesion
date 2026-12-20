@@ -179,13 +179,13 @@ public class DatabaseApplicationBuilderTests
     /// provisioning precedes accept (area DESIGN, R4) with no schema knowledge in the hosting layer.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Provisioning: a declared database is provisioned by Build, before any server accepts")]
-    public async Task AddSql_DeclaredDatabase_ShouldBeProvisionedByBuildBeforeAnyServerStarts()
+    public async Task AddSqlEngine_DeclaredDatabase_ShouldBeProvisionedByBuildBeforeAnyServerStarts()
     {
         // Arrange
         var log = new List<string>();
         RecordingServer? server = null;
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
-        builder.AddSql("orders-sql", sql =>
+        builder.AddSqlEngine("orders-sql", sql =>
         {
             sql.AddServer(engine => server = new RecordingServer(log, "server", engine));
             sql.AddDatabase("orders", database => database.Schema(schema =>
@@ -216,13 +216,13 @@ public class DatabaseApplicationBuilderTests
     /// disposes what it had built before it.
     /// </summary>
     [Fact(DisplayName = "Cohesion Test [Database.Hosting] - Provisioning: a refused declaration fails Build and disposes the engines built before it")]
-    public void AddSql_DeclarationRefused_ShouldFailBuildAndDisposeEarlierEngines()
+    public void AddSqlEngine_DeclarationRefused_ShouldFailBuildAndDisposeEarlierEngines()
     {
         // Arrange
         var earlier = new RecordingEngine("earlier");
         DatabaseApplicationBuilder builder = DatabaseApplication.CreateBuilder();
         builder.AddEngine("earlier", _ => earlier);
-        builder.AddSql("refusing", sql => sql.AddDatabase("orders", database => database.Schema(schema =>
+        builder.AddSqlEngine("refusing", sql => sql.AddDatabase("orders", database => database.Schema(schema =>
         {
             schema.Table<Order>("orders", table => table.Key(order => order.Id));
             schema.Principal("reader", principal => principal.Grant(SqlPermission.Read, "orders"));

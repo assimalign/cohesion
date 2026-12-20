@@ -12,7 +12,7 @@ namespace Assimalign.Cohesion.Database.Graph;
 /// </summary>
 /// <remarks>
 /// The options carry no engine name (B3 of the engine extensibility design): the engine is named
-/// once, by the first argument of <c>AddGraph(name, …)</c>, <see cref="GraphDatabaseEngine.CreateBuilder(string)"/>
+/// once, by the first argument of <c>AddGraphEngine(name, …)</c>, <see cref="GraphDatabaseEngine.CreateBuilder(string)"/>
 /// or <see cref="GraphDatabaseEngine.Create(string, GraphDatabaseEngineOptions)"/> (owner decision 52 of
 /// 2026-10-09).
 /// </remarks>

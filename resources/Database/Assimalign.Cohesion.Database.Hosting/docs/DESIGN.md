@@ -28,8 +28,8 @@ that continuing Degraded condition while health data carries CS03402.
 Phase 29 implements the owner-approved [Database hosting design](../../../../docs/programs/DATABASE_HOSTING_DESIGN.md), including its nested-engine corrections. The public path is `DatabaseApplication.CreateBuilder(args)` → Add intent → one-shot `Build()` → engine access / `RunAsync()`. There is no composition `Use` method or application-builder `AddServer`.
 
 The root builder registers a borrowed engine or a named factory, `AddEngine(name, factory)`.
-Each model supplies its verb (`AddSql`, `AddDocuments`, `AddGraph`, `AddKeyValue` or
-`AddBlob`) on the root builder and on the service container. Both take the engine's name
+Each model supplies its verb (`AddSqlEngine`, `AddDocumentsEngine`, `AddGraphEngine`, `AddKeyValueEngine` or
+`AddBlobEngine`) on the root builder and on the service container. Both take the engine's name
 and an `Action` on its model builder (owner decision 52, 2026-10-09). Build invokes the
 callback, then creates the engine before running its worker and server factories. Model
 packages own those factories. A factory registered directly on the concrete hosting builder
@@ -211,7 +211,7 @@ closes the container to host registrations and the logging builder can build onl
 
 One Cohesion service provider is built with `EnableDynamicCode = false`, `ValidateScopes = true`, and `ValidateOnBuild = true`. This selects the interpreted resolver on JIT and NativeAOT. Hosting permits closed factories and instances only, rejects implementation-type/open-generic activation, and reserves `IHostEnvironment`, `IConfiguration` and `ILoggerFactory` for the application's own pieces, which Build registers as borrowed instances. Model construction uses explicit assignments rather than reflection-based binding. Engine factories must not return provider-owned services; lifecycle factory forwarding has the idempotent-disposal caveat below.
 
-Root engine factories observe preceding engine registrations. They cannot depend on later registrations. Every engine is registered by name (owner decision 52 of 2026-10-09): a borrowed engine by its own `Name`, a factory by the name its registration gives, which the factory's product must match exactly (ordinal). A builder verb refuses a name already held by a `DatabaseEngineRegistration` in `Services`, so a duplicate is refused at Add; Build checks every registration's name again before any factory runs, which is where a duplicate registered through `builder.Services.Add<Model>(...)` is refused, because a component integration cannot read the container; the nameless factory overload, whose product's name could only be checked once the factory had returned, is deleted, because a model's factory now opens and provisions databases, which a duplicate engine must never reach (the duplicate would have run against the same data path). Names are nonempty, valid UTF-16, case-sensitive, and unique across models. `Context.GetEngine(name)` returns a borrowed reference, typed as the root base; the root's static extension `Context.GetEngine<TEngine>(name)` returns it as the model's engine (`SqlDatabaseEngine`, …).
+Root engine factories observe preceding engine registrations. They cannot depend on later registrations. Every engine is registered by name (owner decision 52 of 2026-10-09): a borrowed engine by its own `Name`, a factory by the name its registration gives, which the factory's product must match exactly (ordinal). A builder verb refuses a name already held by a `DatabaseEngineRegistration` in `Services`, so a duplicate is refused at Add; Build checks every registration's name again before any factory runs, which is where a duplicate registered through `builder.Services.Add<Model>Engine(...)` is refused, because a component integration cannot read the container; the nameless factory overload, whose product's name could only be checked once the factory had returned, is deleted, because a model's factory now opens and provisions databases, which a duplicate engine must never reach (the duplicate would have run against the same data path). Names are nonempty, valid UTF-16, case-sensitive, and unique across models. `Context.GetEngine(name)` returns a borrowed reference, typed as the root base; the root's static extension `Context.GetEngine<TEngine>(name)` returns it as the model's engine (`SqlDatabaseEngine`, …).
 
 ## Concrete types (concrete-types plan, phase 6, #1262)
 
@@ -339,12 +339,12 @@ The builder follows `WebApplicationBuilder`: every composition input is a regist
   root, so model packages can create one without a container reference. It carries the engine's
   name and either a borrowed engine or an ownership-transferring factory over
   `IDatabaseApplicationContext`. `AddEngine(engine)`, `AddEngine(name, factory)`, the root
-  `IDatabaseApplicationBuilder.AddEngine` shims (which every `builder.Add<Model>` verb calls) and
+  `IDatabaseApplicationBuilder.AddEngine` shims (which every `builder.Add<Model>Engine` verb calls) and
   the model packages' component integrations all register one. A factory registration of a
   `DatabaseEngineRegistration` is refused, because its name would be unknown until it ran, and
   `DatabaseEngine` itself is reserved: an engine is registered by name.
 - **Model verbs are component integrations too.** Each model package declares
-  `builder.Services.Add<Model>(name, configure)` in `src/Properties/ComponentIntegrations.cs` with
+  `builder.Services.Add<Model>Engine(name, configure)` in `src/Properties/ComponentIntegrations.cs` with
   the `Factory` template over a hidden `<Model>Components.CreateEngineRegistration(name, configure)`
   (`ComponentModel/`), because the engine name is a required argument (owner decision 39 of
   2026-10-10). The generator projects the verb into every compilation that references the model and
@@ -400,7 +400,7 @@ and other databases' provisioning progress. Enumeration observes cancellation ev
 
 The concrete `DatabaseApplicationBuilder.Build(CancellationToken cancellationToken = default)` passes
 its caller's token through the root application context and the concrete build context to engine
-factories; AddSql passes it into SQL Build. The host's
+factories; AddSqlEngine passes it into SQL Build. The host's
 shutdown wait and service lifecycle start after Build, so no runtime shutdown token exists here.
 Callers that need shutdown during Build provide their process-lifetime token. There is no new
 timeout or Hosting dependency on a model. Cancellation disposes owned products already built.

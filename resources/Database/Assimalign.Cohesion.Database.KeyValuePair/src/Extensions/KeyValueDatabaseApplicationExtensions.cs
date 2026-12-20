@@ -40,7 +40,7 @@ public static partial class KeyValueDatabaseApplicationExtensions
         /// built before it are disposed.
         /// </para>
         /// </remarks>
-        public IDatabaseApplicationBuilder AddKeyValue(string name, Action<KeyValueDatabaseEngineBuilder> configure)
+        public IDatabaseApplicationBuilder AddKeyValueEngine(string name, Action<KeyValueDatabaseEngineBuilder> configure)
         {
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentException.ThrowIfNullOrWhiteSpace(name);

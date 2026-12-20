@@ -624,7 +624,7 @@ public partial class CompileDatabaseSchemaTaskTests
         Directory.Exists(task.OutputDirectory).ShouldBeFalse();
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: the hosted AddSql shape declares its databases")]
+    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Compile schema: the hosted AddSqlEngine shape declares its databases")]
     public void Execute_WithHostedEngineVerb_ShouldReadTheEnclosingDatabaseName()
     {
         using var directory = new TemporaryDirectory();
@@ -1021,7 +1021,7 @@ public partial class CompileDatabaseSchemaTaskTests
 
             public static void Configure(IDatabaseApplicationBuilder builder)
             {
-                builder.AddSql("sample-sql", sql =>
+                builder.AddSqlEngine("sample-sql", sql =>
                 {
                     sql.Options.RootPath = "data";
                     sql.AddServer(server => { });

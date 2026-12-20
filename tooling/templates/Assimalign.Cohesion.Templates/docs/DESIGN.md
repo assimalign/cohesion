@@ -110,7 +110,7 @@ standalone and app scaffolds compiling against the shared listener without chang
 endpoints, schemas or application defaults.
 
 The two Database programs (the standalone `cohesion-database` and the app's `Acme.Database`) use the three composition levels of the engine extensibility design (B1,
-owner decisions 49 to 59 and 72 of 2026-10-09). `builder.AddSql("<engine>", sql => ...)` names the
+owner decisions 49 to 59 and 72 of 2026-10-09). `builder.AddSqlEngine("<engine>", sql => ...)` names the
 engine once; inside it, `sql.Options` holds the engine's values, `sql.AddServer(server =>
 server.Listen(...))` lets the model create the server (no cast to `SqlDatabaseEngine`), and
 `sql.AddDatabase("<database>", database => database.Schema(...))` declares the one database the
