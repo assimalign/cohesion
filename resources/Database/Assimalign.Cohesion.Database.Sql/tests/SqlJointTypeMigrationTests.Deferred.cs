@@ -487,7 +487,7 @@ public sealed partial class SqlJointTypeMigrationTests
         for (int mode = 0; mode < 2; mode++)
         {
             var image = storage.CaptureDurableImages();
-            await using var engine = await Builder(image).BuildAsync(guard.Token);
+            await using var engine = await DeferredCostBuilder(image).BuildAsync(guard.Token);
             var database = await engine.OpenDatabaseAsync("typed", guard.Token);
             var heap = Table(database);
             database.Coordinator.Checkpoint();

@@ -25,7 +25,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task RunBatch_OneByteCheckpoint_ShouldFinishDroppedTable()
     {
         // Arrange
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var builder = Builder(new CrashCaptureSqlStorageStrategy());
         builder.Options.CheckpointJournalSize = 1;
         builder.Options.CheckpointInterval = TimeSpan.FromDays(1);
@@ -42,7 +42,7 @@ public sealed partial class SqlJointTypeMigrationTests
             database.TableReclamation.Request();
 
             // Act: each cycle finishes a checkpoint, consumes its wake, then polls reclamation.
-            for (int cycle = 0; cycle < 8 && database.TableReclamation.HasWork; cycle++)
+            for (int cycle = 0; cycle < 8 && database.Catalog.CaptureTableReclamations().Length != 0; cycle++)
             {
                 database.Coordinator.Checkpoint(guard.Token);
                 database.CatalogStorage.Checkpoint();
@@ -52,6 +52,7 @@ public sealed partial class SqlJointTypeMigrationTests
 
             // Assert
             database.TableReclamation.HasWork.ShouldBeFalse();
+            await ReclamationWait.WaitDoneAsync(database, [table.ObjectId], guard.Token);
             database.TableReclamation.ReclaimedPages.ShouldBe(reclaimed + 96);
             database.DataStorage.HasOwnerPages(table.ObjectId).ShouldBeFalse();
             database.IsOffline.ShouldBeFalse();

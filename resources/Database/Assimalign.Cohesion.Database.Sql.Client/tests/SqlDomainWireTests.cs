@@ -181,7 +181,7 @@ public sealed class SqlDomainWireTests
         after.ShouldHaveSingleItem()["p"].ShouldBe(7L);
     }
 
-    private static CancellationToken Timeout(int seconds = 10) => SqlClientTestHarness.Timeout(seconds);
+    private static CancellationToken Timeout() => SqlClientTestHarness.Timeout();
 
     private static void Register(SqlTypeCollection types)
     {

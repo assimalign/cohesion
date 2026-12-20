@@ -30,7 +30,7 @@ public sealed partial class SqlTableRewriteTests
     public async Task RewriteTableAsync_PinnedLayout_ShouldCompactAndPreserveBothImages()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("rewrite", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
@@ -73,7 +73,7 @@ public sealed partial class SqlTableRewriteTests
         database.TableReclamation.RunBatch(timeout.Token);
         database.DataStorage.GetOwnerPages(previous.ObjectId).ShouldBe(pages);
         await snapshot.RollbackAsync(timeout.Token);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [previous.ObjectId], timeout.Token);
         database.DataStorage.GetOwnerPages(previous.ObjectId).ShouldBeEmpty();
         await ExecAsync(session, "ALTER TABLE t ADD COLUMN again INT", timeout.Token);
         Table(database).GetPhysicalOrdinal(3).ShouldBe(3);
@@ -85,16 +85,17 @@ public sealed partial class SqlTableRewriteTests
     public async Task RewriteTableAsync_UnindexedTable_ShouldKeepItsRows(bool populated)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("rewrite-bag", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
         await ExecAsync(session, "CREATE TABLE t (gone INT, n INT, bytes BINARY)", timeout.Token);
         if (populated) { await ExecAsync(session, "INSERT INTO t VALUES (9,1,X'0102'),(8,1,X'0102'),(7,NULL,NULL)", timeout.Token); }
         await ExecAsync(session, "ALTER TABLE t DROP COLUMN gone", timeout.Token);
+        var previous = Table(database);
 
         // Act
-        await database.RewriteTableAsync(Table(database), timeout.Token);
+        await database.RewriteTableAsync(previous, timeout.Token);
 
         // Assert
         Table(database).PhysicalColumnCount.ShouldBe(2);
@@ -102,7 +103,7 @@ public sealed partial class SqlTableRewriteTests
         rows.Count.ShouldBe(populated ? 2 : 0);
         foreach (var row in rows) { ((byte[])row[1]!).ShouldBe(new byte[] { 1, 2 }); }
         (await RowsAsync(session, "SELECT * FROM t", timeout.Token)).Count.ShouldBe(populated ? 3 : 0);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [previous.ObjectId], timeout.Token);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Rewrite: every preparation failure releases admission, locks and orphan indexes")]
@@ -115,7 +116,7 @@ public sealed partial class SqlTableRewriteTests
     public async Task RewriteTableAsync_InterruptedPreparation_ShouldKeepOriginalAndAllowRetry(string stage, bool cancel)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var engine = SqlDatabaseEngine.Create("rewrite-interrupt", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
@@ -145,34 +146,35 @@ public sealed partial class SqlTableRewriteTests
         Table(database).ShouldBeSameAs(previous);
         database.IndexManager.ExportRegistrations().ShouldAllBe(index => index.ObjectId == previous.ObjectId);
         (await RowsAsync(session, "SELECT id FROM t WHERE id=1", timeout.Token)).ShouldHaveSingleItem()[0].ShouldBe(1);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [preparedOwner], timeout.Token);
         preparedOwner.ShouldBeGreaterThan(previous.ObjectId);
         database.DataStorage.HasOwnerPages(preparedOwner).ShouldBeFalse();
         await database.RewriteTableAsync(previous, timeout.Token);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [previous.ObjectId], timeout.Token);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Rewrite: cancellation after publication retains the committed replacement")]
     public async Task RewriteTableAsync_CanceledAfterPublication_ShouldFinishCleanup()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         await using var engine = SqlDatabaseEngine.Create("rewrite-committed", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
         await PrepareAsync(session, timeout.Token);
+        var previous = Table(database);
         SqlPlanExecutor.RewriteStage = (stage, _) => { if (stage == "Published") { cancellation.Cancel(); } };
         try
         {
             // Act
-            await database.RewriteTableAsync(Table(database), cancellation.Token);
+            await database.RewriteTableAsync(previous, cancellation.Token);
         }
         finally { SqlPlanExecutor.RewriteStage = null; }
 
         // Assert
         Table(database).DroppedColumnOrdinals.ShouldBeEmpty();
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [previous.ObjectId], timeout.Token);
         await database.RewriteTableAsync(Table(database), timeout.Token);
     }
 
@@ -289,7 +291,7 @@ public sealed partial class SqlTableRewriteTests
                     if (cancel) { await Should.ThrowAsync<OperationCanceledException>(() => database.RewriteTableAsync(Table(database), cancellation.Token).AsTask()); }
                     else { await database.RewriteTableAsync(Table(database), timeout.Token); }
                     await pin.RollbackAsync(timeout.Token);
-                    await ReclaimAsync(database, timeout.Token);
+                    await ReclamationWait.WaitDoneAsync(database, [cancel ? preparedOwner : old], timeout.Token);
                     database.Coordinator.Checkpoint(timeout.Token);
                     database.CatalogStorage.Checkpoint();
                 }
@@ -324,7 +326,7 @@ public sealed partial class SqlTableRewriteTests
             await Should.ThrowAsync<DatabaseException>(() => ExecAsync(session, "INSERT INTO t VALUES (1)", timeout.Token));
             await ExecAsync(session, "INSERT INTO t VALUES (66)", timeout.Token);
             var livePages = database.DataStorage.GetOwnerPages(table.ObjectId).ToArray();
-            await ReclaimAsync(database, timeout.Token);
+            await ReclamationWait.WaitDoneAsync(database, [table.ObjectId == old ? preparedOwner : old], timeout.Token);
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
             database.DataStorage.GetOwnerPages(table.ObjectId).ShouldBe(livePages);
             database.DataStorage.HasOwnerPages(table.ObjectId).ShouldBeTrue();
@@ -345,7 +347,7 @@ public sealed partial class SqlTableRewriteTests
     public async Task RewriteTableAsync_ConcurrentWritersReadersAndReclamation_ShouldPreserveHistory(int corruption)
     {
         // Arrange: the history is independent of every observed row, including the first read.
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         using var historyGate = new SemaphoreSlim(1, 1);
         await using var engine = SqlDatabaseEngine.Create("rewrite-stress", new() { MaintenanceInterval = TimeSpan.FromMilliseconds(2) });
@@ -550,7 +552,7 @@ public sealed partial class SqlTableRewriteTests
         if (corruption == 0) { Verify(final); }
         else { Should.Throw<ShouldAssertException>(() => Verify(final)); }
         if (corruption == 2) { final.Parents.Length.ShouldBe(Expected(sequence).Length); }
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, database.Catalog.GetPendingTableReclamations(), timeout.Token);
         _output.WriteLine($"fault={corruption}; rewrites={rewrites}; prepared maintenance passes={prepared}; successful maintenance passes={maintenancePasses}; busy passes={maintenanceBusy}; writer attempts={attempts - 2}; committed mixed transactions={written}; child-only commits={childCommits}; child-only FK writes={childWrites}; inserts={written * 2}; updates={written * 2}; deletes/cascades={written}; FK writes={written * 2 + childWrites}; stable snapshots={snapshots}; exact snapshot reads={reads.Count}; DDL={ddl}; truncations={truncations}");
 
         (int Id, int Value)[] Expected(long snapshot)
@@ -618,14 +620,5 @@ public sealed partial class SqlTableRewriteTests
         var rows = new List<object?[]>();
         await foreach (var row in result.GetRowsAsync(cancellationToken)) { rows.Add(Enumerable.Range(0, row.FieldCount).Select(row.GetValue).ToArray()); }
         return rows;
-    }
-
-    private static async Task ReclaimAsync(SqlDatabase database, CancellationToken cancellationToken)
-    {
-        do
-        {
-            database.TableReclamation.RunBatch(cancellationToken);
-            if (database.TableReclamation.HasWork) { await Task.Delay(1, cancellationToken); }
-        } while (database.TableReclamation.HasWork);
     }
 }

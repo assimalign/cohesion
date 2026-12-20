@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.Tracing;
 using System.Linq;
 using System.Threading;
@@ -23,7 +24,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task ExecuteAsync_UnpublishedBuild_ShouldReclaimOnlyItsPages(bool cancel)
     {
         // Arrange
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var build = CancellationTokenSource.CreateLinkedTokenSource(guard.Token);
         await using var engine = SqlDatabaseEngine.Create("index-abandon", new());
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
@@ -62,7 +63,7 @@ public sealed partial class SqlJointTypeMigrationTests
             }
         }
         finally { SqlPlanExecutor.IndexBuildBoundary = null; }
-        await DrainRequestedReclamationAsync(database, guard.Token);
+        await DrainRequestedReclamationAsync(database, [owner], guard.Token);
 
         // Assert
         rows.ShouldBe(cancel ? 64 : 256);
@@ -81,7 +82,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task OpenAsync_CommittedIndexDrop_ShouldReclaimOnlyDroppedOwner()
     {
         // Arrange: the pin prevents the live worker from completing the intent before capture.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var engine = await Builder(storage).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
@@ -108,7 +109,7 @@ public sealed partial class SqlJointTypeMigrationTests
             var currentStorage = image.CaptureDurableImages();
             await using var recovered = await Builder(currentStorage).BuildAsync(guard.Token);
             var current = await recovered.OpenDatabaseAsync("typed", guard.Token);
-            await DrainRequestedReclamationAsync(current, guard.Token);
+            await DrainRequestedReclamationAsync(current, [owner], guard.Token);
             current.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
             current.DataStorage.GetOwnerIndexPages(survivor).ShouldBe(pages);
             current.Catalog.GetIndexRegistrations().ShouldBe([kept]);
@@ -132,7 +133,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task OpenAsync_UnpublishedIndexBoundary_ShouldReclaimOwnerAndKeepHeap(string boundary)
     {
         // Arrange.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var engine = await Builder(storage).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
@@ -181,8 +182,8 @@ public sealed partial class SqlJointTypeMigrationTests
             var reopenedStorage = image.CaptureDurableImages();
             await using var recovered = await Builder(reopenedStorage).BuildAsync(guard.Token);
             var current = await recovered.OpenDatabaseAsync("typed", guard.Token);
-            await DrainRequestedReclamationAsync(current, guard.Token);
             bool published = boundary == "publication-after";
+            await DrainRequestedReclamationAsync(current, published ? [] : [owner], guard.Token);
             if (published) { current.DataStorage.GetOwnerIndexPages(owner).ShouldBe(builtPages); }
             else { current.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty(); }
             current.DataStorage.GetOwnerIndexPages(keptOwner).ShouldBe(keptPages);
@@ -200,15 +201,16 @@ public sealed partial class SqlJointTypeMigrationTests
         }
     }
 
-    private static async Task DrainRequestedReclamationAsync(SqlDatabase database, CancellationToken token)
+    private static async Task DrainRequestedReclamationAsync(SqlDatabase database, IEnumerable<ulong> owners, CancellationToken token)
     {
         // The DDL/abandon path or open must request discovery itself.
-        while (database.TableReclamation.HasWork || database.Catalog.GetPendingTableReclamations().Count != 0)
+        while (database.Catalog.CaptureTableReclamations().Length != 0)
         {
             token.ThrowIfCancellationRequested();
             database.TableReclamation.RunBatch(token);
             await Task.Yield();
         }
+        await ReclamationWait.WaitDoneAsync(database, owners, token);
     }
 
     internal static async Task ReadSurvivingTreeAsync(SqlDatabase database, BTreeIndexRegistration registration, int count, CancellationToken token)

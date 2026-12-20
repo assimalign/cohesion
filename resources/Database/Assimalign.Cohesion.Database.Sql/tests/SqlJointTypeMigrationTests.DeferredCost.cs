@@ -233,7 +233,7 @@ public sealed partial class SqlJointTypeMigrationTests
                     // Include the complete replacement cost in both modes, including
                     // freeing old trees, before either final checkpoint is sampled.
                     phase = "reclamation";
-                    await DrainRequestedReclamationAsync(database, token);
+                    await DrainRequestedReclamationAsync(database, database.Catalog.GetPendingTableReclamations(), token);
                     phase = "final-data";
                     database.Coordinator.Checkpoint();
                     phase = "final-catalog";

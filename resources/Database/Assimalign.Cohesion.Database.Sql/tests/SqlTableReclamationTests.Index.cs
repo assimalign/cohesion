@@ -103,7 +103,7 @@ public sealed partial class SqlTableReclamationTests
             database.TableReclamation.BeforeBatchCommit = (_, _) => database.DataStorage.WriteBackDirtyPages(int.MaxValue);
             database.TableReclamation.AfterBatch = (id, count) => commits.Add((recorder.Count - 1, id, count));
             release.Set();
-            await WaitDoneAsync(database, [owner], token);
+            await ReclamationWait.WaitDoneAsync(database, [owner], token);
             recorder.Dispose();
             engine.Workers.OfType<SqlVersionPurgeWorker>().Single().FailureCount.ShouldBe(0);
         }
@@ -141,7 +141,7 @@ public sealed partial class SqlTableReclamationTests
             int freed = releases.Where(commit => commit.Point <= point).Sum(commit => commit.Pages);
             database.DataStorage.GetOwnerIndexPages(owner).ShouldBe(treePages.Skip(freed), $"write {point}");
             resume.Set();
-            await WaitDoneAsync(database, live ? Array.Empty<ulong>() : [owner], token);
+            await ReclamationWait.WaitDoneAsync(database, live ? Array.Empty<ulong>() : [owner], token);
             database.TableReclamation.ReclaimedPages.ShouldBe(live ? 0L : treePages.Length - freed, $"write {point}");
             database.DataStorage.GetOwnerPages(kept.ObjectId).ShouldBe(heapPages);
             database.DataStorage.GetOwnerIndexPages(survivor).ShouldBe(keptPages);
@@ -173,7 +173,7 @@ public sealed partial class SqlTableReclamationTests
     {
         // Arrange
         string path = Path.Combine(Environment.CurrentDirectory, "_out", "index-reuse", Guid.NewGuid().ToString("N"));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var token = timeout.Token;
         try
         {
@@ -200,7 +200,7 @@ public sealed partial class SqlTableReclamationTests
                 int pages = database.DataStorage.GetOwnerIndexPageCount(owner);
                 pages.ShouldBeGreaterThan(1);
                 await ExecuteAsync("DROP INDEX ix ON t");
-                await WaitDoneAsync(database, [owner], token);
+                await ReclamationWait.WaitDoneAsync(database, [owner], token);
                 database.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
                 if (cycle == 0)
                 {

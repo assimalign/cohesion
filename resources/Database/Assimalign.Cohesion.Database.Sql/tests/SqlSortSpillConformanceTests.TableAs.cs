@@ -372,7 +372,8 @@ public sealed partial class SqlSortSpillConformanceTests
         // Assert
         injected.ShouldBeTrue(); if (phase == "copy") { copied.ShouldBeGreaterThan(0); }
         database.Catalog.TryGetTable("dbo", "archive", out _).ShouldBeFalse(); database.IsOffline.ShouldBeFalse();
-        await ReclaimTableAsAsync(database, guard.Token); database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
+        await ReclaimTableAsAsync(database, [owner], guard.Token);
+        database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
         TempBytes(engine.TempSpace!).ShouldBe(0); Files(engine).ShouldBe(0);
         session.LastStatementMetrics!.HashMemoryBytes.ShouldBe(0); session.LastStatementMetrics.PlainSelectMemoryBytes.ShouldBe(0);
         (await session.ExecuteAsync("CREATE TABLE archive AS SELECT * FROM t ORDER BY id DESC")).AffectedCount.ShouldBe(4000);
@@ -428,11 +429,10 @@ public sealed partial class SqlSortSpillConformanceTests
         TempBytes(recovered.TempSpace!).ShouldBe(0); Files(recovered).ShouldBe(0);
     }
 
-    private static async Task ReclaimTableAsAsync(SqlDatabase database, CancellationToken token)
+    private static Task ReclaimTableAsAsync(SqlDatabase database, IEnumerable<ulong> owners, CancellationToken token)
     {
         database.TableReclamation.Request();
-        do { database.TableReclamation.RunBatch(token); if (database.TableReclamation.HasWork) { await Task.Delay(1, token); } }
-        while (database.TableReclamation.HasWork);
+        return ReclamationWait.WaitDoneAsync(database, owners, token);
     }
 
     private static async Task<RowValues[]> TableAsPhysicalRowsAsync(SqlDatabaseSession session, string table)

@@ -394,6 +394,7 @@ public sealed class SqlStorageOperationsTests
     public async Task DropTable_OfflineAfterCatalogCommit_ShouldRemainConfirmedAndResumeCleanup()
     {
         // Arrange: a table to drop, and a second database whose failed fsync supplies the offline error.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         const string name = "ddl";
         var strategy = new FaultInjectingJournalSqlStorageStrategy(durable: true);
         await using var engine = SqlDatabaseEngine.Create("sql-engine", QuietOptions(strategy));
@@ -426,17 +427,18 @@ public sealed class SqlStorageOperationsTests
             await release.Task;
             return true;
         }, durable: false).AsTask();
-        await entered.Task.WaitAsync(_timeout);
+        await entered.Task.WaitAsync(timeout.Token);
         await using var ddl = await database.CreateSessionAsync();
-        var drop = ddl.ExecuteAsync("DROP TABLE t").AsTask();
-        bool catalogCommitted = await Eventually(() => !database.Catalog.TryGetTable("dbo", "t", out _));
-        await drop.WaitAsync(_timeout);
+        ulong owner = database.Catalog.Tables.Single().ObjectId;
+        var drop = ddl.ExecuteAsync("DROP TABLE t", cancellationToken: timeout.Token).AsTask();
+        await drop.WaitAsync(timeout.Token);
+        bool catalogCommitted = !database.Catalog.TryGetTable("dbo", "t", out _);
         database.TableReclamation.ReclaimedPages.ShouldBe(0);
 
         // Act: storage goes offline after DROP returned; then release the old statement.
         database.DataStorage.TakeOffline(offlineError);
         release.SetResult();
-        await Record.ExceptionAsync(async () => await holding.WaitAsync(_timeout));
+        await Record.ExceptionAsync(async () => await holding.WaitAsync(timeout.Token));
         await Record.ExceptionAsync(async () => await database.Coordinator.RollbackAsync(holder));
         var reopened = await engine.OpenDatabaseAsync(name);
         await using var observer = await reopened.CreateSessionAsync();
@@ -444,7 +446,7 @@ public sealed class SqlStorageOperationsTests
         // Assert: the confirmed unpublication survived, with all outstanding space reclaimed.
         catalogCommitted.ShouldBeTrue();
         (await Scalar(observer, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = 't'")).ShouldBe(0L);
-        (await Eventually(() => !reopened.TableReclamation.HasWork)).ShouldBeTrue();
+        await ReclamationWait.WaitDoneAsync(reopened, [owner], timeout.Token);
         reopened.DataStorage.FreeSpaceMap.FreePageCount.ShouldBe(reopened.DataStorage.PageManager.PageCount - 2);
     }
 
