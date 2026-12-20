@@ -450,8 +450,10 @@ locks, events, constructors and module initializers, plus explicit consumer opt-
 Physical rewrites remove an existing default, emit TYPE without reverse compensation, restore
 the declared default and change nullability last. Compatible facets keep the full-definition
 statement; a separate default change follows it. Defaults compare canonical literals, preserving
-absent/NULL equivalence. Domains render declared names and effective metadata; only an engine
-validates registrations, casts and stored values. The golden corpus pins forward/compensation SQL
+absent/NULL equivalence. Domains render with their declared names and effective metadata.
+In a full definition, forward and rollback statements double-quote a type named `TYPE` in any
+case, preserving its spelling. The other action words cannot name a type.
+Only an engine validates registrations, casts and stored values. The golden corpus pins forward/compensation SQL
 and refusals, plus non-ALTER DDL using the shared type/identifier renderer. SDK files contain
 forward statements only and explain joint typed publication in their header (#1778).
 Applied-history rollback classification remains an engine responsibility before rendering (#1779).
