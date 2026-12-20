@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -157,26 +158,21 @@ internal static class SqlPersistedExpression
     /// </exception>
     internal static string LoadDefaultValue(string text, string subject)
     {
-        return Load(text, subject) switch
+        var expression = Load(text, subject);
+        if (SqlMigrationDefaultLiteral.LiteralOperand(expression) is { LiteralType: not SqlLiteralType.Null } literal)
         {
-            SqlLiteralExpression { LiteralType: not SqlLiteralType.Null } literal => literal.Value,
-            SqlUnaryExpression { Operator: SqlUnaryOperator.Negate,
-                Operand: SqlLiteralExpression { LiteralType: SqlLiteralType.Integer or SqlLiteralType.Float } numeric }
-                => "-" + numeric.Value,
-            _ => throw new SqlExecutionException(SqlExecutionException.DamagedDefinitionCode,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLoadNotLiteral, subject, text, DamagedCatalogHint)),
-        };
+            return expression is SqlUnaryExpression ? "-" + literal.Value : literal.Value;
+        }
+
+        throw new SqlExecutionException(SqlExecutionException.DamagedDefinitionCode,
+            string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.DefaultLoadNotLiteral, subject, text, DamagedCatalogHint));
     }
 
     /// <summary>Whether a DEFAULT is one literal, optionally preceded by one numeric minus.</summary>
     /// <param name="expression">The parsed default.</param>
     /// <returns>Whether the expression is a supported literal default.</returns>
     internal static bool IsDefaultLiteral(SqlExpression expression)
-        => expression is SqlLiteralExpression or SqlUnaryExpression
-        {
-            Operator: SqlUnaryOperator.Negate,
-            Operand: SqlLiteralExpression { LiteralType: SqlLiteralType.Integer or SqlLiteralType.Float },
-        };
+        => SqlMigrationDefaultLiteral.IsDefaultLiteral(expression);
 
     /// <summary>
     /// Binds a loaded expression to the row shape it is evaluated over: every column and

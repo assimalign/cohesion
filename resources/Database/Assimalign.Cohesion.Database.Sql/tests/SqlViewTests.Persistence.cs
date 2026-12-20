@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Shouldly;
@@ -14,6 +15,26 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlViewTests
 {
+    [Fact(DisplayName = "Cohesion Test [Sql] - View calls keep overload order across table arguments, joins, subqueries and set operands")]
+    public void Nodes_PersistedQuery_ShouldVisitCatalogCallsInBindingOrder()
+    {
+        // Arrange
+        var query = SqlQueryRequest.FromSql("""
+            WITH c AS (SELECT f_cte(1))
+            SELECT f_left(1)
+            FROM generate_series(f_arg(1), 2) AS g
+            JOIN f_rows(f_nested(3)) AS r ON f_join(1)
+            WHERE EXISTS (SELECT f_sub(1))
+            UNION ALL SELECT f_right(1)
+            """).Statement.SqlExpression.ShouldBeOfType<SqlSetOperationExpression>();
+
+        // Act
+        var calls = SqlViewQuery.Nodes(query).OfType<SqlFunctionCallExpression>().Select(call => call.FunctionName);
+
+        // Assert
+        calls.ShouldBe(["f_cte", "f_arg", "f_rows", "f_nested", "f_left", "f_join", "f_sub", "f_right"]);
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql] - Views: aggregate modifiers survive persisted round trips")]
     [InlineData("COUNT(DISTINCT id)", "3")]
     [InlineData("COUNT(ALL id)", "4")]

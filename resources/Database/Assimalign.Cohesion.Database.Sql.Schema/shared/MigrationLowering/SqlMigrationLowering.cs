@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 using Assimalign.Cohesion.Database.Language;
@@ -14,7 +15,7 @@ using ErrorMessages = Assimalign.Cohesion.Database.Sql.Schema.Internal.SqlMigrat
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
 /// <summary>
-/// Per-statement ALTER COLUMN lowering, shared without an engine dependency.
+/// Column definitions and ALTER COLUMN lowering shared by the SQL engine and the SDK.
 /// </summary>
 internal static partial class SqlMigrationLowering
 {
@@ -44,8 +45,8 @@ internal static partial class SqlMigrationLowering
             throw InvalidPayload(operation, "the previous and desired column definitions");
         }
         RequireMatchingName(operation, column.Name, "column");
-        DatabaseTypeInfo type = ResolveAlterColumnType(column, out string? domain);
-        DatabaseTypeInfo previousType = ResolveAlterColumnType(previous, out string? previousDomain);
+        DatabaseTypeInfo type = ResolveColumnType(column, out string? domain);
+        DatabaseTypeInfo previousType = ResolveColumnType(previous, out string? previousDomain);
         bool changesDefault = !string.Equals(canonicalDefault(column.DefaultLiteral),
             canonicalDefault(previous.DefaultLiteral), StringComparison.Ordinal);
         string table = RequireParent(operation);
@@ -145,7 +146,9 @@ internal static partial class SqlMigrationLowering
         => emit(operation, AlterColumn(RequireParent(operation), operation.Column!, canonicalDefault),
             AlterColumn(RequireParent(operation), operation.PreviousColumn!, canonicalDefault));
 
-    internal static DatabaseTypeInfo ResolveAlterColumnType(CompiledSchemaColumn column, out string? domain)
+    internal static DatabaseTypeInfo ResolveColumnType(CompiledSchemaColumn column, out string? domain,
+        Func<string, (DatabaseTypeInfo Storage, string? Domain)>? resolveDeclared = null,
+        Func<DatabaseType, string>? diagnosticName = null)
     {
         domain = null;
         RefuseUnsupportedColumn(column);
@@ -154,40 +157,74 @@ internal static partial class SqlMigrationLowering
             return new DatabaseTypeInfo(column.Type, column.MaxLength, column.Precision,
                 SqlTypeModifiers.NormalizeScale(column.Type, column.Precision, column.Scale));
         }
-        if (SqlTypeModifiers.TrySplit(declared, out string builtInName, out int? builtInFirst, out int? builtInSecond) &&
-            SqlTypeModifiers.GetError(builtInName, builtInFirst, builtInSecond, isDelimited: declared.TrimStart().StartsWith('"')) is null &&
-            SqlTypeNames.TryResolve(builtInName, builtInFirst, null, builtInSecond, out var storage))
+
+        DatabaseTypeInfo storage;
+        if (resolveDeclared is not null)
         {
-            if (storage.Type != column.Type && !(storage.Type == DatabaseType.Character && column.Type == DatabaseType.String))
+            (storage, domain) = resolveDeclared(declared);
+        }
+        else if (ResolveBuiltIn(declared, out _, out _) is { } builtIn)
+        {
+            storage = builtIn;
+        }
+        else
+        {
+            // A script has no catalog. A valid domain name carries the declaration's own
+            // spelling and bounds until provisioning binds it to a registered type.
+            if (!SqlTypeModifiers.TrySplit(declared, out string name, out int? first, out _) || first is not null)
             {
-                throw InvalidDefinition("CS02055", string.Format(CultureInfo.CurrentCulture,
-                    ErrorMessages.ProvisionerResolveColumnTypeDatabase2, column.Name, declared,
-                    DiagnosticTypeName(storage.Type), DiagnosticTypeName(column.Type)));
+                throw InvalidDefinition("CS03105", string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.ResolveAlterColumnTypeDatabase, column.Name, declared));
             }
-            return storage;
+            ValidateDomainName(name);
+            domain = name;
+            return new DatabaseTypeInfo(column.Type, column.MaxLength, column.Precision, column.Scale);
         }
 
-        // Script generation has no engine catalog. An engine-owned domain is compared by
-        // identity; its immutable bounds are validated when provisioning binds the schema.
-        if (!SqlTypeModifiers.TrySplit(declared, out string name, out int? first, out _) || first is not null)
+        if (storage.Type != column.Type && !(storage.Type == DatabaseType.Character && column.Type == DatabaseType.String))
         {
-            throw InvalidDefinition("CS03105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ResolveAlterColumnTypeDatabase, column.Name, declared));
+            diagnosticName ??= DiagnosticTypeName;
+            throw InvalidDefinition("CS02055", string.Format(CultureInfo.CurrentCulture,
+                ErrorMessages.ProvisionerResolveColumnTypeDatabase2, column.Name, declared,
+                diagnosticName(storage.Type), diagnosticName(column.Type)));
         }
-        ValidateDomainName(name);
-        domain = name;
-        return new DatabaseTypeInfo(column.Type, column.MaxLength, column.Precision, column.Scale);
+        return storage;
+    }
+
+    internal static DatabaseTypeInfo? ResolveBuiltIn(string text, out string name, out string? error)
+    {
+        if (!SqlTypeModifiers.TrySplit(text, out name, out int? first, out int? second))
+        {
+            error = SqlTypeModifiers.ArgumentShape;
+            return null;
+        }
+        error = SqlTypeModifiers.GetError(name, first, second, isDelimited: text.TrimStart().StartsWith('"'));
+        return error is null && SqlTypeNames.TryResolve(name, first, null, second, out var storage) ? storage : null;
     }
 
     internal static string AlterColumn(string tableName, CompiledSchemaColumn column, Func<string?, string?> canonicalDefault)
     {
         var builder = new StringBuilder($"ALTER TABLE {QualifiedTable(tableName)} ALTER COLUMN ");
-        builder.Append(Identifier(column.Name)).Append(' ').Append(TypeName(column, afterAlterColumn: true))
-            .Append(column.IsNullable ? " NULL" : " NOT NULL");
+        AppendColumn(builder, column, canonicalDefault, afterAlterColumn: true);
+        return builder.Append(';').ToString();
+    }
+
+    internal static void AppendColumn(StringBuilder builder, CompiledSchemaColumn column,
+        Func<string?, string?> canonicalDefault, CompiledSchemaKey? primaryKey = null, bool afterAlterColumn = false)
+    {
+        builder.Append(Identifier(column.Name)).Append(' ').Append(TypeName(column, afterAlterColumn));
+
+        // Composite keys are declared at table level. Every key column is still required.
+        bool isPrimaryKey = primaryKey?.Columns.Contains(column.Name, StringComparer.OrdinalIgnoreCase) == true;
+        if (isPrimaryKey && primaryKey!.Columns.Count == 1)
+        {
+            builder.Append(" PRIMARY KEY");
+        }
+        builder.Append(column.IsNullable && !isPrimaryKey ? " NULL" : " NOT NULL");
         if (column.DefaultLiteral is not null)
         {
             builder.Append(" DEFAULT ").Append(canonicalDefault(column.DefaultLiteral) ?? "NULL");
         }
-        return builder.Append(';').ToString();
     }
 
     internal static string AlterColumnType(string tableName, CompiledSchemaColumn column)
@@ -278,7 +315,7 @@ internal static partial class SqlMigrationLowering
             ? unboundedName
             : $"{sizedName}({maxLength.Value.ToString(CultureInfo.InvariantCulture)})";
 
-    private static string QualifiedTable(string tableName)
+    internal static string QualifiedTable(string tableName)
         => $"{SqlNamespaceNames.Default}.{Identifier(tableName)}";
 
     internal static string Identifier(string value)
@@ -313,7 +350,8 @@ internal static partial class SqlMigrationLowering
         }
         return requiresQuotes ? "\"" + value + "\"" : value;
     }
-    private static void ValidateDomainName(string name)
+
+    internal static void ValidateDomainName(string name)
     {
         if (name.Length == 0 || !(char.IsAsciiLetter(name[0]) || name[0] == '_'))
         {
@@ -332,7 +370,7 @@ internal static partial class SqlMigrationLowering
 
     // SQL has already lexed a delimited name, so punctuation is part of its value.
     // Native registrations keep the ASCII name contract the typed schema consumes.
-    private static void ValidateSqlDomainName(string name)
+    internal static void ValidateSqlDomainName(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (name.ToUpperInvariant() is "SERIAL" or "BIGSERIAL" or "SMALLSERIAL")
@@ -347,14 +385,14 @@ internal static partial class SqlMigrationLowering
                 throw new ArgumentException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RulesValidateSqlDomainNameArgument, name), nameof(name));
             }
         }
-        foreach (string reserved in new[] { "SOME", "LOCALTIME", "LOCALTIMESTAMP" })
+        foreach (string reserved in (ReadOnlySpan<string>)["SOME", "LOCALTIME", "LOCALTIMESTAMP"])
         {
             if (string.Equals(reserved, name, StringComparison.OrdinalIgnoreCase))
             {
                 throw new ArgumentException(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.RulesValidateSqlDomainNameArgument2, name), nameof(name));
             }
         }
-        foreach (string pseudo in new[] { "ANY", "ANYELEMENT", "ANYNUMERIC" })
+        foreach (string pseudo in (ReadOnlySpan<string>)["ANY", "ANYELEMENT", "ANYNUMERIC"])
         {
             if (string.Equals(pseudo, name, StringComparison.OrdinalIgnoreCase))
             {

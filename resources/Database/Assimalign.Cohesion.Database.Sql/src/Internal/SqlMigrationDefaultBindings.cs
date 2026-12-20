@@ -29,3 +29,9 @@ internal static class SqlMigrationDefaultBindings
     internal static string CanonicalizeLiteral(SqlExpression expression)
         => SqlPersistedExpression.Canonicalize(expression, ModelErrorMessages.CompiledDefaultSubject);
 }
+
+internal static partial class SqlPersistedExpressionWalk
+{
+    static partial void BindTableFunctions(ref Func<string, bool>? isRegistered)
+        => isRegistered = SqlTableFunctions.IsRegistered;
+}

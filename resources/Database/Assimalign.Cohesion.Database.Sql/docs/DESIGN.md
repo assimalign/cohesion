@@ -9606,17 +9606,28 @@ The single function guard in each engine's execution-conformance suite requires 
 for every declared name and rejects evidence for undeclared names. OQL's
 [temporary exemptions were removed by #1126](../../Assimalign.Cohesion.Database.Documents.Language/docs/DESIGN.md#function-declaration-and-diagnostic-delivery-1103).
 
-## Shared ALTER COLUMN migration text (#1756)
+## Shared migration lowering
 
-Database.Sql compiles Sql.Schema's stateless shared/MigrationLowering module and Sql.Language's
-shared Types module; the shared Defaults module is compiled by Sql.Schema and SDK Tasks.
-MigrationLowering owns ALTER COLUMN phase order, rewrite classification and statement text in
-this engine and SDK Tasks, and type/identifier rendering for all engine DDL. ALTER DEFAULT
-admission shares scalar-carrier parsing, literal-only and persisted-sequence refusals. The engine
-binding keeps its exception carriers, diagnostics and literal tree round trip. The SDK binding
-raises `DatabaseException` with the same SQL diagnostic codes and requires a render fixed point after ceiling
-reparsing. Both consumers parse forward and rollback statements at the ceiling. SDK files contain
-forward statements only and a joint-publication header, without an engine reference.
+Database.Sql and Sdk.Database.Tasks compile Sql.Schema's stateless `shared/MigrationLowering`
+module and Sql.Language's shared Types module. Each assembly binds its own diagnostic resources.
+Both writers use the same ALTER COLUMN phase order, rewrite classification and SQL. The engine's
+CREATE TABLE and ADD COLUMN use the same column writer as full ALTER COLUMN definitions.
+A single-column primary key renders inline. Composite keys render at table level, and every
+key column is required. A type named `TYPE` needs quotes immediately after ALTER COLUMN.
+
+Provisioning, reconciliation and script generation share compiled DEFAULT admission and
+canonical text. The engine checks that the literal parses back to the same tree. The SDK
+checks that rendering the reparsed literal gives the same text. `SqlPersistedExpressionWalk`
+visits query and expression nodes in persisted overload order. A table function's arguments
+are visited even when the function itself has no catalog slot. The engine supplies its registry
+at that lookup so the recursive iterators carry no delegate. `SqlPlanner.Children` delegates
+directly to the same operand enumeration.
+
+Column resolution shares built-in spellings, bounds, member storage checks and domain-name
+rules. The engine supplies its live catalog for registered names, domain bounds, enum refusals
+and catalog diagnostics. A portable script uses the domain spelling and bounds in the declaration.
+Both writers parse forward and rollback statements at the nesting ceiling. SDK files contain
+forward statements only and a joint-publication header.
 
 `SqlMigrationScriptGenerator.Generate` and the SDK writer emit `ALTER COLUMN ... TYPE`
 without a conversion expression. Both require a built-in assignment path and refuse the
@@ -9627,8 +9638,8 @@ Joint publication defers this check to the planner. It uses the engine's full ca
 so it can apply a change that requires an application assignment cast.
 
 The golden corpus pins forward/compensation SQL and refusals, including domains, DEFAULT-only
-changes and non-ALTER DDL. Differential readers, type resolution and structural persisted-node
-walk checks pin the engine's separate helpers to the shared rules. The shared-source guard checks
+changes and non-ALTER DDL. Behavior tests cover canonical literals, refusal codes, type resolution
+and persisted call order. The shared-source guard checks
 schema modules for static classes, const fields, expression-bodied static properties, locks,
 events, constructors and module initializers, alongside explicit consumer opt-ins.
 
