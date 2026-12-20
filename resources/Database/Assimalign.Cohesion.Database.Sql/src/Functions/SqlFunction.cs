@@ -161,6 +161,9 @@ public abstract class SqlFunction
     /// <summary>Gets the parameter types without the read-only wrapper.</summary>
     internal ReadOnlySpan<SqlType> ParameterTypes => _parameters;
 
+    // Native MIN/MAX allow an unknown input. Scalar built-ins supply their own result rules.
+    internal bool HasPolymorphicResult => ReturnType.IsPseudo && ResultRule == SqlResultRule.Declared && this is not SqlExtremumFunction;
+
     /// <summary>
     /// Gets the storage type each argument of a function with a fixed number of parameters converts
     /// to before the call, <see cref="DatabaseType.Null"/> for a pseudo-type; null when every parameter

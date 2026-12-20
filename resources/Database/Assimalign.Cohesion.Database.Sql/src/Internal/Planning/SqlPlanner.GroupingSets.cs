@@ -46,9 +46,10 @@ internal sealed partial class SqlPlanner
                 SqlFunctionCallExpression call when IsAggregate(call) => call.FunctionName.ToLowerInvariant(),
                 _ => $"column{projections.Count + 1}",
             });
-            var type = GroupExpressionType(column.Expression, columns, evaluator);
+            var type = evaluator.ProjectionType(column.Expression);
             projections.Add(new SqlProjection(name, null, column.Expression, type)
             {
+                HasUnresolvedResult = evaluator.HasUnresolvedResult(column.Expression),
                 HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression ||
                     column.Expression is SqlFunctionCallExpression namedCall && IsAggregate(namedCall),
                 HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&

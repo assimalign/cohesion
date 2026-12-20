@@ -65,9 +65,10 @@ internal sealed partial class SqlPlanner
                 SqlFunctionCallExpression call when IsAggregate(call) => call.FunctionName.ToLowerInvariant(),
                 _ => $"column{projections.Count + 1}",
             });
-            var type = GroupExpressionType(column.Expression, columns, evaluator);
+            var type = evaluator.ProjectionType(column.Expression);
             projections.Add(new SqlProjection(name, null, column.Expression, type)
             {
+                HasUnresolvedResult = evaluator.HasUnresolvedResult(column.Expression),
                 HasOutputName = column.Alias is not null || column.Expression is SqlColumnReferenceExpression ||
                     column.Expression is SqlFunctionCallExpression namedCall && IsAggregate(namedCall),
                 HasSynthesizedName = column.Alias is null && column.Expression is SqlColumnReferenceExpression inheritedName &&
@@ -499,98 +500,6 @@ internal sealed partial class SqlPlanner
                 _ = value;
             }
         }
-    }
-
-    /// <summary>Declares aggregate result types even when no source rows exist.</summary>
-    private DatabaseType GroupExpressionType(SqlExpression expression, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator evaluator)
-    {
-        RuntimeHelpers.EnsureSufficientExecutionStack();
-        if (evaluator.IsBoundValue(expression) && (expression is not SqlFunctionCallExpression call || !IsAggregate(call)))
-        { return evaluator.StaticTypeOf(expression); }
-        return GroupExpressionTypeCore(expression, columns, evaluator);
-    }
-
-    private DatabaseType GroupExpressionTypeCore(SqlExpression expression, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator evaluator) => expression switch
-    {
-        SqlWindowExpression window => evaluator.WindowType(window),
-        SqlColumnReferenceExpression column => evaluator.ColumnMetadata(column).Type.Type,
-        SqlSubqueryExpression or SqlExistsExpression or SqlQuantifiedComparisonExpression or SqlInExpression { Subquery: not null }
-            when _subqueryTypes.TryGetValue(expression, out var subqueryType) => subqueryType,
-        SqlCollateExpression collate => GroupExpressionType(collate.Operand, columns, evaluator),
-        SqlJsonFunctionExpression json => evaluator.JsonReturning(json).Storage.Type,
-        SqlArrayExpression => DatabaseType.Array,
-        SqlArraySubscriptExpression subscript => evaluator.StaticTypeOf(subscript),
-        SqlCastExpression cast => cast.TargetTypeInfo?.Type ?? ResolveCastTarget(cast, _functions.Types).Storage.Type,
-        SqlParameterExpression parameter => GroupValueType(evaluator.Evaluate(parameter, [])),
-        SqlLiteralExpression literal => literal.LiteralType switch
-        {
-            SqlLiteralType.Integer => DatabaseType.Int64,
-            SqlLiteralType.Float => DatabaseType.Decimal,
-            SqlLiteralType.String => DatabaseType.String,
-            SqlLiteralType.Boolean => DatabaseType.Boolean,
-            _ => SqlTypedLiteral.StorageType(literal.LiteralType) ?? DatabaseType.Null,
-        },
-        SqlNextValueExpression => DatabaseType.Int64,
-        SqlFunctionCallExpression call when SqlSequenceExecution.IsFunction(call.FunctionName) => DatabaseType.Int64,
-        SqlFunctionCallExpression call when call.FunctionName.Equals("NULLIF", StringComparison.OrdinalIgnoreCase)
-            => GroupExpressionType(call.Arguments[0], columns, evaluator),
-        SqlFunctionCallExpression call when SqlStandardLibrary.IsEvaluatorForm(call.FunctionName) => evaluator.StaticCallType(call),
-        SqlFunctionCallExpression call when IsGrouping(call) => DatabaseType.Int32,
-        SqlFunctionCallExpression call => CallResultType(call, columns, evaluator),
-        SqlUnaryExpression { Operator: SqlUnaryOperator.Not } => DatabaseType.Boolean,
-        // Unary plus returns its operand unchanged; only negation widens exact integers.
-        SqlUnaryExpression { Operator: SqlUnaryOperator.Plus } plus => GroupExpressionType(plus.Operand, columns, evaluator),
-        SqlUnaryExpression { Operator: SqlUnaryOperator.BitwiseNot or SqlUnaryOperator.QueryNot } unary => evaluator.StaticTypeOf(unary),
-        SqlUnaryExpression unary => GroupExpressionType(unary.Operand, columns, evaluator) switch
-        {
-            DatabaseType.Int8 or DatabaseType.Int16 or DatabaseType.Int32 or DatabaseType.Int64 => DatabaseType.Int64,
-            DatabaseType.Float32 => DatabaseType.Float64,
-            var type => type,
-        },
-        SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.DoublePipe or SqlBinaryOperator.DoubleAmpersand
-            or SqlBinaryOperator.QueryPhrase => evaluator.StaticTypeOf(binary),
-        SqlBinaryExpression binary when binary.Operator is SqlBinaryOperator.Add or SqlBinaryOperator.Subtract
-            or SqlBinaryOperator.Multiply or SqlBinaryOperator.Divide or SqlBinaryOperator.Modulo
-            => SqlExpressionEvaluator.ArithmeticType(binary.Operator, GroupExpressionType(binary.Left, columns, evaluator), GroupExpressionType(binary.Right, columns, evaluator)),
-        SqlBinaryExpression json when SqlJsonAccess.IsOperator(json.Operator)
-            => evaluator.StaticTypeOf(json),
-        SqlBinaryExpression bitwise when SqlBitwise.IsBinary(bitwise.Operator)
-            => evaluator.StaticTypeOf(bitwise),
-        SqlLogicalExpression or SqlBinaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression or SqlInExpression or SqlQuantifiedComparisonExpression
-            or SqlQuantifiedArrayComparisonExpression or SqlLikeExpression => DatabaseType.Boolean,
-        SqlCaseExpression conditional => evaluator.StaticTypeOf(conditional),
-        _ => DatabaseType.Null,
-    };
-
-    /// <summary>
-    /// A call's declared output type: the result type of the overload it resolves to, a polymorphic
-    /// result typed from the arguments' output types (<c>UPPER(name)</c> is text, <c>MAX(amount)</c>
-    /// has the amount's type). A call outside the catalog keeps
-    /// the type of its first argument, as before.
-    /// </summary>
-    private DatabaseType CallResultType(SqlFunctionCallExpression call, IReadOnlyList<SqlCatalogColumn> columns,
-        SqlExpressionEvaluator evaluator)
-    {
-        var types = new DatabaseType[call.Arguments.Count];
-        for (int index = 0; index < types.Length; index++)
-        {
-            types[index] = GroupExpressionType(call.Arguments[index], columns, evaluator);
-        }
-
-        SqlFunction? function;
-        try
-        {
-            function = evaluator.ResolveFunction(call);
-        }
-        catch (SqlEvaluationException)
-        {
-            function = null;
-        }
-
-        return function is not null ? SqlFunctionResolver.ResultType(function, types)
-            : types.Length > 0 ? types[0] : DatabaseType.Null;
     }
 
     /// <summary>Preserves parameter type metadata without reflection.</summary>

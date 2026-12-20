@@ -2561,8 +2561,10 @@ parameter types. Among the overloads whose count matches, the planner chooses th
 the arguments' types fit best: an exact type, then an implicit widening along INT8 →
 INT16 → INT32 → INT64 → DECIMAL → DOUBLE (nothing converts to or from text, and REAL does
 not widen), then a polymorphic overload. An integer literal has the smallest of INTEGER
-and BIGINT that holds it; a NULL literal, a NULL parameter and a grouped value match any
-type. A call no overload's types accept also reports `CS01006`, and one that several
+and BIGINT that holds it. A NULL literal or NULL parameter matches any type.
+A grouping key or aggregate result keeps its source type. CASE and COALESCE supply
+their common result type to overload selection in scalar queries, grouped projections,
+HAVING, ORDER BY and windows over groups. A call no overload's types accept also reports `CS01006`, and one that several
 accept equally well reports `CS01008` (SQLSTATE 42725); a `CAST` on an argument
 chooses. Both are raised while planning:
 
@@ -5630,25 +5632,19 @@ can retain Null metadata. A string literal paired with a number or Boolean can
 fail the comparability check with CS01006.
 
 Parameters take their type from their value. A NULL-valued parameter is untyped,
-like PostgreSQL's unknown. An application polymorphic call whose result depends only on
-untyped parameters stays unresolved and refuses with CS02080. PostgreSQL refuses an untyped
-parameter in that position with 42804, regardless of its eventual value. CAST(@p AS BIGINT)
-types the parameter independently of its value and resolves the polymorphic result.
-Unresolved polymorphic result alternatives of application functions and parameters with
-unsupported CLR values refuse at planning with CS02080, rather than adopting a type and
-failing at a row. Within one expression, this source check looks through wrappers that
-return their argument's value in its type: COLLATE, NULLIF's first operand, nested CASE and
-COALESCE, unary + and -, DATE_TRUNC's temporal argument, and native MIN/MAX arguments.
-Reading a completed grouping slot or a window call does not bypass the source check.
-Scalar subqueries, derived-table/view/CTE columns and output aliases form query boundaries.
-A Null-typed value crossing one of these boundaries adopts the common type and can
-fail at a row with CS02011 when its runtime family cannot convert implicitly. For example,
-a DOUBLE value in such a column cannot adopt INTEGER in COALESCE(v,0). These boundaries do
-not add planning refusal sources; PostgreSQL refuses the unresolved inner polymorphic call
-with 42804.
-Integer arithmetic and ROUND, FLOOR, CEIL, CEILING, POWER and MOD type an unresolved
-application polymorphic operand by their own rules, so its value can fail the common-type
-conversion at a row with CS02011; PostgreSQL refuses the inner call with 42804.
+like PostgreSQL's unknown. A typed ANYELEMENT argument determines an application
+function's polymorphic result type. For example, CAST(@p AS BIGINT) supplies BIGINT
+even when @p is NULL. With no typed element argument the result stays unresolved.
+A common-type expression containing such a result refuses at planning with CS02080
+(PostgreSQL 42804), including in a skipped branch. Unsupported CLR parameter values
+in alternatives also refuse with CS02080.
+
+The planner retains an unresolved result through computed expressions, including
+arithmetic, ROUND, FLOOR, CEIL, CEILING, POWER and MOD. It also follows the result
+through grouping and window slots, scalar subqueries, derived tables, CTEs, views
+and output aliases. A built-in's own result type cannot supply the missing argument
+type of an inner application call.
+
 COALESCE(NULL * TRUE,2) returns INTEGER 2 here versus PostgreSQL 42883.
 Scalar subqueries, derived columns and native MIN/MAX can supply an untyped NULL.
 COALESCE((SELECT NULL),2), COALESCE(v,2) FROM (SELECT NULL AS v) q,
@@ -5677,8 +5673,9 @@ including skipped alternatives: invalid numeric/Boolean text is CS02022 (22P02),
 numeric value outside the selected type is CS02002 (22003). Each alternative converts at
 its own node before an enclosing cast, function, comparison, grouping key or ordering key.
 Overload selection, native function arguments and result metadata use the resolved type.
-An application function returning text under a numeric declaration fails the implicit
-conversion with CS02011 in both plain and grouped queries.
+A typed NULL can determine a numeric output type for a function called on NULL input.
+If the function returns text, the implicit conversion fails with CS02011 in plain
+queries, grouped queries and grouping sets, including after spill.
 
 Creation binds column DEFAULTs, table/domain CHECKs, view bodies, SQL function bodies and
 partial-index predicates before publication. Thus CREATE TABLE defaulted

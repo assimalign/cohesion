@@ -9,6 +9,7 @@ using Xunit;
 
 using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Sql.Catalog;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -245,6 +246,38 @@ public sealed partial class SqlCommonTypeTests
                 .ShouldBe([DatabaseType.Int64, DatabaseType.Decimal]);
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, recursive: true); } }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Stored alternative expressions fail on use if a native result loses its element type")]
+    public async Task Open_StoredPolymorphicAlternative_ShouldIsolateInvalidDefinition()
+    {
+        // Arrange. Keep the parameter signature while changing the registration's result rule.
+        var storage = new CrashCaptureSqlStorageStrategy();
+        var original = SqlDatabaseEngine.CreateBuilder("stored-alternatives");
+        original.Options.StorageStrategy = storage;
+        original.Functions.Add(new HashUnprovedResultFunction(false));
+        const string expression = "COALESCE(ROUND(unproved_result(1,NULL)),0)";
+        await using (var engine = await original.BuildAsync())
+        {
+            await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
+            await Execute(session, $"CREATE VIEW v AS SELECT {expression} AS n");
+            await Execute(session, $"CREATE FUNCTION f() RETURNS NUMERIC VOLATILE RETURN {expression}");
+            (await SqlPredicateExecutionTests.RowsAsync(session, "SELECT n,f() FROM v")).ShouldBe(new object?[][] { [1m, 1m] });
+        }
+        var next = SqlDatabaseEngine.CreateBuilder("stored-alternatives");
+        next.Options.StorageStrategy = storage.CaptureDurableImages();
+        next.Functions.Add(new HashUnprovedResultFunction(true));
+
+        // Act
+        await using var reopened = await next.BuildAsync();
+        await using var reader = await (await reopened.OpenDatabaseAsync("db")).CreateSessionAsync();
+        var view = await Should.ThrowAsync<DatabaseException>(() => Execute(reader, "SELECT n FROM v"));
+        var function = await Should.ThrowAsync<DatabaseException>(() => Execute(reader, "SELECT f()"));
+
+        // Assert
+        view.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02080");
+        function.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
+        (await SqlPredicateExecutionTests.RowsAsync(reader, "SELECT 1")).ShouldBe(new object?[][] { [1L] });
     }
 
     private static async Task Execute(SqlDatabaseSession session, string sql)
