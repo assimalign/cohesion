@@ -6909,6 +6909,8 @@ which a `CAST` raises too, with an empty table). Plain columns and domain base t
 use the same bounds, described next. A native domain's name is an ASCII identifier. SQL-defined
 domains and functions may use delimited names containing punctuation, such as `"positive.type:amount"`.
 Function parameters, results, columns and CAST targets resolve the same domain name ignoring case.
+In a full `ALTER COLUMN` definition, double-quote a type named `TYPE` in any case, as in
+`ALTER COLUMN Value "Type" NULL`. The other action words cannot name a type.
 
 ## Type modifiers at declaration (#1438)
 

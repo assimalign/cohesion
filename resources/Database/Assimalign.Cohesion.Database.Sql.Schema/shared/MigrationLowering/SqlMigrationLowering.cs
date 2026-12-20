@@ -13,7 +13,9 @@ using ErrorMessages = Assimalign.Cohesion.Database.Sql.Schema.Internal.SqlMigrat
 // lowering keeps its owning schema namespace in the engine and SDK task assemblies.
 namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
-/// <summary>Per-statement ALTER COLUMN lowering, shared without an engine dependency.</summary>
+/// <summary>
+/// Per-statement ALTER COLUMN lowering, shared without an engine dependency.
+/// </summary>
 internal static partial class SqlMigrationLowering
 {
     // The caller owns literal parsing and its diagnostic carrier. No callbacks or state are retained.
@@ -155,7 +157,7 @@ internal static partial class SqlMigrationLowering
     internal static string AlterColumn(string tableName, CompiledSchemaColumn column, Func<string?, string?> canonicalDefault)
     {
         var builder = new StringBuilder($"ALTER TABLE {QualifiedTable(tableName)} ALTER COLUMN ");
-        builder.Append(Identifier(column.Name)).Append(' ').Append(TypeName(column))
+        builder.Append(Identifier(column.Name)).Append(' ').Append(TypeName(column, afterAlterColumn: true))
             .Append(column.IsNullable ? " NULL" : " NOT NULL");
         if (column.DefaultLiteral is not null)
         {
@@ -174,7 +176,7 @@ internal static partial class SqlMigrationLowering
         => $"ALTER TABLE {QualifiedTable(tableName)} ALTER COLUMN {Identifier(column.Name)} " +
             (column.DefaultLiteral is null ? "DROP DEFAULT;" : $"SET DEFAULT {canonicalDefault(column.DefaultLiteral) ?? "NULL"};");
 
-    internal static string TypeName(CompiledSchemaColumn column)
+    internal static string TypeName(CompiledSchemaColumn column, bool afterAlterColumn = false)
     {
         RefuseUnsupportedColumn(column);
         if (column.CustomType is { } declared)
@@ -186,6 +188,13 @@ internal static partial class SqlMigrationLowering
                 !SqlTypeModifiers.IsTypeName(name) || (second is not null && first is null))
             {
                 throw InvalidDefinition("CS03105", string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.StatementRendererTypeNameDatabase, column.Name, declared));
+            }
+
+            // IsAlterColumnDefinition reads bare TYPE as an action after the column name.
+            // The domain-name validators reserve the other actions SET, DROP, ADD and RESTART.
+            if (afterAlterColumn && name.Equals("TYPE", StringComparison.OrdinalIgnoreCase))
+            {
+                name = $"\"{name}\"";
             }
 
             return first is null
