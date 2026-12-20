@@ -335,6 +335,17 @@
 	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema/tests/">
 		<Project Path="Assimalign.Cohesion.Database.Sql.Schema/tests/Assimalign.Cohesion.Database.Sql.Schema.Tests.csproj" />
 	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema.Migrations/" />
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/">
+		<File Path="Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md" />
+		<File Path="Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/OVERVIEW.md" />
+	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema.Migrations/src/">
+		<Project Path="Assimalign.Cohesion.Database.Sql.Schema.Migrations/src/Assimalign.Cohesion.Database.Sql.Schema.Migrations.csproj" />
+	</Folder>
+	<Folder Name="/Database/Models/Sql/Assimalign.Cohesion.Database.Sql.Schema.Migrations/tests/">
+		<Project Path="Assimalign.Cohesion.Database.Sql.Schema.Migrations/tests/Assimalign.Cohesion.Database.Sql.Schema.Migrations.Tests.csproj" />
+	</Folder>
 	<Folder Name="/Database/Core/Assimalign.Cohesion.Database.Storage/">
 		<File Path="Assimalign.Cohesion.Database.Storage/README.md" />
 	</Folder>

@@ -2,6 +2,35 @@
 
 Compiled columns and domains with vector storage fail validation with `UnsupportedType`.
 
+## Planning a forward-only script
+
+`SqlSchemaMigrationPlanner.PlanForScript` uses the same document diff, safety classifications
+and destructive opt-in as `Plan`. It ignores changes to surviving column positions. The
+[SQL schema migrations add-on](../../Assimalign.Cohesion.Database.Sql.Schema.Migrations/docs/DESIGN.md)
+records a new hash even for an empty operation list. Physical column positions determine
+`SELECT *` and `INSERT` without a column list. Specify the columns explicitly to keep fresh
+and upgraded installations equivalent. The joint path and SDK export still use `Plan`.
+
+The optional statement receiver keeps the source and desired hashes and ordered operations
+available as a normal migration plan. The renderer validates the entire plan before invoking
+the receiver. One ALTER operation can lower to several statements. The renderer preserves
+named primary keys, emits CREATE and DROP DOMAIN, and can add a key to a table without one.
+Dropping or replacing a key, redefining a domain under its own name, principals and grants
+fail before emission. Required additions need a non-null literal default.
+
+The scheduler discovers foreign keys whose columns change type or whose parent unique index
+will be replaced. It suspends and rebuilds them even if the declaration is unchanged. A stable
+topological order prefers new domains, tables, nullable additions and independent checks.
+Prerequisite removals precede type changes, required additions and replacements. Dependent
+indexes, checks, keys and references follow their prerequisites. Other constraint and index
+removals precede column and table drops. Unused domains drop last. Edges between successive
+additions preserve their relative declaration order even when their nullability differs.
+
+Identifier and type rendering, assignment admission, ALTER COLUMN sequencing, and scalar
+validation use shared source. This assembly never opens a database. Record assembly and
+receipt reconciliation belong to the add-on. Only the SQL engine binds statements to
+live objects and validates existing rows.
+
 ## TYPE migration safety (#1447, SQ-A3)
 
 Same-name domain changes compare their effective storage facets on every referring column.
@@ -10,7 +39,7 @@ REAL to DOUBLE and same-type facets preserving the entire source range can be Sa
 length, precision or scale, rounding and every unproven conversion require destructive opt-in.
 Domain conversions remain conservative, including schema-declared domains: the engine can retain
 application casts that this assembly cannot inspect. Metadata-only changes keep their existing policy.
-The planner retains its destructive opt-in refusal. Runtime Build additionally classifies
+The planner retains its destructive opt-in refusal. The joint engine path additionally classifies
 applied-schema history: an earlier FirstAppliedGeneration identifies a rollback, while a later
 one identifies a roll-forward under new-schema opt-in rules. A rollback holds with CS03405 on
 non-Safe steps, dropped-table/column re-creation or existing-data validation (including unique indexes). A rollback can rebuild a dropped non-unique, non-partial index whose keys are provably at most 1,024 B; that build is budgeted and can fail with CS03402.
@@ -434,7 +463,7 @@ payloads or source hashes carry CS03106.
 
 ## Shared migration lowering
 
-Database.Sql and Sdk.Database.Tasks compile `shared/MigrationLowering` and Sql.Language's
+Database.Sql.Schema, Database.Sql and Sdk.Database.Tasks compile `shared/MigrationLowering` and Sql.Language's
 shared Types module. Its Semantics folder holds built-in resolution, domain-name and cast
 rules, the persisted expression walk and the literal and sequence predicates.
 Sql.Schema and Sdk.Database.Tasks also compile the shared Defaults

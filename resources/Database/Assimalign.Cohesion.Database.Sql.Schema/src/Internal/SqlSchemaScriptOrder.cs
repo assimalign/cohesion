@@ -1,0 +1,192 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+using Assimalign.Cohesion.Database.Types;
+
+using Kind = Assimalign.Cohesion.Database.Sql.Schema.SqlSchemaMigrationOperationKind;
+using Operation = Assimalign.Cohesion.Database.Sql.Schema.SqlSchemaMigrationOperation;
+
+namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
+
+/// <summary>Orders independently committed statements. A dependency always wins over the preferred phase.</summary>
+internal static class SqlSchemaScriptOrder
+{
+    private static readonly StringComparer _names = StringComparer.OrdinalIgnoreCase;
+
+    internal static IReadOnlyList<Operation> Schedule(SqlCompiledSchema? current, SqlCompiledSchema desired, List<Operation> changes)
+    {
+        var oldTables = (current?.Tables ?? []).ToDictionary(table => table.Name, _names);
+        var newTables = desired.Tables.ToDictionary(table => table.Name, _names);
+        var original = changes.ToLookup(Table, _names);
+        // A foreign key can compare equal in the two documents yet be invalid between the
+        // two ALTERs. The same applies when its parent unique index is rebuilt.
+        foreach (var table in current?.Tables ?? [])
+        {
+            if (!newTables.TryGetValue(table.Name, out var target)) { continue; }
+            foreach (var key in table.Constraints)
+            {
+                if (key.Kind != CompiledSchemaConstraintKind.Reference ||
+                    original[table.Name].Any(op => op.Kind == Kind.DropConstraint && _names.Equals(op.ObjectName, key.Name)))
+                { continue; }
+                string parent = key.ReferencedObject!;
+                if (!original[table.Name].Any(op => Retypes(op, key.Columns)) &&
+                    !original[parent].Any(op => Retypes(op, key.ReferencedColumns) || DropsParentKey(op, key)))
+                { continue; }
+                var replacement = target.Constraints.Single(value => _names.Equals(value.Name, key.Name));
+                changes.Add(new Operation(Kind.DropConstraint, SqlSchemaMigrationSafety.Safe, key.Name, table.Name, constraint: key));
+                changes.Add(new Operation(Kind.AddConstraint, SqlSchemaMigrationSafety.Safe, replacement.Name, target.Name, constraint: replacement));
+            }
+        }
+
+        var byTable = changes.ToLookup(Table, _names);
+        var dependents = new Dictionary<Operation, List<Operation>>();
+        var incoming = changes.ToDictionary(op => op, _ => 0);
+        var phases = new Dictionary<Operation, int>();
+        var lastAddition = new Dictionary<string, Operation>(_names);
+        void Before(Operation first, Operation second)
+        {
+            if (!dependents.TryGetValue(first, out var list)) { dependents.Add(first, list = []); }
+            list.Add(second);
+            incoming[second]++;
+        }
+
+        foreach (var op in changes)
+        {
+            var local = byTable[Table(op)];
+            int phase = op.Kind switch
+            {
+                Kind.AddDomain => 0,
+                Kind.AddTable => 1,
+                Kind.AddColumn when op.Column!.IsNullable => 2,
+                Kind.AlterColumn when IsSafeMetadataChange(op) => 2,
+                Kind.AddIndex => 3,
+                Kind.AddConstraint => 4,
+                Kind.AddColumn or Kind.AlterColumn => 6,
+                Kind.AlterTable => 7,
+                Kind.DropConstraint => 10,
+                Kind.DropIndex => 11,
+                Kind.DropColumn => 12,
+                Kind.DropTable => 13,
+                _ => 14,
+            };
+            if (op.Kind == Kind.AddColumn)
+            {
+                // A required addition can delay a later nullable one, never reverse their order.
+                if (lastAddition.TryGetValue(op.ParentName!, out var previous)) { Before(previous, op); }
+                lastAddition[op.ParentName!] = op;
+            }
+            if (op.Kind is Kind.AddConstraint or Kind.AddIndex or Kind.AlterTable)
+            {
+                foreach (var prior in local)
+                {
+                    if (prior.Kind is Kind.DropIndex or Kind.DropConstraint &&
+                        _names.Equals(prior.ObjectName, op.Kind == Kind.AlterTable ? op.Table!.PrimaryKey!.Name : op.ObjectName))
+                    {
+                        Before(prior, op);
+                        phases[prior] = 5;
+                        phase = op.Kind == Kind.AddConstraint ? 9 : 8;
+                    }
+                    if (prior.Kind is Kind.AlterColumn or Kind.AddColumn && UsesColumn(op, prior.ObjectName))
+                    {
+                        Before(prior, op);
+                        if (prior.Kind == Kind.AlterColumn || !prior.Column!.IsNullable)
+                        { phase = op.Kind == Kind.AddConstraint ? 9 : 8; }
+                    }
+                }
+                if (op.Constraint is { Kind: CompiledSchemaConstraintKind.Reference } key)
+                {
+                    foreach (var parent in byTable[key.ReferencedObject!])
+                    {
+                        if (parent.Kind == Kind.AlterTable ||
+                            parent.Kind == Kind.AddIndex && parent.Index!.IsUnique && parent.Index.Columns.SequenceEqual(key.ReferencedColumns, _names) ||
+                            parent.Kind is Kind.AddColumn or Kind.AlterColumn && key.ReferencedColumns.Contains(parent.ObjectName, _names))
+                        { Before(parent, op); }
+                    }
+                }
+            }
+            if (op.Kind == Kind.DropConstraint)
+            {
+                var key = op.Constraint!;
+                foreach (var child in local)
+                {
+                    if (child.Kind == Kind.AlterColumn && (key.Kind == CompiledSchemaConstraintKind.Check || key.Columns.Contains(child.ObjectName, _names)))
+                    { Before(op, child); phase = 5; }
+                }
+                if (key.Kind == CompiledSchemaConstraintKind.Reference)
+                {
+                    foreach (var parent in byTable[key.ReferencedObject!])
+                    {
+                        if (DropsParentKey(parent, key) || Retypes(parent, key.ReferencedColumns))
+                        { Before(op, parent); phase = 5; }
+                    }
+                }
+            }
+            if (op.Kind == Kind.DropIndex)
+            {
+                var index = oldTables[op.ParentName!].Indexes.Single(value => _names.Equals(value.Name, op.ObjectName));
+                foreach (var column in local)
+                {
+                    if (column.Kind == Kind.AlterColumn && (index.Predicate is not null || index.Columns.Contains(column.ObjectName, _names)))
+                    { Before(op, column); phase = 5; }
+                }
+            }
+            phases.TryAdd(op, phase);
+        }
+
+        // Initial operations are already ordinal by table and index. The original position
+        // breaks ties within a table, in particular for the append order of new columns.
+        var ordinal = new Dictionary<Operation, int>();
+        var ready = new PriorityQueue<Operation, (int Phase, int Ordinal)>();
+        int sequence = 0;
+        foreach (var op in changes.OrderBy(Table, StringComparer.Ordinal))
+        {
+            ordinal[op] = sequence++;
+            if (incoming[op] == 0) { ready.Enqueue(op, (phases[op], ordinal[op])); }
+        }
+        var result = new List<Operation>(changes.Count);
+        while (ready.TryDequeue(out var op, out _))
+        {
+            result.Add(op);
+            if (!dependents.TryGetValue(op, out var list)) { continue; }
+            foreach (var next in list)
+            {
+                if (--incoming[next] == 0) { ready.Enqueue(next, (phases[next], ordinal[next])); }
+            }
+        }
+        if (result.Count != changes.Count)
+        {
+            string message = string.Format(CultureInfo.CurrentCulture, ErrorMessages.ScriptDependencyCycle,
+                changes.First(op => incoming[op] != 0).ObjectName);
+            throw new SqlSchemaMigrationException(message, [new Diagnostic { Code = "CS03105", Message = message, Severity = DiagnosticSeverity.Error }]);
+        }
+        return result;
+
+        bool DropsParentKey(Operation op, CompiledSchemaConstraint key)
+            => op.Kind == Kind.DropIndex && oldTables[op.ParentName!].Indexes.Any(index =>
+                index.IsUnique && _names.Equals(index.Name, op.ObjectName) && index.Columns.SequenceEqual(key.ReferencedColumns, _names));
+    }
+
+    private static string Table(Operation op) => op.ParentName ?? op.ObjectName;
+
+    private static bool UsesColumn(Operation op, string column) => op.Kind switch
+    {
+        Kind.AlterTable => op.Table!.PrimaryKey!.Columns.Contains(column, _names),
+        Kind.AddConstraint => op.Constraint!.Kind == CompiledSchemaConstraintKind.Check || op.Constraint.Columns.Contains(column, _names),
+        _ => op.Index!.Predicate is not null || op.Index.Columns.Contains(column, _names),
+    };
+
+    private static bool IsSafeMetadataChange(Operation op)
+    {
+        var old = op.PreviousColumn!;
+        var column = op.Column!;
+        return op.Safety == SqlSchemaMigrationSafety.Safe && old.Type == column.Type && old.Scale == column.Scale &&
+            _names.Equals(old.CustomType, column.CustomType) &&
+            (old.Type != DatabaseType.Character || old.MaxLength == column.MaxLength);
+    }
+
+    private static bool Retypes(Operation op, IReadOnlyList<string> columns)
+        => op.Kind == Kind.AlterColumn && columns.Contains(op.ObjectName, _names) &&
+            op.PreviousColumn! with { IsNullable = op.Column!.IsNullable, DefaultLiteral = op.Column.DefaultLiteral } != op.Column;
+}

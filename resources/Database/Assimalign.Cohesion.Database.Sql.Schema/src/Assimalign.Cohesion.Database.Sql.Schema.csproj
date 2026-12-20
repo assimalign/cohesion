@@ -5,6 +5,7 @@
   <ItemGroup>
     <CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Language" Module="Types" />
     <CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Schema" Module="Defaults" />
+    <CohesionSharedSource Include="Assimalign.Cohesion.Database.Sql.Schema" Module="MigrationLowering" />
   </ItemGroup>
   <ItemGroup>
     <CohesionProjectReference Include="Assimalign.Cohesion.Database" />

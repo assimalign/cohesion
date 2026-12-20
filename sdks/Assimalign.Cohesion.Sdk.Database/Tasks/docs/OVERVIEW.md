@@ -56,7 +56,7 @@ database that is no longer declared and touches no other file in it.
 as written. The SDK accepts compile-time constants for typed defaults, including enum members,
 characters, and `null`. A constructor, method call, or other nonconstant value fails with
 `COHDBSDK109` and points to `DefaultSql`. Runtime and SDK use the same literal renderer, and a
-typed value and its exact `DefaultSql` literal have identical v12 documents and hashes.
+typed value and its exact `DefaultSql` literal have identical v13 documents and hashes.
 
 Built-in tool sets are `Sql` and `KeyValuePair`. Model names are case-sensitive. SQL migration
 generation is explicit and names its database (optional when the project declares exactly one);
@@ -66,7 +66,7 @@ each database's migrations live under `Migrations/<database>/`:
 dotnet msbuild -t:CohesionDatabaseCreateMigration -p:CohesionDatabaseName=sales -p:CohesionDatabaseMigrationName=add-orders
 ```
 
-SQL schema compilation uses the `cohesion/database-schema/v12` contract in `Database.Sql.Schema`
+SQL schema compilation uses the `cohesion/database-schema/v13` contract in `Database.Sql.Schema`
 without loading the SQL engine into MSBuild. Migration generation uses `Database.Sql.Language`
 to validate and render DEFAULT literals, and supports required column additions with non-null
 literal defaults, matching runtime migrations.
@@ -74,13 +74,18 @@ Column changes share the engine's ALTER COLUMN lowering: old-default removal bef
 the target default next, and nullability last. Compatible facets retain the engine's full-definition
 ALTER statement. Domain names stay declared names for engine validation. DEFAULT-only changes
 still require destructive-change opt-in. Each file explains in its header that typed schema
-application publishes jointly while the exported file applies per statement. Unsupported changes
+application through the engine publishes jointly while the exported file applies per statement. Unsupported changes
 fail before the SQL file or baseline is written, with COHDBSDK206 and the lowering refusal reason.
 Index migration SQL omits ASC NULLS FIRST and DESC NULLS LAST, matching ORDER BY defaults;
-explicit ASC NULLS LAST and DESC NULLS FIRST remain visible. V11 artifacts and baselines are
+explicit ASC NULLS LAST and DESC NULLS FIRST remain visible. Earlier artifacts and baselines are
 refused before creating migration files or their directory (#1787).
 Key-value compilation and migration requests fail explicitly until that model supplies its own
 schema contract.
+
+The separate SQL schema migration add-on applies one statement at a time. It appends
+new columns and preserves existing physical order. Use explicit column lists in SELECT
+and INSERT. The SDK export keeps its own order checks and emits no runtime receipts or
+schema history rows.
 
 Both `database.Script(name, sql)` and `database.Scripts(supply)` depend on runtime receipts.
 A project with `CohesionDatabaseProject` set refuses both with `COHDBSDK110`. To use scripts with SDK migrations, declare them in a separate executable that
@@ -97,7 +102,7 @@ and SDK extraction therefore retain identical ArgumentException text and the `va
 without a resource lookup on successful rendering. SQL explanatory message fragments also use
 resources. SDK compiler identifiers remain `COHDBSDK`; embedded runtime identities use `CK00001`
 for language syntax and `CS03101` for unsupported principal declarations. Schema format remains
-`cohesion/database-schema/v12`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
+`cohesion/database-schema/v13`; SQLSTATE, wire, diagnostics carriers and public APIs are unchanged.
 
 
 The shared Types module also binds modifier-refusal templates to each consumer's own generated
