@@ -63,6 +63,7 @@ public sealed partial class SqlQueryParser
                 ExpectKeyword(ref lexer, "BY", "BY after PARTITION");
                 do
                 {
+                    ChargeListEntry(ref lexer, partition.Count);
                     partition.Add(ParseOperand(ref lexer, OperandRule.Expression));
                     if (lexer.Current.Type != TokenType.Comma) { break; }
                     Advance(ref lexer);

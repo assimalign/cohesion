@@ -151,6 +151,7 @@ public sealed partial class SqlSequenceProjectionTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("third-pass", new() { StatementMemoryBudget = exit == 4 ? 600 : 8192 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await Exec(session, "CREATE SEQUENCE s");

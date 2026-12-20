@@ -50,6 +50,7 @@ public sealed partial class SqlCreateTableAsTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var engine = SqlDatabaseEngine.Create("ctas-memory", new() { StatementMemoryBudget = budget });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
         await ExecAsync(session, "CREATE TABLE src (id INT, value TEXT)", timeout.Token);

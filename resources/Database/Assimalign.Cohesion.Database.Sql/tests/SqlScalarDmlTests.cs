@@ -234,6 +234,7 @@ public sealed class SqlScalarDmlTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("assignment-budget", new() { StatementMemoryBudget = 8192 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT, x INT)");

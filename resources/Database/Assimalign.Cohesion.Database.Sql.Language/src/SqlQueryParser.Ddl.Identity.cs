@@ -135,7 +135,7 @@ public sealed partial class SqlQueryParser
 
     // Capability scanning must not reinterpret START WITH or RESTART WITH as CTEs.
     // Only locate these clauses; recursive descent still validates every option and token.
-    private static bool TrySkipIdentityOptions(ref TokenLexer lexer, string? firstToken, string? previousToken)
+    private static bool TrySkipIdentityOptions(ref TokenLexer lexer, string? firstToken, ReadOnlySpan<char> previousToken)
     {
         if (firstToken is null || (!firstToken.Equals("CREATE", StringComparison.OrdinalIgnoreCase) &&
             !firstToken.Equals("ALTER", StringComparison.OrdinalIgnoreCase))) { return false; }
@@ -145,8 +145,8 @@ public sealed partial class SqlQueryParser
             lexer = lookahead;
             return true;
         }
-        if (previousToken?.ToUpperInvariant() is not ("AS" or "TINYINT" or "SMALLINT" or "INT" or "INTEGER" or "BIGINT" or "INT2" or "INT4" or "INT8") ||
-            !IsWord(ref lexer, "IDENTITY") || !MoveTypeLookahead(ref lookahead) || lookahead.Current.Type != TokenType.LeftParen)
+        if (!IsWord(ref lexer, "IDENTITY") || previousToken.ToString().ToUpperInvariant() is not ("AS" or "TINYINT" or "SMALLINT" or "INT" or "INTEGER" or "BIGINT" or "INT2" or "INT4" or "INT8") ||
+            !MoveTypeLookahead(ref lookahead) || lookahead.Current.Type != TokenType.LeftParen)
         {
             return false;
         }

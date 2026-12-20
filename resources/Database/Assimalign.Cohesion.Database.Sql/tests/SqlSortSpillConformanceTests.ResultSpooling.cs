@@ -101,6 +101,7 @@ public sealed partial class SqlSortSpillConformanceTests
     {
         var calls = new List<long>();
         await using var engine = await Create(shape + "-" + name, grant, calls, quota);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT PRIMARY KEY,k INT,note TEXT)");
         int count = shape is "group" or "nested" ? 12000 : shape == "copy" ? 100 : 1600;

@@ -426,6 +426,7 @@ may include the code for display. Consumers branch on the structured diagnostic.
 | CS05111 | SPATIAL requires a stored geometry or geography column of the indexed family (42804) |
 | CS05112 | A planar index requires an explicitly declared geometry SRID (42804) |
 | CS05113 | Missing required geometry extent or extent specified for geography (22023) |
+| CS05114 | Estimated SQL parse memory exceeds the configured byte limit |
 | CS06041 | A SQL storage or durability operation fails, including when the database record-space marker differs from the supported format 50. The marker check precedes any file write |
 | CS06058 | Storage/durability |
 

@@ -239,6 +239,7 @@ public sealed partial class SqlSortSpillConformanceTests
         SqlStatementMetrics? creditMetrics = null; long admittedBytes = 0; bool credited = false;
         await using (var engine = SqlDatabaseEngine.Create("ctas-crash", new() { StorageStrategy = strategy, TempDirectory = temp, StatementMemoryBudget = grant, CheckpointJournalSize = 0 }))
         {
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db");
             await using var session = await database.CreateSessionAsync();
             await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)");

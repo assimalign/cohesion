@@ -4830,6 +4830,31 @@ declared strength (priority 2), including explicit binary; two declared collatio
 retain the dialect's existing left-operand tie rule. Missing-reference classification
 follows `parse_relation.c:3759-3789`.
 
+## Parse memory limit
+
+One statement has **64 MiB** of estimated parse memory by default.
+`SqlQueryParserOptions.ParseMemoryLimit` takes a positive byte count. It covers
+the retained text, syntax tree and working collections across all clauses.
+`CS05114` names the limit and marks the token that would exceed it. The session
+remains usable.
+
+The engine takes this limit from `SqlDatabaseEngineOptions.StatementMemoryBudget`.
+Parsing and execution each have a separate allowance of that size. Execution can
+still exhaust its own grant (`CS05067`). A caller parsing a typed request controls
+its parse limit. The engine does not repeat that work on an existing tree.
+
+These compact ASCII statements fit and run at the default limit. One more row
+or value in the same format exceeds it. The counts depend on the text and its
+shape, including the length of each literal.
+
+| Statement with comma-separated items and no terminator | Rows or values | Statement bytes |
+|---|---:|---:|
+| `INSERT INTO t VALUES(1,2),(1,2)…` | 222,640 | 1,335,859 |
+| `INSERT INTO t VALUES('…'),('…')…` with 100 x characters per value | 114,289 | 12,000,364 |
+| `SELECT c FROM t WHERE c IN (1,1,…)` | 543,695 | 1,087,418 |
+
+Send a larger load in several statements or raise the statement memory budget.
+
 ## Expression nesting limit (#1151)
 
 ISO SQL leaves nesting limits implementation-defined. The dialect takes a middle
@@ -4879,9 +4904,8 @@ parser reports nothing further, and the statement keeps only its command type, s
 never executes: the text-execute seam throws `DatabaseParseException`
 (`ParseFailure` on the wire, with the connection still usable), and a typed request
 returns an error result carrying the diagnostic. Diagnostics the parser reported
-before that point, such as a `CK00001` earlier in the statement, are kept, and so
-are those of the checks that scan the whole text before parsing: an unterminated
-literal or comment, a character outside the dialect, and an unsupported clause.
+before that point are kept, including lexical and unsupported-clause diagnostics
+from the prefix the parser read.
 Before #1151 nothing bounded nesting: a 200,000-term expression overflowed the
 stack, which .NET cannot catch, so one statement ended the process, and over the
 wire every session of the server with it.
@@ -4904,7 +4928,7 @@ statement, has no parser's measure and is held to the depth of its own expressio
 tree, which is what the engine's walks recurse through. `SqlQueryRequest.FromSql`
 parses at the default limit; a caller targeting an engine configured with another
 limit passes it through the overload that takes `SqlQueryParserOptions`, so the
-typed path accepts exactly what the engine accepts as text.
+typed path applies the same nesting rule as the text path.
 
 | Written | Levels | Result under the default limit |
 |---|---|---|
@@ -7575,6 +7599,7 @@ and an update to any existing refusal test for that spelling.
 | `CS05043` | Error | Server-side statement timeout (SQLSTATE 57014, query_canceled); failed statement changes and new lock resources are rolled back/released, and the session and explicit transaction remain usable (#1231) |
 | `CK04014` | Error | Statement deadline at journal checkpoint admission, or immediate admission refusal while metadata/gates must be retained (SQLSTATE 57014, query_canceled); the statement remains atomic. Persistent worker failures retain the offline window (#1283) |
 | `CS05097` | Error | Syntactic or expanded target list exceeds 1,664 entries; names the limit and attempted count (SQLSTATE 54011, too_many_columns; #1792) |
+| `CS05114` | Error | Estimated parse memory exceeds the configured [parse memory limit](#parse-memory-limit) |
 | `CS04044` | Error | Individual lock-wait timeout, including unique-key waits (SQLSTATE 55P03, lock_not_available); same statement-atomic failure contract as CS05043 (#1231) |
 | `CS04077` | Error | NOWAIT could not acquire a requested lock (SQLSTATE 55P03, lock_not_available) |
 | `CS04078` | Error | One SELECT requested more than 10,000 distinct physical row locks |

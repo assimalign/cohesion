@@ -80,6 +80,7 @@ public sealed class SqlJoinSearchCostingTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-loop-memory", new() { StatementMemoryBudget = 5000 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync($"CREATE TABLE big(id INT{(indexed ? " PRIMARY KEY" : "")},k INT)", cancellationToken: CancellationToken.None);
@@ -123,6 +124,7 @@ public sealed class SqlJoinSearchCostingTests
         // Unindexed singleton inners estimate 4096, above the indexed driver's 1024
         // lower-bound estimate. Moving that driver last appears to SAVE memory.
         await using var engine = SqlDatabaseEngine.Create("search-unbounded-driver", new() { StatementMemoryBudget = 5000 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync($"CREATE TABLE big(id INT{(indexed ? " PRIMARY KEY" : "")},k INT)", cancellationToken: CancellationToken.None);

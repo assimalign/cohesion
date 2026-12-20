@@ -5,11 +5,10 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Language;
 
 /// <summary>
-/// Options for <see cref="SqlQueryParser"/>: the analyzers every query parser runs, and the SQL
-/// dialect's expression nesting limit (#1151).
+/// Configures analyzers, parse memory and expression nesting for <see cref="SqlQueryParser"/>.
 /// </summary>
 /// <remarks>
-/// The limit bounds two things, each at <see cref="ExpressionNestingLimit"/> levels: the depth of
+/// The nesting limit bounds two things, each at <see cref="ExpressionNestingLimit"/> levels: the depth of
 /// the expression tree, in which a chain of <c>AND</c> (or <c>OR</c>) terms is one level however
 /// many terms it has, and the nesting of grouping parentheses. Text past either is
 /// <c>CS00006</c>. A SQL engine passes its own configured limit to the parser it executes
@@ -38,6 +37,14 @@ public sealed class SqlQueryParserOptions : QueryParserOptions
     /// which the parser checks when it is constructed.
     /// </summary>
     public int ExpressionNestingLimit { get; set; } = DefaultExpressionNestingLimit;
+
+    /// <summary>
+    /// Gets or sets the maximum estimated bytes the parser may retain for one statement,
+    /// including the source copy, syntax tree and working collections. Defaults to 64 MiB.
+    /// The parser captures a positive limit at construction and reports <c>CS05114</c>
+    /// at the token that exceeds it. A SQL engine supplies its statement memory budget.
+    /// </summary>
+    public long ParseMemoryLimit { get; set; } = 64L * 1024 * 1024;
 
     /// <summary>
     /// Returns <paramref name="limit"/> when it lies within the accepted range.

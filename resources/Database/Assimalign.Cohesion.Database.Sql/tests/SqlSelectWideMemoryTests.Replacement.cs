@@ -124,6 +124,7 @@ public sealed partial class SqlSelectWideMemoryTests
         builder.Options.StatementMemoryBudget = budget;
         if (function is not null) { builder.Functions.Add(function); }
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string command in setup) { await session.ExecuteAsync(command, cancellationToken: CancellationToken.None); }

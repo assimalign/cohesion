@@ -106,6 +106,7 @@ public sealed partial class SqlQueryParser
                 var probe = new SqlQueryParser(new SqlQueryParserOptions { ExpressionNestingLimit = _nestingLimit })
                 {
                     _sourceText = _sourceText,
+                    _remainingMemory = _remainingMemory,
                 };
                 if (IsKeyword(ref query, "WITH")) { probe.ParseWith(ref query); }
                 else { probe.ParseQueryExpression(ref query); }

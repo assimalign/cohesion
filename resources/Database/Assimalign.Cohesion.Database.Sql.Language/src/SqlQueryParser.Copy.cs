@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
-using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -247,9 +246,8 @@ public sealed partial class SqlQueryParser
     }
 
     private void CopyOptionDiagnostic(int start, string option)
-        => _parseDiagnostics.Add(new Diagnostic { Code = "CS01070", Message = string.Format(System.Globalization.CultureInfo.CurrentCulture,
-            ErrorMessages.CopyOptionInvalid, option), Severity = DiagnosticSeverity.Error, Start = start, End = _lastTokenEnd,
-            Location = DiagnosticLocation.Absolute });
+        => AddSyntaxDiagnostic(start, _lastTokenEnd, string.Format(System.Globalization.CultureInfo.CurrentCulture,
+            ErrorMessages.CopyOptionInvalid, option), "CS01070");
 
     private SqlCopyToExpression CopyRecovery(int start) => new(new SqlTableReference("?", null, null), [],
         new SqlCopyOptions(false, '\t', "\\N", false, '"', '"', false, []), Location.Create(1, 1, start, _lastTokenEnd));

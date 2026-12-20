@@ -26,7 +26,12 @@ public sealed partial class SqlQueryParser
             Advance(ref lexer);
         }
         else if (lexer.Current.Type == TokenType.LeftParen && IsGroupingList(lexer))
-        { kind = SqlGroupingSetKind.Composite; }
+        {
+            // Even () retains a grouping expression and its location. It has
+            // no keyword or operand that could pay for either.
+            Charge(80, start, CurrentTokenEnd(ref lexer));
+            kind = SqlGroupingSetKind.Composite;
+        }
 
         if (kind is { } operation)
         {
@@ -39,6 +44,7 @@ public sealed partial class SqlQueryParser
                 {
                     while (!IsAtEnd(ref lexer) && !NestingExceeded)
                     {
+                        ChargeListEntry(ref lexer, items.Count);
                         items.Add(ParseGroupingExpression(ref lexer));
                         if (lexer.Current.Type != TokenType.Comma) { break; }
                         Advance(ref lexer);
@@ -115,13 +121,13 @@ public sealed partial class SqlQueryParser
         clause = string.Empty;
         end = lexer.Current.Position + lexer.Current.Value.Length;
         if (lexer.Current.Type is not (TokenType.Identifier or TokenType.Keyword or TokenType.Function) ||
+            !lexer.Current.Value.Equals("WITHIN", StringComparison.OrdinalIgnoreCase) ||
             !TryPeekToken(lexer, out string next, out int nextEnd))
         {
             return false;
         }
 
-        string token = CurrentText(ref lexer).ToUpperInvariant();
-        if (token == "WITHIN" && next.Equals("GROUP", StringComparison.OrdinalIgnoreCase))
+        if (next.Equals("GROUP", StringComparison.OrdinalIgnoreCase))
         {
             clause = "WITHIN GROUP";
             end = nextEnd;
@@ -139,6 +145,6 @@ public sealed partial class SqlQueryParser
     /// </summary>
     private static bool IsWindowFunctionCall(TokenLexer lexer) =>
         lexer.Current.Type is TokenType.Function or TokenType.Identifier &&
-        SqlUnsupportedVocabulary.IsWindowFunction(CurrentText(ref lexer)) &&
+        SqlUnsupportedVocabulary.IsWindowFunction(lexer.Current.Value) &&
         TryPeekToken(lexer, out string next, out _) && next == "(";
 }

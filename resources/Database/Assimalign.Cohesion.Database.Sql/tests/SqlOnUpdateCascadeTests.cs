@@ -30,6 +30,7 @@ public sealed class SqlOnUpdateCascadeTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("closure-budget", new() { StatementMemoryBudget = 8192 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db");
         await using var session = await db.CreateSessionAsync();
         await SeedAsync(session, 1000);

@@ -9,6 +9,8 @@ public sealed partial class SqlQueryParser
 {
     private SqlExpression ParseNiladic(ref TokenLexer lexer, string name, int position)
     {
+        // The datetime name represents a call even without written parentheses.
+        Charge(24, position, position + name.Length);
         if (lexer.Current.Type == TokenType.LeftParen)
         {
             var next = lexer;

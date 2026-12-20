@@ -212,6 +212,7 @@ public sealed class SqlMergeExecutionTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var engine = SqlDatabaseEngine.Create("merge-budget", new() { StatementMemoryBudget = 1024 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
         await using var other = await database.CreateSessionAsync(timeout.Token);

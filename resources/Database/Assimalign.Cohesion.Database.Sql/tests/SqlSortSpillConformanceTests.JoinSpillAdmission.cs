@@ -233,6 +233,7 @@ public sealed partial class SqlSortSpillConformanceTests
 
     private static async Task SeedYieldJoin(SqlDatabaseSession session, bool nested = false)
     {
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(session.Database.Engine);
         if (!nested)
         {
             await session.ExecuteAsync("CREATE TABLE jl(id INT,payload TEXT)");
