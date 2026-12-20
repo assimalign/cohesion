@@ -1,22 +1,31 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 /// <summary>Represents one ordered MERGE action and its optional search condition.</summary>
 public sealed class SqlMergeWhenClause
 {
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<SqlAssignment> _assignments;
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string>? _columns;
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<SqlExpression>? _values;
+
     internal SqlMergeWhenClause(SqlMergeMatchKind matchKind, SqlExpression? condition, SqlMergeAction action,
-        IReadOnlyList<SqlAssignment> assignments, IReadOnlyList<string>? columns,
-        IReadOnlyList<SqlExpression>? values, bool defaultValues, bool explicitByTarget, Location location)
+        SqlSyntaxList<SqlAssignment> assignments, SqlSyntaxList<string>? columns,
+        SqlSyntaxList<SqlExpression>? values, bool defaultValues, bool explicitByTarget, Location location)
     {
         MatchKind = matchKind;
         Condition = condition;
         Action = action;
-        Assignments = assignments;
-        Columns = columns;
-        Values = values;
+        _assignments = assignments;
+        _columns = columns;
+        _values = values;
         IsDefaultValues = defaultValues;
         IsByTargetExplicit = explicitByTarget;
         Location = location;
@@ -32,11 +41,11 @@ public sealed class SqlMergeWhenClause
     /// <summary>Gets the selected operation.</summary>
     public SqlMergeAction Action { get; }
     /// <summary>Gets UPDATE assignments, or an empty list for other operations.</summary>
-    public IReadOnlyList<SqlAssignment> Assignments { get; }
+    public IReadOnlyList<SqlAssignment> Assignments => _assignments;
     /// <summary>Gets INSERT target names, or null for the table's column order.</summary>
-    public IReadOnlyList<string>? Columns { get; }
+    public IReadOnlyList<string>? Columns => _columns;
     /// <summary>Gets the INSERT value row, or null for other forms.</summary>
-    public IReadOnlyList<SqlExpression>? Values { get; }
+    public IReadOnlyList<SqlExpression>? Values => _values;
     /// <summary>Gets whether INSERT specifies DEFAULT VALUES.</summary>
     public bool IsDefaultValues { get; }
     /// <summary>Gets whether NOT MATCHED explicitly spells BY TARGET.</summary>

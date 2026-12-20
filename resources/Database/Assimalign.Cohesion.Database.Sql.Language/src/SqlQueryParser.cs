@@ -407,18 +407,18 @@ public sealed partial class SqlQueryParser : QueryParser
             return new SqlTransactionExpression(SqlQueryCommandType.RollbackToSavepoint,
                 Location.Create(1, 1, start, _lastTokenEnd), savepointName: name);
         }
-        var levels = new List<SqlTransactionIsolationLevel>();
+        var levels = new SqlSyntaxList<SqlTransactionIsolationLevel>.Builder();
         if (command is SqlQueryCommandType.Begin or SqlQueryCommandType.SetTransaction)
         {
             if (isSet) { RequireSchemaClause(ref lexer, SqlClauses.SetTransaction); }
-            ParseTransactionModes(ref lexer, levels, isSet);
+            ParseTransactionModes(ref lexer, ref levels, isSet);
         }
         if (!IsAtEnd(ref lexer) && lexer.Current.Type != TokenType.Semicolon)
         {
             AddSyntaxDiagnostic(ref lexer, ErrorMessages.SqlQueryParserParseTransactionVoid);
             ConsumeRemaining(ref lexer);
         }
-        return new SqlTransactionExpression(command, Location.Create(1, 1, start, _lastTokenEnd), levels.ToArray());
+        return new SqlTransactionExpression(command, Location.Create(1, 1, start, _lastTokenEnd), levels.Build());
     }
 
     /// <summary>

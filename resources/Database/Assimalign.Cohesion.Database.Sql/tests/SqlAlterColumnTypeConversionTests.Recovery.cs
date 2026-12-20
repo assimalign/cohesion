@@ -79,7 +79,7 @@ public sealed partial class SqlAlterColumnTypeConversionTests
                     else { await session.ExecuteAsync(alter, cancellationToken: timeout.Token); }
                     database.TableReclamation.ExitStatement(epoch);
                     epoch = 0;
-                    await ReclaimAsync(database, timeout.Token);
+                    await ReclamationWait.WaitDoneAsync(database, [cancel ? prepared : old], timeout.Token);
                     database.Coordinator.Checkpoint(timeout.Token);
                     database.CatalogStorage.Checkpoint();
                 }
@@ -123,7 +123,7 @@ public sealed partial class SqlAlterColumnTypeConversionTests
             (await RowsAsync(session, $"SELECT id FROM t WHERE v={key}")).ShouldHaveSingleItem()[0].ShouldBe(1);
             session.LastStatementMetrics!.AccessPath.ShouldStartWith("seek:");
             await Should.ThrowAsync<DatabaseException>(() => ExecAsync(session, $"INSERT INTO t VALUES(66,{key})"));
-            await ReclaimAsync(database, timeout.Token);
+            await ReclamationWait.WaitDoneAsync(database, [converted ? old : prepared], timeout.Token);
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
             database.DataStorage.HasOwnerPages(converted ? old : prepared).ShouldBeFalse();
             database.DataStorage.HasOwnerPages(table.ObjectId).ShouldBeTrue();
@@ -132,14 +132,5 @@ public sealed partial class SqlAlterColumnTypeConversionTests
         if (cancel) { replaced.ShouldBe(0); }
         else { replaced.ShouldBeGreaterThan(0); }
         _output.WriteLine($"TYPE {durability}, canceled={cancel}: images={recorder.Count}, old={retained}, converted={replaced}, checkpoints={checkpoints}");
-    }
-
-    private static async Task ReclaimAsync(SqlDatabase database, CancellationToken cancellationToken)
-    {
-        do
-        {
-            database.TableReclamation.RunBatch(cancellationToken);
-            if (database.TableReclamation.HasWork) { await Task.Delay(1, cancellationToken); }
-        } while (database.TableReclamation.HasWork);
     }
 }

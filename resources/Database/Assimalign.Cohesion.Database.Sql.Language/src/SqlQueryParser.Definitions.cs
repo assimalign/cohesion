@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
@@ -218,7 +217,7 @@ public sealed partial class SqlQueryParser
     {
         Advance(ref lexer);
         string name = ParseDefinitionName(ref lexer, "a function name");
-        var parameters = new List<SqlFunctionParameter>();
+        var parameters = new SqlSyntaxList<SqlFunctionParameter>.Builder();
         if (Expect(ref lexer, TokenType.LeftParen, _errorFunctionParametersOpeningExpected))
         {
             if (lexer.Current.Type != TokenType.RightParen)
@@ -240,7 +239,7 @@ public sealed partial class SqlQueryParser
             ExpectDdlToken(ref lexer, TokenType.RightParen, "')' after function parameters");
         }
         ExpectKeyword(ref lexer, "RETURNS", "RETURNS and a result type");
-        IReadOnlyList<SqlFunctionParameter>? columns = null;
+        SqlSyntaxList<SqlFunctionParameter>? columns = null;
         bool returnsSet = StartsSetResult(lexer, out bool table);
         if (returnsSet) { Advance(ref lexer); }
         if (table) { columns = ParseResultColumns(ref lexer); }
@@ -328,7 +327,7 @@ public sealed partial class SqlQueryParser
             _sawSemicolon = false;
             ExpectKeyword(ref lexer, "END", "END");
         }
-        return new SqlCreateFunctionExpression(name, parameters, returnType, volatility, strict, body,
+        return new SqlCreateFunctionExpression(name, parameters.Build(), returnType, volatility, strict, body,
             Location.Create(1, 1, pos, _lastTokenEnd), columns) { OrReplace = orReplace, ReturnsSet = returnsSet };
     }
 
@@ -369,7 +368,7 @@ public sealed partial class SqlQueryParser
     {
         Advance(ref lexer);
         string name = ParseDefinitionName(ref lexer, "a function name");
-        var types = new List<string>();
+        var types = new SqlSyntaxList<string>.Builder();
         if (Expect(ref lexer, TokenType.LeftParen, _errorFunctionSignatureOpeningExpected))
         {
             if (lexer.Current.Type != TokenType.RightParen)
@@ -385,7 +384,7 @@ public sealed partial class SqlQueryParser
             }
             ExpectDdlToken(ref lexer, TokenType.RightParen, "')' after the function signature");
         }
-        return new SqlDropFunctionExpression(name, types, Location.Create(1, 1, pos, _lastTokenEnd));
+        return new SqlDropFunctionExpression(name, types.Build(), Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
     private SqlCreateEnumExpression ParseCreateType(ref TokenLexer lexer, int pos)
@@ -395,7 +394,7 @@ public sealed partial class SqlQueryParser
         ExpectKeyword(ref lexer, "AS", "AS ENUM");
         if (IsWord(ref lexer, "ENUM")) { Advance(ref lexer); }
         else { AddExpectedDiagnostic(ref lexer, "ENUM"); }
-        var labels = new List<string>();
+        var labels = new SqlSyntaxList<string>.Builder();
         if (Expect(ref lexer, TokenType.LeftParen, "'('") && lexer.Current.Type != TokenType.RightParen)
         {
             while (true)
@@ -406,7 +405,7 @@ public sealed partial class SqlQueryParser
             }
         }
         Expect(ref lexer, TokenType.RightParen, "')'");
-        return new SqlCreateEnumExpression(name, labels, Location.Create(1, 1, pos, _lastTokenEnd));
+        return new SqlCreateEnumExpression(name, labels.Build(), Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
     private SqlAlterEnumExpression ParseAlterType(ref TokenLexer lexer, int pos)
@@ -450,7 +449,7 @@ public sealed partial class SqlQueryParser
     {
         Advance(ref lexer);
         bool ifExists = ParseExistenceGuard(ref lexer, notExists: false);
-        var names = new List<string>();
+        var names = new SqlSyntaxList<string>.Builder();
         while (true)
         {
             names.Add(ParseDefinitionName(ref lexer, "a type name"));
@@ -459,7 +458,7 @@ public sealed partial class SqlQueryParser
         }
         if (IsWord(ref lexer, "RESTRICT")) { Advance(ref lexer); }
         else if (IsWord(ref lexer, "CASCADE")) { RejectIdentityConstruct(ref lexer, "DROP TYPE CASCADE"); }
-        return new SqlDropTypeExpression(names, ifExists, Location.Create(1, 1, pos, _lastTokenEnd));
+        return new SqlDropTypeExpression(names.Build(), ifExists, Location.Create(1, 1, pos, _lastTokenEnd));
     }
 
     private SqlCreateDomainExpression ParseCreateDomain(ref TokenLexer lexer, int pos)

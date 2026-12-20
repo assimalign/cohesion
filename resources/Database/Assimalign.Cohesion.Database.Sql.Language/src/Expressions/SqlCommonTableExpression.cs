@@ -1,17 +1,22 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 /// <summary>A named query in a statement's WITH list.</summary>
 public sealed class SqlCommonTableExpression
 {
-    internal SqlCommonTableExpression(string name, IReadOnlyList<string> columns, SqlQueryBodyExpression body, Location location, bool isRecursiveScope = false)
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string> _columns;
+
+    internal SqlCommonTableExpression(string name, SqlSyntaxList<string> columns, SqlQueryBodyExpression body, Location location, bool isRecursiveScope = false)
     {
         IsRecursiveScope = isRecursiveScope;
         Name = name;
-        Columns = columns;
+        _columns = columns;
         Body = body;
         Location = location;
     }
@@ -23,7 +28,7 @@ public sealed class SqlCommonTableExpression
     public string Name { get; }
 
     /// <summary>Gets the output column names, or an empty list when omitted.</summary>
-    public IReadOnlyList<string> Columns { get; }
+    public IReadOnlyList<string> Columns => _columns;
 
     /// <summary>Gets the query body, with declaration-order visibility or all WITH entries in a RECURSIVE scope.</summary>
     public SqlQueryBodyExpression Body { get; }

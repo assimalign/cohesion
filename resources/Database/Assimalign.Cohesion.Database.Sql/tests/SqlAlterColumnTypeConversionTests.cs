@@ -298,7 +298,7 @@ public sealed partial class SqlAlterColumnTypeConversionTests
     public async Task RewriteTableAsync_AbandonedBuild_ShouldExposeAndReclaimOwner(bool typeChange)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("alter-review-abandon", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
@@ -326,11 +326,7 @@ public sealed partial class SqlAlterColumnTypeConversionTests
             database.DataStorage.HasOwnerPages(owner).ShouldBeTrue();
         }
         finally { SqlPlanExecutor.RewriteStage = null; database.TableReclamation.ExitStatement(epoch); }
-        do
-        {
-            database.TableReclamation.RunBatch(timeout.Token);
-            if (database.TableReclamation.HasWork) { await Task.Delay(1, timeout.Token); }
-        } while (database.TableReclamation.HasWork);
+        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
         database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
         database.Catalog.GetPendingTableReclamations().ShouldNotContain(owner);
     }

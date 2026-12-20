@@ -3,6 +3,7 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
 /// Represents an <c>IN</c> predicate such as <c>x IN (1, 2, 3)</c> or <c>x IN (SELECT ...)</c>.
@@ -11,6 +12,8 @@ using Assimalign.Cohesion.Database.Language;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Language.SqlInExpression.DebugView))]
 public sealed class SqlInExpression : SqlExpression
 {
+    private readonly SqlSyntaxList<SqlExpression>? _values;
+
     /// <summary>
     /// Initializes a new <see cref="SqlInExpression"/>.
     /// </summary>
@@ -19,11 +22,11 @@ public sealed class SqlInExpression : SqlExpression
     /// <param name="subquery">The subquery, if using a subquery.</param>
     /// <param name="isNegated">Whether the predicate is negated (<c>NOT IN</c>).</param>
     /// <param name="location">The source location.</param>
-    internal SqlInExpression(SqlExpression operand, IReadOnlyList<SqlExpression>? values, SqlQueryBodyExpression? subquery, bool isNegated, Location? location)
+    internal SqlInExpression(SqlExpression operand, SqlSyntaxList<SqlExpression>? values, SqlQueryBodyExpression? subquery, bool isNegated, Location? location)
         : base(location)
     {
         Operand = operand;
-        Values = values;
+        _values = values;
         Subquery = subquery;
         IsNegated = isNegated;
         Depth = 1 + System.Math.Max(operand.Depth, System.Math.Max(DepthOf(values), subquery?.ExpressionDepth ?? 0));
@@ -37,7 +40,7 @@ public sealed class SqlInExpression : SqlExpression
     /// <summary>
     /// Gets the list of values, if this is a value-list form.
     /// </summary>
-    public IReadOnlyList<SqlExpression>? Values { get; }
+    public IReadOnlyList<SqlExpression>? Values => _values;
 
     /// <summary>
     /// Gets the subquery, if this is a subquery form.

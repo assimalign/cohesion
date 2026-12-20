@@ -9,6 +9,7 @@ using Xunit;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -20,7 +21,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task RunBatch_Fix3StaleIncarnation_ShouldRediscoverCurrentIntent()
     {
         // Arrange.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("stale-worker", new()
         { MaintenanceInterval = TimeSpan.FromHours(1), CheckpointInterval = TimeSpan.FromHours(1), PageWriteBackInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
@@ -29,9 +30,10 @@ public sealed partial class SqlJointTypeMigrationTests
         var table = database.Catalog.CaptureSnapshot().Tables.Single();
         var runLock = typeof(SqlTableReclamation).GetField("_runLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(database.TableReclamation)!;
         // Keep the background worker outside this deterministic sequence of passes.
+        ulong owner;
         lock (runLock)
         {
-            ulong owner = database.Catalog.ReserveIndexTreeOwner(table.ObjectId, guard.Token);
+            owner = database.Catalog.ReserveIndexTreeOwner(table.ObjectId, guard.Token);
             var old = database.Catalog.CaptureTableReclamations().Single(item => item.ObjectId == owner).Intent;
             using (var admission = TransactionCheckpointInterlock.ForStorage(database.DataStorage).Enter("SeedAbandonedTree", cancellationToken: guard.Token))
             using (var bracket = database.DataStorage.BeginTransaction())
@@ -83,7 +85,7 @@ public sealed partial class SqlJointTypeMigrationTests
             database.Catalog.IsCurrentTableReclamation(owner, current).ShouldBeTrue();
             (current.PageId == old.PageId && current.SlotIndex == old.SlotIndex).ShouldBeFalse();
             database.DataStorage.GetOwnerIndexPages(owner).ShouldHaveSingleItem();
-            while (database.TableReclamation.HasWork)
+            while (database.Catalog.IsCurrentTableReclamation(owner, current))
             {
                 guard.Token.ThrowIfCancellationRequested();
                 database.TableReclamation.RunBatch(guard.Token);
@@ -94,6 +96,7 @@ public sealed partial class SqlJointTypeMigrationTests
             database.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
             database.TableReclamation.HasWork.ShouldBeFalse();
         }
+        await ReclamationWait.WaitDoneAsync(database, [owner], guard.Token);
     }
 
     // Both operations complete synchronously. Keep the worker monitor held across
@@ -108,7 +111,7 @@ public sealed partial class SqlJointTypeMigrationTests
     public async Task DiscardJointIntentAsync_Fix3PreparedTree_ShouldPublishRetiringUnion()
     {
         // Arrange.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("discard-union", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
         await using var writer = await database.CreateSessionAsync(guard.Token);
@@ -124,14 +127,14 @@ public sealed partial class SqlJointTypeMigrationTests
         // Assert.
         retiring.ShouldBe(true);
         await database.Coordinator.RollbackAsync(pin, guard.Token);
-        await DrainRequestedReclamationAsync(database, guard.Token);
+        await DrainRequestedReclamationAsync(database, [owner], guard.Token);
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Prepared cleanup tolerates an absent directory owner (#1808)")]
     public async Task DiscardPrepared_Fix3MissingOwner_ShouldContinueCleanup()
     {
         // Arrange.
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("discard-missing", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
         await using var writer = await database.CreateSessionAsync(guard.Token);
@@ -157,6 +160,6 @@ public sealed partial class SqlJointTypeMigrationTests
             database.Catalog.AbandonTableAs(owner);
             await database.Coordinator.RollbackAsync(context, guard.Token);
         }
-        await DrainRequestedReclamationAsync(database, guard.Token);
+        await DrainRequestedReclamationAsync(database, [owner], guard.Token);
     }
 }

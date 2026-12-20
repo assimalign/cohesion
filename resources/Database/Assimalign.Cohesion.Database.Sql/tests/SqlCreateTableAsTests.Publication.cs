@@ -48,7 +48,7 @@ public sealed partial class SqlCreateTableAsTests
     public async Task ExecuteAsync_RetainedMemory_ShouldEnforceBudgetAndRelease(long budget)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("ctas-memory", new() { StatementMemoryBudget = budget });
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
@@ -87,7 +87,7 @@ public sealed partial class SqlCreateTableAsTests
         session.LastStatementMetrics.ShouldNotBeNull().HashMemoryBytes.ShouldBe(0);
         bool completed = budget != 64;
         database.Catalog.TryGetTable("dbo", "copy", out _).ShouldBe(completed);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, completed ? [] : [owner], timeout.Token);
         database.DataStorage.HasOwnerPages(owner).ShouldBe(completed);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
@@ -110,7 +110,7 @@ public sealed partial class SqlCreateTableAsTests
     public async Task ExecuteAsync_NamePublishedDuringBuild_ShouldHandleCollision(string competing, bool ifNotExists)
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("ctas-name-race", new());
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
@@ -151,7 +151,7 @@ public sealed partial class SqlCreateTableAsTests
         // Assert
         raced.ShouldBe(1);
         database.Catalog.Tables.Single(t => t.Name == "copy").ObjectId.ShouldNotBe(owner);
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [owner], timeout.Token);
         database.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();

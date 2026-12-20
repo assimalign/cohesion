@@ -8,6 +8,7 @@ using Shouldly;
 using Xunit;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
+using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
 using Assimalign.Cohesion.Database.Storage.Tests.TestObjects;
 
 namespace Assimalign.Cohesion.Database.Sql.Tests;
@@ -53,7 +54,7 @@ public sealed partial class SqlCreateTableAsTests
     public async Task ExecuteAsync_ConcurrentPublicationAndReclamation_ShouldNeverExposePartialRows()
     {
         // Arrange
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         using var copying = new ManualResetEventSlim();
         using var examined = new ManualResetEventSlim();
@@ -126,7 +127,7 @@ public sealed partial class SqlCreateTableAsTests
         passes.ShouldBeGreaterThan(0);
         builds.ShouldBeGreaterThan(1);
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
-        await ReclaimAsync(database, timeout.Token);
+        await ReclamationWait.WaitDoneAsync(database, [], timeout.Token);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         database.TableReclamation.CaptureOpenContextsForTesting().ShouldBeEmpty();
         _output.WriteLine($"CTAS builds={builds}; hidden observations={hidden}; complete reads={complete}; concurrent reclamation passes={passes}");

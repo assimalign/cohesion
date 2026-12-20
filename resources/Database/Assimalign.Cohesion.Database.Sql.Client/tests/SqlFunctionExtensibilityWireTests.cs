@@ -295,7 +295,7 @@ public sealed class SqlFunctionExtensibilityWireTests
         (await connection.QueryAsync("SELECT COUNT(*) FROM users", cancellationToken: Timeout())).ShouldHaveSingleItem()[0].ShouldBe(2L);
     }
 
-    private static CancellationToken Timeout(int seconds = 10) => SqlClientTestHarness.Timeout(seconds);
+    private static CancellationToken Timeout() => SqlClientTestHarness.Timeout();
 
     private static void Register(SqlFunctionCollection functions)
         => functions

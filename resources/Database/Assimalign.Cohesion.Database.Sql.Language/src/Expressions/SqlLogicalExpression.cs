@@ -3,6 +3,7 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
 /// Represents a chain of operands joined by one logical operator, such as
@@ -30,7 +31,7 @@ using Assimalign.Cohesion.Database.Language;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Language.SqlLogicalExpression.DebugView))]
 public sealed class SqlLogicalExpression : SqlExpression
 {
-    private List<SqlExpression> _operands;
+    private readonly SqlSyntaxList<SqlExpression> _operands;
 
     /// <summary>
     /// Initializes a new <see cref="SqlLogicalExpression"/> that takes ownership of
@@ -43,7 +44,7 @@ public sealed class SqlLogicalExpression : SqlExpression
     /// parser tracks it as it adds each operand, so building a node never rescans its list.
     /// </param>
     /// <param name="location">The source location: the first operator of the chain.</param>
-    internal SqlLogicalExpression(SqlLogicalOperator op, List<SqlExpression> operands, int operandDepth, Location? location)
+    internal SqlLogicalExpression(SqlLogicalOperator op, SqlSyntaxList<SqlExpression> operands, int operandDepth, Location? location)
         : base(location)
     {
         Operator = op;
@@ -61,24 +62,9 @@ public sealed class SqlLogicalExpression : SqlExpression
     /// </summary>
     public IReadOnlyList<SqlExpression> Operands => _operands;
 
-    /// <summary>
-    /// Hands this node's operand list to the chain that absorbs it, which appends its own terms
-    /// to the list instead of copying it (#1151). Only the parser calls this, on a parenthesized
-    /// chain that opens a chain of the same operator, and it drops this node afterwards; the node
-    /// is left with no operands.
-    /// </summary>
-    /// <remarks>
-    /// Copying the list instead made <c>((X AND t) AND t) ... AND t</c> cost the length of
-    /// <c>X</c> once per pair of parentheses, in time and in memory. A single statement of a few
-    /// megabytes could then parse for seconds and allocate gigabytes.
-    /// </remarks>
-    /// <returns>The operand list, which the caller now owns.</returns>
-    internal List<SqlExpression> DetachOperands()
-    {
-        var operands = _operands;
-        _operands = [];
-        return operands;
-    }
+    // The parser only extends a chain when it is the first term of a larger
+    // chain with the same operator. Appending preserves this node's prefix.
+    internal SqlSyntaxList<SqlExpression>.Builder ExtendOperands() => new(_operands);
 
     private sealed class DebugView
     {

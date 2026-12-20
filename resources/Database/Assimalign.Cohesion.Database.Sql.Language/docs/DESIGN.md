@@ -44,8 +44,7 @@ after WITH. Subqueries, CTE definitions and query consumers such as INSERT start
 in a nested context. A parenthesized query can become a set operand after its
 tail has parsed, so constructing a set operation also checks both operands.
 
-`SqlSelectExpression.Locking` shares the optional payload used by named
-windows and DISTINCT ON. Ordinary SELECT nodes keep their allocation size.
+`SqlSelectExpression.Locking` holds the optional lock clause.
 The renderer emits the strength after pagination, the OF names in source order
 and any explicit wait policy. These are contextual SELECT forms. They reserve
 no new keywords and leave the declared-clause count unchanged. The parser rejects
@@ -217,8 +216,7 @@ CS05085 failures and mixed DELETE/UPDATE actions cannot silently choose differen
 
 SqlWindowExpression holds a function and either OVER name or an inline SqlWindowSpecification.
 SqlNamedWindow retains declaration order and a specification's inherited name. The SELECT
-node stores named definitions in an optional payload over its existing grouping-list reference,
-so ordinary SELECT nodes keep their allocation size. The profile advertises eight ranking and
+node exposes named definitions through `Windows`. The profile advertises eight ranking and
 navigation functions plus FIRST_VALUE/LAST_VALUE/NTH_VALUE, OVER, PARTITION, WINDOW,
 ROWS, RANGE, GROUPS and EXCLUDE, plus navigation/value-function NULL treatment. SqlWindowFrame and SqlWindowFrameBound retain explicit boundary
 kinds and offset expressions, participating in depth, canonical rendering and binding.
@@ -523,8 +521,7 @@ diagnostic identities and format 26 are unchanged.
 
 `SqlSelectExpression.IsDistinct` covers both DISTINCT forms. `DistinctOn` exposes the key
 expressions in source order and is empty for plain DISTINCT, explicit ALL and default SELECT.
-The internal constructor and read-only key list preserve this relationship. Keys share the
-optional grouping/window storage so ordinary queries keep their allocation size.
+The internal constructor and read-only key list preserve this relationship.
 `SqlQueryParser` reads the quantifier at the start of each SELECT body, before TOP.
 `SqlExpressionRenderer` writes the key list for DISTINCT ON and omits the default ALL,
 including in stored view definitions. Binding, group selection and pagination are described
@@ -919,6 +916,14 @@ loudly instead of half-parsing. `SqlLanguageProfile.Instance` owns the lexical k
 and function tables and the implemented clauses. The engine catalog also binds
 scalar functions that use ordinary identifier-call syntax. Recognized clauses outside that set produce the shared
 `CK00001` model-specific diagnostic; `CS00002` remains the unknown-command diagnostic.
+
+Syntax nodes cache expression depth and nesting, so changing a child list would
+invalidate the checks that protect recursive walks. Each node accepts only a finished
+`SqlSyntaxList<T>` and exposes it as `IReadOnlyList<T>`. The parser builds up to four
+items inline and copies them into an exact-sized private array. Longer lists take
+ownership of the builder's growing array and expose only its populated prefix, saving
+a final copy. Finishing resets the builder. Empty lists share one instance per element
+type, and an absent optional list keeps its null value.
 
 ## Why-this-not-that decisions
 
@@ -1325,10 +1330,11 @@ checks stay as PostgreSQL's backstop. The parser reports nesting past the limit 
   canonical text change shape, and would let the top-down depth count, which charges
   the nested chain's node while its terms parse, disagree with the final tree.
 - **A chain costs its own terms, however it is grouped.** A chain that absorbs the
-  parenthesized chain opening it takes over that chain's operand list
-  (`SqlLogicalExpression.DetachOperands`) and appends to it, and it tracks its
-  deepest operand as it adds each term, so building the node never rescans the list
-  (the internal constructor takes the operand depth). The absorbed node is dropped.
+  parenthesized chain opening it extends the operand prefix through
+  `SqlLogicalExpression.ExtendOperands`. A long prefix can lend its spare array
+  slots to one continuation. The opening node keeps its fixed count. The parser
+  tracks the deepest operand as it adds each term and passes that depth to the
+  constructor, so building the node never rescans the list.
   The first n-ary pass copied the list at every merge and recomputed the depth over
   it, so `((X AND t) AND t) ... AND t` cost the length of `X` once per pair of
   parentheses: a 1.45 MB statement under the 4096 ceiling parsed in 17 s and
@@ -1451,8 +1457,8 @@ For RETURNS SETOF and RETURNS TABLE, the block encloses a single SELECT terminat
 before END. `SqlCreateFunctionExpression.ReturnsSet` distinguishes this query from
 a scalar subquery in RETURN. Both use `SqlSubqueryExpression` for the body, sharing
 depth accounting, source locations and rendering. ReturnType holds the element type for
-SETOF. A TABLE result stores named `SqlFunctionParameter` entries in the same slot,
-exposed through ReturnColumns. The capability scan treats a parsed query body as a query.
+SETOF. A TABLE result exposes named `SqlFunctionParameter` entries through
+`ReturnColumns`. The capability scan treats a parsed query body as a query.
 A CHECK or DEFAULT still rejects a subquery at its original SELECT token.
 
 LANGUAGE, SQL, SETOF, ORDINALITY and ATOMIC remain contextual to preserve identifier

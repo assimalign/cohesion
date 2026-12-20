@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
@@ -11,13 +12,15 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 public sealed class SqlJsonFunctionExpression : SqlExpression
 {
+    private readonly SqlSyntaxList<(string Name, SqlExpression Value)> _passing;
+
     internal SqlJsonFunctionExpression(SqlJsonFunctionKind kind, SqlExpression context, SqlExpression path,
-        IReadOnlyList<(string Name, SqlExpression Value)> passing,
+        SqlSyntaxList<(string Name, SqlExpression Value)> passing,
         string? returning, DatabaseTypeInfo? returningType, SqlJsonWrapper wrapper, bool omitQuotes,
         SqlJsonBehavior onEmpty, SqlExpression? emptyDefault, SqlJsonBehavior onError, SqlExpression? errorDefault,
         Location? location) : base(location)
     {
-        Kind = kind; Context = context; Path = path; Passing = passing; Returning = returning; ReturningType = returningType;
+        Kind = kind; Context = context; Path = path; _passing = passing; Returning = returning; ReturningType = returningType;
         Wrapper = wrapper; OmitQuotes = omitQuotes; OnEmpty = onEmpty; EmptyDefault = emptyDefault;
         OnError = onError; ErrorDefault = errorDefault;
         int depth = Math.Max(Math.Max(context.Depth, path.Depth), Math.Max(DepthOf(emptyDefault), DepthOf(errorDefault)));
@@ -32,7 +35,7 @@ public sealed class SqlJsonFunctionExpression : SqlExpression
     /// <summary>Gets the constant or parameter path.</summary>
     public SqlExpression Path { get; }
     /// <summary>Gets the named PASSING expressions in source order, including repeated names.</summary>
-    public IReadOnlyList<(string Name, SqlExpression Value)> Passing { get; }
+    public IReadOnlyList<(string Name, SqlExpression Value)> Passing => _passing;
     /// <summary>Gets the explicit RETURNING declaration, or null for the operation's default.</summary>
     public string? Returning { get; }
     /// <summary>Gets a resolved built-in RETURNING type, if specified.</summary>

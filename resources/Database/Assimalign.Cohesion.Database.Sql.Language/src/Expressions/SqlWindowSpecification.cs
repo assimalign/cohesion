@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
+
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 /// <summary>The partition, ordering and optional frame of a window, optionally copied from an earlier definition.</summary>
@@ -8,27 +10,30 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 [System.Diagnostics.DebuggerTypeProxy(typeof(DebugView))]
 public sealed class SqlWindowSpecification
 {
-    internal SqlWindowSpecification(string? existingWindow, IReadOnlyList<SqlExpression> partitionBy, IReadOnlyList<SqlOrderByColumn> orderBy, SqlWindowFrame? frame = null)
+    private readonly SqlSyntaxList<SqlExpression> _partitionBy;
+    private readonly SqlSyntaxList<SqlOrderByColumn> _orderBy;
+
+    internal SqlWindowSpecification(string? existingWindow, SqlSyntaxList<SqlExpression> partitionBy, SqlSyntaxList<SqlOrderByColumn> orderBy, SqlWindowFrame? frame = null)
     {
         ExistingWindow = existingWindow;
-        PartitionBy = partitionBy;
-        OrderBy = orderBy;
+        _partitionBy = partitionBy;
+        _orderBy = orderBy;
         Frame = frame;
     }
     /// <summary>Gets the earlier window being copied.</summary>
     public string? ExistingWindow { get; }
     /// <summary>Gets the partition keys.</summary>
-    public IReadOnlyList<SqlExpression> PartitionBy { get; }
+    public IReadOnlyList<SqlExpression> PartitionBy => _partitionBy;
     /// <summary>Gets the ordering keys.</summary>
-    public IReadOnlyList<SqlOrderByColumn> OrderBy { get; }
+    public IReadOnlyList<SqlOrderByColumn> OrderBy => _orderBy;
     /// <summary>Gets the explicit frame, or null for the peer-based SQL default.</summary>
     public SqlWindowFrame? Frame { get; }
     internal int ExpressionDepth
     {
         get
         {
-            int depth = SqlExpression.DepthOf(PartitionBy);
-            foreach (var key in OrderBy) { depth = Math.Max(depth, key.Expression.Depth); }
+            int depth = SqlExpression.DepthOf(_partitionBy);
+            foreach (var key in _orderBy) { depth = Math.Max(depth, key.Expression.Depth); }
             return Math.Max(depth, Math.Max(Frame?.Start.Offset?.Depth ?? 0, Frame?.End.Offset?.Depth ?? 0));
         }
     }

@@ -3,13 +3,18 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
 /// Represents a parsed SELECT statement.
 /// </summary>
 public sealed class SqlSelectExpression : SqlQueryBodyExpression
 {
-    private object _grouping;
+    private readonly SqlSyntaxList<SqlSelectColumn> _columns;
+    private readonly SqlSyntaxList<SqlFromItem> _from;
+    private readonly SqlSyntaxList<SqlExpression> _groupBy;
+    private readonly SqlSyntaxList<SqlNamedWindow> _windows;
+    private readonly SqlSyntaxList<SqlExpression> _distinctOn;
 
     /// <summary>
     /// Initializes a new <see cref="SqlSelectExpression"/>.
@@ -30,34 +35,35 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
     /// <param name="windows">The optional named windows in declaration order.</param>
     /// <param name="distinctOn">The optional DISTINCT ON key expressions in written order.</param>
     internal SqlSelectExpression(
-        IReadOnlyList<SqlSelectColumn> columns,
-        IReadOnlyList<SqlFromItem> from,
+        SqlSyntaxList<SqlSelectColumn> columns,
+        SqlSyntaxList<SqlFromItem> from,
         SqlExpression? where,
-        IReadOnlyList<SqlExpression> groupBy,
+        SqlSyntaxList<SqlExpression> groupBy,
         SqlExpression? having,
-        IReadOnlyList<SqlOrderByColumn> orderBy,
+        SqlSyntaxList<SqlOrderByColumn> orderBy,
         SqlExpression? limit,
         SqlExpression? offset,
         bool isDistinct,
         string? text,
         Location? location,
         SqlLimitSyntaxKind? limitSyntaxKind = null,
-        bool isGroupByDistinct = false, IReadOnlyList<SqlNamedWindow>? windows = null,
-        IReadOnlyList<SqlExpression>? distinctOn = null)
+        bool isGroupByDistinct = false, SqlSyntaxList<SqlNamedWindow>? windows = null,
+        SqlSyntaxList<SqlExpression>? distinctOn = null)
         : base(text, location)
     {
-        Columns = columns;
-        From = from;
+        _columns = columns;
+        _from = from;
         Where = where;
-        _grouping = distinctOn is { Count: > 0 } ? new DistinctOnClause(groupBy, windows ?? [], distinctOn) :
-            windows is { Count: > 0 } ? new WindowClause(groupBy, windows) : groupBy;
+        _groupBy = groupBy;
+        _windows = windows ?? [];
+        _distinctOn = distinctOn ?? [];
         IsGroupByDistinct = isGroupByDistinct;
         Having = having;
-        OrderBy = orderBy;
+        SetOrderBy(orderBy);
         Limit = limit;
         LimitSyntaxKind = limit is null ? null : limitSyntaxKind ?? SqlLimitSyntaxKind.Limit;
         Offset = offset;
-        IsDistinct = isDistinct || _grouping is DistinctOnClause;
+        IsDistinct = isDistinct || _distinctOn.Count > 0;
 
         int depth = System.Math.Max(SqlExpression.DepthOf(where), SqlExpression.DepthOf(having));
         depth = System.Math.Max(depth, System.Math.Max(SqlExpression.DepthOf(limit), SqlExpression.DepthOf(offset)));
@@ -89,7 +95,7 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
             depth = System.Math.Max(depth, order.Expression.Depth);
         }
 
-        foreach (var window in Windows) { depth = System.Math.Max(depth, window.Specification.ExpressionDepth); }
+        foreach (var window in _windows) { depth = System.Math.Max(depth, window.Specification.ExpressionDepth); }
         ExpressionDepth = depth;
     }
 
@@ -116,12 +122,12 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
     /// <summary>
     /// Gets the columns in the SELECT list.
     /// </summary>
-    public IReadOnlyList<SqlSelectColumn> Columns { get; }
+    public IReadOnlyList<SqlSelectColumn> Columns => _columns;
 
     /// <summary>
     /// Gets the comma-separated FROM join trees; JOIN binds more tightly than comma.
     /// </summary>
-    public IReadOnlyList<SqlFromItem> From { get; }
+    public IReadOnlyList<SqlFromItem> From => _from;
 
 
     /// <summary>
@@ -132,23 +138,12 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
     /// <summary>
     /// Gets the GROUP BY expressions and grouping elements.
     /// </summary>
-    public IReadOnlyList<SqlExpression> GroupBy => _grouping is WindowClause clause ? clause.GroupBy : (IReadOnlyList<SqlExpression>)_grouping;
+    public IReadOnlyList<SqlExpression> GroupBy => _groupBy;
 
-    /// <summary>Gets the named windows, in declaration order.</summary>
-    public IReadOnlyList<SqlNamedWindow> Windows => (_grouping as WindowClause)?.Windows ?? [];
-
-    private record WindowClause(IReadOnlyList<SqlExpression> GroupBy, IReadOnlyList<SqlNamedWindow> Windows);
-
-    private sealed record DistinctOnClause : WindowClause
-    {
-        public DistinctOnClause(IReadOnlyList<SqlExpression> groupBy, IReadOnlyList<SqlNamedWindow> windows,
-            IReadOnlyList<SqlExpression> keys) : base(groupBy, windows)
-        {
-            Keys = keys;
-        }
-
-        public IReadOnlyList<SqlExpression> Keys { get; }
-    }
+    /// <summary>
+    /// Gets the named windows, in declaration order.
+    /// </summary>
+    public IReadOnlyList<SqlNamedWindow> Windows => _windows;
 
     /// <summary>Gets whether GROUP BY DISTINCT removes duplicate expanded grouping sets.</summary>
     public bool IsGroupByDistinct { get; }
@@ -166,25 +161,12 @@ public sealed class SqlSelectExpression : SqlQueryBodyExpression
     /// <summary>
     /// Gets the DISTINCT ON key expressions in written order, or an empty list when the clause is absent.
     /// </summary>
-    public IReadOnlyList<SqlExpression> DistinctOn => (_grouping as DistinctOnClause)?.Keys ?? [];
+    public IReadOnlyList<SqlExpression> DistinctOn => _distinctOn;
 
     /// <summary>
     /// Gets the FOR UPDATE or FOR SHARE clause, or null for an ordinary SELECT.
     /// </summary>
-    public SqlLockingClause? Locking => (_grouping as LockedSelect)?.Clause;
+    public SqlLockingClause? Locking { get; private set; }
 
-    // DISTINCT and locking are mutually exclusive. Keep the same per-SELECT layout
-    // and retain any named windows, even when the SELECT has no window calls.
-    internal void SetLocking(SqlLockingClause clause) => _grouping = new LockedSelect(GroupBy, Windows, clause);
-
-    private sealed record LockedSelect : WindowClause
-    {
-        internal LockedSelect(IReadOnlyList<SqlExpression> groupBy, IReadOnlyList<SqlNamedWindow> windows,
-            SqlLockingClause clause) : base(groupBy, windows)
-        {
-            Clause = clause;
-        }
-
-        internal SqlLockingClause Clause { get; }
-    }
+    internal void SetLocking(SqlLockingClause clause) => Locking = clause;
 }

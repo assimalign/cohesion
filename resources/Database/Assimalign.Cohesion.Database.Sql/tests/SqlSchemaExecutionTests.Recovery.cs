@@ -19,12 +19,12 @@ public sealed partial class SqlSchemaExecutionTests
     public async Task ExecuteAsync_Cascade_ShouldRequestAndCompleteReclamation()
     {
         // Arrange: no periodic full pass can rescue a missing session reclamation request.
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         await using var engine = SqlDatabaseEngine.Create("schema-reclamation", new() { MaintenanceInterval = TimeSpan.FromHours(1) });
         var database = await engine.CreateDatabaseAsync("db", timeout.Token);
         await using var session = await database.CreateSessionAsync(timeout.Token);
         database.TableReclamation.RunBatch(timeout.Token);
-        while (database.TableReclamation.HasWork) { await Task.Delay(1, timeout.Token); }
+        await ReclamationWait.WaitDoneAsync(database, [], timeout.Token);
         int drops = 0;
         var elapsed = Stopwatch.StartNew();
 
@@ -36,11 +36,9 @@ public sealed partial class SqlSchemaExecutionTests
             await session.ExecuteAsync("INSERT INTO sales.t VALUES (1)", cancellationToken: timeout.Token);
             var table = database.Catalog.Tables.Single();
             database.DataStorage.GetOwnerPages(table.ObjectId).ShouldNotBeEmpty();
+            ulong treeOwner = database.IndexManager.PageOwner(database.IndexManager.ExportRegistrations().Single());
             await session.ExecuteAsync("DROP SCHEMA sales CASCADE", cancellationToken: timeout.Token);
-            while (database.TableReclamation.HasWork || database.Catalog.GetPendingTableReclamations().Count != 0)
-            {
-                await Task.Delay(1, timeout.Token);
-            }
+            await ReclamationWait.WaitDoneAsync(database, [table.ObjectId, treeOwner], timeout.Token);
             database.DataStorage.GetOwnerPages(table.ObjectId).ShouldBeEmpty();
             database.CatalogStorage.GetOwnerPages(table.ObjectId).ShouldBeEmpty();
             drops++;

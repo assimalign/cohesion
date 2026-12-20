@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -41,7 +42,7 @@ public sealed partial class SqlQueryParser
             }
             ExpectIdentityWord(ref lexer, "IDENTITY");
         }
-        System.Collections.Generic.IReadOnlyList<SqlSequenceOption> options = [];
+        SqlSyntaxList<SqlSequenceOption> options = [];
         if (lexer.Current.Type == TokenType.LeftParen)
         {
             Advance(ref lexer);
@@ -95,10 +96,10 @@ public sealed partial class SqlQueryParser
         return null;
     }
 
-    private static SqlAlterIdentityAction IdentityAlterOptions(string column, System.Collections.Generic.IReadOnlyList<SqlSequenceOption> options)
+    private static SqlAlterIdentityAction IdentityAlterOptions(string column, SqlSyntaxList<SqlSequenceOption> options)
     {
         var generated = options.FirstOrDefault(option => option.Name == "GENERATED");
-        System.Collections.Generic.IReadOnlyList<SqlSequenceOption> sequenceOptions = generated is null ? options : options.Where(option => option.Name != "GENERATED").ToArray();
+        SqlSyntaxList<SqlSequenceOption> sequenceOptions = generated is null ? options : [.. options.Where(option => option.Name != "GENERATED")];
         return new(column, sequenceOptions.Count == 0 && generated is not null ? "SET GENERATED" : "OPTIONS",
             isAlways: generated is null ? null : generated.Value == 1, options: sequenceOptions);
     }

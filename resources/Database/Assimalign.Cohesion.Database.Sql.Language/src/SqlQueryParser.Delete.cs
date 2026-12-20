@@ -1,9 +1,9 @@
 using System;
-using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 public sealed partial class SqlQueryParser
 {
@@ -21,7 +21,7 @@ public sealed partial class SqlQueryParser
 
         var table = ParseRequiredTableReference(ref lexer, dmlTarget: true);
 
-        IReadOnlyList<SqlFromItem> sources = [];
+        SqlSyntaxList<SqlFromItem> sources = [];
         if (IsKeyword(ref lexer, "USING"))
         {
             Advance(ref lexer);
