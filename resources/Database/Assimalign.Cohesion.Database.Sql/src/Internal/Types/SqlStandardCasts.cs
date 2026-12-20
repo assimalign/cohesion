@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;

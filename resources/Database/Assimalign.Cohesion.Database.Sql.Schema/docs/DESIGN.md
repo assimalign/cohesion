@@ -435,7 +435,9 @@ payloads or source hashes carry CS03106.
 ## Shared migration lowering
 
 Database.Sql and Sdk.Database.Tasks compile `shared/MigrationLowering` and Sql.Language's
-shared Types module. Sql.Schema and Sdk.Database.Tasks also compile the shared Defaults
+shared Types module. Its Semantics folder holds built-in resolution, domain-name and cast
+rules, the persisted expression walk and the literal and sequence predicates.
+Sql.Schema and Sdk.Database.Tasks also compile the shared Defaults
 module for typed literal rendering. The SDK has no engine reference. Each consumer binds
 the diagnostic resources in its own assembly.
 

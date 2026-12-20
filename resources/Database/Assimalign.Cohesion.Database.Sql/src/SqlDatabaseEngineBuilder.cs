@@ -279,6 +279,7 @@ public sealed class SqlDatabaseEngineBuilder
     /// <exception cref="ArgumentException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="SqlSchemaMigrationException">See <see cref="BuildAsync"/>.</exception>
+    /// <exception cref="SqlScriptException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="AggregateException">See <see cref="BuildAsync"/>.</exception>
     /// <exception cref="DatabaseException">The Unix engine root cannot be tightened automatically (<c>CK06007</c>).</exception>
     public SqlDatabaseEngine Build(CancellationToken cancellationToken = default)
@@ -305,6 +306,9 @@ public sealed class SqlDatabaseEngineBuilder
     /// CHECK that does not bind to the function catalog included), or its provisioning failed after
     /// the engine was created (<c>CS03102</c> to <c>CS03105</c>, or <c>CS01009</c> for a stored
     /// CHECK that calls a function the engine does not register); the engine was disposed.
+    /// </exception>
+    /// <exception cref="SqlScriptException">
+    /// A declared script failed validation or a script statement failed during inline provisioning.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled; a created engine was disposed.</exception>
     /// <exception cref="AggregateException">The failure, together with a failure to dispose what it rejected.</exception>

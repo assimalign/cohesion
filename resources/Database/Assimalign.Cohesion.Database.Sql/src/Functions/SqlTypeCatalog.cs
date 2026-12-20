@@ -8,7 +8,6 @@ using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql;
@@ -148,7 +147,7 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
             return SqlType.ForStorage(array);
         }
 
-        if (SqlMigrationLowering.ResolveBuiltIn(text, out string name, out error) is { } storage)
+        if (SqlTypeResolution.ResolveBuiltIn(text, out string name, out error) is { } storage)
         {
             return SqlType.ForStorage(storage);
         }

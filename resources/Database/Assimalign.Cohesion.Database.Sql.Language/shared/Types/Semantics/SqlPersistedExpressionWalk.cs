@@ -1,13 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
-
-using Assimalign.Cohesion.Database.Sql.Language;
 
 // Deviates from the repo RootNamespace rule per shared-source design: the engine and SDK
 // walk persisted SQL expressions in the same order.
-namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
+namespace Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 internal static partial class SqlPersistedExpressionWalk
 {
@@ -97,13 +94,16 @@ internal static partial class SqlPersistedExpressionWalk
     }
 
     internal static IEnumerable<SqlExpression> Expressions(SqlQueryBodyExpression query)
-        => query is SqlSelectExpression { DistinctOn.Count: > 0 } distinct
-            ? OrdinaryExpressions(query).Concat(distinct.DistinctOn).Concat(WindowDefinitions(distinct))
-            : query is SqlSelectExpression { Windows.Count: > 0 } select
-            ? OrdinaryExpressions(query).Concat(WindowDefinitions(select)) : OrdinaryExpressions(query);
-
-    private static IEnumerable<SqlExpression> WindowDefinitions(SqlSelectExpression select)
     {
+        if (query is not SqlSelectExpression select) { return OrdinaryExpressions(query); }
+        return select.DistinctOn.Count == 0 && select.Windows.Count == 0
+            ? OrdinaryExpressions(query) : SelectExpressions(select);
+    }
+
+    private static IEnumerable<SqlExpression> SelectExpressions(SqlSelectExpression select)
+    {
+        foreach (var node in OrdinaryExpressions(select)) { yield return node; }
+        foreach (var key in select.DistinctOn) { yield return key; }
         foreach (var window in select.Windows)
         {
             foreach (var key in window.Specification.PartitionBy) { yield return key; }
@@ -151,9 +151,8 @@ internal static partial class SqlPersistedExpressionWalk
         SqlArrayExpression array => array.Elements,
         SqlGroupingSetExpression grouping => grouping.Items,
         SqlLogicalExpression logical => logical.Operands,
-        SqlFunctionCallExpression { Filter: not null } function => FilterOperands(function),
-        SqlFunctionCallExpression function => function.OrderBy.Count == 0 ? function.Arguments :
-            function.Arguments.Concat(function.OrderBy.Select(key => key.Expression)),
+        SqlFunctionCallExpression function => function.Filter is null && function.OrderBy.Count == 0
+            ? function.Arguments : FunctionOperands(function),
         SqlCollateExpression or SqlBinaryExpression or SqlUnaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
             or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlCaseExpression or SqlCastExpression => Operands(expression),
         SqlArraySubscriptExpression subscript => (subscript.LowerBound, subscript.UpperBound) switch
@@ -177,11 +176,11 @@ internal static partial class SqlPersistedExpressionWalk
         if (specification.Frame?.End.Offset is { } end) { yield return end; }
     }
 
-    private static IEnumerable<SqlExpression> FilterOperands(SqlFunctionCallExpression call)
+    private static IEnumerable<SqlExpression> FunctionOperands(SqlFunctionCallExpression call)
     {
         foreach (var argument in call.Arguments) { yield return argument; }
         foreach (var key in call.OrderBy) { yield return key.Expression; }
-        yield return call.Filter!;
+        if (call.Filter is { } filter) { yield return filter; }
     }
 
     // Operands in source order for the nodes selected by Children.

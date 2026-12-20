@@ -1,5 +1,3 @@
-using System;
-
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
@@ -21,43 +19,14 @@ internal static class SqlMigrationDefaultLiteral
         }
         foreach (var node in SqlPersistedExpressionWalk.Nodes(expression))
         {
-            RefusePersistedNode(node);
+            SqlMigrationDefaultBindings.RefusePersistedNode(node);
         }
-        if (!IsDefaultLiteral(expression))
+        if (!SqlPersistedExpressionRules.IsDefaultLiteral(expression))
         {
             throw SqlMigrationDefaultBindings.LiteralRequired();
         }
         return expression is SqlLiteralExpression { LiteralType: SqlLiteralType.Null }
             ? null : SqlMigrationDefaultBindings.CanonicalizeLiteral(expression);
-    }
-
-    internal static bool IsDefaultLiteral(SqlExpression expression)
-        => LiteralOperand(expression) is not null;
-
-    // The only operator allowed on a literal DEFAULT is one numeric minus.
-    internal static SqlLiteralExpression? LiteralOperand(SqlExpression expression)
-        => expression switch
-        {
-            SqlLiteralExpression literal => literal,
-            SqlUnaryExpression
-            {
-                Operator: SqlUnaryOperator.Negate,
-                Operand: SqlLiteralExpression { LiteralType: SqlLiteralType.Integer or SqlLiteralType.Float } number
-            } => number,
-            _ => null,
-        };
-
-    internal static bool IsSequenceFunction(string name)
-        => name.ToUpperInvariant() is "NEXTVAL" or "CURRVAL" or "SETVAL" or "LASTVAL";
-
-    internal static void RefusePersistedNode(SqlExpression node)
-    {
-        SqlMigrationDefaultBindings.ObserveNode(node);
-        if (node is SqlCastExpression cast && cast.TargetType.Equals("REGCLASS", StringComparison.OrdinalIgnoreCase) ||
-            node is SqlNextValueExpression || node is SqlFunctionCallExpression call && IsSequenceFunction(call.FunctionName))
-        {
-            throw SqlMigrationDefaultBindings.SequenceUnsupported(node);
-        }
     }
 
     internal static bool TryParse(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out SqlExpression? expression,

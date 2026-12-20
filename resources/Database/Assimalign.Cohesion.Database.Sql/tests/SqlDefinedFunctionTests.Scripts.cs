@@ -39,7 +39,7 @@ public sealed partial class SqlDefinedFunctionTests
                 (await RowsAsync(session, "SELECT IS_SQL_DEFINED FROM COHESION_SCHEMA.FUNCTIONS WHERE FUNCTION_NAME = 'inc'")).ShouldBe([["YES"]]);
                 (await RowsAsync(session, "SELECT IS_SQL_DEFINED FROM COHESION_SCHEMA.DOMAINS WHERE DOMAIN_NAME = 'positive'")).ShouldBe([["YES"]]);
             }
-            var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await ScriptBuilder(root: root, sql: scriptSql + " ").BuildAsync());
+            var failure = await Should.ThrowAsync<SqlScriptException>(async () => await ScriptBuilder(root: root, sql: scriptSql + " ").BuildAsync());
             failure.Message.ShouldContain("CS03201");
         }
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }

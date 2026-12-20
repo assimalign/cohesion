@@ -293,7 +293,9 @@ engine. SDK tests compare scripts for the same plans directly with `SqlMigration
 
 The writer and SqlMigrationScriptGenerator compile Sql.Schema's stateless
 `shared/MigrationLowering` module. It owns ALTER COLUMN statement text, phase order, rewrite
-classification and payload/type refusals. The writer's other statements keep their own type,
+classification and payload/type refusals. Sql.Language's shared Types module supplies built-in
+resolution, domain-name and cast rules, the persisted expression walk and the literal and
+sequence predicates. The writer's other statements keep their own type,
 identifier and DEFAULT helpers: one file can spell a type two ways or refuse a bad DEFAULT
 with two reasons. Converging CREATE TABLE and ADD COLUMN rendering with the engine, including
 their DEFAULT guard limits and keyword quoting, and sharing index rendering are tracked by #1860.

@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 
 using Assimalign.Cohesion.Database.Language;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -159,7 +159,7 @@ internal static class SqlPersistedExpression
     internal static string LoadDefaultValue(string text, string subject)
     {
         var expression = Load(text, subject);
-        if (SqlMigrationDefaultLiteral.LiteralOperand(expression) is { LiteralType: not SqlLiteralType.Null } literal)
+        if (SqlPersistedExpressionRules.LiteralOperand(expression) is { LiteralType: not SqlLiteralType.Null } literal)
         {
             return expression is SqlUnaryExpression ? "-" + literal.Value : literal.Value;
         }
@@ -172,7 +172,7 @@ internal static class SqlPersistedExpression
     /// <param name="expression">The parsed default.</param>
     /// <returns>Whether the expression is a supported literal default.</returns>
     internal static bool IsDefaultLiteral(SqlExpression expression)
-        => SqlMigrationDefaultLiteral.IsDefaultLiteral(expression);
+        => SqlPersistedExpressionRules.IsDefaultLiteral(expression);
 
     /// <summary>
     /// Binds a loaded expression to the row shape it is evaluated over: every column and

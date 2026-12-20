@@ -170,7 +170,11 @@ public sealed class SqlDatabaseBuilder
     /// <returns>This builder.</returns>
     /// <exception cref="ArgumentException">The name or SQL is blank, or the name is duplicated or too long.</exception>
     /// <exception cref="InvalidOperationException">The engine builder's build has begun.</exception>
-    /// <remarks>Scripts run inline. Each statement and its receipt commit together; an interrupted script resumes after its committed prefix. Changing a recorded body is refused with CS03201.</remarks>
+    /// <remarks>
+    /// Scripts run inline during the engine build. Each statement commits with its receipt.
+    /// An interrupted script resumes after its committed prefix. A build that refuses a script
+    /// throws <see cref="SqlScriptException"/>, including <c>CS03201</c> for a changed body.
+    /// </remarks>
     public SqlDatabaseBuilder Script(string name, string sql)
     {
         _engine.EnsureMutable();

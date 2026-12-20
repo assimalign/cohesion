@@ -19,12 +19,14 @@ public sealed class MigrationSharedSourceTests
     [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Shared schema modules: linked helpers retain no process-global state")]
     [InlineData("Defaults")]
     [InlineData("MigrationLowering")]
+    [InlineData("Types")]
     public void SharedSource_SchemaModule_ShouldBeLinkSafe(string module)
     {
         // Arrange
         string root = RepositoryRoot();
-        const string owner = "Assimalign.Cohesion.Database.Sql.Schema";
+        string owner = module == "Types" ? "Assimalign.Cohesion.Database.Sql.Language" : "Assimalign.Cohesion.Database.Sql.Schema";
         string directory = Path.Combine(root, "resources/Database", owner, "shared", module);
+        if (module == "Types") { directory = Path.Combine(directory, "Semantics"); }
         var files = Directory.GetFiles(directory, "*.cs", SearchOption.AllDirectories);
 
         // Act / Assert: inspect every file, including future additions to the selected module.
@@ -33,7 +35,7 @@ public sealed class MigrationSharedSourceTests
         {
             IsLinkSafe(File.ReadAllText(file)).ShouldBeTrue(file);
         }
-        string[] consumers = module == "MigrationLowering"
+        string[] consumers = module is "MigrationLowering" or "Types"
             ? ["resources/Database/Assimalign.Cohesion.Database.Sql/src/Assimalign.Cohesion.Database.Sql.csproj",
                "sdks/Assimalign.Cohesion.Sdk.Database/Tasks/src/Assimalign.Cohesion.Sdk.Database.Tasks.csproj"]
             : ["resources/Database/Assimalign.Cohesion.Database.Sql.Schema/src/Assimalign.Cohesion.Database.Sql.Schema.csproj",
@@ -164,7 +166,7 @@ public sealed class MigrationSharedSourceTests
             .ToDictionary(item => (string)item.Attribute("name")!, item => item.Element("value")!.Value);
 
         // Act: inspect both consumers so a new resource reference cannot escape the contract.
-        var bindingKeys = new[] { engine, sdk }.SelectMany(directory => new[] { "SqlMigrationLoweringErrorMessages", "SqlMigrationDefaultBindings" }
+        var bindingKeys = new[] { engine, sdk }.SelectMany(directory => new[] { "SqlMigrationLoweringErrorMessages", "SqlMigrationDefaultBindings", "SqlTypeModifierErrorMessages" }
             .SelectMany(binding => Regex.Matches(File.ReadAllText(Path.Combine(directory, "Internal", binding + ".cs")),
                 @"ModelErrorMessages\.(\w+)").Select(match => match.Groups[1].Value)));
         var parse = Methods(Path.Combine(sdk, "Tasks/DatabaseTask.CreateMigration.cs"))

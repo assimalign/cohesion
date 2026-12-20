@@ -450,7 +450,7 @@ public sealed class SqlAdhocIndexDeploymentTests
         var original = await SeedAsync(deployment, index, integerRows, source, scripts);
 
         // Act
-        var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
+        var failure = await Should.ThrowAsync<SqlScriptException>(async () =>
         {
             await using var engine = await deployment.BuildAsync(source, [.. scripts, ("add_items_index", CreateIndexSql(index, indexName))]);
         });
@@ -462,6 +462,8 @@ public sealed class SqlAdhocIndexDeploymentTests
         diagnostic.Severity.ShouldBe(DiagnosticSeverity.Error);
         diagnostic.Location.ShouldBe(DiagnosticLocation.Absolute);
         diagnostic.Message.ShouldBe(message);
+        var cause = failure.InnerException.ShouldBeOfType<SqlPlanningException>();
+        diagnostic.ShouldBeSameAs(cause.Diagnostics.ShouldHaveSingleItem());
         const string statement = "Script 'add_items_index', statement 1 failed. " + message;
         failure.Message.ShouldBe(typed ? "Typed schema 'app' was applied. " + statement : "CS03204: " + statement);
         await AssertReopenedIndexAsync(deployment, index, original, [1], source);

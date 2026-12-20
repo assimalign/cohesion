@@ -1,7 +1,6 @@
 using System;
 
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
-using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
@@ -24,10 +23,10 @@ internal static class SqlTypeRules
     /// <param name="name">The name.</param>
     /// <exception cref="ArgumentException">The name breaks a rule.</exception>
     internal static void ValidateDomainName(string name)
-        => SqlMigrationLowering.ValidateDomainName(name);
+        => SqlTypeResolution.ValidateDomainName(name);
 
     internal static void ValidateSqlDomainName(string name)
-        => SqlMigrationLowering.ValidateSqlDomainName(name);
+        => SqlTypeResolution.ValidateSqlDomainName(name);
 
     /// <summary>
     /// Splits a type as written into its name and up to two unsigned integer arguments:
