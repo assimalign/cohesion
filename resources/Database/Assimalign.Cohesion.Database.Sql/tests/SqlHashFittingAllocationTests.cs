@@ -46,7 +46,7 @@ public sealed class SqlHashFittingAllocationTests
                 "SELECT DISTINCT a FROM t",
             ];
             // .NET 11.0.0 x64 re-measure (.NET 10: 12128000, 11648000, 11216000, 5168000).
-            long[] originalBytes = [12072000, 11616000, 11184000, 5144000];
+            long[] originalBytes = [12072000, 11584000, 11184000, 5144000];
             long[] originalPeaks = [1440, 1384, 1384, 448];
             for (int index = 0; index < sql.Length; index++)
             {

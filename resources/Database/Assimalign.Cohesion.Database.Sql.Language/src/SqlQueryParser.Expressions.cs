@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Execution.Internal;
 
@@ -94,9 +93,8 @@ public sealed partial class SqlQueryParser
             return first;
         }
 
-        // The absorbed chain is dropped, so its list is taken over rather than copied: a copy
-        // per pair of parentheses made the parse cost terms times parentheses.
-        List<SqlExpression> operands = opening is null ? [first] : opening.DetachOperands();
+        var operands = opening?.ExtendOperands() ?? new SqlSyntaxList<SqlExpression>.Builder();
+        if (opening is null) { operands.Add(first); }
 
         string keyword = op == SqlLogicalOperator.And ? "AND" : "OR";
         var rule = op == SqlLogicalOperator.And ? OperandRule.Not : OperandRule.And;
@@ -108,7 +106,7 @@ public sealed partial class SqlQueryParser
             operandDepth = Math.Max(operandDepth, operand.Depth);
         }
 
-        return Nest(ref lexer, new SqlLogicalExpression(op, operands, operandDepth, Location.Create(1, 1, position, position)));
+        return Nest(ref lexer, new SqlLogicalExpression(op, operands.Build(), operandDepth, Location.Create(1, 1, position, position)));
     }
 
     private SqlExpression ParseNot(ref TokenLexer lexer)
@@ -393,7 +391,7 @@ public sealed partial class SqlQueryParser
             }
 
             // Value list
-            var values = new List<SqlExpression>();
+            var values = new SqlSyntaxList<SqlExpression>.Builder();
             if (!IsAtEnd(ref lexer) && lexer.Current.Type != TokenType.RightParen)
             {
                 values.Add(ParseOperand(ref lexer, OperandRule.Expression));
@@ -405,11 +403,11 @@ public sealed partial class SqlQueryParser
             }
             Expect(ref lexer, TokenType.RightParen, _errorInListClosingParenthesisExpected);
 
-            return Nest(ref lexer, new SqlInExpression(left, values, null, notBefore, Location.Create(1, 1, pos, pos)));
+            return Nest(ref lexer, new SqlInExpression(left, values.Build(), null, notBefore, Location.Create(1, 1, pos, pos)));
         }
 
         AddExpectedDiagnostic(ref lexer, "'(' after IN");
-        return Nest(ref lexer, new SqlInExpression(left, Array.Empty<SqlExpression>(), null, notBefore, Location.Create(1, 1, pos, pos)));
+        return Nest(ref lexer, new SqlInExpression(left, [], null, notBefore, Location.Create(1, 1, pos, pos)));
     }
 
     private SqlExpression ParseQuantifiedComparison(ref TokenLexer lexer, SqlExpression operand,
@@ -783,7 +781,7 @@ public sealed partial class SqlQueryParser
     {
         Advance(ref lexer);
         Advance(ref lexer);
-        var elements = new List<SqlExpression>();
+        var elements = new SqlSyntaxList<SqlExpression>.Builder();
         if (lexer.Current.Type != TokenType.RightBracket)
         {
             while (!NestingExceeded)
@@ -794,7 +792,7 @@ public sealed partial class SqlQueryParser
             }
         }
         Expect(ref lexer, TokenType.RightBracket, ErrorMessages.ArrayClosingExpected);
-        return new SqlArrayExpression(elements.AsReadOnly(), Location.Create(1, 1, start, _lastTokenEnd));
+        return new SqlArrayExpression(elements.Build(), Location.Create(1, 1, start, _lastTokenEnd));
     }
 
     private SqlExpression ParsePrimary(ref TokenLexer lexer)
@@ -1209,7 +1207,7 @@ public sealed partial class SqlQueryParser
         }
         Advance(ref lexer); // consume (
 
-        var args = new List<SqlExpression>();
+        var args = new SqlSyntaxList<SqlExpression>.Builder();
 
         // PostgreSQL gram.y func_application: the catalog, not syntax, decides whether
         // a name is an aggregate. ALL/DISTINCT require arguments and never accept *.
@@ -1241,11 +1239,11 @@ public sealed partial class SqlQueryParser
             }
         }
 
-        var ordering = new List<SqlOrderByColumn>();
+        var ordering = new SqlSyntaxList<SqlOrderByColumn>.Builder();
         if (IsKeyword(ref lexer, "ORDER"))
         {
             if (args.Count == 1 && args[0] is SqlStarExpression) { AddExpectedDiagnostic(ref lexer, "')' after *"); }
-            ParseAggregateOrdering(ref lexer, ordering);
+            ParseAggregateOrdering(ref lexer, ref ordering);
         }
         bool listagg = (!quoted || name == "listagg") && name.Equals("LISTAGG", StringComparison.OrdinalIgnoreCase);
         if (listagg && IsKeyword(ref lexer, "ON") && TryPeekToken(lexer, out string overflow, out int overflowEnd) &&
@@ -1263,11 +1261,11 @@ public sealed partial class SqlQueryParser
             ExpectKeyword(ref lexer, "GROUP", "GROUP after WITHIN");
             Expect(ref lexer, TokenType.LeftParen, _errorWithinGroupOpeningExpected);
             if (ordering.Count > 0) { AddExpectedDiagnostic(ref lexer, "only WITHIN GROUP ordering for LISTAGG"); }
-            ParseAggregateOrdering(ref lexer, ordering);
+            ParseAggregateOrdering(ref lexer, ref ordering);
             callEnd = CurrentTokenEnd(ref lexer);
             Expect(ref lexer, TokenType.RightParen, _errorWithinGroupClosingExpected);
         }
-        var call = ParseCallFilter(ref lexer, new SqlFunctionCallExpression(name, args, Location.Create(1, 1, pos, callEnd), quantifier, ordering, listagg));
+        var call = ParseCallFilter(ref lexer, new SqlFunctionCallExpression(name, args.Build(), Location.Create(1, 1, pos, callEnd), quantifier, ordering.Build(), listagg));
         var nullTreatment = SqlWindowNullTreatment.Default;
         while (IsWindowValueModifier(lexer, name))
         {
@@ -1299,11 +1297,10 @@ public sealed partial class SqlQueryParser
         var filter = ParseOperand(ref lexer, OperandRule.Expression);
         int end = CurrentTokenEnd(ref lexer);
         Expect(ref lexer, TokenType.RightParen, "')' after FILTER condition");
-        return new SqlFunctionCallExpression(call.FunctionName, call.Arguments,
-            Location.Create(1, 1, call.Location?.Start ?? 0, end), call.Quantifier, call.OrderBy, call.HasWithinGroupOrdering, filter, call.JsonConstructor);
+        return call.WithFilter(filter, Location.Create(1, 1, call.Location?.Start ?? 0, end));
     }
 
-    private void ParseAggregateOrdering(ref TokenLexer lexer, List<SqlOrderByColumn> ordering)
+    private void ParseAggregateOrdering(ref TokenLexer lexer, ref SqlSyntaxList<SqlOrderByColumn>.Builder ordering)
     {
         ExpectKeyword(ref lexer, "ORDER", "ORDER BY for the aggregate input");
         ExpectKeyword(ref lexer, "BY", "BY after ORDER");
@@ -1378,7 +1375,7 @@ public sealed partial class SqlQueryParser
             input = ParseOperand(ref lexer, OperandRule.Expression);
         }
 
-        var whenClauses = new List<SqlWhenClause>();
+        var whenClauses = new SqlSyntaxList<SqlWhenClause>.Builder();
         if (!IsKeyword(ref lexer, "WHEN"))
         {
             AddExpectedDiagnostic(ref lexer, "WHEN in the CASE expression");
@@ -1403,7 +1400,7 @@ public sealed partial class SqlQueryParser
 
         ExpectKeyword(ref lexer, "END", "END to close the CASE expression");
 
-        return new SqlCaseExpression(input, whenClauses, elseResult,
+        return new SqlCaseExpression(input, whenClauses.Build(), elseResult,
             Location.Create(1, 1, pos, pos));
     }
 
@@ -1427,8 +1424,8 @@ public sealed partial class SqlQueryParser
         }
 
         subquery ??= new SqlSelectExpression(
-            Array.Empty<SqlSelectColumn>(), Array.Empty<SqlFromItem>(),
-            null, Array.Empty<SqlExpression>(), null, Array.Empty<SqlOrderByColumn>(),
+            [], [],
+            null, [], null, [],
             null, null, false, null, null);
 
         return new SqlExistsExpression(subquery, isNegated, Location.Create(1, 1, pos, pos));

@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
@@ -26,14 +25,13 @@ public sealed partial class SqlQueryParser
         RequireSchemaClause(ref lexer, SqlClauses.SetConstraints);
         Advance(ref lexer); // SET
         Advance(ref lexer); // CONSTRAINTS
-        List<(string? SchemaName, string Name)>? names = null;
+        var names = new SqlSyntaxList<(string? SchemaName, string Name)>.Builder();
         if (IsWord(ref lexer, "ALL"))
         {
             Advance(ref lexer);
         }
         else
         {
-            names = [];
             do
             {
                 if (IsWord(ref lexer, "ALL"))
@@ -58,7 +56,7 @@ public sealed partial class SqlQueryParser
         bool deferred = IsWord(ref lexer, "DEFERRED");
         if (deferred || IsWord(ref lexer, "IMMEDIATE")) { Advance(ref lexer); }
         else { AddExpectedDiagnostic(ref lexer, "DEFERRED or IMMEDIATE"); }
-        return new SqlTransactionExpression(Location.Create(1, 1, start, _lastTokenEnd), names?.ToArray() ?? [], deferred);
+        return new SqlTransactionExpression(Location.Create(1, 1, start, _lastTokenEnd), names.Build(), deferred);
     }
 
     private string ReadSetConstraintName(ref TokenLexer lexer)
@@ -70,7 +68,7 @@ public sealed partial class SqlQueryParser
         return ReadDdlIdentifier(ref lexer);
     }
 
-    private void ParseTransactionModes(ref TokenLexer lexer, List<SqlTransactionIsolationLevel> levels, bool required)
+    private void ParseTransactionModes(ref TokenLexer lexer, ref SqlSyntaxList<SqlTransactionIsolationLevel>.Builder levels, bool required)
     {
         while (!IsAtEnd(ref lexer) && lexer.Current.Type != TokenType.Semicolon)
         {

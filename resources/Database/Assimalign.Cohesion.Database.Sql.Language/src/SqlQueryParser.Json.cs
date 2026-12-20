@@ -1,7 +1,7 @@
 using System;
-using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
@@ -28,13 +28,12 @@ public sealed partial class SqlQueryParser
         return Nest(ref lexer, result);
     }
 
-    private IReadOnlyList<(string Name, SqlExpression Value)> ParseJsonPassing(ref TokenLexer lexer)
+    private SqlSyntaxList<(string Name, SqlExpression Value)> ParseJsonPassing(ref TokenLexer lexer)
     {
-        List<(string Name, SqlExpression Value)>? passing = null;
+        var passing = new SqlSyntaxList<(string Name, SqlExpression Value)>.Builder();
         if (IsWord(ref lexer, "PASSING"))
         {
             Advance(ref lexer);
-            passing = new();
             while (true)
             {
                 var value = ParseOperand(ref lexer, OperandRule.Expression);
@@ -62,11 +61,11 @@ public sealed partial class SqlQueryParser
                 Advance(ref lexer);
             }
         }
-        return passing is null ? [] : passing.AsReadOnly();
+        return passing.Build();
     }
 
     private SqlJsonFunctionExpression ParseJsonOptions(ref TokenLexer lexer, SqlJsonFunctionKind kind,
-        SqlExpression context, SqlExpression path, IReadOnlyList<(string Name, SqlExpression Value)> passing,
+        SqlExpression context, SqlExpression path, SqlSyntaxList<(string Name, SqlExpression Value)> passing,
         string? returning, DatabaseTypeInfo? returningType, int start, bool column)
     {
         var wrapper = SqlJsonWrapper.Without;

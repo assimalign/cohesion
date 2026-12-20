@@ -1,16 +1,24 @@
 using System.Collections.Generic;
+using System.Diagnostics;
+
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 /// <summary>Describes a parsed constraint, normalized for column and table declarations.</summary>
 public sealed class SqlConstraintDefinition
 {
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string> _columns;
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string> _referencedColumns;
+
     internal SqlConstraintDefinition(
         string? name,
         SqlConstraintKind kind,
-        IReadOnlyList<string> columns,
+        SqlSyntaxList<string> columns,
         SqlTableReference? referencedTable = null,
-        IReadOnlyList<string>? referencedColumns = null,
+        SqlSyntaxList<string>? referencedColumns = null,
         SqlReferentialAction onDelete = SqlReferentialAction.NoAction,
         SqlExpression? checkExpression = null,
         string? checkExpressionText = null,
@@ -20,9 +28,9 @@ public sealed class SqlConstraintDefinition
     {
         Name = name;
         Kind = kind;
-        Columns = columns;
+        _columns = columns;
         ReferencedTable = referencedTable;
-        ReferencedColumns = referencedColumns ?? [];
+        _referencedColumns = referencedColumns ?? [];
         OnDelete = onDelete;
         OnUpdate = onUpdate;
         IsDeferrable = isDeferrable;
@@ -38,13 +46,13 @@ public sealed class SqlConstraintDefinition
     public SqlConstraintKind Kind { get; }
 
     /// <summary>Gets the constrained columns in key order.</summary>
-    public IReadOnlyList<string> Columns { get; }
+    public IReadOnlyList<string> Columns => _columns;
 
     /// <summary>Gets the parent table of a foreign key.</summary>
     public SqlTableReference? ReferencedTable { get; }
 
     /// <summary>Gets the parent key columns in matching order.</summary>
-    public IReadOnlyList<string> ReferencedColumns { get; }
+    public IReadOnlyList<string> ReferencedColumns => _referencedColumns;
 
     /// <summary>Gets the parent deletion action; omitted actions default to NO ACTION.</summary>
     public SqlReferentialAction OnDelete { get; }

@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -20,7 +19,7 @@ public sealed partial class SqlQueryParser
             name = ReadDdlIdentifier(ref lexer);
         }
 
-        IReadOnlyList<string> columns = columnName is null ? [] : [columnName];
+        SqlSyntaxList<string> columns = columnName is null ? [] : [columnName];
         if (IsKeyword(ref lexer, "PRIMARY") || IsKeyword(ref lexer, "UNIQUE"))
         {
             bool primary = IsKeyword(ref lexer, "PRIMARY");
@@ -178,10 +177,10 @@ public sealed partial class SqlQueryParser
         return SqlReferentialAction.NoAction;
     }
 
-    private List<string> ParseConstraintColumns(ref TokenLexer lexer)
+    private SqlSyntaxList<string> ParseConstraintColumns(ref TokenLexer lexer)
     {
-        var columns = new List<string>();
-        if (!ExpectDdlToken(ref lexer, TokenType.LeftParen, "'('")) { return columns; }
+        var columns = new SqlSyntaxList<string>.Builder();
+        if (!ExpectDdlToken(ref lexer, TokenType.LeftParen, "'('")) { return columns.Build(); }
         do
         {
             if (!IsIdentifierOrKeyword(ref lexer))
@@ -195,7 +194,7 @@ public sealed partial class SqlQueryParser
         }
         while (!IsAtEnd(ref lexer));
         ExpectDdlToken(ref lexer, TokenType.RightParen, "')'");
-        return columns;
+        return columns.Build();
     }
 
     private string ReadDdlIdentifier(ref TokenLexer lexer)

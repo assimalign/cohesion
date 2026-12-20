@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -22,9 +23,9 @@ public sealed partial class SqlQueryParser
             : new SqlCreateSequenceExpression(name, guard, options, location);
     }
 
-    private IReadOnlyList<SqlSequenceOption> ParseSequenceOptions(ref TokenLexer lexer, bool alter, bool identity = false, bool firstIdentitySet = false)
+    private SqlSyntaxList<SqlSequenceOption> ParseSequenceOptions(ref TokenLexer lexer, bool alter, bool identity = false, bool firstIdentitySet = false)
     {
-        var options = new List<SqlSequenceOption>();
+        var options = new SqlSyntaxList<SqlSequenceOption>.Builder();
         var seen = new HashSet<string>();
         bool firstOption = true;
         while (!IsAtEnd(ref lexer) && lexer.Current.Type is not (TokenType.Semicolon or TokenType.RightParen))
@@ -87,7 +88,7 @@ public sealed partial class SqlQueryParser
             }
         }
         if (alter && options.Count == 0) { AddExpectedDiagnostic(ref lexer, "at least one ALTER SEQUENCE option"); }
-        return options.AsReadOnly();
+        return options.Build();
     }
 
     private SqlDropSequenceExpression ParseDropSequence(ref TokenLexer lexer, int position)
@@ -95,7 +96,7 @@ public sealed partial class SqlQueryParser
         RequireSchemaClause(ref lexer, SqlClauses.DropSequence);
         Advance(ref lexer);
         bool guard = ParseExistenceGuard(ref lexer, notExists: false);
-        var names = new List<SqlTableReference>();
+        var names = new SqlSyntaxList<SqlTableReference>.Builder();
         do
         {
             names.Add(ParseUnaliasedTableReference(ref lexer));
@@ -105,7 +106,7 @@ public sealed partial class SqlQueryParser
         } while (!IsAtEnd(ref lexer));
         bool cascade = IsWord(ref lexer, "CASCADE");
         if (cascade || IsWord(ref lexer, "RESTRICT")) { Advance(ref lexer); }
-        return new SqlDropSequenceExpression(names.AsReadOnly(), guard, cascade, Location.Create(1, 1, position, _lastTokenEnd));
+        return new SqlDropSequenceExpression(names.Build(), guard, cascade, Location.Create(1, 1, position, _lastTokenEnd));
     }
 
     private static bool IsSequenceDdlHeader(TokenLexer lexer)

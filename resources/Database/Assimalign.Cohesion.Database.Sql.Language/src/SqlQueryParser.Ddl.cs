@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
@@ -117,8 +116,8 @@ public sealed partial class SqlQueryParser
         }
 
         // Key column list: ( col [, col]* ). Every element must name a column.
-        var columns = new List<string>();
-        var keyOrders = new List<SqlIndexKeyOrder>();
+        var columns = new SqlSyntaxList<string>.Builder();
+        var keyOrders = new SqlSyntaxList<SqlIndexKeyOrder>.Builder();
         if (Expect(ref lexer, TokenType.LeftParen, "'(' and the index columns"))
         {
             while (true)
@@ -184,14 +183,14 @@ public sealed partial class SqlQueryParser
         if (method != SqlIndexMethod.BTree && (IsWord(ref lexer, "INCLUDE") || IsKeyword(ref lexer, "WHERE")))
         { AddSyntaxDiagnostic(ref lexer, IndexOptionsError(method)); }
 
-        IReadOnlyList<string> includedColumns = Array.Empty<string>();
+        SqlSyntaxList<string> includedColumns = [];
         if (IsWord(ref lexer, "INCLUDE"))
         {
             RequireSchemaClause(ref lexer, SqlClauses.IndexInclude);
             Advance(ref lexer);
             if (lexer.Current.Type == TokenType.LeftParen)
             {
-                includedColumns = ParseInsertColumnList(ref lexer).AsReadOnly();
+                includedColumns = ParseInsertColumnList(ref lexer);
             }
             else
             {
@@ -207,7 +206,7 @@ public sealed partial class SqlQueryParser
             predicate = ParseDeclarationExpression(ref lexer, DeclarationExpressionKind.IndexPredicate);
         }
 
-        return new SqlCreateIndexExpression(indexName, table, columns, keyOrders, includedColumns, isUnique, ifNotExists, predicate, null,
+        return new SqlCreateIndexExpression(indexName, table, columns.Build(), keyOrders.Build(), includedColumns, isUnique, ifNotExists, predicate, null,
             Location.Create(1, 1, pos, _lastTokenEnd)) { Method = method, FullTextConfig = config, SpatialExtent = extent };
     }
 
@@ -327,8 +326,8 @@ public sealed partial class SqlQueryParser
         if (IsKeyword(ref lookahead, "AS")) { return ParseCreateTableAs(ref lexer, table, ifNotExists, pos); }
 
         // Column definitions: ( col1 TYPE, col2 TYPE, ... )
-        var columns = new List<SqlColumnDefinition>();
-        var constraints = new List<SqlConstraintDefinition>();
+        var columnBuilder = new SqlSyntaxList<SqlColumnDefinition>.Builder();
+        var constraintBuilder = new SqlSyntaxList<SqlConstraintDefinition>.Builder();
         if (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.LeftParen)
         {
             Advance(ref lexer);
@@ -338,13 +337,16 @@ public sealed partial class SqlQueryParser
             {
                 if (IsConstraintStart(ref lexer))
                 {
-                    constraints.Add(ParseConstraint(ref lexer, null));
+                    constraintBuilder.Add(ParseConstraint(ref lexer, null));
                 }
                 else
                 {
                     var column = ParseColumnDefinition(ref lexer);
-                    columns.Add(column);
-                    constraints.AddRange(column.Constraints);
+                    columnBuilder.Add(column);
+                    for (int index = 0; index < column.Constraints.Count; index++)
+                    {
+                        constraintBuilder.Add(column.Constraints[index]);
+                    }
                 }
 
                 if (lexer.Current.Type == TokenType.Comma)
@@ -361,6 +363,8 @@ public sealed partial class SqlQueryParser
             ExpectDdlToken(ref lexer, TokenType.RightParen, "')'");
         }
 
+        var columns = columnBuilder.Build();
+        var constraints = constraintBuilder.Build();
         foreach (var column in columns)
         {
             if (column.IsExplicitlyNullable && !column.IsPrimaryKey && column.Identity is null &&
@@ -412,7 +416,7 @@ public sealed partial class SqlQueryParser
         SqlExpression? generation = null;
         bool isVirtual = false;
         SqlIdentityDefinition? identity = serial ? new SqlIdentityDefinition(false, 1, 1) : null;
-        var constraints = new List<SqlConstraintDefinition>();
+        var constraints = new SqlSyntaxList<SqlConstraintDefinition>.Builder();
 
         while (!IsAtEnd(ref lexer) &&
                lexer.Current.Type != TokenType.Comma &&
@@ -495,7 +499,7 @@ public sealed partial class SqlQueryParser
         {
             AddSyntaxDiagnostic(columnStart, _lastTokenEnd, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlQueryParserParseCreateTableVoid, columnName));
         }
-        return new SqlColumnDefinition(columnName, dataType, isNullable && identity is null, isPrimaryKey, defaultValue, constraints, collationName, resolvedType, identity, sawNull, generationExpression: generation, isVirtual: isVirtual);
+        return new SqlColumnDefinition(columnName, dataType, isNullable && identity is null, isPrimaryKey, defaultValue, constraints.Build(), collationName, resolvedType, identity, sawNull, generationExpression: generation, isVirtual: isVirtual);
     }
 
     /// <summary>

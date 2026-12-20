@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using System.Diagnostics;
+
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -7,10 +10,13 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </summary>
 public sealed class SqlLockingClause
 {
-    internal SqlLockingClause(bool isUpdate, IReadOnlyList<string> tables, SqlLockWaitPolicy waitPolicy)
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string> _tables;
+
+    internal SqlLockingClause(bool isUpdate, SqlSyntaxList<string> tables, SqlLockWaitPolicy waitPolicy)
     {
         IsUpdate = isUpdate;
-        Tables = tables;
+        _tables = tables;
         WaitPolicy = waitPolicy;
     }
 
@@ -22,7 +28,7 @@ public sealed class SqlLockingClause
     /// <summary>
     /// Gets the unqualified relation names or aliases in OF order. An empty list requests all FROM relations.
     /// </summary>
-    public IReadOnlyList<string> Tables { get; }
+    public IReadOnlyList<string> Tables => _tables;
 
     /// <summary>
     /// Gets the action to take when a row lock is unavailable.

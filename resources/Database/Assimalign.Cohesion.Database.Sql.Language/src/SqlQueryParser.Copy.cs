@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
@@ -14,7 +15,7 @@ public sealed partial class SqlQueryParser
         Advance(ref lexer);
         SqlTableReference? table = null;
         SqlQueryBodyExpression? query = null;
-        IReadOnlyList<string> columns;
+        SqlSyntaxList<string> columns;
         if (lexer.Current.Type == TokenType.LeftParen)
         {
             query = ParseCopyQuery(ref lexer);
@@ -29,7 +30,7 @@ public sealed partial class SqlQueryParser
         else
         {
             table = ParseUnaliasedTableReference(ref lexer);
-            columns = lexer.Current.Type == TokenType.LeftParen ? ParseCopyColumns(ref lexer) : new List<string>();
+            columns = lexer.Current.Type == TokenType.LeftParen ? ParseCopyColumns(ref lexer) : [];
         }
         if (IsWord(ref lexer, "FROM"))
         {
@@ -51,7 +52,7 @@ public sealed partial class SqlQueryParser
         string format = "text";
         string? delimiter = null, nullString = null, quote = null, escape = null;
         bool header = false, all = false;
-        var force = new List<string>();
+        SqlSyntaxList<string> force = [];
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool with = IsWord(ref lexer, "WITH");
         if (with) { Advance(ref lexer); }
@@ -188,9 +189,9 @@ public sealed partial class SqlQueryParser
         return true;
     }
 
-    private List<string> ParseCopyColumns(ref TokenLexer lexer)
+    private SqlSyntaxList<string> ParseCopyColumns(ref TokenLexer lexer)
     {
-        var columns = new List<string>();
+        var columns = new SqlSyntaxList<string>.Builder();
         Advance(ref lexer);
         while (true)
         {
@@ -202,7 +203,7 @@ public sealed partial class SqlQueryParser
         }
         if (lexer.Current.Type == TokenType.RightParen) { Advance(ref lexer); }
         else { AddExpectedDiagnostic(ref lexer, ")"); }
-        return columns;
+        return columns.Build();
     }
 
     private string CopyOptionValue(ref TokenLexer lexer)

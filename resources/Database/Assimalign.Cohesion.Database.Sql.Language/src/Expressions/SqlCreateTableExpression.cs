@@ -3,12 +3,16 @@ using System.Collections.Generic;
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 /// <summary>
 /// Represents a parsed CREATE TABLE statement.
 /// </summary>
 public sealed class SqlCreateTableExpression : SqlQueryExpression
 {
+    private readonly SqlSyntaxList<SqlColumnDefinition> _columns;
+    private readonly SqlSyntaxList<SqlConstraintDefinition> _constraints;
+
     /// <summary>
     /// Initializes a new <see cref="SqlCreateTableExpression"/>.
     /// </summary>
@@ -19,17 +23,17 @@ public sealed class SqlCreateTableExpression : SqlQueryExpression
     /// <param name="location">The source location.</param>
     internal SqlCreateTableExpression(
         SqlTableReference table,
-        IReadOnlyList<SqlColumnDefinition> columns,
+        SqlSyntaxList<SqlColumnDefinition> columns,
         bool ifNotExists,
         string? text,
         Location? location,
-        IReadOnlyList<SqlConstraintDefinition>? constraints = null)
+        SqlSyntaxList<SqlConstraintDefinition>? constraints = null)
         : base(SqlQueryCommandType.Create, text, location)
     {
         Table = table;
-        Columns = columns;
+        _columns = columns;
         IfNotExists = ifNotExists;
-        Constraints = constraints ?? [];
+        _constraints = constraints ?? [];
     }
 
     /// <summary>
@@ -40,7 +44,7 @@ public sealed class SqlCreateTableExpression : SqlQueryExpression
     /// <summary>
     /// Gets the column definitions.
     /// </summary>
-    public IReadOnlyList<SqlColumnDefinition> Columns { get; }
+    public IReadOnlyList<SqlColumnDefinition> Columns => _columns;
 
     /// <summary>
     /// Gets whether IF NOT EXISTS was specified.
@@ -48,5 +52,5 @@ public sealed class SqlCreateTableExpression : SqlQueryExpression
     public bool IfNotExists { get; }
 
     /// <summary>Gets all normalized column and table constraints.</summary>
-    public IReadOnlyList<SqlConstraintDefinition> Constraints { get; }
+    public IReadOnlyList<SqlConstraintDefinition> Constraints => _constraints;
 }

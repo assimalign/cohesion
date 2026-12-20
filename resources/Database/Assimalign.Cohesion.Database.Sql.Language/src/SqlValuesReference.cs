@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using System.Diagnostics;
+
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -7,19 +10,24 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </summary>
 public sealed class SqlValuesReference : SqlRelationReference
 {
-    internal SqlValuesReference(IReadOnlyList<IReadOnlyList<SqlExpression>> rows, bool isLateral,
-        string? alias, IReadOnlyList<string> columns)
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<SqlSyntaxList<SqlExpression>> _rows;
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string> _columns;
+
+    internal SqlValuesReference(SqlSyntaxList<SqlSyntaxList<SqlExpression>> rows, bool isLateral,
+        string? alias, SqlSyntaxList<string> columns)
         : base(alias)
     {
-        Rows = rows;
+        _rows = rows;
         IsLateral = isLateral;
-        Columns = columns;
+        _columns = columns;
     }
 
     /// <summary>
     /// Gets the equally wide rows of expressions in source order.
     /// </summary>
-    public IReadOnlyList<IReadOnlyList<SqlExpression>> Rows { get; }
+    public IReadOnlyList<IReadOnlyList<SqlExpression>> Rows => _rows;
 
     /// <summary>
     /// Gets whether the expressions may reference preceding FROM inputs.
@@ -29,5 +37,5 @@ public sealed class SqlValuesReference : SqlRelationReference
     /// <summary>
     /// Gets the optional aliases for the leading output columns.
     /// </summary>
-    public IReadOnlyList<string> Columns { get; }
+    public IReadOnlyList<string> Columns => _columns;
 }

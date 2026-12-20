@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -8,7 +11,10 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </summary>
 public sealed class SqlDerivedTableReference : SqlRelationReference
 {
-    internal SqlDerivedTableReference(SqlQueryBodyExpression query, string alias, IReadOnlyList<string> columns, bool isLateral = false)
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string> _columns;
+
+    internal SqlDerivedTableReference(SqlQueryBodyExpression query, string alias, SqlSyntaxList<string> columns, bool isLateral = false)
         : base(alias)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -16,7 +22,7 @@ public sealed class SqlDerivedTableReference : SqlRelationReference
         ArgumentNullException.ThrowIfNull(columns);
         IsLateral = isLateral;
         Query = query;
-        Columns = columns;
+        _columns = columns;
     }
 
     /// <summary>
@@ -33,5 +39,5 @@ public sealed class SqlDerivedTableReference : SqlRelationReference
     /// <summary>
     /// Gets the derived column names, or an empty list when output names are inherited.
     /// </summary>
-    public IReadOnlyList<string> Columns { get; }
+    public IReadOnlyList<string> Columns => _columns;
 }

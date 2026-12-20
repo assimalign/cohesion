@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
@@ -11,6 +12,8 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Language.SqlColumnDefinition.DebugView))]
 public sealed class SqlColumnDefinition
 {
+    private readonly SqlSyntaxList<SqlConstraintDefinition> _constraints;
+
     /// <summary>
     /// Initializes a new <see cref="SqlColumnDefinition"/>.
     /// </summary>
@@ -28,7 +31,7 @@ public sealed class SqlColumnDefinition
     /// <param name="generationExpression">The generation expression, when present.</param>
     /// <param name="isVirtual">Whether the expression is evaluated on read.</param>
     internal SqlColumnDefinition(string columnName, string dataType, bool isNullable, bool isPrimaryKey, SqlExpression? defaultValue,
-        IReadOnlyList<SqlConstraintDefinition>? constraints = null, string? collationName = null, DatabaseTypeInfo? resolvedType = null, SqlIdentityDefinition? identity = null,
+        SqlSyntaxList<SqlConstraintDefinition>? constraints = null, string? collationName = null, DatabaseTypeInfo? resolvedType = null, SqlIdentityDefinition? identity = null,
         bool isExplicitlyNullable = false, string? typeName = null, SqlExpression? generationExpression = null, bool isVirtual = false)
     {
         GenerationExpression = generationExpression;
@@ -42,7 +45,7 @@ public sealed class SqlColumnDefinition
         IsExplicitlyNullable = isExplicitlyNullable;
         IsPrimaryKey = isPrimaryKey;
         DefaultValue = defaultValue;
-        Constraints = constraints ?? [];
+        _constraints = constraints ?? [];
         CollationName = collationName;
     }
 
@@ -95,7 +98,7 @@ public sealed class SqlColumnDefinition
     public SqlIdentityDefinition? Identity { get; }
 
     /// <summary>Gets normalized constraints declared on this column.</summary>
-    public IReadOnlyList<SqlConstraintDefinition> Constraints { get; }
+    public IReadOnlyList<SqlConstraintDefinition> Constraints => _constraints;
 
     /// <summary>Gets the declared collation name, or null to inherit the database default.</summary>
     public string? CollationName { get; }

@@ -1,6 +1,5 @@
-using System.Collections.Generic;
-
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -24,7 +23,7 @@ public sealed partial class SqlQueryParser
         }
         ExpectKeyword(ref lexer, "ON", "ON after the MERGE source");
         var condition = ParseExpression(ref lexer);
-        var actions = new List<SqlMergeWhenClause>();
+        var actions = new SqlSyntaxList<SqlMergeWhenClause>.Builder();
         while (IsKeyword(ref lexer, "WHEN"))
         {
             int clauseStart = lexer.Current.Position;
@@ -45,9 +44,9 @@ public sealed partial class SqlQueryParser
             if (IsKeyword(ref lexer, "AND")) { Advance(ref lexer); filter = ParseExpression(ref lexer); }
             if (!ExpectKeyword(ref lexer, "THEN", "THEN after the MERGE match condition")) { break; }
             var action = SqlMergeAction.DoNothing;
-            var assignments = new List<SqlAssignment>();
-            IReadOnlyList<string>? columns = null;
-            IReadOnlyList<SqlExpression>? values = null;
+            var assignments = new SqlSyntaxList<SqlAssignment>.Builder();
+            SqlSyntaxList<string>? columns = null;
+            SqlSyntaxList<SqlExpression>? values = null;
             bool defaults = false;
             var overriding = SqlIdentityOverride.None;
             if (IsKeyword(ref lexer, "UPDATE") && kind != SqlMergeMatchKind.NotMatchedByTarget)
@@ -100,11 +99,11 @@ public sealed partial class SqlQueryParser
                 if (clauseLexer.Current.Type != TokenType.Comment) { clauseEnd = CurrentTokenEnd(ref clauseLexer); }
                 if (!clauseLexer.MoveNext()) { break; }
             }
-            actions.Add(new(kind, filter, action, assignments, columns, values, defaults, explicitTarget,
+            actions.Add(new(kind, filter, action, assignments.Build(), columns, values, defaults, explicitTarget,
                 Location.Create(1, 1, clauseStart, clauseEnd)) { Overriding = overriding });
         }
         if (actions.Count == 0) { AddExpectedDiagnostic(ref lexer, "at least one WHEN clause"); }
         var returning = ParseReturning(ref lexer, table, sources: [source]);
-        return new(table, source, condition, actions, returning, Location.Create(1, 1, start, _lastTokenEnd));
+        return new(table, source, condition, actions.Build(), returning, Location.Create(1, 1, start, _lastTokenEnd));
     }
 }

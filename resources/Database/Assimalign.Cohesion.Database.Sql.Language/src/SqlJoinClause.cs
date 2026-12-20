@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 
 using Assimalign.Cohesion.Database.Language;
+using Assimalign.Cohesion.Database.Sql.Language.Internal;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -9,6 +11,9 @@ namespace Assimalign.Cohesion.Database.Sql.Language;
 /// </summary>
 public sealed class SqlJoinClause
 {
+    [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+    private readonly SqlSyntaxList<string> _usingColumns;
+
     /// <summary>
     /// Initializes a new <see cref="SqlJoinClause"/>.
     /// </summary>
@@ -19,13 +24,13 @@ public sealed class SqlJoinClause
     /// <param name="isNatural">Whether the join derives its USING names.</param>
     /// <param name="location">The complete source span.</param>
     /// <param name="keywordLocation">The join keyword span.</param>
-    internal SqlJoinClause(SqlJoinType joinType, SqlRelationReference table, SqlExpression? condition, IReadOnlyList<string> usingColumns,
+    internal SqlJoinClause(SqlJoinType joinType, SqlRelationReference table, SqlExpression? condition, SqlSyntaxList<string> usingColumns,
         bool isNatural = false, Location? location = null, Location? keywordLocation = null)
     {
         JoinType = joinType;
         Table = table;
         Condition = condition;
-        UsingColumns = usingColumns;
+        _usingColumns = usingColumns;
         IsNatural = isNatural;
         Location = location;
         KeywordLocation = keywordLocation;
@@ -56,5 +61,5 @@ public sealed class SqlJoinClause
     public SqlExpression? Condition { get; }
 
     /// <summary>Gets the ordered explicit USING names; empty when absent, including NATURAL joins.</summary>
-    public IReadOnlyList<string> UsingColumns { get; }
+    public IReadOnlyList<string> UsingColumns => _usingColumns;
 }

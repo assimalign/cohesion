@@ -238,4 +238,5 @@
   <data name="SpatialModifierInvalid" xml:space="preserve"><value>Expected a spatial subtype and an optional nonnegative integer SRID. Geography accepts only 0 or 4326.</value></data>
   <data name="SpatialIndexOptions" xml:space="preserve"><value>USING SPATIAL requires one unordered column without UNIQUE, INCLUDE or WHERE.</value></data>
   <data name="SpatialExtentOptions" xml:space="preserve"><value>Specify xmin, ymin, xmax and ymax once each as finite numbers with xmin &lt; xmax and ymin &lt; ymax.</value></data>
+  <data name="SyntaxListReadOnly" xml:space="preserve"><value>SQL syntax lists are read-only.</value></data>
 </root>

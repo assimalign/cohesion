@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace Assimalign.Cohesion.Database.Sql.Language;
 
@@ -33,7 +32,7 @@ public sealed partial class SqlQueryParser
         {
             Advance(ref lexer); // opening parenthesis
             if (!TryEnterParenthesis(ref lexer, start)) { return NestingPlaceholder(start); }
-            var items = new List<SqlExpression>();
+            var items = new SqlSyntaxList<SqlExpression>.Builder();
             try
             {
                 if (lexer.Current.Type != TokenType.RightParen)
@@ -49,7 +48,7 @@ public sealed partial class SqlQueryParser
                 { AddExpectedDiagnostic(ref lexer, "a grouping element"); }
                 int end = CurrentTokenEnd(ref lexer);
                 Expect(ref lexer, TokenType.RightParen, "')' after grouping elements");
-                return Nest(ref lexer, new SqlGroupingSetExpression(operation, items.AsReadOnly(), Location.Create(1, 1, start, end)));
+                return Nest(ref lexer, new SqlGroupingSetExpression(operation, items.Build(), Location.Create(1, 1, start, end)));
             }
             finally { _parenthesisDepth--; }
         }
