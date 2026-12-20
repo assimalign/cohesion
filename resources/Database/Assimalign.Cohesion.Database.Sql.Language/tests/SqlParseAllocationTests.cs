@@ -1,6 +1,7 @@
 #if !DEBUG
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 using Shouldly;
 using Xunit;
@@ -8,8 +9,9 @@ using Xunit.Abstractions;
 
 namespace Assimalign.Cohesion.Database.Sql.Language.Tests;
 
-public sealed class SqlParseAllocationTests
+public sealed class SqlParseAllocationTests : IClassFixture<SqlParseAllocationTests.Warmup>
 {
+    private const int iterations = 64;
     private readonly ITestOutputHelper _output;
 
     public SqlParseAllocationTests(ITestOutputHelper output)
@@ -30,12 +32,34 @@ public sealed class SqlParseAllocationTests
         { "SELECT * FROM JSON_TABLE(d, '$[*]' PASSING 1 AS n COLUMNS (i FOR ORDINALITY, a INT PATH '$.a', NESTED PATH '$.b[*]' COLUMNS (b TEXT PATH '$'))) jt;", 4_304 },
     };
 
+    // Each QueryStatement creates a ConcurrentBag<Diagnostic>. Its ThreadLocal ID
+    // tables grow on the allocating thread and release IDs on finalization. Reserve
+    // enough IDs for the whole corpus even if no collection occurs during the tests.
+    public sealed class Warmup
+    {
+        public Warmup()
+        {
+            ReserveStatements();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReserveStatements()
+        {
+            // One validation parse, one warm-up batch and three measured batches per row.
+            var statements = new SqlQueryStatement[Statements.Count() * (1 + 4 * iterations)];
+            var expression = new SqlQueryExpression(SqlQueryCommandType.Select, null, null);
+            for (int i = 0; i < statements.Length; i++) { statements[i] = new SqlQueryStatement(expression); }
+            GC.KeepAlive(statements);
+        }
+    }
+
     [Theory(DisplayName = "Cohesion Test [Sql.Language] - Parse: syntax tree allocations match the Release budget")]
     [MemberData(nameof(Statements))]
     public void Parse_StatementCorpus_ShouldMatchAllocationBudget(string sql, long bytesPerParse)
     {
         // Arrange
-        const int iterations = 64;
         var parser = new SqlQueryParser();
         parser.Parse(sql).Diagnostics.ShouldBeEmpty();
         Measure();

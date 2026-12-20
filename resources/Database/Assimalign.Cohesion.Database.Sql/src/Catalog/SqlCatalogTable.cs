@@ -214,8 +214,9 @@ public sealed class SqlCatalogTable
     /// <returns>The column, or null when no column has the name.</returns>
     public SqlCatalogColumn? FindColumn(string name)
     {
-        foreach (var column in Columns)
+        for (int i = 0; i < Columns.Count; i++)
         {
+            var column = Columns[i];
             if (string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))
             {
                 return column;
