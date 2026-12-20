@@ -96,7 +96,7 @@ internal sealed partial class SqlPlanner
                 ? SqlCollationCandidate.Fold(first.Projections[i].Metadata?.Collation ?? default,
                     second.Projections[i].Metadata?.Collation ?? default) : default;
             var collation = SqlBoundCollation.Of(candidate, default, _catalog.DefaultCollation);
-            bool nullable = SetNullable(left, i) || SetNullable(right, i);
+            bool nullable = first.Projections[i].IsNullable || second.Projections[i].IsNullable;
             var spatial = SqlSpatialModifier.IsSpatial(type.Type)
                 ? CommonSpatial(first.Projections[i], second.Projections[i]) : null;
             var output = new SqlCatalogColumn(first.Projections[i].Name, type, nullable,
@@ -226,18 +226,5 @@ internal sealed partial class SqlPlanner
         // Unknown constants are coerced during analysis, even for an empty input.
         return unknown is not null && UnwrapCollation(unknown) is SqlLiteralExpression literal
             ? new SqlBoundConstant(SqlCastConverter.Convert(literal.Value, cast, _cancellationToken)) : cast;
-    }
-
-    private static bool SetNullable(SqlPlan plan, int ordinal)
-    {
-        while (true)
-        {
-            if (plan is SqlSubqueryPlan subquery) { plan = subquery.Input; }
-            else if (plan is SqlCorrelatedSubqueryPlan correlated) { plan = correlated.Input; }
-            else if (plan is SqlWithPlan with) { plan = with.Input; }
-            else { break; }
-        }
-        return plan is SqlSystemViewPlan system ? system.Projections[ordinal].Expression is SqlCastExpression
-            : ((SqlRelationPlan)plan).OutputProjections[ordinal].IsNullable;
     }
 }
