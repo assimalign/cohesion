@@ -27,9 +27,7 @@ internal sealed partial class SqlPlanner
         for (int i = 0; i < select.DistinctOn.Count; i++) { extended |= ContainsGrouping(select.DistinctOn[i]); }
         for (int i = 0; i < select.Windows.Count; i++)
         {
-            var definition = select.Windows[i].Specification;
-            for (int k = 0; k < definition.PartitionBy.Count; k++) { extended |= ContainsGrouping(definition.PartitionBy[k]); }
-            for (int k = 0; k < definition.OrderBy.Count; k++) { extended |= ContainsGrouping(definition.OrderBy[k].Expression); }
+            extended |= ContainsGrouping(select.Windows[i].Specification);
         }
         return extended ? PlanGroupingSets(select, table, view, columns, bindings, evaluator, steps, tree)
             : PlanPlainGroup(select, table, view, columns, bindings, evaluator, steps, tree);

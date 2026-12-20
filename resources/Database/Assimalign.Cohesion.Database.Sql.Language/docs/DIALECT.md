@@ -1089,7 +1089,8 @@ their numeric values are not a planning-time ordering restriction. Offsets accep
 integer expressions and parameters, evaluated once per window execution and shared across
 partitions; a named specification shares initialization across its functions. Empty input
 does not initialize offsets. Current-query row variables, aggregate and window functions
-are prohibited; outer-query values remain constant for each child-window execution.
+are prohibited. GROUPING in a frame offset fails with CS05081 on plain GROUP BY,
+ROLLUP, CUBE and GROUPING SETS. Outer-query values remain constant for each child-window execution.
 Offsets use the engine's signed integer domain; numeric/text assignment coercions require
 an explicit CAST. PostgreSQL uses assignment coercion at this boundary. Noninteger, NULL and
 negative offsets report CS02070 (42804), CS02071 (22004) and CS02072 (22013).
@@ -1107,7 +1108,10 @@ All catalog aggregates execute over frames, including FILTER, Boolean/statistica
 STRING_AGG, LISTAGG and application aggregates. DISTINCT inside an aggregate window is
 CK00001. Existing engine aggregate-input ORDER BY and WITHIN GROUP execute as well;
 this extends PostgreSQL, which refuses aggregate-local ORDER BY with OVER. FILTER runs
-before input expressions. Empty frames return COUNT zero and other native aggregates NULL.
+before input expressions. On grouped rows a window aggregate can take an aggregate
+result as an argument, as in `SUM(SUM(v)) OVER w`. Its FILTER cannot use an aggregate
+or GROUPING of the window's query level. Empty frames return COUNT zero and other
+native aggregates NULL.
 The result type, collation, coercions and numeric rounding are the ordinary aggregate's.
 FIRST_VALUE, LAST_VALUE and NTH_VALUE default to RESPECT NULLS and read the selected frame member;
 an empty frame or missing nth member returns NULL. NTH_VALUE's index is evaluated per
@@ -4177,13 +4181,15 @@ aggregates only: a window function's own volatile input in a whole ORDER BY wind
 per window call.
 
 The FILTER condition binds over input columns and may reference enclosing columns or contain
-subqueries; aggregates local to those child queries belong to the child scope. Calls owned
-entirely by an enclosing query retain the existing outer-only aggregate CK00001 boundary.
-FILTER on a scalar call fails with CS05072 (42809), a same-scope aggregate in the condition with CS05073
-(42803), and a non-Boolean condition with CS02003 (42804). Window calls inside a plain aggregate's
-FILTER fail with CS05076; inside a window aggregate's FILTER they fail with CS05077 (both 42P20).
-FILTER on a window aggregate executes with the
-same predicate-first rule.
+subqueries. An aggregate or GROUPING local to a child SELECT is legal. A same-level
+aggregate anywhere in FILTER fails with CS05073 (42803), and GROUPING with CS05074
+(42803). Both codes apply to a window aggregate's FILTER on plain GROUP BY and on
+ROLLUP, CUBE and GROUPING SETS, including calls inside a subquery that belong to
+the window's query level. Other outer-only aggregates report CK00001.
+FILTER on a scalar call fails with CS05072 (42809) and a non-Boolean condition with
+CS02003 (42804). Window calls inside a plain aggregate's FILTER fail with CS05076.
+Inside a window aggregate's FILTER they fail with CS05077 (both 42P20).
+FILTER on a window aggregate executes with the same predicate-first rule.
 EXPLAIN reports `filtered_aggregates=N` on a grouping node only when N is nonzero.
 
 | Aggregate | Non-NULL input and result |
@@ -4386,9 +4392,13 @@ bit. `GROUPING_ID` is a documented Cohesion alias of GROUPING, not a separate Po
 primitive. Plain GROUP BY returns zero masks. `COHESION_SCHEMA.FUNCTIONS` lists
 GROUPING and GROUPING_ID as SPECIAL FORM entries, with no catalog overloads or
 independently invocable scalar callback. GROUPING is allowed in grouped SELECT,
-HAVING and ORDER BY, outside aggregate inputs and grouping keys. Reference mismatch
-is CS01062 / 42803, argument count/star is CS01063 / 54023 and invalid placement is
-CS05074 / 42803. Existing CS05072/CS05032 reject FILTER/aggregate modifiers on GROUPING.
+HAVING and ORDER BY, outside ordinary aggregate inputs and grouping keys. In inline,
+named and inherited window specifications, PARTITION BY and ORDER BY read zero on
+plain GROUP BY and the current set's mask on ROLLUP, CUBE and GROUPING SETS.
+Frame offsets reject GROUPING with CS05081 / 42P20. Reference mismatch is
+CS01062 / 42803, argument count/star is CS01063 / 54023 and other invalid placement,
+including a window aggregate's FILTER on either grouping path, is CS05074 / 42803.
+CS05072/CS05032 reject FILTER/aggregate modifiers on GROUPING.
 
 Grouping-set and grouping-mask plans charge retained state to StatementMemoryBudget and refuse with CS05067;
 there is no spill. Plain GROUP BY uses its own state and the eligible hash spill path described above. EXPLAIN adds expanded

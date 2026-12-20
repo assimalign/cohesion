@@ -245,6 +245,14 @@ internal sealed partial class SqlPlanner
         {
             if (!allowWindows) { throw new SqlPlanningException("CS05076", ErrorMessages.WindowPlacement, expression.Location); }
             if (Children(window).Any(ContainsWindow)) { throw new SqlPlanningException("CS05077", ErrorMessages.WindowNested, expression.Location); }
+            if (window.Function.Filter is { } filter && IsAggregate(window.Function))
+            {
+                // Only FILTER excludes grouped inputs. Child queries resolve their own call levels.
+                if (ContainsGrouping(filter))
+                { throw new SqlPlanningException("CS05074", ErrorMessages.GroupingPlacement, filter.Location); }
+                if (ContainsAggregate(filter))
+                { throw new SqlPlanningException("CS05073", ErrorMessages.FilterContainsAggregate, filter.Location); }
+            }
             ValidateFrameAggregateScope(window.Specification?.Frame);
         }
         if (expression is SqlFunctionCallExpression bare && IsWindowFunction(bare.FunctionName))
