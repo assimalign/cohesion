@@ -48,7 +48,7 @@ public sealed class SqlExecutionDiagnosticTests
     public void Convert_InvalidFunctionArguments_ShouldReportDatatypeMismatch()
     {
         // Arrange
-        var function = new SqlSumFunction(average: false);
+        var function = new SqlSumFunction(average: false, SqlType.Numeric);
         var text = SqlValue.FromString("text");
         var accumulator = function.CreateAccumulator(default);
 

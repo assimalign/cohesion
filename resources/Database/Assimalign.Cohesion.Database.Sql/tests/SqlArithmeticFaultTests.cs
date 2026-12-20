@@ -497,13 +497,11 @@ public sealed class SqlArithmeticFaultTests
             new Dictionary<string, object?> { ["maximum"] = decimal.MaxValue, ["nan"] = double.NaN });
 
         // Act / Assert
-        foreach (string column in new[] { "amount", "approximate" })
-        {
-            var failure = await Should.ThrowAsync<DatabaseException>(() =>
-                ExecuteAsync(session, $"SELECT {aggregate}({column}) FROM totals"));
-            AssertCode(failure, outOfRange);
-            failure.ShouldContainMessage(aggregate, Case.Sensitive);
-        }
+        var failure = await Should.ThrowAsync<DatabaseException>(() =>
+            ExecuteAsync(session, $"SELECT {aggregate}(amount) FROM totals"));
+        AssertCode(failure, outOfRange);
+        failure.ShouldContainMessage(aggregate, Case.Sensitive);
+        (await RowsAsync(session, $"SELECT {aggregate}(approximate) FROM totals")).ShouldHaveSingleItem().ShouldBe([double.NaN]);
     }
 
     /// <summary>Over the wire every fault is an ExecutionFailure carrying its code, and the session stays ready.</summary>

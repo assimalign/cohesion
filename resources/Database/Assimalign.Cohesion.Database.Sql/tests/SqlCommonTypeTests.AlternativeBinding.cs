@@ -56,7 +56,7 @@ public sealed partial class SqlCommonTypeTests
         await Check("SELECT MAX(CASE WHEN id=1 THEN 16777217 ELSE CAST(NULL AS REAL) END) OVER () FROM w GROUP BY id ORDER BY id",
             [DatabaseType.Float32], [[16777216f], [16777216f]]);
         await Check("SELECT SUM(CASE WHEN id=1 THEN 16777217 ELSE CAST(NULL AS REAL) END) OVER () FROM w GROUP BY id ORDER BY id",
-            [DatabaseType.Decimal], [[16777216m], [16777216m]]); // exact float-to-decimal since .NET 11 (16777220 on .NET 10)
+            [DatabaseType.Float32], [[16777216f], [16777216f]]);
         await Check("SELECT id,ROW_NUMBER() OVER () FROM w ORDER BY CASE WHEN c THEN 1 ELSE 2.5 END,id",
             [DatabaseType.Int32, DatabaseType.Int64], [[2, 2L], [1, 1L]]);
         await Check("SELECT id,ROW_NUMBER() OVER () AS r FROM w ORDER BY kind(CASE WHEN c THEN 1 ELSE 2.5 END),r",
@@ -242,10 +242,10 @@ public sealed partial class SqlCommonTypeTests
         actual.Rows.ShouldBe(new object?[][] { [2] });
     }
 
-    [Fact(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: SUM over a REAL CASE keeps the existing REAL transition (#1788)")]
+    [Fact(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: SUM over a REAL CASE uses single precision (#1788)")]
     public async Task Execute_RealSumCase_ShouldMatchDirectRealSum()
     {
-        // Arrange: direct REAL SUM and AVG already lose these digits at 17e22bb08.
+        // Arrange
         await using var engine = SqlPredicateExecutionTests.CreateEngine();
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
 
@@ -253,10 +253,9 @@ public sealed partial class SqlCommonTypeTests
         var actual = await Pass2Observe(session, null,
             "SELECT SUM(CASE WHEN TRUE THEN 16777217 ELSE CAST(NULL AS REAL) END),SUM(CAST(16777216 AS REAL)),AVG(CAST(16777216 AS REAL))");
 
-        // Assert: PostgreSQL returns real 16777216; DIALECT records Decimal transitions. Since .NET 11
-        // the REAL-to-decimal conversion is exact, so the value matches PostgreSQL's (.NET 10 rounded to 16777220).
-        actual.Types.ShouldBe(new[] { DatabaseType.Decimal, DatabaseType.Decimal, DatabaseType.Decimal });
-        actual.Rows.ShouldBe(new object?[][] { [16777216m, 16777216m, 16777216m] });
+        // Assert
+        actual.Types.ShouldBe(new[] { DatabaseType.Float32, DatabaseType.Float32, DatabaseType.Float64 });
+        actual.Rows.ShouldBe(new object?[][] { [16777216f, 16777216f, 16777216d] });
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - Server harness: an injected engine rejects separate engine configuration (#1788)")]

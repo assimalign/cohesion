@@ -230,7 +230,7 @@ internal static class SqlFunctionResolver
     /// <param name="count">The number of arguments.</param>
     /// <returns>
     /// The target per argument, <see cref="DatabaseType.Null"/> for a pseudo-type parameter, which
-    /// takes the value as it is; null when every parameter is a pseudo-type.
+    /// takes the value as it is. Null when the function takes all values as supplied.
     /// </returns>
     internal static DatabaseType[]? CoercionTargets(SqlFunction function, int count)
     {
@@ -247,9 +247,12 @@ internal static class SqlFunctionResolver
     /// <summary>The storage type each of a number of arguments converts to; see <see cref="CoercionTargets"/>.</summary>
     /// <param name="function">The function.</param>
     /// <param name="count">The number of arguments.</param>
-    /// <returns>The targets, or null when every parameter is a pseudo-type.</returns>
+    /// <returns>The targets, or null when the function takes all values as supplied.</returns>
     internal static DatabaseType[]? ComputeCoercionTargets(SqlFunction function, int count)
     {
+        // Exact SUM and AVG widen integers inside the accumulator. Preserve their
+        // original widths in DISTINCT keys, ordered inputs and spill records.
+        if (function is SqlSumFunction { IsFloating: false }) { return null; }
         DatabaseType[]? targets = null;
         for (int index = 0; index < count; index++)
         {
@@ -416,6 +419,9 @@ internal static class SqlFunctionResolver
     /// </summary>
     private static int Cost(SqlFunction overload, ReadOnlySpan<DatabaseType> types, IReadOnlyList<SqlExpression> arguments, SqlExpressionEvaluator scope)
     {
+        // SUM and AVG use the floating overloads only for their own input type.
+        // Integers widen to NUMERIC and an untyped NULL retains the NUMERIC result.
+        if (overload is SqlSumFunction { IsFloating: true } && types[0] != overload.ParameterAt(0).Storage.Type) { return -1; }
         // PostgreSQL has separate exact and floating statistical overloads. Exact
         // integers stay numeric; an untyped NULL chooses the preferred double overload.
         if (overload is SqlStatisticsFunction statistics && types.Length == 1 && !statistics.AcceptsInput(types[0])) { return -1; }
@@ -532,7 +538,7 @@ internal static class SqlFunctionResolver
         => IsExactInteger(type) || type is DatabaseType.Float32 or DatabaseType.Float64 or DatabaseType.Decimal;
 
     /// <summary>The call forms of every overload, as a diagnostic lists them: <c>COUNT(*) or COUNT(value)</c>.</summary>
-    private static string Usage(SqlFunction[] overloads) => string.Join(" or ", overloads.Select(overload => overload.Usage));
+    private static string Usage(SqlFunction[] overloads) => string.Join(" or ", overloads.Select(overload => overload.Usage).Distinct());
 
     /// <summary>
     /// Describes the argument counts the overloads accept, as a diagnostic words them: for example

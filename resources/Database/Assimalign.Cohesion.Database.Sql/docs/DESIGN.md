@@ -1184,7 +1184,13 @@ boundary and in their original order. A staged volatile consumer first finishes 
 input predicates into a bounded list or an input-order spool. FILTER rejection skips
 arguments. Partitions contain values and acceptance flags, never expression trees;
 replay makes no application, sequence, predicate or expression call. Only native fixed
-state transitions are eligible. SUM/AVG also require a static magnitude proof: argument
+state transitions are eligible. Floating SUM/AVG use the temp row codec's Float32 and
+Float64 values for both partition inputs and completed output. Each replay builds
+one accumulator per group and call from the original input sequence. A floating
+transition can overflow during replay, so spill requires a fixed input family and
+excludes volatile input predicates, grouping keys, arguments and FILTER.
+
+Exact SUM/AVG require a static magnitude proof. The argument
 magnitude times the statement's physical temp quota must fit Decimal. Every spilled
 row consumes at least one physical byte and all root partition files coexist before
 replay, making that quota a conservative cardinality bound. This prevents replay from
@@ -1193,13 +1199,13 @@ The proof accepts exactly these expression forms; every other form has no bound:
 
 | Expression | Absolute bound and justification |
 | --- | --- |
-| Stored signed integer column, cast or non-pseudo declared call result | 128, 32,768, 2,147,483,648 or 9,223,372,036,854,775,808 for Int8/16/32/64 respectively. Storage assignment, checked casts and function result type checks enforce the CLR range, including the negative endpoint. A call's precision/scale modifiers supply no bound: its fast result check validates the storage family only. |
-| Stored NUMERIC(p,s) column or NUMERIC(p,s) cast, 1 <= p <= 28 and 0 <= s <= p | 10^(p-s), strictly above every admitted magnitude. Assignment and cast modifier checks enforce precision and scale. Derived-column metadata alone does not establish this bound; a function can return a decimal outside its declared modifiers. |
+| Stored signed integer column, cast or non-pseudo declared call result | 128, 32,768, 2,147,483,648 or 9,223,372,036,854,775,808 for Int8/16/32/64 respectively. Storage assignment, checked casts and function result type checks enforce the CLR range, including the negative endpoint. |
+| Stored NUMERIC(p,s) column or NUMERIC(p,s) cast, 1 <= p <= 28 and 0 <= s <= p | 10^(p-s), strictly above every admitted magnitude. Assignment and cast modifier checks enforce precision and scale. The proof uses stored columns and casts. It does not infer precision from a function call or derived column. |
 | Sequence expression | 9,223,372,036,854,775,808, covering every signed Int64 value. Sequence evaluation and any sequence error remain at input. |
 | Constant sbyte/short/int/long/decimal | The absolute value, converted exactly to decimal. A constant NULL alone has bound zero because its strict SUM/AVG transition is skipped. |
 
 Pseudo-type calls (including ROUND, FLOOR, CEIL/CEILING, POWER and MOD), derived columns,
-Null-typed columns/casts/calls, floating values, unconstrained NUMERIC, parameters and compound
+Null-typed columns/casts/calls, unconstrained NUMERIC, parameters and compound
 expressions have no proof and retain CS05067 on refusal. No bound is inferred from a
 pseudo-type's Null storage marker. A derived Null-typed column can hold values: a
 CALLED ON NULL INPUT ANYELEMENT function can return a value when all polymorphic arguments
@@ -1208,7 +1214,7 @@ give that call BIGINT metadata while it returns text. CASE, COALESCE, GREATEST a
 enforce the resolved numeric type at each expression boundary, including calls over
 grouping slots. SUM/AVG bounds and MIN/MAX families accept a column only
 from checked table storage; an explicit outer cast can establish a checked type. The
-differential corpus exercises these cases and unchecked declared NUMERIC modifiers. Expression errors still occur at input; refusing spill preserves the original
+differential corpus exercises these cases and the NUMERIC result check. Expression errors still occur at input; refusing spill preserves the original
 CS05067 boundary at the same budget, rather than promising that an unsupported small grant
 reaches the error observed with a fitting large grant.
 
@@ -1221,7 +1227,7 @@ the live ≤ G + 262,144 bound holds from the handoff onward, when measured repl
 | --- | --- |
 | One scalar group key, COUNT(*) | 96 B key + 128 B group + 128 B accumulator = 352 B per live group; 8,000 groups are 2,816,000 B, over ten 262,144 B grants |
 | K fixed scalar keys, A ordinary native aggregates | 56 + 40K B key and 128 B group overhead plus 128 B per plain aggregate in memory, before variable payloads; replay alone charges 256 B per MIN/MAX, 144 B per SUM/AVG and 128 B per other plain aggregate, plus a 32 B replay entry |
-| COUNT, bounded SUM/AVG, fixed-width MIN/MAX, native BOOL_AND/BOOL_OR/EVERY | Fixed native state; MIN/MAX admit only numeric, temporal, boolean and UUID families (or constant NULL). Text/CHAR and binary extrema keep CS05067. COUNT(x) partitions only a NULL/non-NULL flag after evaluating/coercing x at input |
+| COUNT, floating or bounded exact SUM/AVG, fixed-width MIN/MAX, native BOOL_AND/BOOL_OR/EVERY | Fixed native state; MIN/MAX admit only numeric, temporal, boolean and UUID families (or constant NULL). Text/CHAR and binary extrema keep CS05067. COUNT(x) partitions only a NULL/non-NULL flag after evaluating/coercing x at input |
 | Streamed scan/system-view unordered hash DISTINCT | Original seen entry and output row each pay their existing charge; the first row/spelling survives. Replayed keys pay their key plus a 64 B entry allowance. Join-output DISTINCT retains its existing refusal |
 | Rows in partitions or ordinal spool | Private SQ-L2 row encoding, at most min(16,384, (min(G, Int32.MaxValue) - 32,768) / 16 - 8,192) B including 24 B allowance; each phase's G is its remaining grant after active reader buffers and must admit SQ-L2's sorter |
 | Input-order source/output spool | Existing SQ-L2 grant-derived record bound (min(G, Int32.MaxValue) - 32,768) / 16 - 8,192 B, without the hash partition's 16,384 B cap; output projection rows reserve their codec/page/decoded overlap from the same ledger |
@@ -2323,17 +2329,26 @@ report CS05088. FROM FIRST/LAST has no implementation in the local PostgreSQL gr
 retains its named CK00001 refusals. Value-function NULL skipping scans the selected members;
 it does not promise the moving-aggregate complexity bound.
 
-Native SUM, COUNT, AVG, Boolean and statistical functions use inverse transitions when their
+For floating SUM and AVG, ROWS, RANGE and GROUPS frames use the ordinary aggregate
+accumulator in frame order, including when the partition spills. Identical frames reuse
+the result. A fixed frame head lets the accumulator append new inputs. A moving head
+starts a fresh reduction because subtracting a rounded term cannot recover the lost
+digits. EXCLUDE CURRENT ROW, GROUP and TIES recompute each distinct frame over its
+included intervals. With an aggregate-local ORDER BY, each distinct frame sorts
+its included inputs before reducing them. The CS05084 recomputation cap applies.
+
+Exact SUM and AVG, COUNT, Boolean and statistical functions use inverse transitions when their
 arguments and FILTER contain neither volatile functions nor subqueries. Safe MIN/MAX inputs
 use monotonic queues. A frame after exclusion is represented by at most three intervals,
-whose endpoints advance monotonically. For safe inputs, each function evaluates FILTER once
+whose endpoints advance monotonically. On the inverse and queue paths, each function evaluates FILTER once
 per visited input and evaluates its argument only when FILTER admits that input. Cached
 arguments, FILTER
 outcomes and all interval states release at the partition boundary. Exact decimal SUM/AVG and
 statistics retain scaled BigInteger sums (and squares for statistics), rounding only the result;
 small decimal terms survive cancellation of large terms. Floating statistics use exact binary sums and squares
 in units of 2^-1074, rounding the final quotient to DOUBLE; nonfinite inputs are tracked
-separately so removing them restores finite results. Native aggregate-local ordering remains ignored.
+separately so removing them restores finite results. The inverse and queue paths
+ignore aggregate-local ordering.
 
 Volatile inputs (including nextval, setval, a registered random function and application
 functions unless marked Stable or Immutable) and subquery arguments/FILTER use the restart
@@ -2341,7 +2356,7 @@ path. When the frame head
 moves, arguments and FILTER are evaluated again over the new frame, including correlated
 subplans and prepared branch predicates on a previously visited row. The existing CS05084
 recomputation cap applies. This follows PostgreSQL executor/nodeWindowAgg.c:3002-3033;
-inverse transitions and cached inputs remain enabled for safe expressions.
+only invertible functions over safe expressions use inverse transitions and cached inputs.
 
 EXPLAIN ANALYZE reports frame_visits (distinct evaluated native inputs; fallback candidate
 visits), transitions, inverse_transitions and boundary_visits. RANGE boundaries use advancing
@@ -2482,8 +2497,9 @@ also cover abrupt process termination. The 1,000,000 recomputation visit cap is 
 PostgreSQL's locally rechecked executor/nodeWindowAgg.c:1359-1441 spools a partition into
 tuplestore; this implementation retains the existing SQL frame evaluator and a statement
 grant. The fixed-width index maps a row ordinal to a saved position in the variable-width run.
-GROUPS and RANGE offsets advance per-function boundary cursors. Moving native aggregates
-keep inverse transitions. EXCLUDE can visit aggregate arguments out of ordinal order. A 4 KiB
+GROUPS and RANGE offsets advance per-function boundary cursors. Invertible aggregates
+keep inverse transitions. Floating SUM and AVG restart when the frame head moves.
+EXCLUDE can visit aggregate arguments out of ordinal order. A 4 KiB
 batch maps visited positions to nullable values, so even an evaluated NULL keeps its visit.
 Full batches merge in pairs using two forward readers. Maps share a random-access reader pair
 for lookups. Moving MIN/MAX keep up to 2,048 tagged row positions per exclusion segment in
@@ -4681,9 +4697,11 @@ flowchart LR
   allocates none, as before E2.
 - **The result is checked** against the declaration, which plans, result metadata and outer
   calls rely on (`SqlFunction.CheckResult`, after `InvokeCore` and `FinishCore`): one
-  comparison when it has the declared type, made on the result's type where the core wrote it
-  (`HasDeclaredResultType`), so the value is not copied to be checked; anything else goes to
-  an out-of-line check. A value of a type that widens to the declared one implicitly
+  comparison for a matching unmodified type where the core wrote it
+  (`HasDeclaredResultType`). Construction excludes CHAR and constrained NUMERIC from this
+  fast path. A NUMERIC(p,s) result uses the assignment modifier check after any widening.
+  Rounding precedes the precision check, which reports `CS02002` on overflow.
+  A value of a type that widens to the declared one implicitly
   (INTEGER for BIGINT) is converted; a JSON result may be text and a JSONB one bytes; an
   `ANYELEMENT` result must have its call's `ANYELEMENT` arguments' type (an aggregate's is not
   checked because it has no arguments at `Finish`). A function that
@@ -4860,8 +4878,9 @@ flowchart LR
   LISTAGG requires nonempty WITHIN GROUP ordering even for quoted names; missing or inner
   ordering fails with CS00003 before input is read.
 - **Aggregates.** The planner recognizes an aggregate call by its name in the catalog and
-  resolves its overload over the input row (`SUM` and `AVG` take the numeric pseudo-type
-  `SqlType.AnyNumeric`, so `SUM(text)` is `CS01006` while planning). `SqlGroupAggregate` carries
+  resolves its overload over the input row. SUM and AVG each have NUMERIC, REAL and
+  DOUBLE overloads. Integers and untyped NULL select NUMERIC. Text fails with `CS01006`
+  while planning. `SqlGroupAggregate` carries
   the overload, its bound arguments (none for `name(*)`) and conversion targets; the
   grouping executor creates one accumulator per group per aggregate call through
   `CreateAccumulator`, adds each row (a strict aggregate skips a row with a NULL
@@ -4946,7 +4965,9 @@ flowchart LR
 | `POSITION`, `STRPOS` | `SqlBuiltinScalarFunction` | `TEXT, TEXT` → `INTEGER` | Return the first one-based Unicode scalar position or zero for no match |
 | `ABS` | `SqlBuiltinScalarFunction` | One signature per signed integer width, REAL, DOUBLE and NUMERIC → same type | Each signed integer minimum raises `CS02002` |
 | `COUNT` | `SqlCountFunction` ×2 | `()` called as `COUNT(*)`, and `ANY`, → `BIGINT` | never NULL; 0 for an empty group |
-| `SUM`, `AVG` | `SqlSumFunction` | numeric → `NUMERIC` | decimal accumulation; overflow is `CS02002` |
+| `SUM`, `AVG` | `SqlSumFunction` | Exact inputs → `NUMERIC` | Checked Decimal sum and Decimal division |
+| `SUM` | `SqlSumFunction` | REAL → REAL, DOUBLE → DOUBLE | IEEE addition in input order at the result precision. Finite overflow raises `CS02002` |
+| `AVG` | `SqlSumFunction` | REAL or DOUBLE → DOUBLE | Double sum in input order divided by the non-NULL count |
 | `MIN`, `MAX` | `SqlExtremumFunction` | `ANYELEMENT` → `ANYELEMENT` | compares under the context's collation |
 
 **Binding and persistence.** Each concrete overload declares its parameter and
@@ -5272,11 +5293,7 @@ flowchart LR
   this same assignment reader. Zone-dependent conversions follow
   the [timestamp normalization rule](../../Assimalign.Cohesion.Database.Sql.Language/docs/DIALECT.md#timestamp-normalization-1110).
   Canonical output is shared with concatenation. REAL/DOUBLE exact conversions parse shortest
-  round-trip text before Decimal modifiers. Implicit REAL/DOUBLE-to-Decimal transitions (SUM over a
-  REAL CASE, a DOUBLE argument to a Decimal accumulator) use the runtime conversion, which is exact
-  since .NET 11 (owner decision, 2026-12-08): SUM over REAL 16777217 yields 16777216, matching
-  PostgreSQL's real result, where .NET 10 rounded to 7 (REAL) or 15 (DOUBLE) significant digits and
-  gave 16777220. NUMERIC-to-REAL parses the exact Decimal text directly
+  round-trip text before Decimal modifiers. NUMERIC-to-REAL parses the exact Decimal text directly
   to Single, avoiding a DOUBLE midpoint and second rounding (PostgreSQL numeric.c:4691-4696).
   Integer targets refuse fractions except JSON numbers, which round ties away from zero
   (#1722); non-finite floats are range failures, CS02002/22003

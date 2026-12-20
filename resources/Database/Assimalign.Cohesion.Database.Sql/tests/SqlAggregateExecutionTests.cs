@@ -372,9 +372,9 @@ public sealed partial class SqlAggregateExecutionTests
 
         // Assert
         (await ReadRowsAsync(result)).ShouldHaveSingleItem().ShouldBe(
-            new object?[] { 0.3333333333333333333333333333m, 0.625m, 0.3125m, 9.75m, 4.875m, 2.5d, 7.25d });
+            new object?[] { 0.3333333333333333333333333333m, 0.625m, 0.3125m, 9.75d, 4.875d, 2.5d, 7.25d });
         result.Columns.Select(column => column.Type).ShouldBe(
-            [DatabaseType.Decimal, DatabaseType.Decimal, DatabaseType.Decimal, DatabaseType.Decimal, DatabaseType.Decimal, DatabaseType.Float64, DatabaseType.Float64]);
+            [DatabaseType.Decimal, DatabaseType.Decimal, DatabaseType.Decimal, DatabaseType.Float64, DatabaseType.Float64, DatabaseType.Float64, DatabaseType.Float64]);
     }
 
     /// <summary>At Decimal's fractional precision limit, AVG resolves both directions of a midpoint toward an even digit.</summary>
@@ -397,9 +397,9 @@ public sealed partial class SqlAggregateExecutionTests
         CheckRows(rows, [["down", 0.0000000000000000000000000002m], ["up", 0.0000000000000000000000000004m]]);
     }
 
-    /// <summary>Finite floating-point keys and extrema retain their range while decimal aggregates report overflow explicitly.</summary>
+    /// <summary>Finite floating-point keys and aggregates retain their range.</summary>
     [Fact(DisplayName = "Cohesion Test [SqlEngine] - Aggregates: large finite floats group and preserve extrema beyond Decimal range")]
-    public async Task Aggregates_LargeFiniteFloat_ShouldGroupAndReturnExtremaButRejectDecimalOverflow()
+    public async Task Aggregates_LargeFiniteFloat_ShouldGroupAndReturnFloatingResults()
     {
         // Arrange
         await using var engine = CreateEngine();
@@ -416,12 +416,7 @@ public sealed partial class SqlAggregateExecutionTests
             .ShouldBeAssignableTo<DatabaseResultSet>();
         result.Columns.Select(column => column.Type).ShouldBe([DatabaseType.Float64, DatabaseType.Float64]);
         (await ReadRowsAsync(result)).ShouldHaveSingleItem().ShouldBe(new object?[] { 1e100, 2e100 });
-        foreach (string aggregate in new[] { "SUM", "AVG" })
-        {
-            var error = await Should.ThrowAsync<DatabaseException>(() => ExecuteAsync(session, $"SELECT {aggregate}(amount) FROM large_floats;"));
-            error.ShouldContainMessage(aggregate, Case.Sensitive);
-            error.Message.ShouldContain("overflow");
-        }
+        CheckRows(await RowsAsync(session, "SELECT SUM(amount), AVG(amount) FROM large_floats;"), [[4e100, 4e100 / 3]]);
     }
 
     /// <summary>Parameter operands retain their declared runtime types even when the implicit group has no input.</summary>
@@ -776,7 +771,7 @@ public sealed partial class SqlAggregateExecutionTests
         // Act / Assert
         CheckRows(await RowsAsync(session, "SELECT collect(s), collect(DISTINCT s ORDER BY s), collect(s ORDER BY id DESC)" + tail), [["cabb", "abc", "bbac"]]);
         CheckRows(await RowsAsync(session, "SELECT COUNT(DISTINCT CASE WHEN id = 1 THEN @a ELSE @b END), SUM(DISTINCT CASE WHEN id = 1 THEN @a ELSE @b END)" + tail,
-            new Dictionary<string, object?> { ["a"] = 1.0000000000000002d, ["b"] = 1.0000000000000004d }), [[2L, 2.0000000000000006661338147751m]]); // exact double-to-decimal since .NET 11 (2 on .NET 10)
+            new Dictionary<string, object?> { ["a"] = 1.0000000000000002d, ["b"] = 1.0000000000000004d }), [[2L, 2.000000000000001d]]);
     }
 
     [Theory(DisplayName = "Cohesion Test [SqlEngine] - Scalar modifiers: persisted entry points reject aggregate-only syntax")]

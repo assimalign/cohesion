@@ -157,8 +157,12 @@ internal static class SqlStandardLibrary
         new SqlJsonAggregateFunction(new("JSON_ARRAYAGG", SqlType.Json)),
         new SqlCountFunction(rows: true),
         new SqlCountFunction(rows: false),
-        new SqlSumFunction(average: false),
-        new SqlSumFunction(average: true),
+        new SqlSumFunction(average: false, SqlType.Numeric),
+        new SqlSumFunction(average: false, SqlType.Real),
+        new SqlSumFunction(average: false, SqlType.Double),
+        new SqlSumFunction(average: true, SqlType.Numeric),
+        new SqlSumFunction(average: true, SqlType.Real),
+        new SqlSumFunction(average: true, SqlType.Double),
         SqlAggregateFunction.Create<bool, bool, bool>("BOOL_AND", static () => true, static (state, value) => state && value, static state => state),
         SqlAggregateFunction.Create<bool, bool, bool>("EVERY", static () => true, static (state, value) => state && value, static state => state),
         SqlAggregateFunction.Create<bool, bool, bool>("BOOL_OR", static () => false, static (state, value) => state || value, static state => state),
@@ -212,9 +216,10 @@ internal static class SqlStandardLibrary
     internal static bool Contains(SqlFunction function) => function is SqlJsonScalarFunction or SqlJsonAggregateFunction or SqlArrayAggregateFunction || Array.IndexOf(_functions, function) >= 0;
 
     // Match native identities, including the Boolean instances built through the application
-    // factory. An application's own aggregate retains its specified input ordering.
+    // factory. Floating SUM and AVG must preserve input order and cannot undo a rounded
+    // addition. They use the same ordered or append-and-restart paths as other non-invertible calls.
     internal static bool IgnoresWindowOrdering(SqlAggregateFunction function)
-        => function is SqlCountFunction or SqlSumFunction or SqlExtremumFunction or SqlStatisticsFunction ||
+        => function is SqlCountFunction or SqlSumFunction { IsFloating: false } or SqlExtremumFunction or SqlStatisticsFunction ||
             Contains(function) && function.Name is "BOOL_AND" or "BOOL_OR" or "EVERY";
 
     /// <summary>Whether a name is a built-in's, ignoring case.</summary>
