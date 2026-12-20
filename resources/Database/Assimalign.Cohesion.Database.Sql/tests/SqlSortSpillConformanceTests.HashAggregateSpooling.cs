@@ -27,7 +27,7 @@ public sealed partial class SqlSortSpillConformanceTests
     [InlineData(true, 262144)]
     public async Task ExecuteAsync_HashPseudoTypeBound_ShouldMatchOriginalRefusal(bool pipeline, long budget)
     {
-        // Arrange: parameter insertion preserves the failing row's original scan position.
+        // ROUND refuses infinity at input. A finite 1e300 fits the DOUBLE transition.
         var logs = new[] { new List<long>(), new List<long>() };
         var original = SqlDatabaseEngine.CreateBuilder("proof-original");
         original.Options.StatementMemoryBudget = budget;
@@ -43,7 +43,7 @@ public sealed partial class SqlSortSpillConformanceTests
             for (int first = 0; first < 8000; first += 200)
             {
                 await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(first, 200)
-                    .Select(i => $"({i},{(i == 4317 ? "@d" : "1.0")})")), new Dictionary<string, object?> { ["d"] = 1e300 });
+                    .Select(i => $"({i},{(i == 4317 ? "@d" : "1.0")})")), new Dictionary<string, object?> { ["d"] = double.PositiveInfinity });
             }
         }
         string sql = pipeline
@@ -232,7 +232,7 @@ public sealed partial class SqlSortSpillConformanceTests
         finally { BeforeRead(engine.TempSpace!, null); await database.Coordinator.RollbackAsync(transaction, CancellationToken.None); }
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Hash proof: derived unknown values and unchecked numeric result modifiers supply no bound (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Hash proof: derived unknown and bounded results fail at the same row with spill enabled (#1789)")]
     [InlineData(true, 262144)]
     [InlineData(true, 67108864)]
     [InlineData(false, 262144)]
@@ -269,7 +269,9 @@ public sealed partial class SqlSortSpillConformanceTests
 
         // Assert
         right.Diagnostics[0].Code.ShouldBe(left.Diagnostics[0].Code); logs[1].ShouldBe(logs[0]);
-        right.Diagnostics[0].Code.ShouldBe(budget == 67108864 ? "CS02002" : "CS05067");
+        // The untyped argument selects NUMERIC, which cannot implicitly accept a
+        // DOUBLE. A bounded result fails at its declaration before it reaches SUM.
+        right.Diagnostics[0].Code.ShouldBe(unknown ? "CS02055" : "CS02002");
         SqlHashSpillMetrics.For(b.LastStatementMetrics!).ShouldBeNull(); TempBytes(engine.TempSpace!).ShouldBe(0);
     }
 

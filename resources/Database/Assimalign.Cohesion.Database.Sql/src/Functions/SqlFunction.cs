@@ -35,9 +35,9 @@ public abstract class SqlFunction
 {
     private readonly SqlType[] _parameters;
 
-    // The storage type a result has without a conversion: the declared one, or NULL's for a
-    // pseudo-type result, which only a NULL result matches on the fast path.
-    private readonly DatabaseType _resultType;
+    // Only an unconstrained storage match can bypass conversion. For a pseudo-type,
+    // CHAR or bounded NUMERIC only an allowed NULL passes this comparison.
+    private readonly DatabaseType _fastResultType;
 
     // For an ANYELEMENT result, the position of the first ANYELEMENT argument, whose type the
     // result has; -1 otherwise.
@@ -101,7 +101,9 @@ public abstract class SqlFunction
         NullBehavior = nullBehavior;
         VariadicParameter = variadicParameter;
         FixedCoercionTargets = variadicParameter is null ? SqlFunctionResolver.ComputeCoercionTargets(this, _parameters.Length) : null;
-        _resultType = returnType.IsPseudo ? DatabaseType.Null : returnType.Storage.Type;
+        _fastResultType = returnType.IsPseudo || returnType.Storage.Type == DatabaseType.Character ||
+            returnType.Storage is { Type: DatabaseType.Decimal, Precision: not null }
+            ? DatabaseType.Null : returnType.Storage.Type;
         if (ReferenceEquals(returnType, SqlType.AnyElement))
         {
             int element = Array.IndexOf(_parameters, SqlType.AnyElement);
@@ -186,21 +188,23 @@ public abstract class SqlFunction
     /// outer calls rely on: a value of the declared type, or of a type that widens to it implicitly
     /// (converted here), a JSON value read as text or bytes, NULL unless the function never returns
     /// NULL, and for an <see cref="SqlType.AnyElement"/> result the type of the call's
-    /// <see cref="SqlType.AnyElement"/> arguments. One comparison when the type is the declared one.
+    /// <see cref="SqlType.AnyElement"/> arguments. Unconstrained storage matches need one comparison.
+    /// A declared NUMERIC precision and scale apply after any implicit widening.
     /// </summary>
     /// <param name="result">What the core returned.</param>
     /// <param name="arguments">The call's arguments. Aggregate completion has no argument frame.
     /// The bound call supplies the JSONB identity when ANYELEMENT resolved to JSONB.</param>
     /// <returns>The result, converted to the declared type when it widened to it.</returns>
-    /// <exception cref="DatabaseException">The result does not match (<c>CS05007</c>, naming the function).</exception>
+    /// <exception cref="DatabaseException">The result does not match (<c>CS05007</c>) or
+    /// exceeds its declared numeric precision after rounding (<c>CS02002</c>).</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal SqlValue CheckResult(in SqlValue result, scoped in SqlArguments arguments)
         => HasDeclaredResultType(in result, in arguments) ? result : CheckResultSlow(result, in arguments);
 
     /// <summary>
     /// The fast test of <see cref="CheckResult"/> on the result, so a caller that
-    /// holds the result checks it where it lies, without copying it: the declared type (NULL too,
-    /// unless the function never returns NULL), or for an <see cref="SqlType.AnyElement"/> result,
+    /// holds the result checks it in place. This accepts an unconstrained storage match, an
+    /// allowed NULL for a pseudo-type or modified result, or for an <see cref="SqlType.AnyElement"/> result,
     /// the type of the call's first <see cref="SqlType.AnyElement"/> argument.
     /// Anything else goes to <see cref="CheckResultSlow"/>, which converts or refuses it.
     /// </summary>
@@ -218,20 +222,21 @@ public abstract class SqlFunction
         {
             throw SqlEnumOperations.UnexpectedResult(Name, label, ReturnType);
         }
-        return type == _resultType
-            ? _resultType != DatabaseType.Character && (_resultType != DatabaseType.Null || !IsNeverNull)
+        return type == _fastResultType
+            ? type != DatabaseType.Null || !IsNeverNull
             : (uint)_elementIndex < (uint)arguments.Count && arguments.TypeAt(_elementIndex) == type;
     }
 
     /// <summary>
-    /// The rest of <see cref="CheckResult"/>, for a result the fast test did not pass: NULL from a
-    /// function that never returns it, a widening, a JSON value, an <see cref="SqlType.AnyElement"/>
+    /// The rest of <see cref="CheckResult"/> handles NULL, declared CHAR and NUMERIC
+    /// modifiers, a widening, a JSON value, an <see cref="SqlType.AnyElement"/>
     /// result of another argument, or a mismatch.
     /// </summary>
     /// <param name="result">What the core returned.</param>
     /// <param name="arguments">The call's arguments.</param>
     /// <returns>The result, converted to the declared type when it widened to it.</returns>
-    /// <exception cref="DatabaseException">The result does not match (<c>CS05007</c>, naming the function).</exception>
+    /// <exception cref="DatabaseException">The result does not match (<c>CS05007</c>) or
+    /// exceeds its declared numeric precision after rounding (<c>CS02002</c>).</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal SqlValue CheckResultSlow(in SqlValue result, scoped in SqlArguments arguments)
     {
@@ -240,9 +245,10 @@ public abstract class SqlFunction
             return IsNeverNull ? throw ResultMismatch("NULL", "it declares that it never returns NULL") : result;
         }
 
-        if (_resultType == DatabaseType.Character && result.Type == DatabaseType.Character)
+        var target = ReturnType.Storage;
+        if (result.Type == target.Type && target.Type is DatabaseType.Character or DatabaseType.Decimal)
         {
-            return SqlValue.FromObject(SqlCastConverter.ApplyModifiers(result.ToObject()!, ReturnType.Storage));
+            return SqlValue.FromObject(SqlCastConverter.ApplyModifiers(result.ToObject()!, target));
         }
 
         string returned = SqlType.NameOf(result.Type);
@@ -269,22 +275,26 @@ public abstract class SqlFunction
 
             return result; // no ANYELEMENT argument to compare with: NULLs only, or an aggregate's result
         }
-        if (_resultType == DatabaseType.JsonBinary && result.Type == DatabaseType.Binary)
+        if (target.Type == DatabaseType.JsonBinary && result.Type == DatabaseType.Binary)
         {
             return SqlValue.FromObject(SqlJsonbValue.Normalize(result.ToObject()!));
         }
-        if (_resultType == DatabaseType.Binary && result.Type == DatabaseType.JsonBinary)
+        if (target.Type == DatabaseType.Binary && result.Type == DatabaseType.JsonBinary)
         {
             return SqlValue.FromBinary((byte[])((SqlJsonbValue)result.ToObject()!).Text.Clone());
         }
-        if (_resultType == DatabaseType.Json && result.Type == DatabaseType.String)
+        if (target.Type == DatabaseType.Json && result.Type == DatabaseType.String)
         {
             return result;
         }
 
-        return SqlFunctionResolver.TryWiden(result, _resultType, this, out var widened)
-            ? widened
-            : throw ResultMismatch(returned, $"it declares {ReturnType.Name}");
+        if (!SqlFunctionResolver.TryWiden(result, target.Type, this, out var widened))
+        {
+            throw ResultMismatch(returned, $"it declares {ReturnType.Name}");
+        }
+        return target is { Type: DatabaseType.Decimal, Precision: not null }
+            ? SqlValue.FromObject(SqlCastConverter.ApplyModifiers(widened.ToObject()!, target))
+            : widened;
     }
 
     // A bound ANYELEMENT call knows its result type even when every input is NULL or

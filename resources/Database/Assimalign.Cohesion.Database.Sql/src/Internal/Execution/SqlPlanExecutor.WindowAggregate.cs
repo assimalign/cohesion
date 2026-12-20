@@ -432,7 +432,8 @@ internal sealed partial class SqlPlanExecutor
                 // PostgreSQL nodeWindowAgg.c:3002-3033: inverse transitions must
                 // not suppress calls that the restart path would evaluate again.
                 bool restartSensitive = aggregate.Arguments.Any(WindowRestartSensitive) || WindowRestartSensitive(aggregate.Filter);
-                if (SqlStandardLibrary.IgnoresWindowOrdering(aggregate.Function) && !restartSensitive)
+                bool ignoresOrdering = SqlStandardLibrary.IgnoresWindowOrdering(aggregate.Function);
+                if (ignoresOrdering && !restartSensitive)
                 {
                     if (sorted.Disk is { } disk)
                     {
@@ -444,7 +445,7 @@ internal sealed partial class SqlPlanExecutor
                     return await MovingFrameAsync(function, index, members).ConfigureAwait(false);
                 }
                 var collation = aggregate.Collation.Resolve(_subqueryValues);
-                bool orderedInput = aggregate.OrderBy.Count > 0 && !SqlStandardLibrary.IgnoresWindowOrdering(aggregate.Function);
+                bool orderedInput = aggregate.OrderBy.Count > 0 && !ignoresOrdering;
                 bool incremental = !orderedInput && SqlStandardLibrary.Contains(aggregate.Function) && function.Frame?.Syntax.Exclusion is not (SqlWindowExclusion.CurrentRow or SqlWindowExclusion.Group or SqlWindowExclusion.Ties);
                 bool recomputing = !incremental || previousStarts[index] >= 0 && previousStarts[index] != first;
                 SqlAggregateAccumulator accumulator;

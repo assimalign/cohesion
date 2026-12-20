@@ -305,8 +305,8 @@ LIMIT/OFFSET also stops projection and sequences at the fitting boundary.
 | Row/state shape | Capacity |
 | --- | --- |
 | Scalar key + COUNT(*) | 352 B per live group; 8,000 groups exceed ten 262,144 B grants and complete with default quotas |
-| Native COUNT, SUM/AVG with a proved numeric bound, fixed-width MIN/MAX (numeric, temporal, boolean, UUID), BOOL_AND/BOOL_OR/EVERY | Spillable; fixed state stays charged. Text/CHAR and binary MIN/MAX states and inputs retain CS05067; fitting states can spool their unordered output. COUNT(x) partitions nullness only. SUM/AVG require argument magnitude times physical statement temp quota to fit Decimal, preventing delayed overflow errors |
-| Stored integer columns, declared integer calls, sequences, stored bounded NUMERIC columns/casts, numeric constants | Can establish the SUM/AVG magnitude proof; pseudo-type calls, derived/Null-typed columns, unbounded NUMERIC, floating sums and unproven compound inputs retain CS05067 |
+| Native COUNT, floating SUM/AVG, exact SUM/AVG with a proved bound, fixed-width MIN/MAX (numeric, temporal, boolean, UUID), BOOL_AND/BOOL_OR/EVERY | Spillable; fixed state stays charged. Text/CHAR and binary MIN/MAX states and inputs retain CS05067; fitting states can spool their unordered output. COUNT(x) partitions nullness only. Exact SUM/AVG require argument magnitude times physical statement temp quota to fit Decimal. Floating SUM/AVG replay typed inputs in scan order and require a fixed input family and nonvolatile input, grouping keys, arguments and filters |
+| Stored integer columns, declared integer calls, sequences, stored bounded NUMERIC columns/casts, numeric constants | Can establish the exact SUM/AVG magnitude proof. Pseudo-type calls, derived/Null-typed columns, unbounded NUMERIC and unproven compound inputs retain CS05067 |
 | Encoded row | At most min(16,384, (min(G, Int32.MaxValue) - 32,768) / 16 - 8,192) B including 24 B allowance; each phase's G is its remaining grant after active reader buffers and must admit the existing external sorter |
 | Input-order output spool | The remaining-grant record bound above, without the partition record's 16,384 B cap; wide projections remain admitted when their codec and decoded overlap fit |
 | Direct window-over-group owners | Eligible windows inherit hash-group input/output spilling (#1789). Unsupported group state retains its existing refusal |
@@ -1186,17 +1186,26 @@ report CS05088. FROM FIRST/LAST has no implementation in the local PostgreSQL gr
 retains its named CK00001 refusals. Value-function NULL skipping scans the selected members;
 it does not promise the moving-aggregate complexity bound.
 
-Native SUM, COUNT, AVG, Boolean and statistical functions use inverse transitions when their
+For floating SUM and AVG, ROWS, RANGE and GROUPS frames use the ordinary aggregate
+accumulator in frame order, including when the partition spills. Identical frames reuse
+the result. A fixed frame head lets the accumulator append new inputs. A moving head
+starts a fresh reduction because subtracting a rounded term cannot recover the lost
+digits. EXCLUDE CURRENT ROW, GROUP and TIES recompute each distinct frame over its
+included intervals. With an aggregate-local ORDER BY, each distinct frame sorts
+its included inputs before reducing them. The CS05084 recomputation cap applies.
+
+Exact SUM and AVG, COUNT, Boolean and statistical functions use inverse transitions when their
 arguments and FILTER contain neither volatile functions nor subqueries. Safe MIN/MAX inputs
 use monotonic queues. A frame after exclusion is represented by at most three intervals,
-whose endpoints advance monotonically. For safe inputs, each function evaluates FILTER once
+whose endpoints advance monotonically. On the inverse and queue paths, each function evaluates FILTER once
 per visited input and evaluates its argument only when FILTER admits that input. Cached
 arguments, FILTER
 outcomes and all interval states release at the partition boundary. Exact decimal SUM/AVG and
 statistics retain scaled BigInteger sums (and squares for statistics), rounding only the result;
 small decimal terms survive cancellation of large terms. Floating statistics use exact binary sums and squares
 in units of 2^-1074, rounding the final quotient to DOUBLE; nonfinite inputs are tracked
-separately so removing them restores finite results. Native aggregate-local ordering remains ignored.
+separately so removing them restores finite results. The inverse and queue paths
+ignore aggregate-local ordering.
 
 Volatile inputs (including nextval, setval, a registered random function and application
 functions unless marked Stable or Immutable) and subquery arguments/FILTER use the restart
@@ -1204,7 +1213,7 @@ path. When the frame head
 moves, arguments and FILTER are evaluated again over the new frame, including correlated
 subplans and prepared branch predicates on a previously visited row. The existing CS05084
 recomputation cap applies. This follows PostgreSQL executor/nodeWindowAgg.c:3002-3033;
-inverse transitions and cached inputs remain enabled for safe expressions.
+only invertible functions over safe expressions use inverse transitions and cached inputs.
 
 EXPLAIN ANALYZE reports frame_visits (distinct evaluated native inputs; fallback candidate
 visits), transitions, inverse_transitions and boundary_visits. RANGE boundaries use advancing
@@ -3795,8 +3804,7 @@ This implements an ISO/IEC 9075 subset for binary strings and approximate
 numerics, with an explicit NaN/infinity extension rather than an SQL-standard
 NaN claim. Bind binary/IEEE values as parameters or read stored columns; SQL
 fractional/exponent literals still follow the exact Decimal literal contract,
-and there are no NaN/infinity literals. This changes comparison, not arithmetic,
-SUM/AVG accumulation, CAST, storage coercion, or physical key identity.
+and there are no NaN/infinity literals.
 Floating range predicates and signed-zero equality predicates do not supply
 index seek bounds: physical index ordering places NaN last and distinguishes
 signed zeros. They are evaluated on scanned rows or as residuals of another
@@ -3903,7 +3911,7 @@ same kind, with its own code:
 | Code | ISO SQLSTATE | Raised when |
 |---|---|---|
 | `CS02001` | 22012, division by zero | The right operand of `/` or `%` is zero: integer, decimal, or approximate (either signed zero), whether it is a literal, column, computed value, or bound parameter. |
-| `CS02002` | 22003, numeric value out of range | `ABS(x)` receives the minimum of any signed integer type. A BIGINT result leaves -9223372036854775808..9223372036854775807, including `-x` and `x / -1` for the minimum. A Decimal result exceeds `System.Decimal`. A REAL or DOUBLE operand is NaN, infinite, or beyond Decimal's range, or is a nonzero divisor below Decimal's smallest step. A numeric literal does not fit its type (see Literals). `SUM` or `AVG` overflows or meets a non-finite value. A value does not fit the common type of `CASE`/`COALESCE` branches. A value does not fit the integer or `DECIMAL` column it is stored into. A NUMERIC/DECIMAL value exceeds its declared precision or cannot be represented exactly as `System.Decimal` in assignment, DEFAULT or CAST, after rounding to the declared scale when there is one. |
+| `CS02002` | 22003, numeric value out of range | `ABS(x)` receives the minimum of any signed integer type. A BIGINT result leaves -9223372036854775808..9223372036854775807, including `-x` and `x / -1` for the minimum. A Decimal result exceeds `System.Decimal`. A REAL or DOUBLE operand in Decimal arithmetic is NaN, infinite, or beyond Decimal's range, or is a nonzero divisor below Decimal's smallest step. A numeric literal does not fit its type (see Literals). An exact `SUM` or `AVG` overflows, or two finite floating inputs to an addition produce infinity. A value does not fit the common type of `CASE`/`COALESCE` branches. A value does not fit the integer or `DECIMAL` column it is stored into. A NUMERIC/DECIMAL value exceeds its declared precision or cannot be represented exactly as `System.Decimal` in assignment, DEFAULT, a declared function result or CAST, after rounding to the declared scale when there is one. |
 | `CS02003` | 42804, datatype mismatch | The operand of unary `+` or `-` is not a number: `+'abc'`, `-TRUE`, `+name` on a string column. Raised while planning when the operand's type is already known or the operand is a parameter bound to a non-number, so it fails over an empty table too, and while evaluating when only a row's value reveals it. See Signs under [Statement completeness](#statement-completeness-1068). |
 
 The code leads the message, for example
@@ -4252,8 +4260,8 @@ scope, as do aggregates in scalar children of UPDATE SET.
 |---|---|---|
 | `COUNT(*)` | Counts every input row, including rows containing only NULLs. Empty input returns zero. | Nonnullable `Int64` |
 | `COUNT(expr)` | Counts only non-NULL evaluated arguments. All-NULL or empty input returns zero. | Nonnullable `Int64` |
-| `SUM(expr)` | Ignores NULL arguments. All-NULL or empty input returns NULL. | Nullable `Decimal` |
-| `AVG(expr)` | Ignores NULL arguments in both the sum and divisor. All-NULL or empty input returns NULL. | Nullable `Decimal`, including integer input |
+| `SUM(expr)` | Ignores NULL arguments. All-NULL or empty input returns NULL. | Nullable NUMERIC for exact inputs, REAL for REAL, DOUBLE for DOUBLE |
+| `AVG(expr)` | Ignores NULL arguments in both the sum and divisor. All-NULL or empty input returns NULL. | Nullable NUMERIC for exact inputs, DOUBLE for REAL and DOUBLE |
 | `MIN(expr)` / `MAX(expr)` | Ignore NULL arguments. All-NULL or empty input returns NULL. | Nullable argument type |
 | `aggregate(DISTINCT expr)` / `aggregate(ALL expr)` | DISTINCT consumes each argument tuple once; ALL consumes every row. The aggregate's NULL rule applies. | Same as the aggregate |
 | `ARRAY_AGG(expr [ORDER BY keys])` | Retains NULL elements. Empty input returns NULL. | Nullable one-dimensional array of the input type |
@@ -4269,24 +4277,24 @@ hashing use the same effective collation. Binary groups keep `Alice` and `alice`
 distinct; case-insensitive groups combine them while preserving a member's
 original spelling in the result.
 
-`SUM` and `AVG` accept signed integers, Decimal, Float32, and Float64. Numeric
-arguments are converted to `System.Decimal` before accumulation; approximate
-inputs follow the runtime floating-point-to-Decimal conversion. Non-numeric
-arguments, non-finite approximate values, and numeric overflow are errors;
-the last two report `CS02002` (see the arithmetic fault contract above).
-`SUM` always returns Decimal. `AVG` divides the Decimal sum by the non-NULL
-Int64 count using `System.Decimal` division: the nearest representable Decimal,
-with midpoint ties rounded to even and up to 28 fractional digits. Thus integer
-inputs 2 and 5 have Decimal average 3.5; integer truncation is never used.
-Neither operation promises an arbitrary-precision result or fixed output scale.
-The in-process and wire result metadata use the same base types as these values.
+Signed integers and NUMERIC use a checked `System.Decimal` sum. For these inputs
+`AVG` divides by the non-NULL Int64 count using Decimal division, rounding to the
+nearest representable Decimal with ties to even and up to 28 fractional digits.
+For example, integers 2 and 5 have NUMERIC average 3.5.
+
+`SUM(REAL)` uses single precision and `SUM(DOUBLE)` uses double precision.
+Both floating averages accumulate and divide in double precision. Each addition
+rounds in input order. NaN propagates, a single sign of infinity is preserved,
+and adding opposite infinities produces NaN. An addition of finite values that
+overflows to infinity raises `CS02002`. Result headers use the same types in
+process and over the wire.
+
 CASE, COALESCE, GREATEST and LEAST resolve and convert each alternative the same way
 in grouping keys, aggregate arguments, grouped output, HAVING, ORDER BY and windows.
 A repeated key reads its slot with its resolved source type in GROUP BY, ROLLUP, CUBE
-and GROUPING SETS. Aggregate result types follow their own rules. SUM and AVG return
-Decimal, statistical transitions use the rules above, and ARRAY_AGG keeps the resolved
-element type. An expression over aggregate results applies the scalar rule to those
-types. For example, CASE WHEN COUNT(*) > 0 THEN -1 ELSE 0 END returns INTEGER, and
+and GROUPING SETS. SUM and AVG follow the input types above. Statistical aggregates
+use their own transitions, and ARRAY_AGG keeps the resolved element type. An expression
+over aggregate results applies the scalar rule to those types. For example, CASE WHEN COUNT(*) > 0 THEN -1 ELSE 0 END returns INTEGER, and
 COALESCE(MAX(numeric_column), 0::REAL) returns REAL.
 
 Aggregate expressions, output aliases (including inside scalar expressions),
@@ -4302,8 +4310,8 @@ skip NULL arguments before deduplication. Explicit `ALL` means the default. Dist
 state grows with the number of distinct values per group. Quantifiers cannot accompany
 `*` (CS00003); COUNT with several arguments still fails with CS01006.
 
-Ordinary aggregate calls accept an inner `ORDER BY`, including SUM whose result does
-not depend on ordering. The [SQL/JSON aggregate forms](#json-constructors-and-aggregates)
+Ordinary aggregate calls accept an inner `ORDER BY`, which can affect the rounding
+of floating SUM and AVG. The [SQL/JSON aggregate forms](#json-constructors-and-aggregates)
 have their own grammar. Keys bind over the source row, may contain prepared subqueries, and use
 ordinary expression rules: an integer is a constant, never a select-list ordinal.
 Sorting is stable, with NULL first in ASC and last in DESC. With DISTINCT, each key must
@@ -6952,6 +6960,12 @@ is Cohesion's System.Decimal policy, rather than PostgreSQL's wider NUMERIC rang
 (src/backend/utils/adt/numeric.c:1332-1397). Types without modifiers follow PostgreSQL's
 refusal in src/backend/parser/parse_type.c:358-365.
 
+A built-in, application or SQL function that declares a `NUMERIC(p,s)` result applies
+the same rule as column assignment. After any implicit widening, it rounds to scale
+`s` with ties away from zero and then checks precision `p`. A rounded value with
+more than `p - s` integer digits raises `CS02002`. This applies to aggregate results
+and to values already represented as Decimal.
+
 FLOAT follows PostgreSQL's storage selection (src/backend/parser/gram.y:14991-15016).
 FLOAT(0) reports that precision must be at least 1 bit; FLOAT(54) and greater report that
 precision must be less than 54 bits. Both are CS00005 and name the declaration or CAST target.
@@ -7450,8 +7464,9 @@ quoting to name a column.
 Existing join-keyword restrictions on LEFT/RIGHT aliases remain. Canonical expression rendering quotes BOTH/LEADING/TRAILING when used as identifiers, preserving TRIM round trips. Applying an
 existing compiled schema with newly quoted function-named columns is a no-op.
 
-COUNT/SUM/AVG/MIN/MAX keep their existing signatures: COUNT(*)/COUNT(value),
-SUM(numeric), AVG(numeric), MIN(value), MAX(value). Only COUNT accepts `*`.
+SUM and AVG each expose NUMERIC, REAL and DOUBLE overloads in `COHESION_SCHEMA.FUNCTIONS`.
+Signed integers and untyped NULL select NUMERIC. MIN and MAX accept one value.
+COUNT accepts a value or `*`.
 ROWS, RANGE offsets, GROUPS, EXCLUDE, aggregate windows and value-window functions execute as described under Window stage.
 Ranking and LAG/LEAD require OVER and execute as described under Window stage. LOG(base, x), trig,
 the array and set regular-expression functions, TO_CHAR and other unknown names remain CS01016.

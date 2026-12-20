@@ -844,6 +844,7 @@
   <data name="ScalarFunctionFiniteSqlEvaluation" xml:space="preserve"><value>Function result is not finite.</value></data>
   <data name="FunctionCheckLengthSqlEvaluation" xml:space="preserve"><value>Requested string length is too large (maximum 1048576 UTF-16 code units).</value></data>
   <data name="AccumulatorAddCoreSqlEvaluation" xml:space="preserve"><value>COUNT overflowed; the aggregate cannot be represented as a decimal or count.</value></data>
+  <data name="FloatingAggregateOverflow" xml:space="preserve"><value>{0} overflowed {1}.</value></data>
   <data name="AccumulatorAddCoreSqlEvaluation2" xml:space="preserve"><value>{0} overflowed; the aggregate cannot be represented as a decimal or count.</value></data>
   <data name="SqlFunctionResolverCoerceOverflow" xml:space="preserve"><value>{0} {1} does not fit argument {2} of function '{3}', which is {4}.</value></data>
   <data name="SqlFunctionResolverCoerceDatabase" xml:space="preserve"><value>Function '{0}' takes {1} for argument {2}, but the value is {3}.</value></data>

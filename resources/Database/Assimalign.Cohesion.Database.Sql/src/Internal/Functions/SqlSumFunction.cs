@@ -1,15 +1,14 @@
 using System;
+using System.Numerics;
 
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
 
 /// <summary>
-/// <c>SUM(numeric)</c> and <c>AVG(numeric)</c>: the sum, or the mean, of a group's non-NULL values,
-/// accumulated in DECIMAL with checked arithmetic. An overflow fails the statement as
-/// <c>CS02002</c>; a group with no non-NULL value returns NULL. The parameter is the numeric
-/// pseudo-type, so a call over text fails while planning (<c>CS01006</c>); a non-number that only
-/// a row reveals fails when it is added.
+/// SUM and AVG skip NULLs and return NULL for an empty group. Exact inputs use checked
+/// Decimal arithmetic. Floating sums round at each addition in the result type, including
+/// DOUBLE for both floating averages. A finite overflow fails the statement with CS02002.
 /// </summary>
 [global::System.Diagnostics.DebuggerDisplay("SqlSumFunction {Name,nq}")]
 [global::System.Diagnostics.DebuggerTypeProxy(typeof(global::Assimalign.Cohesion.Database.Sql.Internal.SqlSumFunction.DebugView))]
@@ -17,18 +16,60 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
 {
     private readonly bool _average;
 
-    /// <summary>Initializes one of the two functions.</summary>
-    /// <param name="average"><see langword="true"/> for <c>AVG</c>; <see langword="false"/> for <c>SUM</c>.</param>
-    internal SqlSumFunction(bool average)
-        : base(average ? "AVG" : "SUM", [SqlType.AnyNumeric], SqlType.Numeric)
+    internal SqlSumFunction(bool average, SqlType input)
+        : base(average ? "AVG" : "SUM", [input], average && input == SqlType.Real ? SqlType.Double : input)
     {
         _average = average;
         Usage = average ? "AVG(numeric)" : "SUM(numeric)";
     }
 
+    internal bool IsFloating => ReturnType.Storage.Type is DatabaseType.Float32 or DatabaseType.Float64;
+
     /// <inheritdoc />
     protected override SqlAggregateAccumulator CreateAccumulatorCore(scoped in SqlFunctionContext context)
-        => new Accumulator(Name, _average);
+        => ReturnType.Storage.Type switch
+        {
+            DatabaseType.Float32 => new FloatingAccumulator<float>(_average),
+            DatabaseType.Float64 => new FloatingAccumulator<double>(_average),
+            _ => new Accumulator(Name, _average),
+        };
+
+    [System.Diagnostics.DebuggerDisplay("FloatingAccumulator")]
+    [System.Diagnostics.DebuggerTypeProxy(typeof(FloatingAccumulator<>.DebugView))]
+    private sealed class FloatingAccumulator<T> : SqlAggregateAccumulator where T : struct, IFloatingPointIeee754<T>
+    {
+        private readonly bool _average;
+        private long _count;
+        private T _sum;
+
+        internal FloatingAccumulator(bool average)
+        {
+            _average = average;
+        }
+
+        protected override void AddCore(scoped in SqlArguments arguments)
+        {
+            var value = arguments[0];
+            T number = value.Type == DatabaseType.Float32 ? T.CreateChecked(value.AsSingle()) : T.CreateChecked(value.AsDouble());
+            // The first input supplies the sign of zero for SUM. AVG starts with a zero double sum.
+            T next = _count == 0 && !_average ? number : _sum + number;
+            if (T.IsInfinity(next) && T.IsFinite(_sum) && T.IsFinite(number))
+            {
+                throw SqlEvaluationException.NumericValueOutOfRange(string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                    ErrorMessages.FloatingAggregateOverflow, _average ? "AVG" : "SUM", SqlValueConverter<T>.Type.Name));
+            }
+            _sum = next;
+            _count = checked(_count + 1);
+        }
+
+        protected override SqlValue FinishCore()
+            => _count == 0 ? SqlValue.Null : SqlValueConverter<T>.ToValue(_average ? _sum / T.CreateChecked(_count) : _sum);
+
+        private sealed class DebugView
+        {
+            public DebugView(FloatingAccumulator<T> value) { _ = value; }
+        }
+    }
 
     /// <summary>One group's count and decimal sum.</summary>
     [global::System.Diagnostics.DebuggerDisplay("Accumulator")]
@@ -61,8 +102,6 @@ internal sealed class SqlSumFunction : SqlAggregateFunction
                     DatabaseType.Int16 => value.AsInt16(),
                     DatabaseType.Int32 => value.AsInt32(),
                     DatabaseType.Int64 => value.AsInt64(),
-                    DatabaseType.Float32 => Convert.ToDecimal(value.AsSingle()),
-                    DatabaseType.Float64 => Convert.ToDecimal(value.AsDouble()),
                     DatabaseType.Decimal => value.AsDecimal(),
                     _ => throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.AccumulatorAddCoreDatabase, _name)),
                 };

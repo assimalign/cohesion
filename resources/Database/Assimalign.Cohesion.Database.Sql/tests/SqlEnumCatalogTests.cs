@@ -299,11 +299,11 @@ public sealed class SqlEnumCatalogTests
             "SETVAL" => count == 2 ? ["'sad'", "1"] : ["'sad'", "1", "TRUE"],
             "DATE_TRUNC" => ["'day'", "TIMESTAMP '2000-01-01 00:00:00'"],
             "COUNT" when count == 0 => [],
-            "COUNT" or "SUM" or "AVG" or "MIN" or "MAX" or "FLOOR" or "CEILING" or "CEIL" or
+            "COUNT" or "MIN" or "MAX" or "FLOOR" or "CEILING" or "CEIL" or
                 "SQRT" or "SIGN" or "EXP" or "LN" or "LOG10" or "ARRAY_AGG" => ["1"],
             "ROUND" or "POWER" or "MOD" => count == 1 ? ["1"] : ["2", "1"],
             "BOOL_AND" or "BOOL_OR" or "EVERY" => ["TRUE"],
-            "ABS" or "STDDEV" or "STDDEV_POP" or "STDDEV_SAMP" or "VARIANCE" or "VAR_POP" or "VAR_SAMP" =>
+            "ABS" or "SUM" or "AVG" or "STDDEV" or "STDDEV_POP" or "STDDEV_SAMP" or "VARIANCE" or "VAR_POP" or "VAR_SAMP" =>
                 [$"2::{function.Parameters[0].Name}"],
             "STRING_AGG" or "LISTAGG" => count == 1 ? ["'sad'"] : ["'sad'", "','"],
             "CARDINALITY" or "ARRAY_TO_JSON" => [array],

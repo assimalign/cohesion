@@ -477,7 +477,15 @@ public sealed partial class SqlFunctionExtensibilityTests
         rows.Single(row => Equals(row[0], "UPPER")).ShouldBe(["UPPER", "SCALAR", "TEXT", 1L, "TEXT", "IMMUTABLE", "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
         rows.Single(row => Equals(row[0], "COUNT") && Equals(row[2], "*")).ShouldBe(["COUNT", "AGGREGATE", "*", 0L, "BIGINT", null, "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
         rows.Single(row => Equals(row[0], "COUNT") && Equals(row[2], "ANY")).ShouldBe(["COUNT", "AGGREGATE", "ANY", 1L, "BIGINT", null, "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
-        rows.Single(row => Equals(row[0], "SUM")).ShouldBe(["SUM", "AGGREGATE", "ANYNUMERIC", 1L, "NUMERIC", null, "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
+        foreach (string name in new[] { "SUM", "AVG" })
+        {
+            foreach (string input in new[] { "NUMERIC", "REAL", "DOUBLE" })
+            {
+                string output = name == "AVG" && input == "REAL" ? "DOUBLE" : input;
+                rows.Single(row => Equals(row[0], name) && Equals(row[2], input)).ShouldBe(
+                    [name, "AGGREGATE", input, 1L, output, null, "RETURNS NULL ON NULL INPUT", "YES", "NO", null, null]);
+            }
+        }
         rows.Single(row => Equals(row[0], "clamp")).ShouldBe(["clamp", "SCALAR", "BIGINT, BIGINT, BIGINT", 3L, "BIGINT", "IMMUTABLE", "RETURNS NULL ON NULL INPUT", "NO", "NO", null, null]);
         rows.Single(row => Equals(row[0], "is_missing")).ShouldBe(["is_missing", "SCALAR", "ANY", 1L, "BOOLEAN", "IMMUTABLE", "CALLED ON NULL INPUT", "NO", "NO", null, null]);
         rows.Single(row => Equals(row[0], "median")).ShouldBe(["median", "AGGREGATE", "DOUBLE", 1L, "DOUBLE", null, "RETURNS NULL ON NULL INPUT", "NO", "NO", null, null]);

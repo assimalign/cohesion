@@ -83,9 +83,9 @@ public sealed partial class SqlCommonTypeTests
                 var postgresTypes = expectedTypes.ToArray();
                 var postgresRows = expected.Select(row => row.ToArray()).ToArray();
                 bool departure = false;
-                // DIALECT: SUM/AVG accumulate Decimal, including REAL/DOUBLE's existing
-                // CLR conversion loss. Derive the answer from independently recorded inputs.
-                if (shape is "aggregate-SUM" or "aggregate-AVG" or "window-input")
+                // Only exact inputs use the engine's Decimal accumulation and division.
+                if (shape is "aggregate-SUM" or "aggregate-AVG" or "window-input" &&
+                    expectedTypes[0] is not (DatabaseType.Float32 or DatabaseType.Float64))
                 {
                     var source = cases[item.GetProperty("source").GetInt32()];
                     var sourceType = OracleType(source.GetProperty("types")[0].GetString()!);
@@ -148,7 +148,7 @@ public sealed partial class SqlCommonTypeTests
         foreach (string difference in differences) { _output.WriteLine(difference); }
         _output.WriteLine($"PostgreSQL contexts={comparisons}; recorded departures={departures}; defects={differences.Count}; TCP={tcp}");
         comparisons.ShouldBe(137);
-        departures.ShouldBe(31);
+        departures.ShouldBe(19);
         differences.ShouldBeEmpty();
 
         static string Cells(object?[][] rows) => string.Join(';', rows.Select(row => string.Join('|', row.Select(cell => Convert.ToString(cell, CultureInfo.InvariantCulture) ?? "NULL"))));
