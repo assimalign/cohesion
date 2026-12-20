@@ -33,7 +33,7 @@ artifact through the existing gate, without conversion or compatibility code. Li
 SDK migration tests cover zero-operation plans for primary keys, unique indexes and all four
 explicit key orders after the metadata has been rendered and stored.
 The existing single-member typed Index builder remains unconditional and ascending; compiled
-metadata expresses composite/directed indexes. No parser or engine reference is added here.
+metadata expresses composite/directed indexes.
 
 
 ## Partial index metadata (#1630, SQ-P1)
@@ -41,14 +41,14 @@ metadata expresses composite/directed indexes. No parser or engine reference is 
 Format v10 introduced the optional CompiledSchemaIndex.Predicate SQL fragment. Null means
 an unconditional index. Predicate text participates in canonical JSON, schema identity and
 migration equality. The engine parses, validates and canonicalizes it before any schema
-application step and renders it safely in migration SQL. This thin assembly retains the
-fragment as authored, like CHECK declarations; it adds no SQL parser or engine reference.
+application step and renders it safely in migration SQL. The schema retains the fragment
+as authored, like CHECK declarations.
 The existing single-member typed Index builder remains unconditional; constructing compiled
 metadata can declare a partial index. Runtime and SDK reject v9 and every earlier document.
 
 When an existing column changes storage type, length, precision, scale or declared SQL type,
-the planner drops partial indexes before ALTER and adds them afterward. This parser-free assembly
-conservatively rebuilds all partial indexes on that table because predicate fragments carry no
+the planner drops partial indexes before ALTER and adds them afterward. It conservatively
+rebuilds all partial indexes on that table because predicate fragments carry no
 column dependency vector here. Nullability/default-only changes do not trigger that rebuild.
 The runtime retains its existing migration-rendering limits for storage/domain/scale rewrites.
 
@@ -99,8 +99,10 @@ This package owns SQL schema declarations, immutable compiled relational shapes,
 canonical JSON, validation, and migration planning. The [area root](../../../../docs/resources/Database/DESIGN.md#32-the-kernel)
 keeps only the contracts shared across models.
 
-The package directly references only `Assimalign.Cohesion.Database` and
-`Assimalign.Cohesion.Database.Types`. The SDK's build task can compile a schema
+The package directly references `Assimalign.Cohesion.Database`,
+`Assimalign.Cohesion.Database.Types` and `Assimalign.Cohesion.Database.Sql.Language`.
+The language package supplies the SQL parser for DEFAULT validation.
+The SDK's build task can compile a schema
 through this seam without taking a dependency on the SQL engine, SQL storage,
 Connections.Tcp, or Hosting. The area's root independently composes its generic
 child roots; this package does not invert that direction.
@@ -214,17 +216,23 @@ invariant text: DateOnly `yyyy-MM-dd`, TimeOnly `HH:mm:ss.fffffff`, DateTime
 `yyyy-MM-ddTHH:mm:ss.fffffff`, DateTimeOffset the same with `zzz`, and TimeSpan signed total
 seconds followed by `seconds` (#1422). Decimal tick arithmetic preserves the full TimeSpan range
 and every 100 ns tick, so these typed defaults use the same PostgreSQL input grammar as CAST and
-plain-string INTERVAL assignment; no shared parser dependency or visibility grant is needed.
+plain-string INTERVAL assignment.
 DateTime keeps wall-clock ticks without its CLR kind, matching SQL TIMESTAMP semantics;
 DateTimeOffset keeps its written offset. Guid uses the lowercase `D` form. Binary values use
 quoted `\x` followed by uppercase hexadecimal bytes, which the SQL DEFAULT binder decodes.
 These formats do not depend on the current culture or local time zone.
 
-`table.DefaultSql(selector, sqlLiteral)` is the explicit raw-SQL escape hatch; the old raw
-`Default(selector, string)` overload is removed with no shim. The raw text is kept as written
-in `CompiledSchemaColumn.DefaultLiteral`. This package requires nonblank text; the SQL engine
-validates exactly one supported literal and its column bounds before touching any file.
-Expressions and function calls remain unsupported. Custom CLR domain structs have no implicit
+`table.DefaultSql(selector, sqlLiteral)` keeps the nonblank SQL text as written in
+`CompiledSchemaColumn.DefaultLiteral`. On construction and deserialization, the validator
+applies the engine's storage rule to a single DATE, TIME, TIMESTAMP, TIMESTAMP WITH TIME ZONE,
+INTERVAL or binary (`X'…'`) literal. Its type must match the column's storage type, including
+the underlying storage of a declared custom type. A mismatch reports `UnsupportedExpression`
+at the column's `defaultLiteral` path. The validator and SQL planner share the mapping in
+`Sql.Language/shared/Types/SqlTypedLiteral.cs`. The engine retains all other checks, including
+syntax, the single-literal requirement, conversion and column bounds, before touching any file.
+Compiled `DefaultSql` stays literal-only. Supporting DDL expressions requires both migration
+writers to render them and awaits shared lowering (#1860, #1861) and the API review.
+Custom CLR domain structs have no implicit
 value conversion; declare their defaults through `DefaultSql`. Both verbs compose with
 `Column(selector, sqlType)`, a domain, a key and an index without changing column order.
 Repeating the same rendered literal is harmless; two different literals fail at the second call.
@@ -289,8 +297,8 @@ constraint whose `Expression.CanonicalText` is the text exactly as written and w
 v2 record already carried compiled checks; E3 later moved the format to `v3`, above). A CHECK's name shares the table's constraint
 and index name space, as in the SQL catalog: a name another constraint, the primary key
 (`PK_<table>`) or an index (`IX_<table>_<member>`) already has is `DuplicateDeclaration`.
-This package does not parse SQL, so it neither validates the predicate nor knows which
-functions exist: the SQL engine's build parses the text as exactly one expression and binds
+The schema package leaves CHECK predicates to the SQL engine. Its build parses the text
+as exactly one expression and binds
 it to its frozen function catalog and the table's declared columns before it touches any
 file, refusing an unknown column or function, a call no overload accepts, or a function that
 is not `IMMUTABLE` (`CS03101`). The arguments are meant to be constant strings, so the
@@ -370,8 +378,8 @@ See Database.Sql's E4 section for recovery and the inline-execution/SDK owner-re
 
 The builders and compiled-schema validator link Sql.Language/shared/Types/SqlTypeModifiers through
 CohesionSharedSource, as does Sdk.Database. The helper owns the built-in mapping, modifier ranges
-and argument splitter; it is stateless, internal and reflection-free. No Language assembly
-reference or public bridge is needed. Column(selector, sqlType) refuses an invalid modifier
+and argument splitter. It is stateless, internal and reflection-free.
+Column(selector, sqlType) refuses an invalid modifier
 immediately with SqlSchemaValidationException, UnsupportedType, naming table.column.
 SqlTypeBuilder.Decimal uses the same exception and names the domain (the CLR type's simple name).
 Its previous ArgumentOutOfRangeException becomes the schema's existing coded error category.
@@ -427,8 +435,8 @@ payloads or source hashes carry CS03106.
 ## Shared ALTER COLUMN lowering (#1756)
 
 Database.Sql compiles `shared/MigrationLowering` and Sql.Language's shared Types module;
-Sdk.Database.Tasks also compiles the shared Defaults module. Sql.Schema itself remains
-parser-free: the lowering uses its consumers' existing Sql.Language reference. Stateless helpers
+Sdk.Database.Tasks also compiles the shared Defaults module. The validator and both ALTER
+writers use the same scalar expression reader in Sql.Language's Types module. Stateless helpers
 own ALTER COLUMN phase order, rewrite classification, declared type/identifier text and portable
 payload/type refusals. DEFAULT admission shares scalar-carrier, literal-only and persisted-sequence
 checks, with the normal declaration nesting limit and the higher ceiling for its grouping guard.

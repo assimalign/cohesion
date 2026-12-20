@@ -302,4 +302,5 @@
   <data name="GeoQueryInvalid" xml:space="preserve"><value>Expected a valid WGS84 GeoJSON geometry and, for GEO_WITHIN_DISTANCE, a finite nonnegative distance in metres.</value></data>
   <data name="PlanarShape" xml:space="preserve"><value>Expected finite [x, y] coordinate pairs, a nonnegative finite circle radius or a simple polygon with at least three vertices.</value></data>
   <data name="VectorString" xml:space="preserve"><value>Supply a numeric array. Base64 string vectors are unsupported.</value></data>
+  <data name="UndoLedgerLimit" xml:space="preserve"><value>The transaction undo ledger limit was reached with {0} bytes charged. Commit in smaller transactions.</value></data>
 </root>

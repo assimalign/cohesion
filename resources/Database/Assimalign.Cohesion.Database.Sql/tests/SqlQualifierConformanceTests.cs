@@ -160,8 +160,8 @@ public sealed class SqlQualifierConformanceTests
             table.Check("ck_old", "nosuch.a > 0");
         }));
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Qualifiers: an invalid stored CHECK qualifier prevents open")]
-    public async Task OpenDatabaseAsync_InvalidStoredCheckQualifier_ShouldRefuseOpen()
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - An invalid stored CHECK qualifier refuses checked writes")]
+    public async Task OpenDatabaseAsync_InvalidStoredCheckQualifier_ShouldRefuseCheckedWrites()
     {
         // Arrange
         string directory = Path.Combine(Path.GetTempPath(), "cohesion-check-qualifier", Guid.NewGuid().ToString("N"));
@@ -176,12 +176,20 @@ public sealed class SqlQualifierConformanceTests
 
             // Act
             await using var reopenedEngine = SqlDatabaseEngine.Create("persisted-check", new() { RootPath = directory });
+            var restored = await reopenedEngine.OpenDatabaseAsync("db", CancellationToken.None);
+            await using var session = await restored.CreateSessionAsync(CancellationToken.None);
             var failure = await Should.ThrowAsync<DatabaseException>(async () =>
-                await reopenedEngine.OpenDatabaseAsync("db", CancellationToken.None));
+                await session.ExecuteAsync("INSERT INTO t VALUES(1)", cancellationToken: CancellationToken.None));
 
             // Assert
+            failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01111");
             failure.Message.ShouldContain("CHECK constraint 'ck_old'");
             failure.Message.ShouldContain("Missing FROM-clause entry for column 'nosuch.a'");
+            failure.Message.ShouldContain("nosuch.a > 0");
+            failure.Message.ShouldContain("SQLSTATE 42P17");
+            failure.Message.ShouldNotContain("backup");
+            await session.ExecuteAsync("ALTER TABLE t DROP CONSTRAINT ck_old", cancellationToken: CancellationToken.None);
+            await session.ExecuteAsync("INSERT INTO t VALUES(1)", cancellationToken: CancellationToken.None);
         }
         finally
         {

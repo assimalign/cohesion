@@ -115,6 +115,9 @@ public sealed partial class GraphDatabase
     internal Exception TranslateKernelFailure(Exception error) => error switch
     {
         _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
+        _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit =>
+            new GraphPlanningException("CG05020",
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes), innerException: error),
         DatabaseOfflineException or DatabaseTransactionCommitUnconfirmedException
             or DatabaseTransactionAbortedException or DatabaseTransactionDeadlockException => error,
         DatabaseException { Diagnostics.Count: > 0 } => error,

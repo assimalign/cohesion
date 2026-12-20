@@ -656,6 +656,12 @@ removed yet (#1226, `Database.Transactions` DESIGN.md, "Ending a transaction").
 
 ### Failed operations in explicit transactions (#1225)
 
+The 64 MiB transaction undo limit counts the packed locations of content chunks
+and catalog records. Blob content stays in storage. Replacing a blob records
+both the old and the new chunk chains. CB05001 gives the bytes already charged
+and advises committing in smaller transactions. This refusal follows the same
+abort rule as any other failed operation.
+
 An operation that fails inside an explicit transaction still aborts the whole transaction
 (owner, 2026-10-25, #1726). An upload writes a physical bracket per chunk, and a delete
 tombstones the chain chunk by chunk and its metadata separately. The partial-undo substrate

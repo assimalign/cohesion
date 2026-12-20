@@ -89,7 +89,8 @@ public sealed class KeyValueDatabase : DatabaseInstance
         _catalog = catalog ?? KeyValueCatalog.Open(catalogStorage);
         var records = new KeyValueTransactionRecordSpace(storage, (bracket, page, slot, record, direction) =>
             KeyValueStatisticsRecord.Adjust(storage, bracket, page, slot, record, direction));
-        _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, records, PruneIndexesAsync);
+        _coordinator = new TransactionCoordinator(storage, storage.WriteAheadJournal, records,
+            PruneIndexesAsync, engine.EngineOptions.UndoLedgerLimit);
 
         // A wait for a lock of the database ends when it goes offline (#1268 review): an offline
         // database undoes nothing, so a writer that holds a lock keeps it until the reopen, and a
@@ -560,10 +561,18 @@ public sealed class KeyValueDatabase : DatabaseInstance
         return error switch
         {
             _ when DatabaseFailure.TranslateUndoFailure(error) is { } undo => undo,
+            _ when DatabaseFailure.Find<TransactionUndoLimitException>(error) is { } limit => UndoLimitFailure(limit, error),
             _ when DatabaseFailure.IsStorageFailure(error) => new DatabaseException(error.Message, [new Types.Diagnostic
             { Code = "CV06105", Message = error.Message, Severity = Types.DiagnosticSeverity.Error }], error),
             _ => error,
         };
+    }
+
+    private static DatabaseException UndoLimitFailure(TransactionUndoLimitException limit, Exception error)
+    {
+        string message = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.UndoLedgerLimit, limit.ChargedBytes);
+        return new DatabaseException(message, [new Types.Diagnostic
+        { Code = "CV05004", Message = message, Severity = Types.DiagnosticSeverity.Error }], error);
     }
 
     /// <summary>

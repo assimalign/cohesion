@@ -618,6 +618,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
             PageWriteBackBatchSize = 33,
             MaintenanceInterval = TimeSpan.FromMinutes(4),
             DeferredUndoRetryDelay = TimeSpan.FromMilliseconds(250),
+            UndoLedgerLimit = 512 * 1024,
             TimeProvider = clock,
             ExpressionNestingLimit = 99,
         };
@@ -646,6 +647,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         copy.PageWriteBackBatchSize.ShouldBe(options.PageWriteBackBatchSize);
         copy.MaintenanceInterval.ShouldBe(options.MaintenanceInterval);
         copy.DeferredUndoRetryDelay.ShouldBe(options.DeferredUndoRetryDelay);
+        copy.UndoLedgerLimit.ShouldBe(options.UndoLedgerLimit);
         copy.TimeProvider.ShouldBeSameAs(clock);
         copy.ExpressionNestingLimit.ShouldBe(options.ExpressionNestingLimit);
         copy.RootPath.ShouldNotBeNull();
@@ -657,7 +659,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         typeof(SqlDatabaseEngineOptions).GetProperties().Length.ShouldBe(19);
         typeof(SqlDatabaseEngineOptions)
             .GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
-            .Length.ShouldBe(22);
+            .Length.ShouldBe(23);
     }
 
     [Theory(DisplayName = "Cohesion Test [Database.Sql] - Provisioning: a name that breaks the database-name rule is refused at the declaration")]

@@ -236,7 +236,10 @@ public sealed class SqlRightJoinTests
         await ExecAsync(session, "INSERT INTO a VALUES (1); INSERT INTO b VALUES (1), (2); INSERT INTO c VALUES (2); INSERT INTO d VALUES (2), (3);");
 
         // Act / Assert
-        Check(await RowsAsync(session, "SELECT id, a.id, b.id, c.k, d.id FROM (a RIGHT JOIN b USING (id)) LEFT JOIN c ON EXISTS (SELECT 1 WHERE id = c.k) RIGHT JOIN d USING (id) ORDER BY id;"),
+        const string ordered = "SELECT id, a.id, b.id, c.k, d.id FROM (a RIGHT JOIN b USING (id)) LEFT JOIN c ON EXISTS (SELECT 1 WHERE id = c.k) RIGHT JOIN d USING (id) ORDER BY ";
+        var ambiguous = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session, ordered + "id NULLS LAST"));
+        ambiguous.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS01019");
+        Check(await RowsAsync(session, ordered + "1 NULLS LAST"),
             [[2, null, 2, 2, 2], [3, null, null, null, 3]]);
         Check(await RowsAsync(session, "SELECT a.id, b.id FROM a RIGHT JOIN b ON EXISTS (SELECT 1 WHERE a.id = b.id) ORDER BY b.id;"), [[1, 1], [null, 2]]);
     }

@@ -40,7 +40,7 @@ internal static class SqlDefinitionBinder
             : signature);
     }
 
-    internal static string DescribeIdentity(string identity)
+    internal static string DescribeIdentity(string identity, string? name = null)
     {
         int start = identity.LastIndexOf('(');
         var types = identity[(start + 1)..^1].Split(',');
@@ -55,7 +55,7 @@ internal static class SqlDefinitionBinder
                 types[index] = (variadic ? "VARIADIC " : string.Empty) + SqlType.NameOf((DatabaseType)code) + (array ? "[]" : string.Empty);
             }
         }
-        return identity[3..(start - 1)].Replace("\"\"", "\"") + "(" + string.Join(", ", types) + ")";
+        return (name ?? identity[3..(start - 1)].Replace("\"\"", "\"")) + "(" + string.Join(", ", types) + ")";
     }
     private static string TypeIdentity(SqlType type)
         => type.Enum is { } definition ? SqlObjectIdentity.Quote(definition.Name.ToUpperInvariant())
@@ -286,7 +286,7 @@ internal static class SqlDefinitionBinder
                 {
                     throw Refuse(string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.SqlDefinitionBinderLoadSqlPlanning2, domain.Name), FragmentLocation(domain.CheckExpression ?? domain.BaseType));
                 }
-                var type = Bind(domain, environment, collation, cancellationToken);
+                var type = Bind(domain, environment, collation, cancellationToken, revalidate: revalidate?.Contains(key) == true);
                 if (revalidate?.Contains(key) == true && type.Check is SqlExpressionFunction { Unresolved: { } reason })
                 { throw Refuse(reason); }
                 environment = new SqlFunctionEnvironment(environment.Catalog, native.Database,
@@ -310,7 +310,7 @@ internal static class SqlDefinitionBinder
 
     internal static SqlExpressionFunction Bind(SqlCatalogFunction function, SqlFunctionEnvironment environment, Collation collation,
         CancellationToken cancellationToken, bool notNullCheck = false, SqlBindingContext bindingContext = SqlBindingContext.Function,
-        SqlCatalog? catalog = null, bool revalidate = false)
+        SqlCatalog? catalog = null, bool revalidate = false, SqlCatalogDomain? domain = null)
     {
         var location = FragmentLocation(function.Body);
         var types = function.ParameterTypes.Select(type => ResolveType(type, environment, location)).ToArray();
@@ -327,61 +327,64 @@ internal static class SqlDefinitionBinder
             CallsFunctionWithArrayOrJsonbOperators(function.BodyFunctionCalls, environment) ||
             result.Check is SqlExpressionFunction { MayUseArrayOrJsonbOperators: true } ||
             types.Any(static type => type.Check is SqlExpressionFunction { MayUseArrayOrJsonbOperators: true });
+        var volatility = Volatility(function.Volatility, location);
         if (expression is SqlSubqueryExpression scalar && catalog is not null)
         {
-            var volatility = Volatility(function.Volatility, location);
-            // On reopen an application registration may be absent or weaker than
-            // its stored contract. Defer only that failure, never a DDL validation.
-            if (!revalidate && SqlPlanner.UnavailableQueryCall(environment, volatility, function.BodyFunctionCalls,
-                function.Dependencies, catalog.Views) is { } missing)
+            try
             {
-                string reason = string.Format(CultureInfo.CurrentCulture, ErrorMessages.BinderDependenciesSqlPlanning, missing, volatility);
-                var unavailable = new SqlUnresolvedDefinition("SQL function", function.Name, reason);
+                if (!revalidate && SqlPlanner.UnavailableQueryCall(environment, volatility, function.BodyFunctionCalls,
+                    function.Dependencies, catalog.Views) is { } missing)
+                {
+                    throw new SqlPlanningException(SqlEvaluationException.UnregisteredFunctionCode,
+                        string.Format(CultureInfo.CurrentCulture, ErrorMessages.BinderDependenciesSqlPlanning, missing, volatility));
+                }
+                var query = SqlPlanner.BindFunctionQuery(catalog, environment, function, types, scalar, cancellationToken, resultSet);
                 return new SqlExpressionFunction(function.Name, types, result, volatility, function.IsStrict,
-                    new SqlBoundFailure(() => throw SqlEvaluationException.UnregisteredFunction(unavailable)), reason)
+                    new SqlBoundConstant(null))
+                {
+                    Query = query, ReadsRelation = true, ResultSet = resultSet,
+                    MayUseArrayOrJsonbOperators = mayUseArrayOrJsonbOperators,
+                    Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog).Max(query.ViewNesting),
+                };
+            }
+            catch (DatabaseException failure) when (!revalidate)
+            {
+                // Query columns belong to the query planner. Its recorded signatures
+                // still identify the inputs of a failed common-type expression.
+                var diagnostic = CreateScope(collation, cancellationToken);
+                foreach (var (call, identity) in SqlPlanner.FunctionNodes(scalar.Select).Zip(function.BodyFunctionCalls))
+                { diagnostic.PinFunction(call, identity); }
+                var failed = Defer(diagnostic, failure);
+                return new SqlExpressionFunction(function.Name, types, result, volatility, false, failed)
                 { ReadsRelation = true, ResultSet = resultSet };
             }
-            var query = SqlPlanner.BindFunctionQuery(catalog, environment, function, types, scalar, cancellationToken, resultSet);
-            return new SqlExpressionFunction(function.Name, types, result, volatility, function.IsStrict,
-                new SqlBoundConstant(null))
-            {
-                Query = query, ReadsRelation = true, ResultSet = resultSet,
-                MayUseArrayOrJsonbOperators = mayUseArrayOrJsonbOperators,
-                Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog).Max(query.ViewNesting),
-            };
         }
-        if (resultSet is not null) { throw Refuse(ErrorMessages.SqlCatalogFunctionArgument, location); }
-        string? unavailableDomain = types.Append(result).Select(UnresolvedDomainReason).FirstOrDefault(reason => reason is not null);
-        string? unresolved = null;
-        SqlBoundExpression? body = null;
-        // Resolve metadata and dependencies without folding. The complete environment can then
-        // be published before any body preparation calls application code; unrelated statements
-        // need only this metadata. Each body/collation owns its own retryable binding entry.
+
+        // Resolve dependencies without folding. Unrelated statements can use the
+        // complete environment before any collation-specific binding runs callbacks.
         var scope = CreateScope(collation, cancellationToken);
         try
         {
+            if (resultSet is not null) { throw Refuse(ErrorMessages.SqlCatalogFunctionArgument, location); }
+            PinCalls(expression, scope, function.BodyFunctionCalls);
+            string? unavailableDomain = types.Append(result).Select(UnresolvedDomainReason).FirstOrDefault(reason => reason is not null);
             if (unavailableDomain is not null) { throw new SqlPlanningException(SqlEvaluationException.UnregisteredFunctionCode, unavailableDomain, expression.Location); }
             SqlPersistedExpression.Bind(expression, scope);
-            SqlPlanner.ValidateExpression(expression, scope, validateBooleanPositions: false);
-            _ = Dependencies(expression, scope, Volatility(function.Volatility, location));
+            SqlPlanner.ValidateExpression(expression, scope);
+            _ = Dependencies(expression, scope, volatility, validateAlternatives: true);
+            if (domain is not null)
+            {
+                var table = new SqlCatalogTable(0, SqlPlanner.DefaultSchema, domain.Name, scope.Columns);
+                SqlPlanExecutor.ValidatePersistedPredicate(expression, table, scope);
+            }
         }
-        catch (DatabaseException failure) when (!revalidate && (unavailableDomain is not null || failure is SqlFunctionResultMismatchException ||
-            failure is SqlEvaluationException { IsBooleanRequired: true } ||
-            HasUnavailableCall(expression, scope, Volatility(function.Volatility, location))))
+        catch (DatabaseException failure) when (!revalidate)
         {
-            if (failure is SqlEvaluationException { IsBooleanRequired: true } booleanFailure)
-            {
-                body = new SqlBoundFailure(() => throw booleanFailure.Duplicate());
-            }
-            else
-            {
-                unresolved = string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.FunctionFailureContext, function.Name, failure.Message);
-                string reason = unresolved;
-                body = new SqlBoundFailure(() => throw SqlEvaluationException.UnregisteredFunction(new SqlUnresolvedDefinition("SQL function", function.Name, reason)));
-            }
+            var failed = Defer(scope, failure);
+            return new SqlExpressionFunction(function.Name, types, result, volatility, false, failed);
         }
-        return new SqlExpressionFunction(function.Name, types, result, Volatility(function.Volatility, location), function.IsStrict,
-            body, unresolved, notNullCheck, bodyCollation: collation, bindBody: body is null ? BindBody : null)
+        return new SqlExpressionFunction(function.Name, types, result, volatility, function.IsStrict,
+            null, notNullCheck: notNullCheck, bodyCollation: collation, bindBody: BindBody)
         {
             ChecksParentDomain = bindingContext == SqlBindingContext.Domain && types[0].Check is not null,
             ReadsRelation = function.BodyFunctionCalls.Any(identity => environment.Catalog.OfType<SqlExpressionFunction>()
@@ -390,10 +393,37 @@ internal static class SqlDefinitionBinder
             Nesting = SqlFunctionNesting.Measure(expression, function.BodyFunctionCalls, environment.Catalog),
         };
 
+        SqlStoredDefinitionFailure Defer(SqlExpressionEvaluator evaluator, DatabaseException failure)
+        {
+            if (domain is not null)
+            {
+                string subject = domain.ConstraintName is { } name
+                    ? string.Format(CultureInfo.CurrentCulture, ErrorMessages.NamedDomainCheckSubject, name, domain.Name)
+                    : string.Format(CultureInfo.CurrentCulture, ErrorMessages.DomainCheckSubject, domain.Name);
+                return SqlStoredDefinitionFailure.Create(expression, evaluator, failure, subject, "CHECK", function.Body,
+                    ErrorMessages.DomainCheckRepairRequired, name: domain.Name, required: volatility);
+            }
+            return SqlStoredDefinitionFailure.Create(expression, evaluator, failure,
+                string.Format(CultureInfo.CurrentCulture, ErrorMessages.FunctionSubject, function.Name), ErrorMessages.FunctionBodyResultContext,
+                function.Body, ErrorMessages.FunctionBodyRepairRequired, (result.Storage.ElementType ?? result.Storage).Type,
+                name: function.Name, required: volatility);
+        }
+
         SqlBoundExpression BindBody(Collation inputCollation, CancellationToken bindingToken)
-            => bindingContext == SqlBindingContext.Domain
-                ? CreateScope(inputCollation, bindingToken).BindPredicate(expression)
-                : BindResult(function.Name, result, expression, CreateScope(inputCollation, bindingToken), environment, inputCollation);
+        {
+            var evaluator = CreateScope(inputCollation, bindingToken);
+            PinCalls(expression, evaluator, function.BodyFunctionCalls);
+            try
+            {
+                return bindingContext == SqlBindingContext.Domain
+                    ? evaluator.BindPredicate(expression)
+                    : BindResult(function.Name, result, expression, evaluator, environment, inputCollation);
+            }
+            catch (DatabaseException failure) when (!revalidate)
+            {
+                return Defer(evaluator, failure);
+            }
+        }
 
         SqlExpressionEvaluator CreateScope(Collation inputCollation, CancellationToken bindingToken)
         {
@@ -402,10 +432,8 @@ internal static class SqlDefinitionBinder
             var columns = function.ParameterNames.Select((name, index) => new SqlCatalogColumn(name, types[index].Storage,
                 collation: (types[index].Storage.ElementType ?? types[index].Storage).Type is DatabaseType.String or DatabaseType.Character ? inputCollation : null,
                 domainName: types[index].IsDomain ? types[index].Name : null) { Spatial = types[index].Spatial }).ToArray();
-            var bodyScope = new SqlExpressionEvaluator(columns, null, defaultCollation: collation, functions: environment,
+            return new SqlExpressionEvaluator(columns, null, defaultCollation: collation, functions: environment,
                 cancellationToken: bindingToken, bindingContext: bindingContext);
-            PinCalls(expression, bodyScope, function.BodyFunctionCalls);
-            return bodyScope;
         }
     }
 
@@ -439,7 +467,8 @@ internal static class SqlDefinitionBinder
             collation, location, source, assignment: true);
     }
 
-    internal static SqlType Bind(SqlCatalogDomain domain, SqlFunctionEnvironment environment, Collation collation, CancellationToken cancellationToken)
+    internal static SqlType Bind(SqlCatalogDomain domain, SqlFunctionEnvironment environment, Collation collation, CancellationToken cancellationToken,
+        bool revalidate = false)
     {
         if (domain.Enum is { } definition) { return SqlType.CreateEnum(definition); }
         var type = ResolveType(domain.BaseType, environment, FragmentLocation(domain.CheckExpression ?? domain.BaseType));
@@ -449,7 +478,8 @@ internal static class SqlDefinitionBinder
             var function = new SqlCatalogFunction(domain.Name + "_check", Signature(domain.Name + "_check", [type]), ["VALUE"], [type.Name],
                 "BOOLEAN", "IMMUTABLE", false, domain.CheckExpression ?? "TRUE", domain.Dependencies, domain.Owner, domain.OwningSchema,
                 domain.CheckFunctionCalls);
-            check = Bind(function, environment, collation, cancellationToken, domain.IsNotNull, SqlBindingContext.Domain);
+            check = Bind(function, environment, collation, cancellationToken, domain.IsNotNull, SqlBindingContext.Domain,
+                revalidate: revalidate, domain: domain);
         }
         return SqlType.CreateSqlDomain(domain.Name, type, check, domain.DefaultLiteral, domain.IsNotNull);
     }
@@ -503,7 +533,8 @@ internal static class SqlDefinitionBinder
 
     private static bool IsDomainDependency(string key) => key.StartsWith("D:", StringComparison.Ordinal);
 
-    internal static HashSet<string> Dependencies(SqlExpression expression, SqlExpressionEvaluator scope, SqlFunctionVolatility volatility)
+    internal static HashSet<string> Dependencies(SqlExpression expression, SqlExpressionEvaluator scope,
+        SqlFunctionVolatility volatility, bool validateAlternatives = false)
     {
         var dependencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         Visit(expression);
@@ -543,6 +574,13 @@ internal static class SqlDefinitionBinder
             foreach (var child in SqlPlanner.Children(node))
             {
                 Visit(child);
+            }
+            // Resolve alternatives before publishing the callee to other SQL bodies.
+            // This pass infers types only. Collation-specific folding stays deferred.
+            if (validateAlternatives && (node is SqlCaseExpression ||
+                node is SqlFunctionCallExpression form && SqlStandardLibrary.IsCommonTypeForm(form.FunctionName)))
+            {
+                _ = scope.StaticTypeOf(node);
             }
         }
     }

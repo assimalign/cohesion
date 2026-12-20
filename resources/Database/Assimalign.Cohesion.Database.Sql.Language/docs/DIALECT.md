@@ -798,11 +798,10 @@ volatile calls fail CS05091. Unknown columns retain CS01015; non-Boolean results
 CS02003. Function overloads and column dependencies are persisted with canonical text.
 Every reachable runtime conversion must be provably immutable. Columns, literals and declared
 function results bound the possible types; CASE, COALESCE and NULLIF include every alternative,
-even untaken ones. Unknown type sets check every conversion slot. After reopening without a
-predicate function, with its registration weakened from IMMUTABLE, with an incompatible result,
-or with a reachable cast/domain check that lost its immutable contract, SELECT, catalog reads and
-DROP INDEX work. Every write to the table refuses CS01009 naming the cause, regardless of short
-circuits or empty inputs. Malformed stored expressions and dependency vectors still fail the open.
+even untaken ones. Unknown type sets check every conversion slot. A predicate that
+fails to bind at reopen excludes the index from plans. Writes that maintain the
+index fail even on empty input. TRUNCATE replaces storage without testing the
+predicate. DROP INDEX removes the write restriction.
 JSON/JSONB alternatives include their TEXT/BYTEA runtime conversion slots, including domains over
 these types. A statically JSON/JSONB operand also checks its SQL slot. Domain parameters and function
 results must retain immutable checks; function/domain DDL preserves unresolved write refusal.
@@ -2062,7 +2061,7 @@ All declared clauses have execution coverage. The boundaries below describe each
 | `CREATE INDEX` | Supported | `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<column> [ASC \| DESC] [NULLS FIRST \| LAST] [, ...]) [INCLUDE (<column> [, ...])] [WHERE <predicate>]`. See [Included columns](#included-columns) for payload limits and [Full-text search](#full-text-search) for USING FULLTEXT. See [Spatial indexes](#spatial-indexes) for USING SPATIAL. |
 | `DROP INDEX` | Supported | `DROP INDEX [IF EXISTS] <name> ON <table>` — the `ON <table>` qualifier is required: index names are scoped per table |
 | `CASE` | Supported, measured | Simple and searched forms, multiple branches, `ELSE`, implicit null result, and row expressions; alternatives resolve one common type, with ELSE considered first. Incompatible declared alternatives refuse with CS02080 (42804/42846), including skipped branches; see the common-type contract below (#1788). |
-| `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. Unqualified aliases take precedence over same-named source columns; qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
+| `ORDER BY` | Supported subset, measured | Multiple source-column/scalar-expression keys, projection aliases (bare or nested in expressions), and one-based select-list ordinals execute with ASC/DESC. A bare name looks up the expanded output first. Inside expressions only explicit aliases take precedence over source columns. Qualified references bind to the source. Composes with DISTINCT, LIMIT/OFFSET, supported joins, grouped/aggregate queries, and system relations. Zero, negative, out-of-range, and non-integer numeric ordinals error; `1 + 1` remains a constant expression. Explicit NULLS FIRST/LAST and derived-table output ordering execute; GROUP BY ordinals report `CK00001`. See the ordering contract below (#1024). |
 | `IS [NOT] JSON` | Supported predicate (+0 clauses) | VALUE, ARRAY, OBJECT and SCALAR accept WITH or WITHOUT UNIQUE KEYS. JSONB input already has unique keys. |
 | `JSON_VALUE` / `JSON_QUERY` / `JSON_EXISTS` | Supported, measured (+3 clauses) | Lax and strict paths, predicates, PASSING, RETURNING, wrappers, quotes, behavior clauses and statement budgets. |
 | `CAST` | Supported subset, measured | Built-in conversions in the [conversion matrix](#explicit-conversion-cast-1022-e3) and application-registered casts, in projections, predicates, ordering, and DML expressions, including the SQL server/client. See the exact pair and error contract below. CAST executes in DEFAULT. CHECK restricts casts to [array expressions](#persisting-arrays). |
@@ -2634,10 +2633,14 @@ declaration with `CS03101` when it does not bind.
 
 **Size.** A table's whole definition, including canonical CHECK/DEFAULT text and the
 resolved function identities (consecutive repeats are compacted), is one catalog record
-of at most 8,092 bytes. That bounds a stored CHECK
-at a few hundred comparisons however the nesting limit is configured; a larger
-definition fails its DDL with `The definition of table '<name>' encodes to <n>
-bytes, more than the 8092 bytes a catalog record can hold.` and stores nothing.
+of at most 8,092 bytes. A CHECK can reach that limit in a few hundred comparisons
+regardless of the nesting limit. In auto-commit mode, `CREATE TABLE` or `ALTER TABLE`
+rejects an oversized definition with `CS05042` (SQLSTATE `54000`) and the message
+`The definition of table '<schema>.<name>' encodes to <n> bytes, more than the 8092
+bytes a catalog record can hold.` The statement stores nothing and the session
+can run the next statement. Inside an explicit transaction, the engine rejects
+table DDL with `CS04003` (SQLSTATE `25001`) before checking the size. The transaction
+stays active, so you can run more statements and then `COMMIT` or `ROLLBACK`.
 
 **Parsed once.** The engine parses and binds a table's persisted CHECK and DEFAULT
 definitions once per table version — when the database opens, and when a DDL
@@ -2647,16 +2650,35 @@ cached predicate; no statement parses catalog text. A dropped, re-created or
 altered table is a new version, so no write is ever checked against a stale
 definition.
 
-**Fails at open.** Because canonical text always reloads, a persisted definition
-that does not parse, is more than one expression, or no longer binds to its table
-means the catalog is damaged or came from an incompatible engine build. Opening
-the database then fails with `Database '<name>' cannot be opened.`, naming the
-table and the constraint or column (`CHECK constraint 'ck_qty' on table
-'dbo.orders' cannot be loaded: ...`). It never surfaces later as a failure of
-every write to that table. A CHECK whose call names an application function the
-opening engine no longer registers is not damage and does not fail the open: its
-writes fail with `CS01009` instead (see Builtin functions, "A stored CHECK whose
-function is gone"). Canonical storage is part of data-storage format 4;
+**Opening and repairing definitions.** Stored text that does not parse as one
+expression stops the open with `CS06058` and the damaged-catalog hint. If a stored
+definition parses but fails to bind, the database opens. A statement that needs
+the definition reports `CS01009` (SQLSTATE 42883) for an unavailable function or
+an incompatible registered result, or `CS01111` (SQLSTATE 42P17) for other binding
+errors. The diagnostic gives the stored text, cause and repair. An explicit
+transaction stays active. A declaring engine checks these definitions during
+provisioning and fails its build with the same diagnostic.
+
+- Supply the column explicitly to avoid a failed DEFAULT. Repair it with
+  `ALTER TABLE t ALTER COLUMN c SET DEFAULT ...` or `DROP DEFAULT` before changing the type.
+- A failed CHECK blocks INSERT, UPDATE, MERGE and ON CONFLICT even on empty
+  input. DDL that binds or evaluates it fails too. Reads, DELETE, TRUNCATE,
+  unrelated DROP COLUMN and DROP TABLE work. Use `ALTER TABLE t DROP CONSTRAINT name`.
+- A domain CHECK blocks assignments, casts and arguments of that type. Other
+  updates work. Move dependent columns to their base type with `ALTER COLUMN c TYPE ...`
+  and remove other dependencies before `DROP DOMAIN` and `CREATE DOMAIN`.
+- A failed partial index is unavailable to reads and blocks all DML that would
+  maintain it. TRUNCATE works. Use `DROP INDEX name ON t`.
+- STORED values remain readable. Writes that recompute them fail. Use
+  `ALTER TABLE t ALTER COLUMN c DROP EXPRESSION` to keep the values. VIRTUAL
+  columns fail on evaluation, including filtering and ordering. Either kind
+  supports `ALTER TABLE t DROP COLUMN c` subject to dependency checks.
+- A failed SQL function body blocks calls. Use `CREATE OR REPLACE FUNCTION` or
+  `DROP FUNCTION`. Stored callers report `CS01009`.
+
+Reopening with the original application registration can also restore the definition.
+
+Canonical storage is part of data-storage format 4;
 text from earlier formats is not migrated, and a database on an earlier format
 whose catalog holds a CHECK or DEFAULT fails the open with a format error that
 says so.
@@ -2670,20 +2692,8 @@ later release; a predicate an earlier release accepted keeps opening and is
 enforced as stored, and a row it cannot evaluate fails its own statement with the
 evaluator's coded error.
 
-A call's argument count is not such a rule: a call no signature accepts has no
-value on any row (#1189). Engine builds before #1189 stored such CHECKs in format-4
-catalogs, and format 4 is unreleased and has no upgrade path (#1152), so none is
-carried forward. Opening a database whose catalog holds one fails with the coded
-error and the constraint's name, and sends the operator to the build that stored it
-rather than to a backup, which holds the same definition:
-
-```text
-Database 'shop' cannot be opened. CHECK constraint 'ck1' on table 'dbo.t' cannot be loaded: its persisted definition 'COALESCE() IS NULL' calls a function with arguments the function does not accept (CS01006: Function 'COALESCE' takes 1 or more arguments but was called with none. Accepted: COALESCE(value [, value ...]).). An engine build that did not check function arguments stored it, and this engine cannot evaluate it; open the database with that build and drop the constraint or replace it with a valid one.
-```
-
-This open-time check applies to the special form `COALESCE`. A CHECK calling
-an unavailable catalog signature permits the database to open and refuses
-dependent writes with `CS01009` (see [Builtin functions](#builtin-functions)).
+A stored `COALESCE()` has no recorded call identity. Its arity error raises
+`CS01111` when a statement needs the definition.
 
 ## DISTINCT ON
 
@@ -2699,8 +2709,8 @@ before DISTINCT ON chooses the first row of each group. OFFSET and LIMIT then co
 groups. In an unparenthesized set operand, DISTINCT ON belongs to that SELECT and a final
 ORDER BY belongs to the combined query. Parenthesize the operand to order its own rows.
 
-Keys bind like ORDER BY expressions, including output aliases and one-based output ordinals
-after star expansion. Unqualified aliases take precedence over input columns. The initial
+Keys bind like ORDER BY expressions, including output names and one-based output ordinals
+after star expansion. A bare name selects a matching output before a same-named input. The initial
 ORDER BY keys must cover the DISTINCT ON expressions in any order before a different expression
 appears. Repeated keys count once. If ORDER BY ends after a partial match, the remaining group
 keys complete the ordering with their defaults. A constant expression such as `1 + 1` still
@@ -2722,8 +2732,8 @@ Cohesion shares its ORDER BY rules with DISTINCT ON. ASC defaults to NULLS FIRST
 NULLS LAST, the reverse of PostgreSQL. Bare nonnumeric literals can be constant keys and
 nested scalar expressions may reference output aliases. PostgreSQL rejects bare noninteger
 constants in this position and treats names inside scalar expressions as input names.
-Cohesion rejects ambiguous output aliases even when their expressions are identical. PostgreSQL
-accepts the alias when the matching output expressions agree. Cohesion treats a signed
+Both engines accept a bare name that several outputs share when all of them have the
+same bound expression. Cohesion treats a signed
 `+1` as output ordinal 1. PostgreSQL parses unary plus as an expression. When matching
 keys, Cohesion retains explicit casts. For an INT column `k`, PostgreSQL matches
 `k::INT` with `k`. Cohesion reports CS01074 because the spelled cast is a separate
@@ -2753,19 +2763,23 @@ equal keys have no promised relative order; add a tie-breaking key for stable
 paging. The same expression and column collation rules apply to aliases and
 ordinals as to the values they reference.
 
-**Name precedence:** an unqualified name in an ordering expression resolves to
-an explicit SELECT alias first, case-insensitively, then to a source column.
-This agrees with ISO/IEC 9075 select-list precedence for a bare ordering name
-and extends the same rule consistently to names inside scalar expressions.
-Thus `SELECT age AS years FROM t ORDER BY years` and `ORDER BY years + 1`
-both use the projected age, even if `t` also has a `years` column.
-`ORDER BY t.years` explicitly selects that source column. If several output
-columns declare the same alias, using that alias is an ambiguity error; an
-ordinal can identify the intended column. Alias references use the selected
-expression's source scope: an alias never recursively refers to itself or to
-another output alias. Grouped queries use the same rules and retain their
-grouping validity checks. Aggregate call arguments still bind against their
-input source, and inner SELECT bodies resolve names in their own query scope.
+**Name precedence** applies to both ORDER BY and DISTINCT ON. When the entire key
+is an unqualified name, it first matches the result header case-insensitively
+after `*` and `t.*` expansion. This includes explicit aliases, column names and
+the names reported for other expressions, such as `count` or `column2`. With no
+match, the name resolves against the input. Multiple matches select the first
+output if all have the same bound expression, as in `SELECT x, x FROM t ORDER BY x`.
+Different expressions make the name ambiguous (`CS01019`). Use an ordinal to
+choose one output.
+
+Inside a larger expression, an unqualified name still looks up explicit SELECT
+aliases first, then input columns. Implicit output names do not participate.
+Thus `SELECT age AS years FROM t ORDER BY years + 1` uses the projected age
+even if `t` has a `years` column. Qualified names such as `t.years` always
+refer to the source. Each projection binds in its own input scope, without
+recursively resolving output aliases. Grouped queries retain their grouping
+checks, aggregate arguments bind to their input, and inner SELECT bodies
+resolve names in their own query scope.
 
 **Ordinal syntax:** a standalone integer literal selects an output column after
 wildcard expansion: `ORDER BY 1` uses the first output, and `ORDER BY 2 DESC`
@@ -3412,9 +3426,9 @@ Aliases hide base names and schema qualifiers as for qualified scalar references
 or ambiguous qualifiers fail CS01015 before reads. Expansion composes with other projections,
 DISTINCT, ordering aliases/ordinals, windows, derived/view/system inputs and compound operands.
 An alias on either star form is discarded, including in views and ORDER BY (PostgreSQL
-parse_target.c:148-152). Bare ORDER BY names still resolve explicit aliases, then source
-columns: SELECT b.* FROM a NATURAL LEFT JOIN b ORDER BY x DESC NULLS LAST sorts by
-the merged x here, whereas PostgreSQL sorts by the output b.x.
+parse_target.c:148-152). As in PostgreSQL, `SELECT b.* FROM a NATURAL LEFT JOIN b
+ORDER BY x DESC NULLS LAST` sorts by the output `b.x`, including its null-extended
+values. `ORDER BY x + 0` uses the merged input `x`.
 A SELECT or RETURNING target list is limited to 1,664 entries after expansion; CS05097
 (54011) names the limit and attempted count before retaining an oversized target list.
 The parser also limits each syntactic target list to 1,664 entries, across all query bodies
@@ -7488,26 +7502,9 @@ entries and unrelated metadata queries proceed independently. Canceled or failed
 are not cached; a subsequent caller retries using its own token. Definition DDL remains committed
 if its following body preparation fails, and later statements prepare only the entries they need.
 
-**A stored CHECK whose function is gone.** A CHECK stores canonical SQL and each call's
-resolved function identity. A later engine build may omit that exact signature, change
-its volatility from Immutable, or register a result type that no longer fits where the
-CHECK uses it (a BOOLEAN predicate, a comparison). Another overload never replaces it.
-The database still opens and
-its reads proceed; every write that would evaluate the CHECK (an `INSERT`, an `UPDATE`, or a
-DDL backfill over existing rows) fails with `CS01009`, naming the constraint, the table and
-the call as the CHECK makes it, on a session or connection that stays usable. A `DELETE`, an
-unrelated `DROP COLUMN` and `ALTER TABLE ... DROP CONSTRAINT` still run, and dropping the
-constraint lets the table's writes through again. An engine that declares the database (its
-builder's `AddDatabase`) fails its build with the same code instead, before it accepts work:
-
-```text
-CS01009: CHECK constraint 'ck_email' on table 'dbo.customers' calls function 'is_email(TEXT)', which this engine does not register, so the constraint cannot be evaluated and the write is refused. Register the function on the engine's builder (SqlDatabaseEngineBuilder.Functions), or drop the constraint.
-```
-
-Native, built-in and SQL calls all reload by recorded identity. Special forms such as
-`COALESCE` have no function identity; its wrong arity is the #1189 case under
-[Persisted definitions are canonical](#persisted-definitions-are-canonical), which still
-fails the open.
+**Stored calls.** Each call binds to its recorded signature. Another overload
+cannot take its place. See [Persisted definitions are canonical](#persisted-definitions-are-canonical)
+for the effect of an unavailable signature, weaker volatility or an incompatible result.
 
 A call absent from the engine catalog, table function registry and profile's executable
 and recognized-unsupported lists fails at plan time with `CS01016`, `Unknown function '<name>'.`
@@ -7543,10 +7540,10 @@ and an update to any existing refusal test for that spelling.
 | `CS02003` | Error | Datatype mismatch, including non-numeric signs, non-Boolean search conditions (WHERE, JOIN ON, HAVING, ON CONFLICT DO UPDATE WHERE, searched CASE WHEN and AND/OR/NOT operands), non-Boolean IS TRUE/FALSE/UNKNOWN operands, and incompatible set-operation column types; set errors name both types and the one-based position (ISO SQLSTATE 42804) |
 | `CS05004` | Error | Statement too complex: parsing it or a walk over it needs more stack than the executing thread has left, which a statement within a high configured nesting limit or a thread created with a small stack can reach (ISO SQLSTATE 54001, #1151) |
 | `CS01005` | Error | A column reference is invalid here. This includes an `INSERT ... VALUES` row or a LIMIT/OFFSET/FETCH/TOP count, including a count child referring to its owner or an ancestor (ISO SQLSTATE class 42, #1165), and a generated column in a COPY table list (42P10). Planning refuses the statement. |
-| `CS01006` | Error | Function call whose arguments no overload of its function accepts: a count outside every overload's (`ABS(1, 2)`, `UPPER()`, `COALESCE()`, `COUNT(a, b)`, `SUM()`), `*` for a function other than a parameterless aggregate such as `COUNT`, or argument types no overload takes (`SUM(name)` over text). Raised while planning, in every expression position, `CHECK` and `DEFAULT` included; by the evaluator for a call that reaches it unplanned; and by opening a database whose catalog stores a CHECK holding `COALESCE` with no operand (ISO SQLSTATE class 42; PostgreSQL's 42883, undefined function, #1189) |
+| `CS01006` | Error | A function call has no matching overload. Examples include an unsupported argument count (`ABS(1, 2)`, `UPPER()`, `COALESCE()`, `COUNT(a, b)`, `SUM()`), `*` for a function other than a parameterless aggregate such as `COUNT`, or argument types no overload takes (`SUM(name)` over text). Reported while planning any expression, including CHECK and DEFAULT, or evaluating an unplanned call (ISO SQLSTATE class 42, PostgreSQL 42883, undefined function, #1189). |
 | `CS05007` | Error | A function threw while the statement ran: anything but a `DatabaseException`, cancellation of the statement itself or an exhausted stack or memory, which is the inner exception; or a `CAST`'s registered cast threw anything but those and a value's fault (`FormatException`, `OverflowException`, `InvalidCastException`), a cancellation the statement did not ask for included (`Cast TEXT AS cents failed: ...`, E3); or a function returned a value of another type than it declares (one that widens to the declared type is converted), or NULL when it declares it never returns NULL. The message names the function (ISO SQLSTATE 38000, external routine exception; E2) |
 | `CS01008` | Error | A function call that more than one overload accepts equally well, such as an overloaded function over a NULL literal. Raised while planning; a `CAST` on an argument chooses (ISO SQLSTATE 42725, ambiguous function; E2) |
-| `CS01009` | Error | A write would evaluate a stored CHECK that calls a function the engine does not register, registers as an aggregate, registers with no overload, or more than one, that accepts the stored call, or registers with a result that no longer fits where the CHECK uses it. The database opens and its reads proceed; the message names the constraint, the table and the call. An engine build that declares the database fails with it (ISO SQLSTATE 42883, undefined function, as PostgreSQL raises at use for a missing implementation; E2, owner decision 65) |
+| `CS01009` | Error | A stored definition needs a function whose recorded signature is unavailable, whose volatility is incompatible, whose body failed to bind or whose registered result no longer fits. Reported on use or during declared-database provisioning (SQLSTATE 42883, `undefined_function`). |
 | `CS02010` | Error | A type name that is neither a built-in type nor a domain in the merged engine/SQL type environment: a column type in DDL or a `CAST` target, raised while planning; or a write that assigns a stored column whose domain the opening engine cannot resolve, or resolves over another storage type, length, precision or scale than the column stores. The database opens and its reads, and writes that do not assign the column, proceed; an engine build that declares the database fails with it (ISO SQLSTATE 42704, undefined object, PostgreSQL's "type ... does not exist"; E3, decision 65's rule applied to domains). The one code names both causes, an unknown name while planning and a stored column's unregistered domain, where E2 split a function's two (`CS01006`, `CS01009`); whether to split it is an open owner question |
 | `CS02011` | Error | A `CAST` whose operand's type no registered cast converts to the target, nor is of its storage type: raised while planning when the plan knows the operand's type, the same over an empty table as over a populated one, and while evaluating for a parameter, whose type only its value reveals (ISO SQLSTATE 42846, cannot coerce, PostgreSQL's "cannot cast type ... to ..."; E3) |
 | `CS02012` | Error | Character value exceeds its destination's declared length and the excess is not entirely ASCII spaces: INSERT, INSERT ... SELECT, UPDATE, DEFAULT or ADD COLUMN backfill, for plain columns and domain base types. Explicit CAST truncates instead (ISO SQLSTATE 22001, string data right truncation; #1418) |
@@ -7563,8 +7560,9 @@ and an update to any existing refusal test for that spelling.
 | `CS01093` | Error | A record definition list is required, forbidden, duplicated or incompatible with the function result. |
 | `CS01094` | Error | A set-returning function was called outside a FROM source. |
 | `CS01095` | Error | No unique supported table function signature matches the supplied arguments. |
+| `CS01111` | Error | A stored definition parses but fails to bind or convert a literal for a reason other than an unresolved function. Reported on use or during declared-database provisioning (SQLSTATE 42P17, `invalid_object_definition`). |
 | `CS02018` | Error | Invalid ordering ordinal, row count or CAST target declaration |
-| `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output alias |
+| `CS01019` | Error | Duplicate target column, key constraint column, PRIMARY KEY declaration, table binding or ambiguous output name |
 | `CS01020` | Error | No value supplied for a parameter; rejected before rows are read or written |
 | `CS01023` | Error | Caller parameter keys collide after one leading sigil is stripped |
 | `CS03027` | Error | ADD COLUMN with a volatile DEFAULT on a table with live rows requires a rewrite; names the column (#1121, #1447) |
@@ -8006,7 +8004,7 @@ the diagnostic fixes introduce no persisted-format change beyond #1422's format-
 | `CS02055` | Incompatible store value, DEFAULT, FOREIGN KEY column type, CHECK function result or compared values | 42804 (`datatype_mismatch`) |
 | `CS03056` | DDL refused because constraints or indexes depend on the object; namespace RESTRICT retains CS03030 | 2BP01 (`dependent_objects_still_exist`) |
 | `CS05057` | Unsupported execution/DDL operation | 0A000 (`feature_not_supported`) |
-| `CS06058` | Damaged or incompatible loaded persisted expression or missing-value literal | XX001 (`data_corrupted`) |
+| `CS06058` | Stored text that does not parse as one expression, or a damaged missing-value literal | XX001 (`data_corrupted`) |
 | `CS06059` | Malformed persisted SQL catalog metadata, including truncated typed records; retains page/slot and original cause | XX001 (`data_corrupted`) |
 | `CS06060` | Unsupported SQL catalog metadata format or version; earlier/future metadata is refused without an upgrade reader | 0A000 (`feature_not_supported`) |
 | `CS03059` | Expression cannot be stored as a valid deterministic row definition | 42P17 (`invalid_object_definition`) |
@@ -8065,8 +8063,8 @@ a schema refusal uses InvalidDocument at schema.format. Export with the writing 
 recreate, rebuild and reapply the declaration (#1152); no compatibility reader is provided.
 
 Unknown COLLATE names are syntactically valid identifiers and fail during binding with
-CS01052 / 42704, including declarations with DEFAULT context. A missing collation in loaded
-persisted text retains CS06058 / XX001. Culture-aware and user-defined collation creation
+CS01052 / 42704, including declarations with DEFAULT context. A missing collation in a stored
+definition gives CS01111 / 42P17 on use. Culture-aware and user-defined collation creation
 remain unsupported. Quoted names use the ordinary delimited-identifier decoding.
 
 ## DDL workspace verification (#1444)

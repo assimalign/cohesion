@@ -188,8 +188,7 @@ public sealed partial class SqlFunctionExtensibilityTests
 
             // Assert
             string expected = $"{unregisteredFunction}: CHECK constraint 'ck_email' on table 'dbo.customers' calls function 'is_email(TEXT)', " +
-                $"{reason}, so the constraint cannot be evaluated and the write is refused. Register the function on the engine's builder " +
-                "(SqlDatabaseEngineBuilder.Functions), or drop the constraint.";
+                $"{reason}. " + CheckRepair("is_email(email)");
             rows.ShouldBe([[1L, "ann@example.com"]]);
             insert.ShouldHaveMessage(expected);
             update.ShouldHaveMessage(expected);
@@ -247,9 +246,8 @@ public sealed partial class SqlFunctionExtensibilityTests
             // Assert
             rows.ShouldBe([[1L, "ann@example.com"]]);
             insert.ShouldHaveMessage(
-                $"{unregisteredFunction}: CHECK constraint 'ck_email' on table 'dbo.customers' calls function '{signature}', {reason}, so the " +
-                "constraint cannot be evaluated and the write is refused. Register the function on the engine's builder " +
-                "(SqlDatabaseEngineBuilder.Functions), or drop the constraint.");
+                $"{unregisteredFunction}: CHECK constraint 'ck_email' on table 'dbo.customers' calls function '{signature}', {reason}. " +
+                CheckRepair(check));
         }
         finally
         {
@@ -345,8 +343,7 @@ public sealed partial class SqlFunctionExtensibilityTests
             rows.ShouldBe([[1L]]);
             insert.ShouldHaveMessage(
                 $"{unregisteredFunction}: CHECK constraint 'ck_email' on table 'dbo.customers' calls function '{signature}', which no overload " +
-                $"this engine registers accepts ({mismatch}), so the constraint cannot be evaluated and the write is refused. Register the " +
-                "function on the engine's builder (SqlDatabaseEngineBuilder.Functions), or drop the constraint.");
+                $"this engine registers accepts ({mismatch}). " + CheckRepair(predicate));
         }
         finally
         {
@@ -409,9 +406,8 @@ public sealed partial class SqlFunctionExtensibilityTests
             // Assert
             failure.ShouldHaveMessage(
                 $"{unregisteredFunction}: SQL engine 'sql-functions', database 'shop': CHECK constraint 'ck_email' on table 'dbo.customers' " +
-                "calls function 'is_email(TEXT)', which this engine does not register. The engine declares this database, so its build " +
-                "fails before the engine accepts work: register the function on the engine's builder (SqlDatabaseEngineBuilder.Functions), " +
-                "or drop the constraint through an engine that does not declare the database.");
+                "calls function 'is_email(TEXT)', which this engine does not register. " + CheckRepair("is_email(email)") +
+                " Repair the definition through an engine that does not declare the database.");
             failure.InnerException.ShouldNotBeNull().ShouldStartWithMessage($"{unregisteredFunction}: CHECK constraint 'ck_email'", Case.Sensitive);
             product.ShouldNotBeNull().State.ShouldBe(EngineState.Disposed);
             repaired.TryGetDatabase("shop", out SqlDatabase? shop).ShouldBeTrue();
@@ -521,6 +517,10 @@ public sealed partial class SqlFunctionExtensibilityTests
         overEmpty.ShouldBeEmpty();
         overflow.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CS02002");
     }
+
+    private static string CheckRepair(string predicate)
+        => $"The stored CHECK is {predicate} (SQLSTATE 42883). Register the function as it was on SqlDatabaseEngineBuilder.Functions. " +
+            "Use ALTER TABLE \"dbo\".\"customers\" DROP CONSTRAINT \"ck_email\" to remove the constraint.";
 
     // A database 'shop' whose ad-hoc CHECK calls is_email, holding one row, written by an engine that
     // registers is_email and then closed.

@@ -25,6 +25,14 @@ internal sealed partial class SqlPlanner
         var previous = table.Columns[FindColumnOrdinal(table, change.Column.ColumnName)];
         if (previous.Generation is not null) { throw GeneratedAlter(previous.Name); }
         var type = ResolveColumnType(change.Column);
+        // TYPE must recast the old default. Report its repair before attempting
+        // to resolve volatility or evaluate an unavailable call.
+        if (previous.DefaultLiteral is not null)
+        {
+            var bound = SqlPlanExecutor.BindStoredDefault(table, previous, _functions, _catalog.DefaultCollation, _cancellationToken);
+            if (bound is SqlBoundDefault value) { bound = value.Value; }
+            if (bound is SqlBoundFailure failure) { failure.Raise(); }
+        }
         // PostgreSQL tablecmds.c:15263: the target declaration selects its collation.
         var column = new SqlCatalogColumn(previous.Name, type.Storage, previous.IsNullable,
             previous.DefaultLiteral ?? type.DefaultLiteral, ResolveColumnCollation(change.Column, type.Storage), type.IsDomain ? type.Name : null,

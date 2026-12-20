@@ -185,7 +185,7 @@ internal sealed partial class SqlPlanExecutor
             plan.Table.DroppedColumnOrdinals);
         var snapshot = ConstraintCurrentSnapshot(statement);
         long total = statement.ProvisioningProgress is null ? 0 : Scan(plan.Table, statement, cancellationToken, snapshot).LongCount();
-        _definitions.Get(replacement, cancellationToken);
+        _definitions.Get(replacement, cancellationToken).RequireBoundChecks();
         long processed = 0;
         statement.ProvisioningProgress?.Invoke(0, total);
         foreach (var (_, row) in Scan(plan.Table, statement, cancellationToken, snapshot))
@@ -270,6 +270,7 @@ internal sealed partial class SqlPlanExecutor
         var replacement = new SqlCatalogTable(table.ObjectId, table.Schema, table.Name, columns, primary, table.Owner, table.OwningSchema,
             table.Constraints.Concat(constraints).ToArray(), table.DroppedColumnOrdinals);
         var declared = _definitions.GetDeclared(replacement, [.. _definitions.Get(table, cancellationToken).DefaultValues, boundDefault], cancellationToken);
+        declared.RequireBoundChecks();
         if ((column.Generation is null || column.IsVirtual) && plan.Column.IsNullable && plan.Constraints.Count == 0)
         {
             // Existing columns and constraints are unchanged. A nullable field's missing
@@ -454,9 +455,8 @@ internal sealed partial class SqlPlanExecutor
                 throw UsedByConstraint(check.Constraint);
             }
 
-            // A predicate bound as unresolved (a function the engine does not register) cannot bind
-            // again either; its columns, all it needs here, are its ordinals above.
-            if (check.Unresolved is not null)
+            // For a failed predicate the parsed column references suffice.
+            if (check.Bound is SqlStoredDefinitionFailure)
             {
                 continue;
             }

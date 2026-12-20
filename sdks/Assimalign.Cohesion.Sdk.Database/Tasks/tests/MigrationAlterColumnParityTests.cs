@@ -24,6 +24,34 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 [Collection(nameof(MigrationAlterColumnParityTests))]
 public sealed class MigrationAlterColumnParityTests
 {
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - ALTER DEFAULT: incompatible typed defaults fail before either output is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Execute_DateDefaultOnInteger_ShouldRefuseBeforeWritingMigration(bool baseline)
+    {
+        // Arrange
+        using var directory = new TemporaryDirectory();
+        var engine = new RecordingBuildEngine();
+        var plain = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true));
+        var defaulted = MigrationAlterColumnCases.Schema(new("Value", DatabaseType.Int32, true, DefaultLiteral: "7"));
+        var task = CreateTask(directory, engine, baseline ? defaulted : plain, baseline ? plain : defaulted);
+        string path = directory.File(baseline ? "migrations/orders/0001_initial.schema.json" : "schemas/orders.schema.json");
+        File.WriteAllText(path, defaulted.CanonicalDocument.Replace(
+            "\"defaultLiteral\":\"7\"", "\"defaultLiteral\":\"DATE '2026-01-02'\"", StringComparison.Ordinal));
+
+        // Act
+        bool created = task.Execute();
+
+        // Assert
+        created.ShouldBeFalse();
+        var error = engine.Errors.ShouldHaveSingleItem();
+        error.Code.ShouldBe("COHDBSDK206");
+        string message = error.Message.ShouldNotBeNull();
+        message.ShouldContain("tables.Orders.columns.Value.defaultLiteral", Case.Sensitive);
+        message.ShouldContain("DATE '2026-01-02'", Case.Sensitive);
+        Directory.GetFiles(directory.File("migrations/orders")).Select(Path.GetFileName).ShouldBe(["0001_initial.schema.json"]);
+    }
+
     [Fact(DisplayName = "Cohesion Test [Sdk.Database] - ALTER payloads: invalid raw type metadata cannot enter a validated declaration")]
     public void Schema_InvalidTypeMetadata_ShouldRefuseBeforePlanning()
     {
