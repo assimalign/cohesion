@@ -20,7 +20,14 @@ internal sealed partial class SqlPlanner
         SqlQueryBodyExpression source, SqlIdentityOverride overriding, bool implicitList)
     {
         SqlPlan plan;
-        _inferringEnumAssignment = _functions.Types.HasEnums && table.Columns.Any(column => column.Enum is not null);
+        _inferringEnumAssignment = false;
+        if (_functions.Types.HasEnums)
+        {
+            for (int i = 0; i < table.Columns.Count; i++)
+            {
+                if (table.Columns[i].Enum is not null) { _inferringEnumAssignment = true; break; }
+            }
+        }
         try { plan = PlanQuery(source); }
         finally { _inferringEnumAssignment = false; }
         var projections = InsertSourceProjections(plan);
