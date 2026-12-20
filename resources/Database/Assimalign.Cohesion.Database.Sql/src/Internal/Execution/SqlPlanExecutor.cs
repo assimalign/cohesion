@@ -1921,11 +1921,9 @@ internal sealed partial class SqlPlanExecutor
     }
 
     /// <summary>
-    /// Creates a secondary index: a DDL-blocking build under the table's
-    /// Exclusive lock (in-flight writers finish first; new ones wait), inside a
-    /// gated, <b>durably committed</b> bracket — the self-committing DDL posture,
-    /// because the catalog commits the description and registration together
-    /// and must never describe a tree whose pages a crash could revert. The
+    /// Builds a secondary index in bounded brackets under the table's Exclusive
+    /// lock. The data journal must cover the complete tree before the independent
+    /// catalog commit publishes the description and registration together. The
     /// build walks every stored version — visible or not — and inserts entries
     /// carrying the version's original stamps, so snapshots older than the index
     /// read exactly what the equivalent row scan shows them. Uniqueness is
@@ -1989,7 +1987,7 @@ internal sealed partial class SqlPlanExecutor
                 () => registered = true, cancellationToken, metadata).ConfigureAwait(false);
             // Metadata + registrations persist in ONE catalog self-commit: a crash
             // cannot leave a described index without a tree registration (or the
-            // reverse). A crash before this write leaves only orphaned tree pages.
+            // reverse). The abandonment intent covers a crash before this write.
             var registrations = PublishedRegistrations([metadata]);
             IndexBuildBoundary?.Invoke("publication-before", 0, _storage.JournalLength);
             await SelfCommitAsync(statement, (statement.ScriptReceipt is null ? _catalog.CreateIndexAsync(
