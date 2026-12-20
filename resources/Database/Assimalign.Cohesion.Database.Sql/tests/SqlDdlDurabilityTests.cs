@@ -173,7 +173,7 @@ public sealed class SqlDdlDurabilityTests
         else { actualOwner.ShouldBeGreaterThan(owner); }
         database.DataStorage.GetOwnerIndexPages(actualOwner).ShouldContain((PageId)registration.RootPageId);
         SqlTableReclamationTests.AssertPageAccounting(database);
-        await SqlJointTypeMigrationTests.ReadSurvivingTreeAsync(database, registration, rows, token);
+        await ReclamationWait.ReadSurvivingTreeAsync(database, registration, rows, token);
     }
 
     [Theory(DisplayName = "Cohesion Test [Sql] - A canceled CREATE leaves only the reserved identity and generation")]

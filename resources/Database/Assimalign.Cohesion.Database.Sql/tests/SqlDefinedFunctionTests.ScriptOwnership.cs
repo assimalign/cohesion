@@ -76,7 +76,7 @@ public sealed partial class SqlDefinedFunctionTests
         // Arrange
         const string sql = "CREATE TABLE script_rows (id INT); ALTER TABLE script_rows ADD COLUMN extra INT; INSERT INTO script_rows VALUES (1, 2)";
         var storage = new CrashCaptureSqlStorageStrategy();
-        await using (var first = await ScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None)) { }
+        await using (var first = await TypedScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None)) { }
         var builder = SqlDatabaseEngine.CreateBuilder("sql-script");
         builder.Options.StorageStrategy = storage.CaptureDurableImages();
         builder.AddDatabase("functions", database =>
@@ -107,7 +107,7 @@ public sealed partial class SqlDefinedFunctionTests
         const string create = "CREATE TABLE script_rows (id INT); INSERT INTO script_rows VALUES (1)";
         const string alter = "ALTER TABLE script_rows ADD COLUMN extra INT; UPDATE script_rows SET extra = 2";
         var storage = new CrashCaptureSqlStorageStrategy();
-        await using (var first = await ScriptBuilder(storage, sql: create).BuildAsync(CancellationToken.None)) { }
+        await using (var first = await TypedScriptBuilder(storage, sql: create).BuildAsync(CancellationToken.None)) { }
         var secondStorage = storage.CaptureDurableImages();
 
         // Act: the new forward-only script runs after the typed table gains Next.
@@ -146,10 +146,10 @@ public sealed partial class SqlDefinedFunctionTests
         // Arrange
         const string sql = "CREATE INDEX script_ix ON typed_rows(Id); INSERT INTO typed_rows VALUES (3)";
         var storage = new CrashCaptureSqlStorageStrategy();
-        await using (var first = await ScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None)) { }
+        await using (var first = await TypedScriptBuilder(storage, sql: sql).BuildAsync(CancellationToken.None)) { }
 
         // Act
-        await using var engine = await ScriptBuilder(storage.CaptureDurableImages(), sql: sql).BuildAsync(CancellationToken.None);
+        await using var engine = await TypedScriptBuilder(storage.CaptureDurableImages(), sql: sql).BuildAsync(CancellationToken.None);
         var database = await engine.OpenDatabaseAsync("functions", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
 

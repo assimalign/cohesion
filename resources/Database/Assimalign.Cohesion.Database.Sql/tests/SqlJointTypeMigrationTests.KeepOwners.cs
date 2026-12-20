@@ -117,7 +117,7 @@ public sealed partial class SqlJointTypeMigrationTests
         await using var resumed = await Builder(crash!).AddDatabase(OwnerSchema(true)).BuildAsync(guard.Token);
         var current = await resumed.OpenDatabaseAsync("typed", guard.Token);
         await WaitDoneAsync(current, guard.Token);
-        await DrainReclamationAsync(current, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(current, guard.Token);
 
         // Assert
         Table(current).ObjectId.ShouldBe(heap);
@@ -250,7 +250,7 @@ public sealed partial class SqlJointTypeMigrationTests
         database.Catalog.PendingMigration.ShouldBeNull();
         await writer.ExecuteAsync("INSERT INTO items VALUES(9,3)", cancellationToken: guard.Token);
         await writer.DisposeAsync();
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         database.DataStorage.HasOwnerPages(old.ObjectId).ShouldBeTrue();
     }
 
@@ -288,7 +288,7 @@ public sealed partial class SqlJointTypeMigrationTests
         database.Catalog.GetIndexes(heap).ShouldHaveSingleItem().Name.ShouldBe("old");
         (await RowsAsync(writer, "SELECT v FROM items WHERE w=8", guard.Token)).Single()[0].ShouldBe(7);
         await writer.DisposeAsync();
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         database.DataStorage.HasOwnerPages(heap).ShouldBeTrue();
         database.SchemaProvisioner.JointStage = null;
         await database.ApplySchemaAsync(target, guard.Token);
@@ -346,7 +346,7 @@ public sealed partial class SqlJointTypeMigrationTests
                     (await RowsAsync(reader, "SELECT v FROM items WHERE w=8", guard.Token)).Single()[0].ShouldBe(7);
                     (await RowsAsync(reader, "SELECT w FROM items WHERE v=9", guard.Token)).Single()[0].ShouldBe(10);
                 }
-                await DrainReclamationAsync(database, guard.Token);
+                await ReclamationWait.DrainReclamationAsync(database, guard.Token);
                 database.DataStorage.HasOwnerPages(heap).ShouldBeTrue();
                 database.Catalog.PendingMigration.ShouldBeNull();
                 var liveTreeOwners = database.IndexManager.ExportRegistrations().Select(database.IndexManager.PageOwner).ToHashSet();
@@ -421,13 +421,14 @@ public sealed partial class SqlJointTypeMigrationTests
         var storage = new CrashCaptureSqlStorageStrategy();
         await using var engine = await Builder(storage).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(OwnerDeclaration(false), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token,
+            "CREATE TABLE rewrite (v BIGINT NOT NULL)", "CREATE TABLE items (v INT, w INT)");
         SeedRaw(database, [7, 8], 128);
-        await database.ApplySchemaAsync(OwnerDeclaration(true), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token, "CREATE INDEX ix_v ON items(v)");
         var registration = database.IndexManager.ExportRegistrations().Single();
         ulong treeOwner = database.IndexManager.PageOwner(registration);
         treeOwner.ShouldNotBe(Table(database).ObjectId);
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         long reclaimed = database.TableReclamation.ReclaimedPages;
 
         // Act
@@ -436,8 +437,8 @@ public sealed partial class SqlJointTypeMigrationTests
             await using var writer = await database.CreateSessionAsync(guard.Token);
             await writer.ExecuteAsync("TRUNCATE items", cancellationToken: guard.Token);
         }
-        else { await database.ApplySchemaAsync(OwnerDeclaration(true, []), guard.Token); }
-        await DrainReclamationAsync(database, guard.Token);
+        else { await ExecuteOwnedDdlAsync(database, guard.Token, "DROP INDEX ix_v ON items"); }
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
 
         // Assert
         database.TableReclamation.ReclaimedPages.ShouldBeGreaterThan(reclaimed);
@@ -477,7 +478,7 @@ public sealed partial class SqlJointTypeMigrationTests
         }
         IndexOwnerPages(current, oldOwner).ShouldBeGreaterThan(1);
         await current.ApplySchemaAsync(OwnerDeclaration(false, [new("ix_v", ["w"], false)]), guard.Token);
-        await DrainReclamationAsync(current, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(current, guard.Token);
 
         // Assert
         Table(current).ObjectId.ShouldBe(heap);
@@ -559,8 +560,9 @@ public sealed partial class SqlJointTypeMigrationTests
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var engine = await Builder(new CrashCaptureSqlStorageStrategy()).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(OwnerDeclaration(false), guard.Token);
-        await database.ApplySchemaAsync(OwnerDeclaration(true, [new("uq", ["v"], true)]), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token,
+            "CREATE TABLE rewrite (v BIGINT NOT NULL)", "CREATE TABLE items (v INT, w INT)",
+            "CREATE UNIQUE INDEX uq ON items(v)");
         var registration = database.IndexManager.ExportRegistrations().Single();
         ulong physical = database.IndexManager.PageOwner(registration);
         ulong logical = Table(database).ObjectId;
@@ -646,7 +648,7 @@ public sealed partial class SqlJointTypeMigrationTests
         await database.ApplySchemaAsync(OwnerDeclaration(false), guard.Token);
         SeedRaw(database, [7, 8], 1);
         await database.ApplySchemaAsync(OwnerDeclaration(true), guard.Token);
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         var previous = Table(database);
         var registration = database.IndexManager.ExportRegistrations().Single();
         ulong retiredOwner = database.IndexManager.PageOwner(registration);
@@ -692,7 +694,7 @@ public sealed partial class SqlJointTypeMigrationTests
             database.SchemaProvisioner.JointStage = null;
             if (lateReader is not null) { await database.Coordinator.RollbackAsync(lateReader, CancellationToken.None); }
         }
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         IndexOwnerPages(database, retiredOwner).ShouldBe(0);
     }
 }

@@ -158,7 +158,7 @@ public sealed partial class SqlJointTypeMigrationTests
             }
             engine.CheckpointNeededSignal.Reset(); database.DataStorage.CheckpointJournalSize = 0;
             database.Coordinator.Checkpoint(guard.Token);
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
             database.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         });
@@ -348,7 +348,7 @@ public sealed partial class SqlJointTypeMigrationTests
             committed.ShouldBe(3);
             var registration = database.Catalog.GetIndexRegistrations().ShouldHaveSingleItem();
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
-            await ReadSurvivingTreeAsync(database, registration, 130, guard.Token);
+            await ReclamationWait.ReadSurvivingTreeAsync(database, registration, 130, guard.Token);
             database.IsOffline.ShouldBeFalse();
         }
         finally

@@ -53,7 +53,7 @@ public sealed partial class SqlJointTypeMigrationTests
             await database.SchemaProvisioner.ApplyAsync(DeferredDeclaration(true, true).Compile(), guard.Token, deferDataScalingSteps: true);
             await WaitDoneAsync(database, guard.Token);
             database.Provisioning!.FailureCode.ShouldBe("CS03402");
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
             recorder!.Dispose();
         }
         // Assert
@@ -146,7 +146,7 @@ public sealed partial class SqlJointTypeMigrationTests
                 database.Provisioning.ShouldBeNull();
                 await using var reader = await database.CreateSessionAsync(guard.Token);
                 (await RowsAsync(reader, "SELECT COUNT(*) FROM items", guard.Token)).Single()[0].ShouldBe(4096L);
-                await DrainReclamationAsync(database, guard.Token);
+                await ReclamationWait.DrainReclamationAsync(database, guard.Token);
                 database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
             }
         }

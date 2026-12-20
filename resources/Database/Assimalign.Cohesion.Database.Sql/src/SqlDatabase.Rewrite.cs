@@ -46,7 +46,7 @@ public sealed partial class SqlDatabase
             throw new SqlCatalogException("CS01051", string.Format(System.Globalization.CultureInfo.CurrentCulture,
                 ErrorMessages.TableMissing, schemaName, tableName));
         }
-        return _schemaProvisioner.RewriteAsync(table, cancellationToken);
+        return Maintenance.RewriteAsync(table, cancellationToken);
     }
 
     // Exact immutable descriptions let dependent engine operations revalidate a prior bind.
@@ -56,6 +56,6 @@ public sealed partial class SqlDatabase
         ArgumentNullException.ThrowIfNull(table);
         cancellationToken.ThrowIfCancellationRequested();
         ThrowIfOffline();
-        return _schemaProvisioner.RewriteAsync(table, cancellationToken);
+        return Maintenance.RewriteAsync(table, cancellationToken);
     }
 }

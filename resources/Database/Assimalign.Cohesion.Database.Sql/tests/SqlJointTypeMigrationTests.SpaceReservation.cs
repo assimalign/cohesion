@@ -19,19 +19,6 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed partial class SqlJointTypeMigrationTests
 {
-    internal static async Task DrainReclamationAsync(SqlDatabase database, CancellationToken token, Action? afterRunningRead = null)
-    {
-        database.TableReclamation.Request();
-        // Discovery can consume the request between reads. A retired owner
-        // stays visible in the catalog until its pages are durably reclaimed.
-        while (database.TableReclamation.SampleWork(afterRunningRead) || database.Catalog.GetPendingTableReclamations().Count != 0)
-        {
-            token.ThrowIfCancellationRequested();
-            database.TableReclamation.RunBatch(token);
-            await Task.Yield();
-        }
-    }
-
     [Theory(DisplayName = "Cohesion Test [Sql] - Joint reserve: capacity stays held through reclamation at small and default pool budgets (#1778)")]
     [InlineData(false)]
     [InlineData(true)]
@@ -60,7 +47,7 @@ public sealed partial class SqlJointTypeMigrationTests
         {
             // Act
             await database.ApplySchemaAsync(Declare(true), guard.Token);
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
             database.Coordinator.Checkpoint(guard.Token);
 
             // Assert
@@ -104,7 +91,7 @@ public sealed partial class SqlJointTypeMigrationTests
             // Act
             var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () =>
                 await database.ApplySchemaAsync(WideCheckpointDeclaration(true), guard.Token));
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
 
             // Assert
             database.Coordinator.Checkpoint(guard.Token);
@@ -255,7 +242,7 @@ public sealed partial class SqlJointTypeMigrationTests
         SeedRaw(database, [1, new string('x', 4000)], 1024);
         database.SchemaProvisioner.JointStage = stage => { if (stage == "OwnersDurable") { throw new InvalidOperationException("measure admission"); } };
         await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await database.ApplySchemaAsync(WideCheckpointDeclaration(true), guard.Token));
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         long before = database.SchemaProvisioner.JointSpaceNeed;
         await using var session = await database.CreateSessionAsync(guard.Token);
         await session.ExecuteAsync("CREATE TABLE scratch(payload TEXT)", cancellationToken: guard.Token);
@@ -268,7 +255,7 @@ public sealed partial class SqlJointTypeMigrationTests
             bracket.Commit();
         }
         await session.ExecuteAsync("DROP TABLE scratch", cancellationToken: guard.Token);
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         database.Coordinator.Checkpoint(guard.Token);
         long reusable = database.DataStorage.PageManager.FreePageCount * Page.Size;
         reusable.ShouldBeGreaterThanOrEqualTo(4L * 1024 * 1024);

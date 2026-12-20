@@ -91,13 +91,13 @@ internal readonly struct SqlStatementContext
 
     internal long CopyCheckpointBytes => ((JointProvisioningNames)_names).CheckpointBytes;
 
-    internal Func<bool, CancellationToken, Task>? MigrationAdmission => (_names as JointProvisioningNames)?.Admission;
+    internal Func<bool, CancellationToken, Task>? CheckpointAdmission => (_names as JointProvisioningNames)?.Admission;
 
-    internal void ConfigureMigrationAdmission(Func<bool, CancellationToken, Task> admission)
+    internal void ConfigureCheckpointAdmission(Func<bool, CancellationToken, Task> admission)
         => ((JointProvisioningNames)_names).Admission = admission;
 
     internal void ConfigureCopySpace(Action<long, long, long, long> check, Action<long> publication, Func<long> allocations,
-        long checkpointBytes = SqlSchemaProvisioner.JointCopyCheckpointBytes)
+        long checkpointBytes = SqlCopyBudget.CopyCheckpointBytes)
     {
         var joint = (JointProvisioningNames)_names;
         joint.CheckSpace = check;
@@ -273,7 +273,7 @@ internal readonly struct SqlStatementContext
         internal long? PreviousJournalLength { get; set; }
         internal long UnflushedPages { get; set; }
         internal long PreparedPages { get; set; }
-        internal long CheckpointBytes { get; set; } = SqlSchemaProvisioner.JointCopyCheckpointBytes;
+        internal long CheckpointBytes { get; set; } = SqlCopyBudget.CopyCheckpointBytes;
         internal JointProvisioningNames(string? schema, object database, TimeSpan lockTimeout)
             : base(schema, database, lockTimeout)
         {

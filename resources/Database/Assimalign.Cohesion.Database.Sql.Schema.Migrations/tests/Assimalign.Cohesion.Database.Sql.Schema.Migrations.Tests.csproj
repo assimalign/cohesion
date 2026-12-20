@@ -11,6 +11,9 @@
     <CohesionPackageReference Include="Shouldly" />
   </ItemGroup>
   <ItemGroup>
+    <CohesionProjectReference Include="Assimalign.Cohesion.Connections.InMemory" />
+    <CohesionProjectReference Include="Assimalign.Cohesion.Connections.Tcp" />
+    <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Client" />
     <CohesionProjectReference Include="Assimalign.Cohesion.Database.Sql.Schema.Migrations" />
   </ItemGroup>
 </Project>

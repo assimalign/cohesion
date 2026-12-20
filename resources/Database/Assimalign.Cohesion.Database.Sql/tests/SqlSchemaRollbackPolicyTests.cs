@@ -368,7 +368,7 @@ public sealed partial class SqlSchemaRollbackPolicyTests
         var held = await engine.OpenDatabaseAsync("history", guard.Token);
         var progress = held.Provisioning;
         int latches = 0;
-        held.SchemaProvisioner.RewriteRolledBack = () =>
+        held.Maintenance.RewriteRolledBack = () =>
         {
             latches++;
             held.CatalogStorage.TakeOffline(global::Assimalign.Cohesion.Database.Storage.StorageOfflineCause.CheckpointFailures,

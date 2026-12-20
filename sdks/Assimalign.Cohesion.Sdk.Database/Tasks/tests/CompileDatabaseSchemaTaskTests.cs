@@ -815,6 +815,7 @@ public partial class CompileDatabaseSchemaTaskTests
             .Append(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.dll"))
             .Append(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Sql.Schema.dll"))
             .Append(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Sql.dll"))
+            .Append(Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Sql.Schema.Migrations.dll"))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         return new CompileDatabaseSchemaTask

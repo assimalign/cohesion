@@ -108,7 +108,7 @@ public sealed partial class SqlJointTypeMigrationTests
             database.DataStorage.GetOwnerIndexPages(owner).ShouldBe(pages);
         }
         finally { await database.Coordinator.RollbackAsync(pin, guard.Token); }
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         database.DataStorage.GetOwnerIndexPages(owner).ShouldBeEmpty();
         foreach (var page in pages) { database.DataStorage.FreeSpaceMap.IsAllocated(page).ShouldBeFalse(); }
         database.DataStorage.GetOwnerIndexPages(survivorOwner).ShouldBe(survivorPages);

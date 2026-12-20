@@ -172,7 +172,9 @@ public sealed partial class SqlJointTypeMigrationTests
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await using var engine = await Builder(new()).BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(PromotionDeclaration(true), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token,
+            "CREATE TABLE items (Id INT NOT NULL, Part INT NOT NULL, CONSTRAINT PK_items PRIMARY KEY (Id))",
+            "CREATE INDEX IX_items_Part ON items(Part)");
         var table = Table(database);
         var indexes = database.Catalog.GetIndexes(table.ObjectId).ToArray();
         var duplicate = indexes.Single(index => index.Name == "IX_items_Part");

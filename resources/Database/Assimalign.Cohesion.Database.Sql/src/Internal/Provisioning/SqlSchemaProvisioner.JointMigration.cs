@@ -36,7 +36,7 @@ internal sealed partial class SqlSchemaProvisioner
         var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
         {
-            lock (_rewriteSync)
+            lock (_database.Maintenance.LifecycleSync)
             {
                 ObjectDisposedException.ThrowIf(_database.IsClosed, _database);
                 _jointPreparing = (stop, finished);
@@ -51,7 +51,7 @@ internal sealed partial class SqlSchemaProvisioner
         try { JointPreparationFinishing?.Invoke(); }
         finally
         {
-            lock (_rewriteSync)
+            lock (_database.Maintenance.LifecycleSync)
             {
                 _jointPreparing = null;
                 preparation.Stop.Dispose();
@@ -63,7 +63,7 @@ internal sealed partial class SqlSchemaProvisioner
     private async ValueTask StopJointPreparationAsync()
     {
         Task? finished = null;
-        lock (_rewriteSync)
+        lock (_database.Maintenance.LifecycleSync)
         {
             if (_jointPreparing is { } preparation)
             {
@@ -230,7 +230,7 @@ internal sealed partial class SqlSchemaProvisioner
                 { await _catalog.DiscardJointIntentAsync(CancellationToken.None, drain: true).ConfigureAwait(false); }
             }
             catch (Exception cleanup) { failures.Add(cleanup); }
-            try { await RollbackRewriteAsync(locks).ConfigureAwait(false); }
+            try { await _database.Maintenance.RollbackRewriteAsync(locks).ConfigureAwait(false); }
             catch (Exception cleanup) { failures.Add(cleanup); }
             finally { metadata?.Dispose(); }
             Exception cause = failures.Count == 1 ? failure : new AggregateException(failures);
@@ -261,7 +261,7 @@ internal sealed partial class SqlSchemaProvisioner
     internal async ValueTask DiscardUnpublishedIntentAsync(SqlCompiledSchema? target, CancellationToken cancellationToken)
     {
         if (_catalog.PendingMigration is null) { return; }
-        if (!TryEnterApply(cancellationToken))
+        if (!_database.Maintenance.TryEnter(cancellationToken))
         { throw new DatabaseObjectLockedException(_database.Name, _database.Name, "APPLY SCHEMA"); }
         // A discarded target is untrusted and need not be parsed to keep the stored
         // schema available. A declared target already passed Build's schema validation.
@@ -275,7 +275,7 @@ internal sealed partial class SqlSchemaProvisioner
             { _database.ReportProvisioning(new DatabaseProvisioningProgress("JointMigration", _database.Name.ToString(), 1, 1,
                 false, failureCode: SqlProvisioningCodes.JointFailed)); }
         }
-        finally { EndTrace(); _applyGate.Release(); }
+        finally { EndTrace(); _database.Maintenance.Release(); }
     }
 
     private async Task RunJointMigrationAsync(SqlDeferredMigration migration, CancellationToken cancellationToken)
@@ -296,7 +296,7 @@ internal sealed partial class SqlSchemaProvisioner
                     TraceDeferredProgress(migration, migration.Intent.Steps[0], processed, total);
                     DeferredProgress?.Invoke(processed, total);
                 }, checkpointCopy: true);
-            statement.ConfigureMigrationAdmission((catalogStorage, token) =>
+            statement.ConfigureCheckpointAdmission((catalogStorage, token) =>
                 WaitMigrationAdmissionAsync(catalogStorage, token, applyLockTimeout: !migration.ReleaseApplyGate));
             JointMetrics = statement.Metrics;
             if (migration.Steps.Count > 0) { BeforeDeferredStep?.Invoke(migration.Steps[0], cancellationToken); }
@@ -312,7 +312,7 @@ internal sealed partial class SqlSchemaProvisioner
                 // Eviction and engine checkpoints may have flushed earlier copy
                 // allocations. The unwritten backlog cannot exceed the data pool.
                 long pending = sparseGrowth ? Math.Min(checked(unflushed * Page.Size), _database.Engine.EngineOptions.BufferPoolCapacity) : 0;
-                CheckJointSpace(checked(JointBracketBytes(touches, allocations - reused) + pending + JointSpaceDiscardBytes));
+                CheckJointSpace(checked(SqlCopyBudget.BracketBytes(touches, allocations - reused) + pending + JointSpaceDiscardBytes));
             }, unflushed => CheckJointSpace(markerOnly ? JointSpaceDiscardBytes : checked(JointSpacePublicationBytes + JointSpaceDiscardBytes +
                 (sparseGrowth ? Math.Min(unflushed, _database.Engine.EngineOptions.BufferPoolCapacity) : 0))), _database.TableReclamation.CaptureAllocationCount,
                 JointCopyCheckpointThreshold);

@@ -12336,6 +12336,12 @@ only removes the generation metadata and leaves the physical values in place.
 SqlDatabase.RewriteTableAsync accepts validated SqlObjectName schema/table components,
 resolves the current immutable description and runs physical maintenance on the existing
 provisioning worker, including for an empty table.
+The database owns a `SqlTableMaintenance` instance for admission, lock preparation,
+rollback and shutdown. Schema jobs use the same admission gate. When a job releases
+the semaphore to wait for a checkpoint, its reservation still excludes new work.
+The catalog manages index publication and retirement in `SqlCatalog.IndexPublication.cs`.
+Ordinary index builds retry the refused checkpoint admission boundary after releasing
+the page and publication gates. An operation with its own wait policy supplies a callback.
 Schema-owned tables are supported because the operation preserves the logical definition,
 DDL generation and applied-schema hash. It always replaces the physical owner, even when
 there are no dropped columns. The internal description-based entry refuses stale bindings

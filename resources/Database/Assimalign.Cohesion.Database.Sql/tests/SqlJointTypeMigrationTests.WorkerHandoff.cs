@@ -110,7 +110,7 @@ public sealed partial class SqlJointTypeMigrationTests
                 if (admission == 0) { need = db.SchemaProvisioner.JointSpaceNeed; }
                 db.SchemaProvisioner.JointSpaceNeed.ShouldBe(need);
                 Table(db).ObjectId.ShouldBe(owner);
-                await DrainReclamationAsync(db, guard.Token);
+                await ReclamationWait.DrainReclamationAsync(db, guard.Token);
                 IndexOwnerPages(db, owner).ShouldBe(0);
                 IndexOwnerPages(db, droppedOwner).ShouldBe(0);
                 db.IndexManager.ExportRegistrations().Sum(index => IndexOwnerPages(db, db.IndexManager.PageOwner(index))).ShouldBe(treePages - 1);
@@ -145,11 +145,11 @@ public sealed partial class SqlJointTypeMigrationTests
                     table.Columns.Select(column => column.Name == "Value" ? column with { Type = DatabaseType.Int64, Precision = null, Scale = null, CustomType = null } : column).ToArray(),
                     table.PrimaryKey, table.Indexes, table.Constraints)).ToArray()) : Compiled();
                 await db.SchemaProvisioner.ApplyAsync(retirement, guard.Token);
-                await DrainReclamationAsync(db, guard.Token);
+                await ReclamationWait.DrainReclamationAsync(db, guard.Token);
                 IndexOwnerPages(db, owner).ShouldBe(0);
                 db.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
                 long free = db.DataStorage.PageManager.FreePageCount;
-                await DrainReclamationAsync(db, guard.Token);
+                await ReclamationWait.DrainReclamationAsync(db, guard.Token);
                 db.DataStorage.PageManager.FreePageCount.ShouldBe(free);
             }
             finally { SqlPlanExecutor.RewriteStage = null; SqlPlanExecutor.RowDecoded = null; }

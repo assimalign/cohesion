@@ -108,9 +108,9 @@ public sealed class SqlEngineProvisioningTests : IDisposable
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - Provisioning: embedded code provisions through BuildAsync, without the hosting layer")]
     public async Task BuildAsync_Embedded_ShouldReturnAnEngineWhoseDeclaredDatabaseIsOpen()
     {
-        // Arrange: the design's §3.10, an in-memory engine with a reusable schema value.
+        // Arrange
         var sql = SqlDatabaseEngine.CreateBuilder("local");
-        sql.AddDatabase(_sales);
+        sql.AddDatabase("sales", database => database.Script("orders", createOrders));
 
         // Act
         await using SqlDatabaseEngine engine = await sql.BuildAsync(TestTimeout.Token());
@@ -213,7 +213,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
             worker!.Started.Wait(TimeSpan.FromSeconds(10)).ShouldBeTrue();
             return server = new RecordingServer(engine);
         });
-        builder.AddDatabase(_sales);
+        builder.AddDatabase("sales", database => database.Script("orders", createOrders));
 
         // Act
         var failure = await Should.ThrowAsync<SqlSchemaMigrationException>(async () => await builder.BuildAsync());
@@ -336,7 +336,8 @@ public sealed class SqlEngineProvisioningTests : IDisposable
     public async Task DropDatabaseAsync_DeclaredDatabase_ShouldBeRefused()
     {
         // Arrange
-        await using var engine = await SqlDatabaseEngine.CreateBuilder("owner").AddDatabase(_sales).BuildAsync();
+        await using var engine = await SqlDatabaseEngine.CreateBuilder("owner")
+            .AddDatabase("sales", database => database.Script("orders", createOrders)).BuildAsync();
         await engine.CreateDatabaseAsync("adhoc");
 
         // Act
@@ -767,7 +768,7 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         using var canceled = new CancellationTokenSource();
         await canceled.CancelAsync();
         SqlDatabaseEngine? product = null;
-        var builder = CreateBuilder("canceled").AddDatabase(_sales);
+        var builder = CreateBuilder("canceled").AddDatabase("sales", database => database.Script("orders", createOrders));
         builder.AddWorker(engine => new RecordingWorker(product = engine));
 
         // Act
@@ -800,6 +801,8 @@ public sealed class SqlEngineProvisioningTests : IDisposable
         failure.ShouldNotBeNull();
         product.ShouldNotBeNull().State.ShouldBe(EngineState.Disposed);
     }
+
+    private const string createOrders = "CREATE TABLE orders (Id BIGINT NOT NULL, Item TEXT, CONSTRAINT PK_orders PRIMARY KEY (Id))";
 
     private static readonly SqlSchema _sales = SqlSchema.Create("sales", schema =>
         schema.Table<Order>("orders", table =>

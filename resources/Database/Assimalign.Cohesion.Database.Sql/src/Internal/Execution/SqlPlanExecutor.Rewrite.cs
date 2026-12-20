@@ -95,11 +95,11 @@ internal sealed partial class SqlPlanExecutor
             {
                 foreach (var index in indexes)
                 {
-                    treeOwners.Add(index, await WithCatalogMigrationAdmissionAsync(() =>
+                    treeOwners.Add(index, await WithCatalogCheckpointAdmissionAsync(() =>
                         _catalog.ReserveIndexTreeOwner(index.TableObjectId, cancellationToken), statement, cancellationToken).ConfigureAwait(false));
                 }
                 foreach (ulong owner in treeOwners.Values) { _catalog.BeginIndexBuild(owner); }
-                await WithMigrationAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
+                await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async _ =>
                 {
                     foreach (var index in indexes)
                     {
@@ -266,9 +266,9 @@ internal sealed partial class SqlPlanExecutor
                                 BuildEntryWidth(replacement, index.Metadata, index.Ordinals, converted[row]));
                         }
                     }
-                    int height = SqlSchemaProvisioner.JointTreeHeight(_storage, copyRoots![index.Metadata.Name].RootPageId, _indexManager.PageOwner(copyRoots[index.Metadata.Name]), out int free);
+                    int height = SqlCopyBudget.TreeHeight(_storage, copyRoots![index.Metadata.Name].RootPageId, _indexManager.PageOwner(copyRoots[index.Metadata.Name]), out int free);
                     int entryBytes = Math.Max(28, maximumEntries![tree]);
-                    int growth = free >= batch.Count * entryBytes ? 0 : SqlSchemaProvisioner.JointTreeGrowth(batch.Count, entryBytes);
+                    int growth = free >= batch.Count * entryBytes ? 0 : SqlCopyBudget.TreeGrowth(batch.Count, entryBytes);
                     height += growth;
                     touches += batch.Count * (4L * height + 3);
                     allocations += batch.Count * 2L * height;
@@ -276,7 +276,7 @@ internal sealed partial class SqlPlanExecutor
                 statement.ObserveCopyJournalStart(_storage.JournalLength);
                 statement.CheckCopySpace(touches, allocations);
             }
-            await WithMigrationAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
+            await WithCheckpointAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction, async bracket =>
             {
                 statement.ObserveCopyJournalStart(_storage.JournalLength - 38);
                 statement.CheckCopySpace(touches, allocations);

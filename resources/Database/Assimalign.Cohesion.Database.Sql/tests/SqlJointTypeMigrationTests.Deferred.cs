@@ -207,7 +207,7 @@ public sealed partial class SqlJointTypeMigrationTests
             database.Catalog.SchemaState!.ContentHash.ShouldBe(DeferredDeclaration(false).Compile().Hash);
             database.Catalog.TryGetTable("dbo", "created", out _).ShouldBeFalse();
             database.Catalog.PendingMigration.ShouldBeNull();
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
             await using var writer = await database.CreateSessionAsync(guard.Token);
             await writer.ExecuteAsync("INSERT INTO items VALUES(-1)", cancellationToken: guard.Token);
@@ -222,7 +222,7 @@ public sealed partial class SqlJointTypeMigrationTests
             database.Catalog.SchemaState!.ContentHash.ShouldBe(DeferredDeclaration(false).Compile().Hash);
             database.Catalog.PendingMigration.ShouldBeNull();
             database.Provisioning.ShouldBeNull();
-            await DrainReclamationAsync(database, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(database, guard.Token);
             database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         }
         await using var retry = await Builder(crash!.CaptureDurableImages()).AddDatabase(DeferredDeclaration(true, true)).BuildAsync(guard.Token);
@@ -334,7 +334,7 @@ public sealed partial class SqlJointTypeMigrationTests
         var rows = await RowsAsync(reader, "SELECT Id FROM items ORDER BY Id", token);
         rows.Select(row => row[0]).ShouldBe(Enumerable.Range(1, expectedRows).Select(value => (object?)value));
         if (applied && backfill) { (await RowsAsync(reader, "SELECT Added FROM filled", token)).Single()[0].ShouldBe(7); }
-        await DrainReclamationAsync(database, token);
+        await ReclamationWait.DrainReclamationAsync(database, token);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         var liveHeaps = database.Catalog.Tables.Select(table => table.ObjectId).ToHashSet();
         var liveTrees = database.IndexManager.ExportRegistrations().Select(database.IndexManager.PageOwner).ToHashSet();
@@ -346,7 +346,7 @@ public sealed partial class SqlJointTypeMigrationTests
             else if (handle.Page.OwnerId != 0) { liveHeaps.ShouldContain(handle.Page.OwnerId); }
         }
         long reclaimed = database.TableReclamation.ReclaimedPages;
-        await DrainReclamationAsync(database, token);
+        await ReclamationWait.DrainReclamationAsync(database, token);
         database.TableReclamation.ReclaimedPages.ShouldBe(reclaimed);
         if (heap is { } retained) { database.DataStorage.HasOwnerPages(retained).ShouldBeTrue(); }
         return applied;
@@ -390,7 +390,7 @@ public sealed partial class SqlJointTypeMigrationTests
         database.Catalog.GetIndexes(heap).ShouldHaveSingleItem().IsPrimaryKey.ShouldBeTrue();
         database.IsOffline.ShouldBeFalse();
         storage.MigrationAvailableBytes = long.MaxValue;
-        await DrainReclamationAsync(database, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(database, guard.Token);
         database.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
         await writer.ExecuteAsync("INSERT INTO items VALUES(-1)", cancellationToken: guard.Token);
         database.SchemaProvisioner.JointStage = null;

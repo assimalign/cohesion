@@ -341,7 +341,7 @@ public sealed partial class SqlJointTypeMigrationTests
                     // recovers room for a further bracket without a duplicate forced
                     // flush; the next admission still refuses before physical ENOSPC.
                     long pending = storage.UnixSparseGrowth ? Math.Min(pendingPages * Page.Size, builder.Options.BufferPoolCapacity) : 0;
-                    remaining = SqlSchemaProvisioner.JointBracketBytes(128, 64) + pending + database.SchemaProvisioner.JointSpaceDiscardBytes;
+                    remaining = SqlCopyBudget.BracketBytes(128, 64) + pending + database.SchemaProvisioner.JointSpaceDiscardBytes;
                     storage.VolumeCapacityBytes = storage.AllocatedBytes + remaining;
                 }
             };

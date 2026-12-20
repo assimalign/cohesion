@@ -292,12 +292,9 @@ public sealed class SqlObjectOwnershipTests
         var builder = ReopenBuilder(root);
         builder.AddDatabase("app", database =>
         {
-            database.Schema(schema => schema.Table<TypedItem>("typed_items", table =>
-            {
-                table.Column(row => row.Id);
-                table.Index(row => row.Amount);
-            }));
             database.Script("definitions", """
+                CREATE TABLE typed_items (Id INT NOT NULL, Amount INT NOT NULL);
+                CREATE INDEX IX_typed_items_Amount ON typed_items(Amount);
                 CREATE SCHEMA managed;
                 CREATE TABLE managed.items (
                     id INT GENERATED ALWAYS AS IDENTITY,
@@ -381,10 +378,4 @@ public sealed class SqlObjectOwnershipTests
     private static IEnumerable<object?[]> OrderOwnership(IEnumerable<object?[]> rows)
         => rows.OrderBy(row => (string?)row[3], StringComparer.Ordinal).ThenBy(row => (string?)row[4], StringComparer.Ordinal)
             .ThenBy(row => (string?)row[1], StringComparer.Ordinal).ThenBy(row => (string?)row[2], StringComparer.Ordinal);
-
-    private sealed class TypedItem
-    {
-        public int Id { get; set; }
-        public int Amount { get; set; }
-    }
 }

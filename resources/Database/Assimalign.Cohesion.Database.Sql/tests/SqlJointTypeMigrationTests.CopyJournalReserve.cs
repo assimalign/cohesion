@@ -30,8 +30,7 @@ public sealed partial class SqlJointTypeMigrationTests
         builder.Options.CheckpointInterval = TimeSpan.FromDays(1);
         await using var engine = await builder.BuildAsync(guard.Token);
         var database = await engine.CreateDatabaseAsync("typed", guard.Token);
-        await database.ApplySchemaAsync(Compiled(new CompiledSchemaTable("items", "row",
-            [new("Value", DatabaseType.Int32, false)], null, [], [])), guard.Token);
+        await ExecuteOwnedDdlAsync(database, guard.Token, "CREATE TABLE items (Value INT NOT NULL)");
         SeedRaw(database, [1], 32768);
         database.Coordinator.Checkpoint(guard.Token);
         await WithPausedMaintenanceAsync(engine, guard.Token, async () =>
@@ -101,7 +100,7 @@ public sealed partial class SqlJointTypeMigrationTests
         }
         else { SeedRaw(database, [1], rows); }
         database.Coordinator.Checkpoint(guard.Token);
-        int height = keyed ? SqlSchemaProvisioner.JointTreeHeight(database.DataStorage,
+        int height = keyed ? SqlCopyBudget.TreeHeight(database.DataStorage,
             database.IndexManager.ExportRegistrations().Single().RootPageId, database.IndexManager.PageOwner(database.IndexManager.ExportRegistrations().Single()), out _) : 0;
         var source = EventSource.GetSources().Single(source => source.Name == "Assimalign.Cohesion.Database.Storage");
         using var events = new EventSourceRecorder(source, EventLevel.Informational);
@@ -148,9 +147,9 @@ public sealed partial class SqlJointTypeMigrationTests
             await database.ApplySchemaAsync(Declare(true), guard.Token);
 
             // Assert: retained key trees contribute their measured source height to J.
-            long reserve = SqlSchemaProvisioner.JointCopyCheckpointBytes + 64L * (2 + (keyed ? 4 * height + 3 : 0)) * 2 * (Page.Size + 46) + 152;
+            long reserve = SqlCopyBudget.CopyCheckpointBytes + 64L * (2 + (keyed ? 4 * height + 3 : 0)) * 2 * (Page.Size + 46) + 152;
             reserve.ShouldBe(keyed ? 34_703_256 : 18_886_296);
-            _output.WriteLine($"Narrow rewrite: keyed={keyed}; height={height}; engine={engineCheckpoint}; injected={injected}; peak={peak}; largest bracket={largestBracket}; T+bracket={SqlSchemaProvisioner.JointCopyCheckpointBytes + largestBracket}; J={reserve}; observed={observed}; forced={forced}; engine checkpoints={events.Events.Count(entry => entry.EventId == 6 && Equals(entry.Payload![0], database.DataStorage.Name.ToString()) && Equals(entry.Payload[1], "Success"))}");
+            _output.WriteLine($"Narrow rewrite: keyed={keyed}; height={height}; engine={engineCheckpoint}; injected={injected}; peak={peak}; largest bracket={largestBracket}; T+bracket={SqlCopyBudget.CopyCheckpointBytes + largestBracket}; J={reserve}; observed={observed}; forced={forced}; engine checkpoints={events.Events.Count(entry => entry.EventId == 6 && Equals(entry.Payload![0], database.DataStorage.Name.ToString()) && Equals(entry.Payload[1], "Success"))}");
             observationWithoutCheckpoint.ShouldBeFalse();
             peak.ShouldBeGreaterThan(0);
             largestBracket.ShouldBeGreaterThan(0);
@@ -158,7 +157,7 @@ public sealed partial class SqlJointTypeMigrationTests
             if (engineCheckpoint) { observed.ShouldBeGreaterThan(0); }
             else
             {
-                peak.ShouldBeLessThanOrEqualTo(SqlSchemaProvisioner.JointCopyCheckpointBytes + largestBracket);
+                peak.ShouldBeLessThanOrEqualTo(SqlCopyBudget.CopyCheckpointBytes + largestBracket);
                 observed.ShouldBe(externalCheckpoint ? 1 : 0);
                 injected.ShouldBe(externalCheckpoint ? 1 : 0);
                 forced.ShouldBeGreaterThan(0);

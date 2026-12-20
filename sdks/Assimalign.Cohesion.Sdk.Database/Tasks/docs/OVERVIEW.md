@@ -36,9 +36,11 @@ Set `CohesionDatabaseProject` to `true` and select one of the exact model names:
 ```
 
 `Build` statically analyzes the schema declarations without invoking the application's entry
-point. Each database has exactly one declaration: `database.Schema(schema => ...)` made directly on
-the parameter of `sql.AddDatabase("<name>", database => ...)`, with an inline lambda, or a
-`SqlSchema.Create(...)` or `SqlSchema.Compile(...)` call named for the database. A schema built in
+point. Each database has one declaration. Use an inline lambda on the callback parameter of
+`sql.AddDatabase("<name>", database => ...)` with `database.Schema(schema => ...)` or
+`SqlSchemaExtensions.Schema(database, schema => ...)`. The SDK also accepts a named
+`SqlSchema.Create(...)` or `SqlSchema.Compile(...)` call. Passing a reusable schema to
+`Schema` or `AddDatabase` keeps the factory as the single declaration. A schema built in
 a helper method that receives the `SqlDatabaseBuilder` works at run time but fails the build
 (`COHDBSDK102`); declare a reusable schema as a `SqlSchema.Create(...)` value instead. A database
 name is unique across every engine of the project, and a schema principal fails

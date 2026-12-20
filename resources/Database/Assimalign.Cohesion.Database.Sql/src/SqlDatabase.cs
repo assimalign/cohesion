@@ -70,8 +70,10 @@ public sealed partial class SqlDatabase : DatabaseInstance
     // Internal diagnostics/fault-injection seam for this project's own tests.
     internal SqlSchemaProvisioner SchemaProvisioner => _schemaProvisioner;
     internal SqlDdlInterlock DdlInterlock { get; } = new();
+    internal SqlTableMaintenance Maintenance { get; }
     internal SqlTableReclamation TableReclamation { get; }
     internal void ReportProvisioning(DatabaseProvisioningProgress? progress) => SetProvisioningProgress(progress);
+    internal void RestoreProvisioningProgress() => ReportProvisioning(HeldProvisioning);
     internal DatabaseProvisioningProgress? HeldProvisioning
     {
         get
@@ -251,6 +253,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
         _catalog.IndexReclamationRequested = TableReclamation.Request;
         _catalog.IndexBuildStarted = owner => SqlDatabaseEventSource.Log.IndexBuildBegan(engine.Name, _storage, owner);
         _catalog.IndexBuildFinished = (owner, succeeded) => SqlDatabaseEventSource.Log.IndexBuildEnded(engine.Name, _storage, owner, succeeded);
+        Maintenance = new SqlTableMaintenance(this);
         _schemaProvisioner = new SqlSchemaProvisioner(this, _catalog);
         engine.BeforeProvisioning?.Invoke(this);
 
@@ -734,6 +737,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     {
         _catalog.CloseAllocation();
         TableReclamation.Stop();
+        Maintenance.StopRewriteAsync().AsTask().GetAwaiter().GetResult();
         _schemaProvisioner.StopDeferredAsync().AsTask().GetAwaiter().GetResult();
         // An offline database closes without writing anything (#1243): both file sets are
         // taken offline, so the coordinator's aborts undo nothing and neither storage
@@ -769,6 +773,7 @@ public sealed partial class SqlDatabase : DatabaseInstance
     {
         _catalog.CloseAllocation();
         TableReclamation.Stop();
+        await Maintenance.StopRewriteAsync().ConfigureAwait(false);
         await _schemaProvisioner.StopDeferredAsync().ConfigureAwait(false);
         // See DisposeCore: an offline database closes without writing anything (#1243).
         try

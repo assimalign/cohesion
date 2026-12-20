@@ -585,11 +585,6 @@ public sealed partial class SqlTableReclamationTests
         // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var strategy = new CrashCaptureSqlStorageStrategy();
-        var original = SqlSchema.Create("db", schema => schema.Table<Item>("t", table =>
-        {
-            table.Column(row => row.Id);
-            table.Column(row => row.Payload);
-        }));
         ulong retired;
         int ownedPages;
         long freePages;
@@ -601,7 +596,15 @@ public sealed partial class SqlTableReclamationTests
                 await using var schemaSession = database.CreateSchemaSession("db", timeout.Token);
                 await schemaSession.ExecuteAsync("CREATE TABLE t (Id INT, Payload VARCHAR(2000))", cancellationToken: timeout.Token);
             }
-            else { await database.ApplySchemaAsync(original.Compile(), timeout.Token); }
+            else
+            {
+                var original = SqlSchema.Create("db", schema => schema.Table<Item>("t", table =>
+                {
+                    table.Column(row => row.Id);
+                    table.Column(row => row.Payload);
+                }));
+                await database.ApplySchemaAsync(original.Compile(), timeout.Token);
+            }
             await using var session = await database.CreateSessionAsync(timeout.Token);
             await FillAsync(session, "t", rows, timeout.Token);
             retired = TableId(database, "t");

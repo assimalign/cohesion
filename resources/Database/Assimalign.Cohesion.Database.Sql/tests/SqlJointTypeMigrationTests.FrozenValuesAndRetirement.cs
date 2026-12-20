@@ -55,7 +55,7 @@ public sealed partial class SqlJointTypeMigrationTests
         await db.SchemaProvisioner.ApplyAsync(RetirementDeclaration(false).Compile(), token);
         Table(db).ObjectId.ShouldBe(owner);
         db.IndexManager.ExportRegistrations().Count.ShouldBe(1);
-        await DrainReclamationAsync(db, token);
+        await ReclamationWait.DrainReclamationAsync(db, token);
         // Defensive costing still covers abandoned heap-tagged pages, although format 40
         // never creates a live heap-owned tree. Recreate the old leak as an unregistered
         // physical tree, without a compatibility reader or a live registration.
@@ -142,14 +142,14 @@ public sealed partial class SqlJointTypeMigrationTests
                     await db.ApplySchemaAsync(target, guard.Token);
                     if (run == 0) { need = db.SchemaProvisioner.JointSpaceNeed; }
                     db.SchemaProvisioner.JointSpaceNeed.ShouldBe(need);
-                    await DrainReclamationAsync(db, guard.Token);
+                    await ReclamationWait.DrainReclamationAsync(db, guard.Token);
                     IndexOwnerPages(db, owner).ShouldBe(0); db.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
                     db.Catalog.GetPendingTableReclamations().ShouldBeEmpty();
                     db.Provisioning.ShouldBeNull(); db.OfflineError.ShouldBeNull();
                     await using (var application = DatabaseApplication.CreateBuilder([]).AddEngine(engine).Build())
                     { (await SecondReviewHealthAsync(application.Context, guard.Token)).Status.ShouldBe(HealthStatus.Healthy); }
                     long free = db.DataStorage.PageManager.FreePageCount;
-                    await DrainReclamationAsync(db, guard.Token);
+                    await ReclamationWait.DrainReclamationAsync(db, guard.Token);
                     db.DataStorage.PageManager.FreePageCount.ShouldBe(free);
                     _output.WriteLine($"retirement sparse={sparse} type={typeRewrite} run={run}: N={need}; heap={heapPages}; indexes={indexPages}; growth={image.AllocatedBytes - before}; peak={image.PeakAllocatedBytes}; cap={image.VolumeCapacityBytes}");
                 }
@@ -200,7 +200,7 @@ public sealed partial class SqlJointTypeMigrationTests
             await using var writer = await current.CreateSessionAsync(guard.Token);
             // Act
             await writer.ExecuteAsync("TRUNCATE TABLE items", cancellationToken: guard.Token);
-            await DrainReclamationAsync(current, guard.Token);
+            await ReclamationWait.DrainReclamationAsync(current, guard.Token);
             // Assert
             IndexOwnerPages(current, owner).ShouldBe(0); current.DataStorage.HasOwnerPages(owner).ShouldBeFalse();
             current.Catalog.GetPendingTableReclamations().ShouldBeEmpty(); current.IsOffline.ShouldBeFalse();
@@ -417,7 +417,7 @@ public sealed partial class SqlJointTypeMigrationTests
             _output.WriteLine($"stranded WAL: pages={sampled}; page bytes min={minimum} max={maximum} total={total}; per-bracket framing=76; all retirement WAL={allWal}; E={db.SchemaProvisioner.JointSpaceDiscardBytes}");
         }
         finally { db.TableReclamation.ExitStatement(pin); }
-        await DrainReclamationAsync(db, guard.Token);
+        await ReclamationWait.DrainReclamationAsync(db, guard.Token);
         db.Catalog.GetPendingTableReclamations().ShouldBeEmpty(); db.IsOffline.ShouldBeFalse();
     }
 
@@ -464,7 +464,7 @@ public sealed partial class SqlJointTypeMigrationTests
                     results[mode].AddRange(await CaptureDifferentialSnapshotAsync(db, guard.Token, "id"));
                     await writer.ExecuteAsync(kind == "generations" ? "INSERT INTO items(id,v,second) VALUES(1000,1,2)" : kind == "binary" ? "INSERT INTO items(id,v) VALUES(1000,X'01')" : "INSERT INTO items(id,v) VALUES(1000,1)", cancellationToken: guard.Token);
                     // Intent retirement opens a catalog transaction that a direct checkpoint would refuse.
-                    await DrainReclamationAsync(db, guard.Token);
+                    await ReclamationWait.DrainReclamationAsync(db, guard.Token);
                     db.Coordinator.Checkpoint(guard.Token); db.CatalogStorage.Checkpoint(); image = image.CaptureDurableImages();
                 }
                 await using var recovered = await Builder(image).BuildAsync(guard.Token);

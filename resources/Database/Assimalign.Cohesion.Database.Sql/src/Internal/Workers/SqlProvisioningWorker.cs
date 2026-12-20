@@ -21,7 +21,7 @@ internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
     {
     }
 
-    internal void Enqueue(SqlDeferredMigration migration) => Enqueue(new Work(migration, null));
+    internal void Enqueue(Action<CancellationToken> run) => Enqueue(new Work(run, null));
 
     internal void Enqueue(SqlTableRewrite rewrite) => Enqueue(new Work(null, rewrite));
 
@@ -90,11 +90,9 @@ internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
                 _pending.RemoveFirst();
                 if (work.Rewrite is { } rewrite) { _queuedRewrites.Remove(rewrite); }
             }
-            // Every deferred migration discards unpublished preparation on failure and
-            // keeps the old schema online unless a storage-safety latch fired. No job
-            // retries here; a later schema application may schedule another attempt.
+            // Work owns its cleanup and failure handling. Never retry a job on the pump.
             if (work.Rewrite is { } replacement) { replacement.Run(cancellationToken); }
-            else { work.Migration!.Run(cancellationToken); }
+            else { work.Run!(cancellationToken); }
         }
     }
 
@@ -111,7 +109,7 @@ internal sealed class SqlProvisioningWorker : DatabaseEngineWorker
         return ValueTask.CompletedTask;
     }
 
-    private readonly record struct Work(SqlDeferredMigration? Migration, SqlTableRewrite? Rewrite);
+    private readonly record struct Work(Action<CancellationToken>? Run, SqlTableRewrite? Rewrite);
 
     private sealed class DebugView
     {
