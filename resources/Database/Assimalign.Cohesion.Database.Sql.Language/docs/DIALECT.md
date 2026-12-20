@@ -4838,7 +4838,8 @@ the retained text, syntax tree and working collections across all clauses.
 `CS05114` names the limit and marks the token that would exceed it. The session
 remains usable.
 
-The engine takes this limit from `SqlDatabaseEngineOptions.StatementMemoryBudget`.
+The engine takes this limit from `SqlDatabaseEngineOptions.StatementMemoryBudget`,
+and never sets it below 1 MiB.
 Parsing and execution each have a separate allowance of that size. Execution can
 still exhaust its own grant (`CS05067`). A caller parsing a typed request controls
 its parse limit. The engine does not repeat that work on an existing tree.

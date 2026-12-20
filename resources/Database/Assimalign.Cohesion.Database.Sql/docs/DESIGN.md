@@ -13737,8 +13737,9 @@ lazy, application-call or derived-text conditions retain the existing loop/probe
 CTE definitions and references share one identity map; cached view plans are never mutated.
 
 SqlDatabaseEngineOptions.StatementMemoryBudget is a positive byte count, default 67108864
-(64 MiB), snapshotted with engine options. The engine supplies this value as
-SqlQueryParserOptions.ParseMemoryLimit for SQL text. Parsing can refuse with CS05114
+(64 MiB), snapshotted with engine options. The engine supplies this value, or 1 MiB when the
+budget is smaller, as SqlQueryParserOptions.ParseMemoryLimit for SQL text. The floor lets a
+statement parse under a grant that execution then refuses. Parsing can refuse with CS05114
 before execution. Caller-parsed requests have already used the caller's allowance.
 Execution has a separate grant of the same size. It bounds concurrently retained hash builds in one
 statement, including nested queries: each table reserves 104 bytes, arrays reserve both old and

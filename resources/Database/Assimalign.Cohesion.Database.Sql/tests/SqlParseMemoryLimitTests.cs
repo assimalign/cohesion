@@ -23,13 +23,13 @@ public sealed class SqlParseMemoryLimitTests
 
     public SqlParseMemoryLimitTests(ITestOutputHelper output) { _output = output; }
 
-    private static string Predicate => "SELECT 1 WHERE 1 IN (" + string.Join(',', Enumerable.Repeat("1", 200)) + ");";
+    private static string Predicate => "SELECT 1 WHERE 1 IN (" + string.Join(',', Enumerable.Repeat("1", 20_000)) + ");";
 
     [Fact(DisplayName = "Cohesion Test [Sql] - Parse memory: the engine budget controls admission and the session survives refusal")]
     public async Task ExecuteAsync_StatementMemoryBudget_ShouldControlParsing()
     {
         // Arrange
-        const int budget = 8192;
+        const int budget = 1024 * 1024;
         string sql = Predicate;
         await using var engine = SqlDatabaseEngine.Create("small", new() { StatementMemoryBudget = budget });
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
@@ -41,13 +41,28 @@ public sealed class SqlParseMemoryLimitTests
         // Assert
         var diagnostic = error.Diagnostics.ShouldHaveSingleItem();
         diagnostic.Code.ShouldBe("CS05114");
-        diagnostic.Message.ShouldNotBeNull().ShouldContain("8192");
+        diagnostic.Message.ShouldNotBeNull().ShouldContain("1048576");
         await AssertOneAsync(session, "SELECT 1");
 
         await using var larger = SqlDatabaseEngine.Create("large", new() { StatementMemoryBudget = 4 * budget });
         var other = await larger.CreateDatabaseAsync("db", CancellationToken.None);
         await using var admitted = await other.CreateSessionAsync(CancellationToken.None);
         await AssertOneAsync(admitted, sql);
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Sql] - Parse memory: a budget below 1 MiB still parses an ordinary statement")]
+    public async Task ExecuteAsync_BudgetBelowParseFloor_ShouldParseWithTheFloor()
+    {
+        // Arrange
+        await using var engine = SqlDatabaseEngine.Create("tiny", new() { StatementMemoryBudget = 8192 });
+        var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
+        await using var session = await database.CreateSessionAsync(CancellationToken.None);
+        string ordinary = "SELECT 1 WHERE 1 IN (" + string.Join(',', Enumerable.Repeat("1", 200)) + ");";
+
+        // Act and assert: the 200-value list needs more than 8,192 bytes to parse.
+        await AssertOneAsync(session, ordinary);
+        var error = await Should.ThrowAsync<DatabaseParseException>(() => session.ExecuteAsync(Predicate, cancellationToken: CancellationToken.None).AsTask());
+        error.Diagnostics.ShouldHaveSingleItem().Message.ShouldNotBeNull().ShouldContain("1048576");
     }
 
     private static async Task AssertOneAsync(SqlDatabaseSession session, string sql)
@@ -66,7 +81,7 @@ public sealed class SqlParseMemoryLimitTests
     public async Task QueryAsync_PastParseLimit_ShouldKeepConnectionUsable()
     {
         // Arrange
-        await using var harness = await SqlClientTestHarness.StartAsync(configureEngine: options => options.StatementMemoryBudget = 8192);
+        await using var harness = await SqlClientTestHarness.StartAsync(configureEngine: options => options.StatementMemoryBudget = 1024 * 1024);
         var token = SqlClientTestHarness.Timeout(30);
         await using var connection = await harness.Client.ConnectAsync(token);
 
