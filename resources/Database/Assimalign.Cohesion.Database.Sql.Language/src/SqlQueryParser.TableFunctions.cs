@@ -38,6 +38,8 @@ public sealed partial class SqlQueryParser
 
         int start = lexer.Current.Position;
         int end = CurrentTokenEnd(ref lexer);
+        // A function in FROM retains a table reference around the call.
+        Charge(64, start, end);
         bool quoted = lexer.Current.Type == TokenType.QuotedIdentifier;
         string name = ParseSourceName(ref lexer);
         if (rowsFrom && name.ToUpperInvariant() is "UNNEST" or "REGEXP_MATCHES" or "REGEXP_SPLIT_TO_TABLE")
@@ -119,6 +121,7 @@ public sealed partial class SqlQueryParser
         {
             Advance(ref lexer); // VALUES or comma
             int start = lexer.Current.Position;
+            ChargeListEntry(ref lexer, rows.Count);
             var row = ParseSingleValueRow(ref lexer);
             if (rows.Count > 0 && row.Count != rows[0].Count)
             {

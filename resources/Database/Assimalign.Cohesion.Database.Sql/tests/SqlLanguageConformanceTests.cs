@@ -94,6 +94,7 @@ public sealed class SqlLanguageConformanceTests
         var builder = SqlDatabaseEngine.CreateBuilder("memory-conformance");
         builder.Options.StatementMemoryBudget = budget;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
 
@@ -123,6 +124,7 @@ public sealed class SqlLanguageConformanceTests
         var builder = SqlDatabaseEngine.CreateBuilder("wide-memory-conformance");
         builder.Options.StatementMemoryBudget = budget;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecuteAsync(session, "CREATE TABLE t(k INT)");

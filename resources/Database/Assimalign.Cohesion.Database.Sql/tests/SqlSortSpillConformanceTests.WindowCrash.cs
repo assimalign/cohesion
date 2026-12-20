@@ -30,6 +30,7 @@ public sealed partial class SqlSortSpillConformanceTests
         await using (var engine = SqlDatabaseEngine.Create("window-crash", new()
         { StorageStrategy = strategy, TempDirectory = Path.Combine(_root, "window-crash-temp"), StatementMemoryBudget = 262144, StatementTempSpaceQuota = 134217728, CheckpointJournalSize = 0 }))
         {
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db", guard.Token);
             await using var session = await database.CreateSessionAsync(guard.Token);
             await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)", cancellationToken: guard.Token);

@@ -17,7 +17,10 @@ internal static class SqlHeapProcess
 
     // Send the selected method and its actual arguments. This keeps normal xUnit discovery
     // and display names in the parent, and avoids rediscovering the assembly for every row.
-    internal static async Task RunAsync(ITestOutputHelper output, Delegate method, params object[] arguments)
+    internal static Task RunAsync(ITestOutputHelper output, Delegate method, params object[] arguments)
+        => RunAsync(output, 0, method, arguments);
+
+    internal static async Task RunAsync(ITestOutputHelper output, int heapLimitBytes, Delegate method, params object[] arguments)
     {
         var type = Reflector.Wrap(method.Method.DeclaringType!);
         var assembly = new TestAssembly(type.Assembly);
@@ -41,6 +44,10 @@ internal static class SqlHeapProcess
                 ArgumentList = { Path.Combine(AppContext.BaseDirectory, "Assimalign.Cohesion.Database.Sql.Tests.dll"),
                     "--sql-heap-case", request, result },
             };
+            if (heapLimitBytes > 0)
+            {
+                start.Environment["DOTNET_GCHeapHardLimit"] = heapLimitBytes.ToString("X", System.Globalization.CultureInfo.InvariantCulture);
+            }
             using var process = Process.Start(start)!;
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();

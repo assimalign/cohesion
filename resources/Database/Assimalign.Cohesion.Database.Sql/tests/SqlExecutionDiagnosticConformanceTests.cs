@@ -54,6 +54,7 @@ public sealed class SqlExecutionDiagnosticConformanceTests
     {
         // Arrange: no temp space/quota. Commit 1eefed274 completed every build here.
         await using var engine = SqlDatabaseEngine.Create("index-chunk-boundary", new() { StatementMemoryBudget = grant });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE items(v INT" + (width == 0 ? ")" : ",note TEXT)"));

@@ -58,7 +58,11 @@ public sealed class SqlDatabaseEngineOptions
     /// </summary>
     public TimeSpan LockTimeout { get; set; }
 
-    /// <summary>Gets or sets the maximum accounted bytes retained by query buffers and writes in one statement.</summary>
+    /// <summary>
+    /// Gets or sets the byte limit for parsing statement text and for execution buffers and writes.
+    /// Parsing and execution each have a separate allowance of this size, and the parse allowance
+    /// is never below 1 MiB. Parsing reports <c>CS05114</c> if its estimate exceeds the limit.
+    /// </summary>
     /// <remarks>Defaults to 64 MiB. Must be positive. Joined DML charges retained inputs, associations and selected writes. CREATE TABLE AS charges retained query output and batch buffers. Grouping sets charge group and aggregate state. Plain SELECT charges nested-loop and normalized join buffers, staged matches, group keys and aggregate state, sorting and top-N entries, output rows, DISTINCT state, relation and subquery caches, and set operands and state. Each buffer reserves before retaining a row and releases when consumed or its owning scope ends. Consumers re-admit materialized results after child execution releases its charge. Charges follow retained rows, never collection capacity. A cell of at least 256 bytes charges its payload once per buffer owner by reference identity plus a fixed 64-byte entry; further references pay only array slots. Smaller cells pay per reference. Two live buffers each charge their retained wide identities, so payload overcharge is bounded by live buffers rather than row count. Hash builds still charge each reference. Ordered sequence deferral retains its source buffers. CTAS sources charge like any SELECT; CTAS itself admits only output rows kept after pagination. Window buffers outside its ledger also charge, while ledger-owned rows and subquery vectors retain that owner. Independent caches created in a window remain charged for the statement. When plain bytes fill the grant first, refusal reports CS05067, even where the earlier ledger would later refuse with CS05079 or CS05094. Without plain bytes live, those grants retain their specific diagnostic. INSERT SELECT and DML subquery sources reserve the same grant in memory. An INSERT SELECT also reserves its materialized result and the input rows copied for insertion. Unordered sequence projection streams without retaining inputs.
     /// A plain INSERT SELECT of two non-null INT columns charges about 272 bytes per source row (about 246,700 rows at the default grant),
     /// while a grouped or scalar aggregate that materializes the same input charges about 136 bytes per source row (about 493,400 rows before group and output state).
@@ -72,6 +76,16 @@ public sealed class SqlDatabaseEngineOptions
     /// min(16384, (min(StatementMemoryBudget, Int32.MaxValue) - 32768) / 16 - 8192), and each build row's decoded record plus 152 B of chunk overhead must fit one quarter of the grant.
     /// CTAS publishes only after all copying succeeds.</remarks>
     public long StatementMemoryBudget { get; set; } = 64L * 1024 * 1024;
+
+    // A grant too small to hold an ordinary statement's tree still has to parse the statement
+    // that execution then refuses, so the parse allowance has a floor.
+    internal const long MinimumParseMemoryLimit = 1024 * 1024;
+
+    internal SqlQueryParserOptions CreateParserOptions() => new()
+    {
+        ExpressionNestingLimit = ExpressionNestingLimit,
+        ParseMemoryLimit = Math.Max(StatementMemoryBudget, MinimumParseMemoryLimit),
+    };
 
     /// <summary>Gets or sets a dedicated spill directory. File engines default to RootPath/.cohesion-temp;
     /// an override must remain below RootPath, with a first segment no database could take (a leading dot is safe) and without

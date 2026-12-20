@@ -52,6 +52,7 @@ public sealed partial class SqlSortSpillConformanceTests
             builder.Options.StatementTempSpaceQuota = temp ? 67108864 : null;
             if (temp) { builder.Options.TempDirectory = Path.Combine(_root, "text-" + grant); }
             await using var engine = await builder.BuildAsync();
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
             if (wide)
             {

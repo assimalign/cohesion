@@ -285,6 +285,7 @@ public sealed class SqlDmlSourcePlanningTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("dml-hash-budget", new() { StatementMemoryBudget = 1024 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "t", "s" })

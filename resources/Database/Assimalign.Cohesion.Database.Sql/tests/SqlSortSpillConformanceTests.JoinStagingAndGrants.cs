@@ -224,6 +224,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         long budget = shape == "FULL" ? 262144 : 1048576;
         await using var engine = await CreateFix2("reservations", budget, quota: shape == "collector" ? 134217728 : null);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         if (shape == "staged") { await SeedFix2(session, 3000, 128); }
         else

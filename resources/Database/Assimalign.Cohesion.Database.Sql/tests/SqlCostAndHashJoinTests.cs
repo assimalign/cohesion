@@ -87,6 +87,7 @@ public sealed class SqlCostAndHashJoinTests
         static async Task<long> RunAsync(long budget, bool refuse)
         {
             await using var engine = SqlDatabaseEngine.Create("hash-shared-grant", new() { StatementMemoryBudget = budget });
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             foreach (string table in new[] { "a", "b", "c" })
@@ -128,6 +129,7 @@ public sealed class SqlCostAndHashJoinTests
     public async Task ExecuteAsync_PaddedCharacterPayload_ShouldCountRetainedStorage()
     {
         await using var engine = SqlDatabaseEngine.Create("hash-char-memory", new() { StatementMemoryBudget = 20_000 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "l", "r" })
@@ -182,6 +184,7 @@ public sealed class SqlCostAndHashJoinTests
     public async Task ExecuteAsync_AllNullHashKeys_ShouldAvoidRetainedRows()
     {
         await using var engine = SqlDatabaseEngine.Create("hash-nulls", new() { StatementMemoryBudget = 13544 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "l", "r" })
@@ -304,6 +307,7 @@ public sealed class SqlCostAndHashJoinTests
     public async Task ExecuteAsync_HashBuildExceedsBudget_ShouldFailWithCodedError()
     {
         await using var engine = SqlDatabaseEngine.Create("hash-budget", new() { StatementMemoryBudget = 1024 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "l", "r" })

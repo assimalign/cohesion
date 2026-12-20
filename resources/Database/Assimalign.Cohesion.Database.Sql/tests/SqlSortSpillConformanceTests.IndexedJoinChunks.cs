@@ -246,6 +246,7 @@ public sealed partial class SqlSortSpillConformanceTests
         // Arrange
         await using var reference = SqlDatabaseEngine.Create("fix-skew-reference", new());
         await using var engine = await Create("fix-skew", 262144);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var a = await (await reference.CreateDatabaseAsync("db")).CreateSessionAsync();
         await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         foreach (var session in new[] { a, b })

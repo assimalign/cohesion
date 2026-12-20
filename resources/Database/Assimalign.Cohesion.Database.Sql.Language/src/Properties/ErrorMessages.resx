@@ -194,6 +194,9 @@
   <data name="NaturalCrossJoin" xml:space="preserve">
     <value>NATURAL CROSS JOIN is not valid join syntax.</value>
   </data>
+  <data name="ParseMemoryLimit" xml:space="preserve">
+    <value>Estimated SQL parse memory exceeds the limit of {0} bytes.</value>
+  </data>
   <data name="TargetListLimit" xml:space="preserve">
     <value>A target list can have at most {0} entries; this expansion reaches {1} entries.</value>
   </data>

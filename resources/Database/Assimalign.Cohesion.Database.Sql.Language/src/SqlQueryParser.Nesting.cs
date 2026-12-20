@@ -289,7 +289,7 @@ public sealed partial class SqlQueryParser
     }
 
     /// <summary>
-    /// Reports <c>CS00006</c>, or <c>CS00007</c> for a thread out of stack, and consumes the rest
+    /// Reports <c>CS00006</c>, or <c>CS00007</c> for a thread out of stack, and abandons the rest
     /// of the statement, so every rule still on the stack meets the end of the text and returns
     /// without parsing further. What those rules report on the way out is dropped at the end of
     /// <see cref="ParseCore"/>.
@@ -310,10 +310,9 @@ public sealed partial class SqlQueryParser
             Location = DiagnosticLocation.Absolute,
         });
 
-        if (!IsAtEnd(ref lexer))
-        {
-            ConsumeRemaining(ref lexer);
-        }
+        lexer = default;
+        lexer.MoveNext();
+        _lastTokenEnd = _sourceText.Length;
     }
 
     /// <summary>

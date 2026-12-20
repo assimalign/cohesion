@@ -152,6 +152,7 @@ public sealed partial class SqlSelectMemoryTests
         builder.Options.StatementMemoryBudget = budget;
         builder.Functions.Add(new MemoryRandomFunction());
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string statement in setup) { await session.ExecuteAsync(statement, cancellationToken: CancellationToken.None); }
@@ -238,6 +239,7 @@ public sealed partial class SqlSelectMemoryTests
             builder.Options.StatementMemoryBudget = budget;
             builder.Functions.Add(SqlScalarFunction.Create("spelling", (string value) => ++calls % 2 == 1 ? "a" : value));
             await using var engine = await builder.BuildAsync(CancellationToken.None);
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await session.ExecuteAsync("CREATE TABLE t(note TEXT)", cancellationToken: CancellationToken.None);

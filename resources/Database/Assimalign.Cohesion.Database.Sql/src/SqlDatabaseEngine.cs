@@ -126,7 +126,7 @@ public sealed class SqlDatabaseEngine : DatabaseEngine
 
         // Captured once, already validated by CreateUncomposed: a later change to the options
         // object never changes what the running engine accepts.
-        _parserOptions = new SqlQueryParserOptions { ExpressionNestingLimit = options.ExpressionNestingLimit };
+        _parserOptions = options.CreateParserOptions();
 
         // Resolve the storage strategy at creation: the engine is operational from
         // the moment the constructor returns (create → use → dispose; no start).

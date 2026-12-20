@@ -34,6 +34,7 @@ public sealed partial class SqlSortSpillConformanceTests
         width.ShouldBeGreaterThan(0);
         var calls = new List<long>();
         await using var engine = await CreateFix2("fix3-staged", budget, calls);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT,k INT,note TEXT)");
         await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0, 201).Select(i => $"({i},{(i == 200 ? 0 : i + 1)},'{new string('x', i == 200 ? width : 1000)}')")));
