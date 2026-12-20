@@ -120,6 +120,26 @@ public sealed partial class SqlFunctionExtensibilityTests
         ordered.Select(row => row[0]).ShouldBe(["c", "b", "a"]);
     }
 
+    [Fact(DisplayName = "Cohesion Test [SqlEngine] - A later ANYELEMENT argument can resolve a computed alternative")]
+    public async Task Plan_PolymorphicAlternative_ShouldUseAnyTypedElement()
+    {
+        // Arrange
+        await using var engine = await BuildAsync(functions => functions.Add(new FirstOfFunction()));
+        await using var session = await SessionAsync(engine);
+
+        // Act
+        var failure = await Should.ThrowAsync<DatabaseException>(() => RowsAsync(session,
+            "SELECT COALESCE(ROUND(first_of(NULL,NULL),1),2)"));
+        var rows = await RowsAsync(session, """
+            SELECT COALESCE(ROUND(first_of(NULL,1.0),1),2),
+                   COALESCE(ROUND(first_of(1.0,NULL::NUMERIC),1),2)
+            """);
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02080");
+        rows.ShouldBe([[2m, 2m]]);
+    }
+
     /// <summary>
     /// A nest of calls that need their arguments' types to choose an overload or type a polymorphic
     /// result types each argument once per level and remembers each level, so planning time grows

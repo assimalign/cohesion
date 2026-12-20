@@ -192,25 +192,26 @@ public sealed class SqlCommonTypeInferenceTests
         Convert.ToDecimal(rows.ShouldHaveSingleItem().ShouldHaveSingleItem(), System.Globalization.CultureInfo.InvariantCulture).ShouldBe(1m);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: Null-typed derived columns and ordering aliases keep row-time behavior (#1788)")]
-    [InlineData("SELECT COALESCE(v,0) FROM (SELECT id,unproved_result(id,NULL) AS v FROM t) q", "CS02011")]
-    [InlineData("SELECT unproved_result(id,NULL) AS v FROM t ORDER BY COALESCE(v,0)", "CS02011")]
-    public async Task Execute_NullTypedColumnWithValue_ShouldFailAtRow(string sql, string code)
+    [Theory(DisplayName = "Cohesion Test [Sql] - CASE rejects unresolved application values in skipped branches through columns and aliases")]
+    [InlineData("SELECT CASE WHEN TRUE THEN 0 ELSE v END FROM (SELECT id,unproved_result(id,NULL) AS v FROM t) q")]
+    [InlineData("SELECT unproved_result(id,NULL) AS v FROM t ORDER BY CASE WHEN TRUE THEN 0 ELSE v END")]
+    [InlineData("SELECT CASE WHEN TRUE THEN 0 ELSE v END FROM (SELECT ROUND(unproved_result(id,NULL)) AS v FROM t) q")]
+    [InlineData("SELECT CASE WHEN TRUE THEN 0 ELSE MAX(v) END FROM (SELECT unproved_result(id,NULL) AS v FROM t) q")]
+    [InlineData("SELECT CASE WHEN TRUE THEN 0 ELSE NULLIF(1,v) END FROM (SELECT unproved_result(id,NULL) AS v FROM t) q")]
+    public async Task Plan_UnresolvedApplicationColumn_ShouldRefuseSkippedBranch(string sql)
     {
-        // Arrange: empty input demonstrates acceptance before any runtime value exists.
+        // Arrange
         var builder = SqlDatabaseEngine.CreateBuilder("common-derived");
         builder.Functions.Add(new HashUnprovedResultFunction(true));
         await using var engine = await builder.BuildAsync();
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT)");
-        (await Read(session, null, sql)).ShouldBeEmpty();
-        await session.ExecuteAsync("INSERT INTO t VALUES(1),(500)");
 
         // Act
         var failure = await Should.ThrowAsync<DatabaseException>(() => Read(session, null, sql));
 
         // Assert
-        failure.Diagnostics[0].Code.ShouldBe(code);
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02080");
     }
 
     [Fact(DisplayName = "Cohesion Test [Sql] - CASE/COALESCE: widening a folded parameter retains its provenance (#1788)")]

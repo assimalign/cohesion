@@ -1209,8 +1209,8 @@ Null-typed columns/casts/calls, unconstrained NUMERIC, parameters and compound
 expressions have no proof and retain CS05067 on refusal. No bound is inferred from a
 pseudo-type's Null storage marker. A derived Null-typed column can hold values: a
 CALLED ON NULL INPUT ANYELEMENT function can return a value when all polymorphic arguments
-are NULL. Even concrete derived metadata is insufficient: a typed NULL argument can
-give that call BIGINT metadata while it returns text. CASE, COALESCE, GREATEST and LEAST
+are NULL. A typed NULL can give that call BIGINT metadata. Numeric projection
+normalization rejects a nonnumeric result with CS02011. CASE, COALESCE, GREATEST and LEAST
 enforce the resolved numeric type at each expression boundary, including calls over
 grouping slots. SUM/AVG bounds and MIN/MAX families accept a column only
 from checked table storage; an explicit outer cast can establish a checked type. The
@@ -10970,19 +10970,14 @@ refuse with CS02080 before rows. Parameter types come from their values: NULL is
 so an application polymorphic result depending only on NULL parameters remains unresolved.
 An explicit parameter CAST resolves its type independently of its value (PostgreSQL
 parse_coerce.c:2505-2514 refuses unknown polymorphic input with 42804).
-Only Declared pseudo results create function refusal sources: application functions use that
-rule. Scalar built-ins with pseudo-type results use Builtin. For an unknown
-result, the source check follows their ANYELEMENT parameters, rather than their names, and
-native MIN/MAX arguments while retaining the native extrema result-slot exemption.
-COLLATE, NULLIF's first operand, unary signs, nested alternatives and completed grouping
-slots preserve the check within an expression. A window call checks its function in
-the scope that binds the window arguments.
-Scalar subqueries, derived-table/view/CTE columns and output aliases are query boundaries:
-their Null-typed values can adopt the common type and fail its conversion at a row.
-Integer arithmetic and ROUND, FLOOR, CEIL, CEILING, POWER and MOD type an unresolved
-application polymorphic operand by their own rules, so its value can fail the common-type
-conversion at a row with CS02011; PostgreSQL refuses the inner call with 42804.
-The NULL forms, including native MIN/MAX result slots, retain their existing behavior.
+The scope caches an unresolved-result flag with the selected overload and result type.
+A declared polymorphic application result sets it when none of its ANYELEMENT
+arguments has a type. Native MIN/MAX and scalar built-ins can have ordinary unknown
+results. Computed expressions inherit the flag from their inputs even when their own
+result rule supplies a concrete type. Grouping and window slots use their source scope,
+and projections carry the flag into ordering aliases, scalar subquery slots and the
+columns of derived tables, CTEs and views. A stored view recovers it on rebind.
+The common-type resolver checks the flag during planning, including skipped branches.
 Alternative coercion uses the same tree in IndexPredicate and Table contexts, preserving
 structural partial-index proofs for ON CONFLICT, SELECT and joins. It does not call the
 application-cast validation path. Signed literals fold only when binding produced a constant;

@@ -336,13 +336,12 @@ public sealed partial class SqlSortSpillConformanceTests
         session.LastStatementMetrics!.PeakHashMemoryBytes.ShouldBeLessThanOrEqualTo(1048576);
     }
 
-    [Theory(DisplayName = "Cohesion Test [Sql] - Hash proof: concrete derived metadata does not enforce a runtime value family (#1789)")]
+    [Theory(DisplayName = "Cohesion Test [Sql] - Hash proof: derived application results must match numeric metadata (#1789)")]
     [InlineData("SUM")]
     [InlineData("MAX")]
     public async Task ExecuteAsync_HashDerivedConcreteMetadata_ShouldRefuseUnprovedFamily(string aggregate)
     {
-        // Arrange: a typed NULL gives a polymorphic call BIGINT metadata while its
-        // NULL-input contract still permits text. Derived metadata supplies no proof.
+        // Arrange. The application returns text for id 500 despite the typed BIGINT NULL.
         var logs = new[] { new List<long>(), new List<long>() };
         var builders = new[] { SqlDatabaseEngine.CreateBuilder("family-original"), SqlDatabaseEngine.CreateBuilder("family-spill") };
         builders[1].Options.TempDirectory = Path.Combine(_root, ".derived-family");
@@ -358,10 +357,10 @@ public sealed partial class SqlSortSpillConformanceTests
         await using var b = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await Seed(a, 800); await Seed(b, 800);
         const string input = "(SELECT id,unproved_result(id,CAST(NULL AS BIGINT)) AS v FROM t) q";
-        await using (var sample = (DatabaseResultSet)await a.ExecuteAsync("SELECT v FROM " + input + " WHERE id=500"))
-        { sample.Columns[0].Type.ShouldBe(DatabaseType.Int64); (await Rows(sample)).ShouldHaveSingleItem().Cells[0].ShouldBe(new string('x',100)); }
-        // SQ-CT1 refuses an unresolved polymorphic alternative while planning.
-        // The proof stays conservative for the typed-NULL witness above.
+        string sql = "SELECT stamp(id)," + aggregate + "(v) FROM " + input + " GROUP BY stamp(id)";
+        var invalid = await Should.ThrowAsync<DatabaseException>(() =>
+            a.ExecuteAsync("SELECT v FROM " + input + " WHERE id=500").AsTask());
+        invalid.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02011");
         foreach (var session in new[] { a, b })
         {
             var conversion = await Should.ThrowAsync<DatabaseException>(async () =>
@@ -371,8 +370,12 @@ public sealed partial class SqlSortSpillConformanceTests
                 await Rows(sample);
             });
             conversion.Diagnostics[0].Code.ShouldBe("CS02080");
+            var mismatch = await Should.ThrowAsync<DatabaseException>(() => session.ExecuteAsync(sql).AsTask());
+            mismatch.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS02011");
+
+            // Keep the memory admission check independent of the invalid result.
+            await session.ExecuteAsync("DELETE FROM t WHERE id=500");
         }
-        string sql = "SELECT stamp(id)," + aggregate + "(v) FROM " + input + " GROUP BY stamp(id)";
 
         // Act
         var left = await Should.ThrowAsync<DatabaseException>(async () => await a.ExecuteAsync(sql));
