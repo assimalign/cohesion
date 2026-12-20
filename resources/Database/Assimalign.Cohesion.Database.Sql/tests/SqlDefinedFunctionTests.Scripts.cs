@@ -75,8 +75,10 @@ public sealed partial class SqlDefinedFunctionTests
         finally { if (Directory.Exists(root)) { Directory.Delete(root, true); } }
     }
 
-    [Fact(DisplayName = "Cohesion Test [SqlEngine] - Declared scripts converge at every durable crash point without replaying data")]
-    public async Task BuildAsync_CrashAtEveryWrite_ShouldConvergeWithoutDuplicateInsert()
+    [Theory(DisplayName = "Cohesion Test [SqlEngine] - Declared scripts converge at every durable crash point without replaying data")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BuildAsync_CrashAtEveryWrite_ShouldConvergeWithoutDuplicateInsert(bool supplied)
     {
         // Arrange: start with an existing, empty database so every recorded point can reopen.
         var storage = new CrashCaptureSqlStorageStrategy();
@@ -85,14 +87,14 @@ public sealed partial class SqlDefinedFunctionTests
         await using (var engine = await seed.BuildAsync()) { await engine.CreateDatabaseAsync("functions"); }
         storage = storage.CaptureDurableImages();
         using var recording = storage.RecordCrashPoints();
-        await using (var first = await ScriptBuilder(storage).BuildAsync()) { }
+        await using (var first = await ScriptBuilder(storage, supplied: supplied).BuildAsync()) { }
         recording.Dispose();
         recording.Count.ShouldBeGreaterThan(10);
         // Act + Assert: replay each physical durability boundary, including catalog reservations,
         // logical data commit before catalog receipt, index publication, and final marker writes.
         for (int point = 0; point < recording.Count; point++)
         {
-            await using var reopened = await ScriptBuilder(recording.Open(point)).BuildAsync();
+            await using var reopened = await ScriptBuilder(recording.Open(point), supplied: supplied).BuildAsync();
             var database = await reopened.OpenDatabaseAsync("functions");
             await using var session = await database.CreateSessionAsync();
             (await RowsAsync(session, "SELECT inc(n), id FROM items")).ShouldBe([[4, 1]], $"crash point {point}");
@@ -258,12 +260,21 @@ public sealed partial class SqlDefinedFunctionTests
     }
 
     private static SqlDatabaseEngineBuilder ScriptBuilder(CrashCaptureSqlStorageStrategy? storage = null, string? root = null,
-        string sql = scriptSql, SqlProvisioningMode mode = SqlProvisioningMode.Apply)
+        string sql = scriptSql, SqlProvisioningMode mode = SqlProvisioningMode.Apply, bool supplied = false)
     {
         var builder = SqlDatabaseEngine.CreateBuilder("sql-script");
         if (storage is not null) { builder.Options.StorageStrategy = storage; }
         if (root is not null) { builder.Options.RootPath = root; }
-        builder.AddDatabase("functions", database => { database.Provisioning = mode; database.Schema(schema => schema.Table<ScriptRow>("typed_rows", table => table.Key(row => row.Id))); database.Script("001", sql); });
+        builder.AddDatabase("functions", database =>
+        {
+            database.Provisioning = mode;
+            database.Schema(schema => schema.Table<ScriptRow>("typed_rows", table => table.Key(row => row.Id)));
+            if (supplied)
+            {
+                database.Scripts((_, _, _) => ValueTask.FromResult<System.Collections.Generic.IReadOnlyList<SqlScript>>([new("001", sql)]));
+            }
+            else { database.Script("001", sql); }
+        });
         return builder;
     }
 }

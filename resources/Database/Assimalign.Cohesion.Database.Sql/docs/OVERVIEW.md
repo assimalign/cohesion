@@ -208,11 +208,17 @@ shared storage, with DDL flowing through this assembly's relational Catalog comp
 - **SQL definitions and declared scripts (E4)** — database-local SQL functions use the same
   bound expression evaluator and scalar ABI as registered functions. SQL domains share type
   resolution and write enforcement with registered domains. Canonical definitions, dependencies,
-  ownership, script receipts and table reclamation intents persist in the catalog (format 40). A builder's named scripts run
-  inline after its typed schema, in declaration order, and resume at committed statement
-  boundaries after a crash. Checksums prohibit edits to an applied name; Verify checks receipts;
-  an unchanged script-set hash and catalog generation skip reconciliation in constant time.
-  See DESIGN.md, "SQL-defined functions, domains and declared scripts (E4)".
+  ownership, script receipts and table reclamation intents persist in the catalog (format 50).
+  Declare fixed SQL with `database.Script(name, sql)` or compute scripts from database state
+  with `database.Scripts(supply)`. Build calls each supplier after opening the database and
+  before applying the typed schema or running any script. Use the borrowed session for reads
+  only. The engine closes it when the callback finishes. The receipt list includes earlier
+  builds' scripts in ordinal name order. An incomplete receipt can have zero committed statements.
+  Each returned list runs at the supplier's position among static scripts. Build checks the
+  expanded declaration before execution. Apply runs scripts inline after the typed schema.
+  Returning the same name and body resumes after the committed prefix. Verify invokes suppliers
+  and checks completed receipts without running scripts. Only static declarations use the
+  constant-time script-set marker. See [Supplying scripts during the engine build](DESIGN.md#supplying-scripts-during-the-engine-build).
 - **Typed rows** — rows encode with the shared self-describing tuple codec,
   prefixed by the owning table's object id (tables share one record space and
   scans filter by it).

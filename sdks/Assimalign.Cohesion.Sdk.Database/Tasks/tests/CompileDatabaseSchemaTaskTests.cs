@@ -17,18 +17,23 @@ namespace Assimalign.Cohesion.Sdk.Database.Tests;
 
 public partial class CompileDatabaseSchemaTaskTests
 {
-    [Fact(DisplayName = "Cohesion Test [Sdk.Database] - Runtime scripts cannot silently disappear from a typed schema artifact")]
-    public void Execute_RuntimeScript_ShouldRefuseIncompleteArtifact()
+    [Theory(DisplayName = "Cohesion Test [Sdk.Database] - Runtime scripts cannot silently disappear from a typed schema artifact")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Execute_RuntimeScript_ShouldRefuseIncompleteArtifact(bool supplied)
     {
         // Arrange
         using var directory = new TemporaryDirectory();
         string sourcePath = directory.File("Schema.cs");
-        File.WriteAllText(sourcePath, """
+        string declaration = supplied
+            ? "database.Scripts((session, receipts, token) => System.Threading.Tasks.ValueTask.FromResult<System.Collections.Generic.IReadOnlyList<SqlScript>>([]));"
+            : """database.Script("001", "CREATE FUNCTION answer() RETURNS INT RETURN 42");""";
+        File.WriteAllText(sourcePath, $$"""
             using Assimalign.Cohesion.Database.Sql;
             var builder = SqlDatabaseEngine.CreateBuilder("app");
             builder.AddDatabase("app", database => {
                 database.Schema(schema => schema.Table<Row>("rows", table => table.Key(row => row.Id)));
-                database.Script("001", "CREATE FUNCTION answer() RETURNS INT RETURN 42");
+                {{declaration}}
             });
             public sealed class Row { public int Id { get; set; } }
             """);

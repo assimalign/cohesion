@@ -161,6 +161,23 @@ internal static class Program
     private static int _passed;
     private static int _failed;
 
+    private static async Task RunScriptsAsync()
+    {
+        await using var engine = await SqlDatabaseEngine.CreateBuilder("aot-scripts")
+            .AddDatabase("scripts", database => database
+                .Script("create", "CREATE TABLE items (id INT)")
+                .Scripts(static async (session, receipts, token) =>
+                {
+                    Check("supplier sees no earlier receipts", receipts.Count, 0);
+                    Check("supplier can read", await RowsAsync(session, "SELECT 1", token), [[1L]]);
+                    return [new SqlScript("insert", "INSERT INTO items VALUES (42)")];
+                }))
+            .BuildAsync();
+        var database = await engine.OpenDatabaseAsync("scripts");
+        await using var session = await database.CreateSessionAsync();
+        Check("supplied script follows static script", await RowsAsync(session, "SELECT id FROM items"), [[42]]);
+    }
+
     private static async Task<int> Main()
     {
         Console.WriteLine($"aot={!RuntimeFeature.IsDynamicCodeSupported} os={Environment.OSVersion.VersionString}");
@@ -174,6 +191,7 @@ internal static class Program
             }
 
             await listener.DisposeAsync();
+            await RunScriptsAsync();
             await RunJointMigrationAsync();
             await RunTempSpaceAsync();
             await RunSpilledOrderAsync();
