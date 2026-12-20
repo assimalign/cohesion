@@ -132,6 +132,7 @@ public sealed partial class SqlSelectMemoryTests
             builder.Options.StatementMemoryBudget = budget;
             builder.Functions.Add(SqlScalarFunction.Create("record_value", (long value) => value));
             await using var engine = await builder.BuildAsync(CancellationToken.None);
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await Setup(session);
@@ -161,6 +162,7 @@ public sealed partial class SqlSelectMemoryTests
         var builder = SqlDatabaseEngine.CreateBuilder("bounded-groups");
         builder.Options.StatementMemoryBudget = 8192;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE TABLE t(k INT)", cancellationToken: CancellationToken.None);
@@ -273,6 +275,7 @@ public sealed partial class SqlSelectMemoryTests
         if (temp) { builder.Options.TempDirectory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ctas-pins-" + Guid.NewGuid().ToString("N")); }
         builder.Options.StatementMemoryBudget = 8192;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await session.ExecuteAsync("CREATE SEQUENCE s", cancellationToken: CancellationToken.None);

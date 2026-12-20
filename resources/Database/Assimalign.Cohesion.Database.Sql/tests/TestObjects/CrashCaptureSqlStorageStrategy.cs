@@ -89,9 +89,9 @@ internal sealed class CrashCaptureSqlStorageStrategy : SqlStorageStrategy
         lock (_sync) { _live[Key(databaseName, false)].Data.WriteStarting = observer; }
     }
 
-    internal int JournalFlushes(string databaseName)
+    internal int JournalFlushes(string databaseName, bool catalog = false)
     {
-        lock (_sync) { return _live[Key(databaseName, false)].Journal.FlushCount; }
+        lock (_sync) { return _live[Key(databaseName, catalog)].Journal.FlushCount; }
     }
 
     internal long PageWrites(string databaseName)

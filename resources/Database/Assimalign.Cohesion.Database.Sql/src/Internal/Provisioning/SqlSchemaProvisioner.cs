@@ -10,7 +10,7 @@ using Assimalign.Cohesion.Database.Sql.Schema;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
-using Assimalign.Cohesion.Database.Sql.Language.Internal;
+using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -189,7 +189,7 @@ internal sealed partial class SqlSchemaProvisioner
             try
             {
                 ValidateAdhocIndexDependencies(plan);
-                script = SqlMigrationScriptGenerator.Generate(renderedPlan, current);
+                script = SqlMigrationScriptGenerator.GenerateForJointPublication(renderedPlan, current);
             }
             catch (DatabaseException refusal) { throw PlanningRefusal(schema, renderedPlan.Operations.Count, refusal); }
             // All entry points prepare the complete target before one catalog commit.
@@ -384,31 +384,25 @@ internal sealed partial class SqlSchemaProvisioner
     /// <exception cref="DatabaseException">The declared type does not resolve, or its storage type is not the column's.</exception>
     internal static DatabaseTypeInfo ResolveColumnType(CompiledSchemaColumn column, SqlTypeCatalog types, out string? domain)
     {
-        Schema.Internal.SqlMigrationLowering.RefuseUnsupportedColumn(column);
-        domain = null;
-        if (column.CustomType is not { } declared)
-        {
-            return new DatabaseTypeInfo(column.Type, column.MaxLength, column.Precision,
-                SqlTypeModifiers.NormalizeScale(column.Type, column.Precision, column.Scale));
-        }
+        // The catalog knows spatial names for mismatch diagnostics. Portable scripts
+        // describe those unsupported storage types as unknown.
+        return SqlMigrationLowering.ResolveColumnType(column, out domain, ResolveDeclared, SqlType.NameOf);
 
-        if (types.Resolve(declared, out string? error) is not { } type)
+        (DatabaseTypeInfo Storage, string? Domain) ResolveDeclared(string declared)
         {
-            throw error is not null
-                ? DatabaseException.CreateEngineFailure(SqlProvisioningCodes.PolicyRefused, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerResolveColumnTypeDatabase, column.Name, declared, error))
-                : SqlEvaluationException.UnknownType(declared, string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ColumnSubject, column.Name));
-        }
+            // Only the live catalog can reject unknown names and enums, report modifier
+            // errors, and supply a registered domain's spelling and effective bounds.
+            if (types.Resolve(declared, out string? error) is not { } type)
+            {
+                throw error is not null
+                    ? DatabaseException.CreateEngineFailure(SqlProvisioningCodes.PolicyRefused, string.Format(
+                        CultureInfo.CurrentCulture, ErrorMessages.ProvisionerResolveColumnTypeDatabase, column.Name, declared, error))
+                    : SqlEvaluationException.UnknownType(declared, string.Format(CultureInfo.CurrentCulture, ErrorMessages.ColumnSubject, column.Name));
+            }
 
-        if (type.Enum is not null) { throw new SqlPlanningException("CS05057", ErrorMessages.EnumColumnUnsupported); }
-        if (type.Storage.Type != column.Type &&
-            !(type.Storage.Type == DatabaseType.Character && column.Type == DatabaseType.String))
-        {
-            throw DatabaseException.CreateEngineFailure(SqlExecutionException.DatatypeMismatchCode,
-                string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.ProvisionerResolveColumnTypeDatabase2, column.Name, declared, SqlType.NameOf(type.Storage.Type), SqlType.NameOf(column.Type)));
+            if (type.Enum is not null) { throw new SqlPlanningException("CS05057", ErrorMessages.EnumColumnUnsupported); }
+            return (type.Storage, type.IsDomain ? type.Name : null);
         }
-
-        domain = type.IsDomain ? type.Name : null;
-        return type.Storage;
     }
 
     /// <summary>
@@ -930,23 +924,7 @@ internal sealed partial class SqlSchemaProvisioner
     // DEFAULT NULL is stored as absence by the DDL planner. Every other supported
     // DEFAULT is one literal, rendered from its parsed node rather than pasted SQL.
     internal static string? CanonicalDefault(string? declared)
-    {
-        if (declared is null)
-        {
-            return null;
-        }
-
-        var expression = SqlPersistedExpression.ParseDeclaration(declared, new SqlQueryParserOptions());
-        SqlSequenceExecution.RefusePersisted(expression);
-        if (!SqlPersistedExpression.IsDefaultLiteral(expression))
-        {
-            throw new SqlExecutionException(SqlProvisioningCodes.PolicyRefused, ErrorMessages.ProvisionerCanonicalDefaultDatabase);
-        }
-
-        return expression is SqlLiteralExpression { LiteralType: SqlLiteralType.Null }
-            ? null
-            : SqlPersistedExpression.Canonicalize(expression, ErrorMessages.CompiledDefaultSubject);
-    }
+        => SqlMigrationDefaultLiteral.CanonicalDefault(declared);
 
     /// <summary>
     /// Reconstructs a live CHECK's compiled text: the desired schema's own spelling when it is

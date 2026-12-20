@@ -53,6 +53,7 @@ public sealed partial class SqlSequenceSessionTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("second-pass", new() { StatementMemoryBudget = 8192 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await Exec(session, "CREATE SEQUENCE s");
@@ -85,6 +86,7 @@ public sealed partial class SqlSequenceSessionTests
         // Arrange: deferral retains the existing full source, including its wide cell's 64 B entry.
         // An ordinary projection keeps only its two narrow outputs. No retention changes.
         await using var engine = SqlDatabaseEngine.Create("second-pass", new() { StatementMemoryBudget = budget });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var db = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await db.CreateSessionAsync(CancellationToken.None);
         await Exec(session, "CREATE SEQUENCE s");

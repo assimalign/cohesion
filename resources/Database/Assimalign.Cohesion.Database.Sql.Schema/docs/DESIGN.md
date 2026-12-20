@@ -230,8 +230,8 @@ the underlying storage of a declared custom type. A mismatch reports `Unsupporte
 at the column's `defaultLiteral` path. The validator and SQL planner share the mapping in
 `Sql.Language/shared/Types/SqlTypedLiteral.cs`. The engine retains all other checks, including
 syntax, the single-literal requirement, conversion and column bounds, before touching any file.
-Compiled `DefaultSql` stays literal-only. Supporting DDL expressions requires both migration
-writers to render them and awaits shared lowering (#1860, #1861) and the API review.
+Compiled `DefaultSql` accepts literal defaults only. SQL expression defaults, identity and
+generated expressions belong to SQL DDL.
 Custom CLR domain structs have no implicit
 value conversion; declare their defaults through `DefaultSql`. Both verbs compose with
 `Column(selector, sqlType)`, a domain, a key and an index without changing column order.
@@ -432,35 +432,48 @@ complete diagnostics of its `DatabaseException` cause, including source spans. T
 can add application context. Planner policy refusals carry CS03105 and incompatible plan
 payloads or source hashes carry CS03106.
 
-## Shared ALTER COLUMN lowering (#1756)
+## Shared migration lowering
 
-Database.Sql compiles `shared/MigrationLowering` and Sql.Language's shared Types module;
-Sdk.Database.Tasks also compiles the shared Defaults module. The validator and both ALTER
-writers use the same scalar expression reader in Sql.Language's Types module. Stateless helpers
-own ALTER COLUMN phase order, rewrite classification, declared type/identifier text and portable
-payload/type refusals. DEFAULT admission shares scalar-carrier, literal-only and persisted-sequence
-checks, with the normal declaration nesting limit and the higher ceiling for its grouping guard.
-The engine binding preserves its diagnostic carriers and literal tree round trip. The SDK binding
-raises `DatabaseException` with SQL diagnostics and checks a render fixed point after ceiling
-reparsing. It preserves engine message text. Both consumers parse forward and rollback step text at the ceiling.
-The SDK uses the shared source without an engine reference. The guard checks every
-schema shared module for static classes, const fields, expression-bodied static properties,
-locks, events, constructors and module initializers, plus explicit consumer opt-ins.
+Database.Sql and Sdk.Database.Tasks compile `shared/MigrationLowering` and Sql.Language's
+shared Types module. Sql.Schema and Sdk.Database.Tasks also compile the shared Defaults
+module for typed literal rendering. The SDK has no engine reference. Each consumer binds
+the diagnostic resources in its own assembly.
+
+`SqlMigrationLowering` owns ALTER COLUMN phase order, rewrite classification, identifier
+and type text, and the column definition used by the engine for CREATE TABLE, ADD COLUMN
+and full ALTER COLUMN statements. The type resolver checks member storage and normalizes
+built-in modifiers. Portable scripts validate domain names and use the declared metadata.
+The engine supplies a live catalog lookup for domain identity, bounds and catalog errors.
+Domain registration and portable scripts use the same rules for native names.
+
+The validator and both ALTER writers use Sql.Language's scalar expression reader.
+`SqlMigrationDefaultLiteral` checks the declaration at the normal nesting limit and its
+parenthesized form at the higher ceiling. It checks for sequence operations before requiring
+a single literal, optionally negated for numbers. The persisted-node walk and literal test
+also serve engine binding and planning. The engine verifies a literal tree round trip.
+The SDK raises `DatabaseException` with SQL diagnostics and verifies a render fixed point
+after reparsing. Both consumers parse forward and rollback step text at the ceiling.
+The shared-source guard checks module statelessness and explicit consumer opt-ins.
 
 Physical rewrites remove an existing default, emit TYPE without reverse compensation, restore
 the declared default and change nullability last. Compatible facets keep the full-definition
-statement; a separate default change follows it. Defaults compare canonical literals, preserving
+statement. A separate default change follows it. Defaults compare canonical literals, preserving
 absent/NULL equivalence. Domains render with their declared names and effective metadata.
-In a full definition, forward and rollback statements double-quote a type named `TYPE` in any
-case, preserving its spelling. The other action words cannot name a type.
-Only an engine validates registrations, casts and stored values. The golden corpus pins forward/compensation SQL
-and refusals, plus non-ALTER DDL using the shared type/identifier renderer. SDK files contain
+In a full ALTER COLUMN definition, forward and rollback statements double-quote a type named
+`TYPE` in any case, preserving its spelling. The other action words cannot name a type.
+
+Before emitting TYPE, both script writers check assignment using only built-in casts.
+The rule compares storage types. It uses a domain's base type and ignores changes to facets.
+It accepts identical storage and implicit or assignment casts. For two arrays it checks
+the element types. An array can also convert to TEXT or CHAR. Compiled schemas exclude arrays.
+Without an assignment path the writers report `CS02064`. They cannot supply a conversion
+expression. Joint publication checks the engine's catalog during preparation, so it can
+accept a change that requires an application cast. The engine validates stored values.
+
+The golden corpus pins forward and compensation SQL, refusals and non-ALTER DDL
+using the shared type and identifier renderer. SDK files contain
 forward statements only and explain joint typed publication in their header (#1778).
 Applied-history rollback classification remains an engine responsibility before rendering (#1779).
-Separate engine helpers remain in use for CREATE/ADD and reconciliation; removing those copies is tracked by #1861.
-Structural checks fail on any change to the compared traversal and domain-name bodies, and compare
-the traversal helpers' full parameter lists, including defaults. DEFAULT-reader and type-resolution
-checks compare sampled inputs and the corpus spellings.
 
 ## Temporal default text and schema identity (#1422)
 

@@ -62,6 +62,7 @@ public sealed partial class SqlSortSpillConformanceTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("copy-no-temp", new() { StatementMemoryBudget = 262144 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)");
         await session.ExecuteAsync("INSERT INTO t VALUES" + string.Join(',', Enumerable.Range(0, 113).Select(i => $"({i},'{new string('x',1024)}')")));

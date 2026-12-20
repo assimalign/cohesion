@@ -157,6 +157,7 @@ public sealed class SqlLateralExecutionTests
         async Task<long> Run(long grant, bool fits)
         {
             await using var engine = SqlDatabaseEngine.Create("boundary", new() { StatementMemoryBudget = grant });
+            TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
             var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
             await using var session = await database.CreateSessionAsync(CancellationToken.None);
             await Seed(session);

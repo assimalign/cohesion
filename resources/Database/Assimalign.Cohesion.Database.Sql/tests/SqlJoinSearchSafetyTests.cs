@@ -30,6 +30,7 @@ public sealed class SqlJoinSearchSafetyTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-small-build", new() { StatementMemoryBudget = 20_000 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "a", "b", "c" })
@@ -254,6 +255,7 @@ public sealed class SqlJoinSearchSafetyTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-bushy-width", new() { StatementMemoryBudget = budget });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "a", "b", "c", "d" })
@@ -299,6 +301,7 @@ public sealed class SqlJoinSearchSafetyTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("search-build-prefix", new() { StatementMemoryBudget = 11_032 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("app", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         foreach (string table in new[] { "a", "b", "c" })

@@ -98,6 +98,7 @@ public sealed partial class SqlCatalog
     private readonly object _sync = new();
     private ulong _nextObjectId = 1;
     private ulong _ddlGeneration;
+    private long _pendingReservationLsn;
     private SqlCatalogSnapshot? _snapshot;
     private int _recordSpaceFormatVersion;
     private Collation _defaultCollation = Collation.Binary;
@@ -346,6 +347,7 @@ public sealed partial class SqlCatalog
             lock (_sync)
             {
                 ThrowIfOffline();
+                if (_pendingReservationLsn != 0) { ConfirmReservation(); }
                 return _ddlGeneration;
             }
         }
@@ -1604,7 +1606,8 @@ public sealed partial class SqlCatalog
         bool reservationOnly = false,
         string? actualObject = null,
         bool createsObject = false,
-        IReadOnlyList<string>? parameterTypes = null)
+        IReadOnlyList<string>? parameterTypes = null,
+        bool awaitDurability = true)
     {
         if (_ddlGeneration == ulong.MaxValue)
         {
@@ -1626,7 +1629,8 @@ public sealed partial class SqlCatalog
         {
             script = StageScript(transaction, CreateScriptReceipt(publication, generation, actualObject!, createsObject, reservationOnly, parameterTypes));
         }
-        transaction.Commit();
+        transaction.Commit(awaitDurability);
+        _pendingReservationLsn = awaitDurability ? 0 : _storage.WriteAheadJournal.LastLsn;
         if (script is not null)
         {
             _scripts[script.Value.Name] = script;
@@ -2376,6 +2380,28 @@ public sealed partial class SqlCatalog
         return ReserveTableCoreAsync(schema, name, columns, primaryKeyColumns, constraints, owner, owningSchema, cancellationToken, publication);
     }
 
+    // Only the executor can guarantee a following owner reservation or publication.
+    // Public reservations, script receipts and CTAS abandonment intents stand alone.
+    internal ValueTask<SqlCatalogTable> ReserveStatementTableAsync(string schema, string name,
+        IReadOnlyList<SqlCatalogColumn> columns, IReadOnlyList<string>? primaryKeyColumns,
+        IReadOnlyList<SqlCatalogConstraint> constraints, string? owningSchema,
+        SqlCatalogScriptPublication? publication, CancellationToken cancellationToken)
+        => ReserveTableCoreAsync(schema, name, columns, primaryKeyColumns, constraints,
+            owningSchema is null ? DatabaseObjectOwner.Adhoc : DatabaseObjectOwner.Schema, owningSchema,
+            cancellationToken, publication, awaitDurability: publication is not null);
+
+    // A failed statement still consumes its identity. A reader of the public durable
+    // generation must also wait if it gets here before the next catalog commit.
+    internal void ConfirmReservation()
+    {
+        lock (_sync)
+        {
+            if (_pendingReservationLsn == 0 || _storage.IsOffline) { return; }
+            _storage.ConfirmDdlCommit(_pendingReservationLsn);
+            _pendingReservationLsn = 0;
+        }
+    }
+
     private ValueTask<SqlCatalogTable> ReserveTableCoreAsync(
         string schema,
         string name,
@@ -2386,7 +2412,8 @@ public sealed partial class SqlCatalog
         string? owningSchema,
         CancellationToken cancellationToken,
         SqlCatalogScriptPublication? publication,
-        bool prepareOwner = false)
+        bool prepareOwner = false,
+        bool awaitDurability = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -2404,15 +2431,14 @@ public sealed partial class SqlCatalog
             ValidateColumns(schema, name, columns, primaryKeyColumns);
             var table = new SqlCatalogTable(_nextObjectId, schema, name, columns, primaryKeyColumns, owner, owningSchema, constraints);
             ValidateConstraints(table);
-            // Persist the identity before physical trees are created. A crash can
-            // leave unused trees, but can never reuse their identity for a table.
             // Refuse an unstorable definition before reserving an owner or evaluating CTAS.
             _ = EncodeTable(table);
             using var checkpointAdmission10 = TransactionCheckpointInterlock.ForStorage(_storage).Enter("SqlCatalog", owner: unchecked((long)table.ObjectId), cancellationToken: cancellationToken, waitForAdmission: false);
             using var transaction = _storage.BeginTransaction("SqlCatalog", unchecked((long)table.ObjectId));
             var intent = prepareOwner ? _storage.InsertRow(transaction, table.ObjectId,
                 SqlReclamationRecord.Encode(table.ObjectId, schema, name)) : ((PageId PageId, int SlotIndex)?)null;
-            CommitCatalogChange(transaction, checked(_nextObjectId + 1), publication, reservationOnly: true, actualObject: SqlObjectIdentity.Table(schema, name));
+            CommitCatalogChange(transaction, checked(_nextObjectId + 1), publication, reservationOnly: true,
+                actualObject: SqlObjectIdentity.Table(schema, name), awaitDurability: awaitDurability);
             if (intent is { } location)
             {
                 _pendingReclamations.Add(table.ObjectId, new SqlReclamationIntent(location.PageId, location.SlotIndex));

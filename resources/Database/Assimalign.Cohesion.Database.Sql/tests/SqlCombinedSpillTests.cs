@@ -100,6 +100,7 @@ public sealed partial class SqlCombinedSpillTests : IDisposable
         if (zeroQuota) { builder.Options.StatementTempSpaceQuota = 0; }
         builder.Functions.Add(SqlScalarFunction.Create("tap", (long value) => { calls.Add(value); return value; }));
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db");
         await using var session = await database.CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT)");

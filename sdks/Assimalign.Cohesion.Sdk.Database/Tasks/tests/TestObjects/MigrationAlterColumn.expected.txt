@@ -6554,3 +6554,9 @@ ddl-index-quote"name
 Refused: Cannot render SQL migration operation 'AddIndex' for 'quote"name.quote"name': Schema identifier 'quote"name' contains a null character or embedded double quote unsupported by the SQL dialect.
 ddl-constraint-quote"name
 Refused: Cannot render SQL migration operation 'AddConstraint' for 'quote"name.quote"name': Schema identifier 'quote"name' contains a null character or embedded double quote unsupported by the SQL dialect.
+boolean-to-date
+Refused: Cannot render SQL migration operation 'AlterColumn' for 'Orders.Value': A generated migration cannot change column 'Value' from BOOLEAN to DATE. No built-in assignment cast applies, and the migration cannot supply a conversion. Add and populate a replacement column in stages. For a SQL-managed table, you can also write a SQL step to convert the values.
+domain-to-date
+Refused: Cannot render SQL migration operation 'AlterColumn' for 'Orders.Value': A generated migration cannot change column 'Value' from order_flag (BOOLEAN) to DATE. No built-in assignment cast applies, and the migration cannot supply a conversion. Add and populate a replacement column in stages. For a SQL-managed table, you can also write a SQL step to convert the values.
+text-to-int
+Refused: Cannot render SQL migration operation 'AlterColumn' for 'Orders.Value': A generated migration cannot change column 'Value' from TEXT to INT. No built-in assignment cast applies, and the migration cannot supply a conversion. Add and populate a replacement column in stages. For a SQL-managed table, you can also write a SQL step to convert the values.

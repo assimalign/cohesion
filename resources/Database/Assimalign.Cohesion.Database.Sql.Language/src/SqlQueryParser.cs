@@ -26,19 +26,21 @@ public sealed partial class SqlQueryParser : QueryParser
     /// </param>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="SqlQueryParserOptions.ExpressionNestingLimit"/> is outside
-    /// <see cref="SqlQueryParserOptions.MinimumExpressionNestingLimit"/>..<see cref="SqlQueryParserOptions.MaximumExpressionNestingLimit"/>.
+    /// <see cref="SqlQueryParserOptions.MinimumExpressionNestingLimit"/>..<see cref="SqlQueryParserOptions.MaximumExpressionNestingLimit"/>,
+    /// or <see cref="SqlQueryParserOptions.ParseMemoryLimit"/> is not positive.
     /// </exception>
     public SqlQueryParser(SqlQueryParserOptions? options = null)
         : base(options ??= new SqlQueryParserOptions())
     {
         _nestingLimit = SqlQueryParserOptions.Validate(options.ExpressionNestingLimit, nameof(options));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.ParseMemoryLimit, nameof(options));
+        _parseMemoryLimit = options.ParseMemoryLimit;
     }
 
     /// <inheritdoc />
     protected override QueryLanguageProfile Profile => SqlLanguageProfile.Instance;
 
-    /// <inheritdoc />
-    protected override QueryStatement ParseCore(TokenLexer lexer, ReadOnlySpan<char> query)
+    private QueryStatement ParseStatement(TokenLexer lexer, ReadOnlySpan<char> query)
     {
         _sourceText = query.ToString();
         _sawSemicolon = false;
@@ -56,6 +58,8 @@ public sealed partial class SqlQueryParser : QueryParser
         _jsonExistenceOperatorPositions?.Clear();
         _implicitAlias = null;
         _parseDiagnostics.Clear();
+        _checkedDiagnostics = 0;
+        _furthestDiagnosticEnd = 0;
 
         // Defer whole-text diagnostics until the bounded parse completes. A refused target
         // list must not allocate preflight strings, locations or errors for its abandoned tail.
@@ -202,6 +206,15 @@ public sealed partial class SqlQueryParser : QueryParser
             ConsumeRemaining(ref lexer);
         }
 
+        // The grammar can leave a suffix (for example the fourth part of a
+        // column name). Account for it before the deferred checks, preserving
+        // the original cursor for the usual trailing-token diagnostic.
+        if (!IsAtEnd(ref lexer))
+        {
+            var remainder = lexer;
+            ConsumeRemaining(ref remainder);
+        }
+
         bool hasUnsupportedClause = false;
         string unsupportedClause = string.Empty;
         Location unsupportedLocation = null!;
@@ -209,9 +222,16 @@ public sealed partial class SqlQueryParser : QueryParser
         {
             // Keep lexical diagnostics first, as before. During parsing the skipped-construct
             // guard cannot see the deferred scan, so remove its duplicate at that scan's span.
+            if (NestingExceeded)
+            {
+                // The abandoned suffix must never grow the capability scan's scope stack.
+                int stop = _parseDiagnostics[_nestingDiagnostic].Start!.Value;
+                preflightLexer = new TokenLexer(query[..stop], Profile.ToLexerOptions());
+            }
             var syntaxDiagnostics = _parseDiagnostics.ToArray();
             Diagnostic? nestingDiagnostic = _nestingDiagnostic < 0 ? null : syntaxDiagnostics[_nestingDiagnostic];
             _parseDiagnostics.Clear();
+            _checkedDiagnostics = 0;
             RejectLexicalErrors(preflightLexer);
             int lexicalCount = _parseDiagnostics.Count;
             bool copyQuery = expression is SqlCopyToExpression && PositionCopyQueryScan(ref preflightLexer);
@@ -265,12 +285,6 @@ public sealed partial class SqlQueryParser : QueryParser
         if (!hasUnsupportedClause || lexer.Current.Position < unsupportedLocation.Start)
         {
             RejectTrailingTokens(ref lexer, expression);
-        }
-
-        // Consume the rest only to retain terminator tracking.
-        if (!IsAtEnd(ref lexer))
-        {
-            ConsumeRemaining(ref lexer);
         }
 
         // A character outside the dialect has no meaning, so the statement keeps only its
@@ -330,7 +344,7 @@ public sealed partial class SqlQueryParser : QueryParser
         }
 
         // Check for semicolon terminator
-        if (!_sawSemicolon && _targetListDiagnostic < 0)
+        if (!_sawSemicolon && _targetListDiagnostic < 0 && !NestingExceeded)
         {
             statement.AddDiagnostic(new Diagnostic
             {
@@ -362,6 +376,8 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private string _sourceText = string.Empty;
     private readonly List<Diagnostic> _parseDiagnostics = [];
+    private int _checkedDiagnostics;
+    private int _furthestDiagnosticEnd;
 
     // The last implicit (AS-less) table alias and the offset of the token after it. A
     // leftover token at that offset usually means a misspelled keyword was read as the
@@ -650,6 +666,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private void AddSyntaxDiagnostic(int start, int end, string message, string code = "CS00003")
     {
+        if (!NestingExceeded && _targetListDiagnostic < 0) { Charge(128 + StringBytes(message.Length), start, end); }
         _parseDiagnostics.Add(new Diagnostic
         {
             Code = code,
@@ -669,6 +686,18 @@ public sealed partial class SqlQueryParser : QueryParser
     /// </summary>
     private bool HasErrorAt(int position)
     {
+        // Recovery appends diagnostics as it advances. Empty rows, missing items
+        // and duplicate options must not rescan every earlier error at each comma.
+        while (_checkedDiagnostics < _parseDiagnostics.Count)
+        {
+            var next = _parseDiagnostics[_checkedDiagnostics++];
+            if (next.Start is int start)
+            {
+                _furthestDiagnosticEnd = Math.Max(_furthestDiagnosticEnd, Math.Max(next.End ?? start, start + 1));
+            }
+        }
+        if (position >= _furthestDiagnosticEnd) { return false; }
+
         foreach (var diagnostic in _parseDiagnostics)
         {
             if (diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Start is int start &&
@@ -707,7 +736,7 @@ public sealed partial class SqlQueryParser : QueryParser
             return;
         }
 
-        if (Advance(ref lexer) && !HasErrorAt(lexer.Current.Position))
+        if (AdvancePastComments(ref lexer) && !HasErrorAt(lexer.Current.Position))
         {
             AddSyntaxDiagnostic(ref lexer,
                 string.Format(System.Globalization.CultureInfo.CurrentCulture, ErrorMessages.QueryParserRejectTrailingTokensVoid2, DescribeToken(ref lexer)));
@@ -1089,7 +1118,9 @@ public sealed partial class SqlQueryParser : QueryParser
         HashSet<string>? cteNames = null;
         string? pendingExecutionClause = null;
         Location? pendingExecutionLocation = null;
-        string? previousToken = null;
+        // Keep token slices into the source. Even an invalid suffix can contain
+        // millions of name parts. Only materialize text and locations on a hit.
+        ReadOnlySpan<char> previousToken = default;
         string? firstToken = null;
         bool insertValues = false;
         int dmlScalarIndex = 0;
@@ -1099,8 +1130,7 @@ public sealed partial class SqlQueryParser : QueryParser
         bool returning = false;
         bool onConflictUpdate = false;
         bool inFrom = false;
-        var fromScopes = new Stack<bool>();
-        var callNames = new Stack<string?>();
+        var scopes = new Stack<(bool InFrom, bool Listagg)>();
         bool closedListagg = false;
         int previousPosition = 0;
 
@@ -1114,7 +1144,7 @@ public sealed partial class SqlQueryParser : QueryParser
             }
 
             if (lexer.Current.Type == TokenType.Semicolon ||
-                copyQuery && lexer.Current.Type == TokenType.RightParen && fromScopes.Count == 0)
+                copyQuery && lexer.Current.Type == TokenType.RightParen && scopes.Count == 0)
             {
                 break;
             }
@@ -1128,7 +1158,7 @@ public sealed partial class SqlQueryParser : QueryParser
                 continue;
             }
 
-            string token = CurrentText(ref lexer);
+            var token = lexer.Current.Value;
             if (firstToken is null && token.Equals("EXPLAIN", StringComparison.OrdinalIgnoreCase))
             {
                 explainPrefix = true;
@@ -1139,9 +1169,9 @@ public sealed partial class SqlQueryParser : QueryParser
                 explainPrefix = false;
                 continue;
             }
-            firstToken ??= token == "(" ? "SELECT" : token;
+            firstToken ??= token is "(" ? "SELECT" : token.ToString();
             if (queryFunctionBody && (IsKeyword(ref lexer, "RETURN") ||
-                IsWord(ref lexer, "ATOMIC") && string.Equals(previousToken, "BEGIN", StringComparison.OrdinalIgnoreCase)))
+                IsWord(ref lexer, "ATOMIC") && previousToken.Equals("BEGIN", StringComparison.OrdinalIgnoreCase)))
             {
                 // A parsed query body owns its SELECT, including nested SELECTs.
                 firstToken = "SELECT";
@@ -1149,21 +1179,21 @@ public sealed partial class SqlQueryParser : QueryParser
             // Namespace words stay contextual. Their dedicated grammar owns the complete
             // clause gate and named exclusions, including CASCADE/RESTRICT independently
             // of the referential-action capabilities.
-            if (IsWord(ref lexer, "SCHEMA") && previousToken == firstToken &&
+            if (IsWord(ref lexer, "SCHEMA") && previousToken.SequenceEqual(firstToken) &&
                 (firstToken.Equals("CREATE", StringComparison.OrdinalIgnoreCase) || firstToken.Equals("DROP", StringComparison.OrdinalIgnoreCase)))
             {
                 clause = string.Empty;
                 location = null!;
                 return false;
             }
-            if (IsWord(ref lexer, "SEQUENCE") && previousToken == firstToken &&
+            if (IsWord(ref lexer, "SEQUENCE") && previousToken.SequenceEqual(firstToken) &&
                 (firstToken.ToUpperInvariant() is "CREATE" or "ALTER" or "DROP"))
             { clause = string.Empty; location = null!; return false; }
             createTable |= firstToken.Equals("CREATE", StringComparison.OrdinalIgnoreCase) && IsKeyword(ref lexer, "TABLE");
             createIndex |= firstToken.Equals("CREATE", StringComparison.OrdinalIgnoreCase) &&
                 previousToken is "CREATE" or "UNIQUE" && IsKeyword(ref lexer, "INDEX");
             if (firstToken.Equals("CREATE", StringComparison.OrdinalIgnoreCase) &&
-                (IsKeyword(ref lexer, "VIEW") || (createTable && IsKeyword(ref lexer, "AS") && fromScopes.Count == 0)))
+                (IsKeyword(ref lexer, "VIEW") || (createTable && IsKeyword(ref lexer, "AS") && scopes.Count == 0)))
             {
                 // Dedicated DDL parsing checks the header; AS starts the query's scan.
                 while (!IsKeyword(ref lexer, "AS") && lexer.MoveNext())
@@ -1171,28 +1201,28 @@ public sealed partial class SqlQueryParser : QueryParser
                     if (IsKeyword(ref lexer, "AS")) { break; }
                 }
                 firstToken = "SELECT";
-                previousToken = null;
+                previousToken = default;
                 continue;
             }
             // A WITH-prefixed INSERT's SELECT source can change firstToken below. Retain
             // the outer write identity so its RETURNING subqueries still get their own gate.
-            dmlStatement |= fromScopes.Count == 0 &&
+            dmlStatement |= scopes.Count == 0 &&
                 (IsKeyword(ref lexer, "INSERT") || IsKeyword(ref lexer, "UPDATE") || IsKeyword(ref lexer, "DELETE") || IsKeyword(ref lexer, "MERGE"));
-            if (fromScopes.Count == 0 && IsWord(ref lexer, "CONFLICT") &&
-                string.Equals(previousToken, "ON", StringComparison.OrdinalIgnoreCase))
+            if (scopes.Count == 0 && IsWord(ref lexer, "CONFLICT") &&
+                previousToken.Equals("ON", StringComparison.OrdinalIgnoreCase))
             {
                 insertValues = false;
                 inFrom = false;
             }
-            if (fromScopes.Count == 0 && IsKeyword(ref lexer, "UPDATE") &&
-                string.Equals(previousToken, "DO", StringComparison.OrdinalIgnoreCase))
+            if (scopes.Count == 0 && IsKeyword(ref lexer, "UPDATE") &&
+                previousToken.Equals("DO", StringComparison.OrdinalIgnoreCase))
             {
                 onConflictUpdate = true;
                 insertValues = false;
                 dmlWhere = false;
                 inFrom = false;
             }
-            if (fromScopes.Count == 0 && IsKeyword(ref lexer, "RETURNING") && dmlStatement)
+            if (scopes.Count == 0 && IsKeyword(ref lexer, "RETURNING") && dmlStatement)
             {
                 returning = true;
                 onConflictUpdate = false;
@@ -1201,74 +1231,70 @@ public sealed partial class SqlQueryParser : QueryParser
                 inFrom = false;
             }
             if (!returning && IsKeyword(ref lexer, "WITH") &&
-                !(previousToken == ")" && inFrom && FollowsWithOrdinality(lexer)))
+                !(previousToken is ")" && inFrom && FollowsWithOrdinality(lexer)))
             {
                 withStatement = true;
                 inWithDefinitions = true;
             }
-            if (withStatement && !onConflictUpdate && fromScopes.Count == 0 &&
+            if (withStatement && !onConflictUpdate && scopes.Count == 0 &&
                 (IsKeyword(ref lexer, "SELECT") || IsKeyword(ref lexer, "INSERT") ||
                  IsKeyword(ref lexer, "UPDATE") || IsKeyword(ref lexer, "DELETE") || IsKeyword(ref lexer, "MERGE")))
             {
-                firstToken = token;
+                firstToken = token.ToString();
                 inWithDefinitions = false;
             }
-            if (inWithDefinitions && fromScopes.Count == 0 && IsCommonTableNameToken(ref lexer) &&
-                (string.Equals(previousToken, "WITH", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(previousToken, "RECURSIVE", StringComparison.OrdinalIgnoreCase) || previousToken == ","))
+            if (inWithDefinitions && scopes.Count == 0 && IsCommonTableNameToken(ref lexer) &&
+                (previousToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ||
+                 previousToken.Equals("RECURSIVE", StringComparison.OrdinalIgnoreCase) || previousToken is ","))
             {
+                Charge(48 + StringBytes(lexer.Current.Value.Length), lexer.Current.Position, CurrentTokenEnd(ref lexer));
                 (cteNames ??= new(StringComparer.OrdinalIgnoreCase)).Add(CurrentIdentifierText(ref lexer));
             }
             // An adjacent :name in an operand is one rejected parameter form. Its name
             // belongs to syntax parsing even when it spells a clause or function keyword.
-            if (previousToken == ":" && lexer.Current.Position == previousPosition + 1 &&
+            if (previousToken is ":" && lexer.Current.Position == previousPosition + 1 &&
                 lexer.Current.Type is TokenType.Identifier or TokenType.Keyword or TokenType.Function)
             {
                 continue;
             }
-            var tokenLocation = Location.Create(
-                1,
-                1,
-                lexer.Current.Position,
-                lexer.Current.Position + lexer.Current.Value.Length);
 
             if (IsKeyword(ref lexer, "TOP") &&
-                (string.Equals(previousToken, "DELETE", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(previousToken, "UPDATE", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(previousToken, "INSERT", StringComparison.OrdinalIgnoreCase)))
+                (previousToken.Equals("DELETE", StringComparison.OrdinalIgnoreCase) ||
+                 previousToken.Equals("UPDATE", StringComparison.OrdinalIgnoreCase) ||
+                 previousToken.Equals("INSERT", StringComparison.OrdinalIgnoreCase)))
             {
                 clause = "DML TOP";
-                location = tokenLocation;
+                location = TokenLocation(ref lexer);
                 return true;
             }
 
-            if (TryFindUnsupportedSubqueryForm(lexer, firstToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ? "SELECT" : firstToken, previousToken,
+            if (TryFindUnsupportedSubqueryForm(lexer, firstToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ? "SELECT" : firstToken, !previousToken.IsEmpty,
                 insertValues, dmlWhere, returning, onConflictUpdate, out clause) &&
                 !(clause is (updateValueSubqueryClause or insertValueSubqueryClause or "SUBQUERY in CREATE") &&
                     WithinAcceptedScalarQuery(lexer.Current.Position, ref dmlScalarIndex)))
             {
-                location = tokenLocation;
+                location = TokenLocation(ref lexer);
                 return true;
             }
 
             // A VALUES relation inside INSERT ... SELECT has its own expressions and scope.
-            insertValues |= fromScopes.Count == 0 && lexer.Current.Type == TokenType.Keyword &&
+            insertValues |= scopes.Count == 0 && lexer.Current.Type == TokenType.Keyword &&
                 firstToken.Equals("INSERT", StringComparison.OrdinalIgnoreCase) &&
                 token.Equals("VALUES", StringComparison.OrdinalIgnoreCase);
 
             // FROM/USING and WHERE admit read subqueries. SET and VALUES admit their parsed scalar bodies.
-            dmlWhere |= fromScopes.Count == 0 &&
+            dmlWhere |= scopes.Count == 0 &&
                 (IsKeyword(ref lexer, "FROM") && firstToken.Equals("UPDATE", StringComparison.OrdinalIgnoreCase) ||
                  IsKeyword(ref lexer, "USING") && (firstToken.Equals("DELETE", StringComparison.OrdinalIgnoreCase) || firstToken.Equals("MERGE", StringComparison.OrdinalIgnoreCase)));
 
-            dmlWhere |= fromScopes.Count == 0 && IsKeyword(ref lexer, "WHERE") &&
+            dmlWhere |= scopes.Count == 0 && IsKeyword(ref lexer, "WHERE") &&
                 (firstToken.Equals("UPDATE", StringComparison.OrdinalIgnoreCase) || firstToken.Equals("DELETE", StringComparison.OrdinalIgnoreCase) || createIndex);
 
             if (token.Equals("COLLATION", StringComparison.OrdinalIgnoreCase) &&
-                previousToken?.Equals("CREATE", StringComparison.OrdinalIgnoreCase) == true)
+                previousToken.Equals("CREATE", StringComparison.OrdinalIgnoreCase))
             {
                 clause = "user-defined collations (CREATE COLLATION)";
-                location = tokenLocation;
+                location = TokenLocation(ref lexer);
                 return true;
             }
             if (firstToken.Equals("SET", StringComparison.OrdinalIgnoreCase) &&
@@ -1276,21 +1302,19 @@ public sealed partial class SqlQueryParser : QueryParser
                  token.Equals("COLLATE", StringComparison.OrdinalIgnoreCase)))
             {
                 clause = "per-session collation overrides";
-                location = tokenLocation;
+                location = TokenLocation(ref lexer);
                 return true;
             }
             if (token.Equals("FULLTEXT", StringComparison.OrdinalIgnoreCase) &&
-                previousToken?.Equals("CREATE", StringComparison.OrdinalIgnoreCase) == true)
+                previousToken.Equals("CREATE", StringComparison.OrdinalIgnoreCase))
             {
                 clause = "collation-aware full-text indexes";
-                location = tokenLocation;
+                location = TokenLocation(ref lexer);
                 return true;
             }
 
             bool listaggWithin = closedListagg && IsWord(ref lexer, "WITHIN");
-            if (lexer.Current.Type == TokenType.LeftParen) { callNames.Push(previousToken); }
-            closedListagg = lexer.Current.Type == TokenType.RightParen && callNames.Count > 0 &&
-                callNames.Pop() is string closedName && (closedName.Equals("LISTAGG", StringComparison.OrdinalIgnoreCase) || closedName == "\"listagg\"");
+            closedListagg = false;
             if (!listaggWithin && TryGetUnsupportedAggregateClause(lexer, out clause, out int aggregateEnd))
             {
                 location = Location.Create(1, 1, lexer.Current.Position, aggregateEnd);
@@ -1301,62 +1325,62 @@ public sealed partial class SqlQueryParser : QueryParser
             // a window function, while rejecting bare window-function calls too.
             if (pendingExecutionClause is null && IsWindowFunctionCall(lexer))
             {
-                pendingExecutionClause = $"window function {token.ToUpperInvariant()}";
-                pendingExecutionLocation = tokenLocation;
+                pendingExecutionClause = $"window function {token.ToString().ToUpperInvariant()}";
+                pendingExecutionLocation = TokenLocation(ref lexer);
             }
 
             if (IsKeyword(ref lexer, "WITH") && TryPeekToken(lexer, out string withNext, out _) &&
                 withNext.Equals("TIES", StringComparison.OrdinalIgnoreCase) && !WithStartsNamedDefinition(lexer))
             {
                 clause = "WITH TIES";
-                location = tokenLocation;
+                location = TokenLocation(ref lexer);
                 return true;
             }
-            if (withStatement && previousToken == "(" &&
+            if (withStatement && previousToken is "(" &&
                 (IsKeyword(ref lexer, "INSERT") || IsKeyword(ref lexer, "UPDATE") || IsKeyword(ref lexer, "DELETE") || IsKeyword(ref lexer, "MERGE")))
             {
-                clause = $"data-modifying CTE body ({token.ToUpperInvariant()})";
-                location = tokenLocation;
+                clause = $"data-modifying CTE body ({token.ToString().ToUpperInvariant()})";
+                location = TokenLocation(ref lexer);
                 return true;
             }
-            if (inWithDefinitions && fromScopes.Count == 0 && (IsWord(ref lexer, "MATERIALIZED") && previousToken?.Equals("AS", StringComparison.OrdinalIgnoreCase) == true ||
-                IsWord(ref lexer, "NOT") && previousToken?.Equals("AS", StringComparison.OrdinalIgnoreCase) == true &&
+            if (inWithDefinitions && scopes.Count == 0 && (IsWord(ref lexer, "MATERIALIZED") && previousToken.Equals("AS", StringComparison.OrdinalIgnoreCase) ||
+                IsWord(ref lexer, "NOT") && previousToken.Equals("AS", StringComparison.OrdinalIgnoreCase) &&
                 TryPeekToken(lexer, out string materialized, out _) && materialized.Equals("MATERIALIZED", StringComparison.OrdinalIgnoreCase)))
             {
                 clause = "[NOT] MATERIALIZED";
-                location = tokenLocation;
+                location = TokenLocation(ref lexer);
                 return true;
             }
-            if (inWithDefinitions && fromScopes.Count == 0 && previousToken == ")" && (IsWord(ref lexer, "SEARCH") || IsWord(ref lexer, "CYCLE")))
+            if (inWithDefinitions && scopes.Count == 0 && previousToken is ")" && (IsWord(ref lexer, "SEARCH") || IsWord(ref lexer, "CYCLE")))
             {
                 clause = "SEARCH/CYCLE";
-                location = tokenLocation;
+                location = TokenLocation(ref lexer);
                 return true;
             }
-            if (IsKeyword(ref lexer, "WITH") && previousToken == "(")
+            if (IsKeyword(ref lexer, "WITH") && previousToken is "(")
             {
                 clause = "WITH inside a subquery or derived table";
-                location = tokenLocation;
+                location = TokenLocation(ref lexer);
                 return true;
             }
 
             if (lexer.Current.Type == TokenType.Keyword)
             {
                 bool cteIdentifier = cteNames?.Contains(CurrentIdentifierText(ref lexer)) == true && IsCommonTableNameToken(ref lexer) &&
-                    !(IsKeyword(ref lexer, "RECURSIVE") && string.Equals(previousToken, "WITH", StringComparison.OrdinalIgnoreCase)) &&
-                    (inWithDefinitions && fromScopes.Count == 0 &&
-                        (string.Equals(previousToken, "WITH", StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(previousToken, "RECURSIVE", StringComparison.OrdinalIgnoreCase) || previousToken == ",") ||
-                     string.Equals(previousToken, "FROM", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(previousToken, "USING", StringComparison.OrdinalIgnoreCase) &&
-                        fromScopes.Count == 0 && (firstToken.Equals("DELETE", StringComparison.OrdinalIgnoreCase) || firstToken.Equals("MERGE", StringComparison.OrdinalIgnoreCase)) ||
-                     string.Equals(previousToken, "JOIN", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(previousToken, "AS", StringComparison.OrdinalIgnoreCase) ||
-                     inFrom && previousToken == "," || previousToken == "." ||
+                    !(IsKeyword(ref lexer, "RECURSIVE") && previousToken.Equals("WITH", StringComparison.OrdinalIgnoreCase)) &&
+                    (inWithDefinitions && scopes.Count == 0 &&
+                        (previousToken.Equals("WITH", StringComparison.OrdinalIgnoreCase) ||
+                         previousToken.Equals("RECURSIVE", StringComparison.OrdinalIgnoreCase) || previousToken is ",") ||
+                     previousToken.Equals("FROM", StringComparison.OrdinalIgnoreCase) ||
+                     previousToken.Equals("USING", StringComparison.OrdinalIgnoreCase) &&
+                        scopes.Count == 0 && (firstToken.Equals("DELETE", StringComparison.OrdinalIgnoreCase) || firstToken.Equals("MERGE", StringComparison.OrdinalIgnoreCase)) ||
+                     previousToken.Equals("JOIN", StringComparison.OrdinalIgnoreCase) ||
+                     previousToken.Equals("AS", StringComparison.OrdinalIgnoreCase) ||
+                     inFrom && previousToken is "," || previousToken is "." ||
                      TryPeekToken(lexer, out string qualifierDot, out _) && qualifierDot == ".");
                 if (TryGetUnsupportedClause(token, out clause) && !Supports(clause) && !cteIdentifier)
                 {
-                    location = tokenLocation;
+                    location = TokenLocation(ref lexer);
                     return true;
                 }
 
@@ -1367,17 +1391,26 @@ public sealed partial class SqlQueryParser : QueryParser
             // cannot be mistaken for a derived relation (#1109).
             if (lexer.Current.Type == TokenType.LeftParen)
             {
-                fromScopes.Push(inFrom);
+                // Only LISTAGG needs the call name after the matching close. Retain a
+                // flag and charge each increase in stack capacity once, including for
+                // tokens the grammar skipped during recovery.
+                if (scopes.Count == scopes.Capacity)
+                {
+                    long growth = scopes.Count == 0 ? 24 + 4 * 2 : 2L * scopes.Count;
+                    Charge(growth, lexer.Current.Position, CurrentTokenEnd(ref lexer));
+                }
+                scopes.Push((inFrom, previousToken.Equals("LISTAGG", StringComparison.OrdinalIgnoreCase) ||
+                    previousToken is "\"listagg\""));
                 inFrom = false;
             }
-            else if (lexer.Current.Type == TokenType.RightParen && fromScopes.Count > 0)
+            else if (lexer.Current.Type == TokenType.RightParen && scopes.Count > 0)
             {
-                inFrom = fromScopes.Pop();
+                (inFrom, closedListagg) = scopes.Pop();
             }
             else if (lexer.Current.Type == TokenType.Keyword)
             {
                 if (token.Equals("FROM", StringComparison.OrdinalIgnoreCase) ||
-                    token.Equals("USING", StringComparison.OrdinalIgnoreCase) && fromScopes.Count == 0 && (firstToken.Equals("DELETE", StringComparison.OrdinalIgnoreCase) || firstToken.Equals("MERGE", StringComparison.OrdinalIgnoreCase))) { inFrom = true; }
+                    token.Equals("USING", StringComparison.OrdinalIgnoreCase) && scopes.Count == 0 && (firstToken.Equals("DELETE", StringComparison.OrdinalIgnoreCase) || firstToken.Equals("MERGE", StringComparison.OrdinalIgnoreCase))) { inFrom = true; }
                 else if (token.Equals("WHEN", StringComparison.OrdinalIgnoreCase) ||
                     token.Equals("ON", StringComparison.OrdinalIgnoreCase) && firstToken.Equals("MERGE", StringComparison.OrdinalIgnoreCase) ||
                     token.Equals("WHERE", StringComparison.OrdinalIgnoreCase) ||
@@ -1406,7 +1439,10 @@ public sealed partial class SqlQueryParser : QueryParser
         return false;
     }
 
-    private static bool TryGetUnsupportedClause(string token, out string clause)
+    private static Location TokenLocation(ref TokenLexer lexer)
+        => Location.Create(1, 1, lexer.Current.Position, CurrentTokenEnd(ref lexer));
+
+    private static bool TryGetUnsupportedClause(ReadOnlySpan<char> token, out string clause)
         => SqlUnsupportedVocabulary.TryGetClause(token, out clause);
 
     private static bool IsUnsupportedClauseStart(string token) =>
@@ -1441,6 +1477,7 @@ public sealed partial class SqlQueryParser : QueryParser
 
     private void TrackToken(ref TokenLexer lexer)
     {
+        ChargeToken(ref lexer);
         if (lexer.Current.Type != TokenType.Eof)
         {
             _lastTokenEnd = lexer.Current.Position + lexer.Current.Value.Length;

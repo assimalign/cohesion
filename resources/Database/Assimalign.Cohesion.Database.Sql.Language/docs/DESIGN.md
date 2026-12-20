@@ -28,8 +28,9 @@ predicates and the latter can order rows.
 
 SQL uses the shared non-virtual QueryParser.Parse template. The model supplies protected
 grammar core; the base constructs the profile lexer and runs analyzers.
-SQL retains source before grammar work and stamps the root text before returning from ParseCore,
-including empty and diagnostic-only expressions. Analyzers now read that text, matching OQL
+SQL checks the cost of a source copy before grammar work. If the copy exceeds the parse
+limit, the refusal carries empty text. Otherwise ParseCore stamps the retained text on
+the root, including empty and diagnostic-only expressions. Analyzers read that text, matching OQL
 and GQL; SQL keeps its existing caller-managed threading policy.
 The [Language audit](../../Assimalign.Cohesion.Database.Language/docs/DESIGN.md#parser-and-analyzer-type-shape-audit-1264)
 records the constructor, options and analyzer decisions. Grammar, diagnostics and conformance
@@ -1300,6 +1301,27 @@ output (the rule is in [DIALECT.md](DIALECT.md#persisted-definitions-are-canonic
   thread with little stack left gets `InsufficientExecutionStackException`, never an
   overflow. The text of a tree within the ceiling parses under every limit at least
   as deep as the tree, the limit of the parser that built it included.
+
+## Parse memory limit
+
+`SqlQueryParser` captures the positive `ParseMemoryLimit` in bytes (default 64 MiB)
+and starts a fresh allowance for each statement. The estimate models retained x64
+storage. It includes the UTF-16 source copy, a fixed root cost and token-based costs
+for nodes, locations and strings. Expression and row lists charge growth in published
+array capacity and any wrappers around their items, such as an ORDER BY key.
+Short lists charge an exact array. Nested queries and SQL/JSON rewrites also
+charge the query roots they create.
+
+Lookahead borrows tokens. The parser accounts for any unread suffix before the
+deferred checks run. The clause scan compares slices of the source and creates a
+location only when it finds a diagnostic. It charges its own collections, including
+the peak capacity of one stack holding two flags per open parenthesis.
+
+A charge past the remaining allowance unwinds the grammar immediately. The caller
+receives `CS05114` at the crossing token and no partial syntax tree. A nesting
+refusal limits the deferred scans to the prefix before the crossing token, so
+parentheses in the abandoned suffix cannot grow the stack. See the
+[statement sizes and engine options](DIALECT.md#parse-memory-limit).
 
 ## Expression nesting limit (#1151)
 

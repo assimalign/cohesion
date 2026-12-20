@@ -16,7 +16,7 @@ public sealed partial class SqlQueryParser
         if (IsWord(ref lexer, "OR"))
         {
             var scan = lexer;
-            Advance(ref scan);
+            AdvancePastComments(ref scan);
             if (IsWord(ref scan, "IGNORE") || scan.Current.Type == TokenType.Function &&
                 scan.Current.Value.Equals("REPLACE", System.StringComparison.OrdinalIgnoreCase))
             {
@@ -91,7 +91,7 @@ public sealed partial class SqlQueryParser
     {
         if (!IsWord(ref lexer, "ON")) { return null; }
         var scan = lexer;
-        Advance(ref scan);
+        AdvancePastComments(ref scan);
         if (IsWord(ref scan, "DUPLICATE"))
         {
             RequireSkippedConstruct(lexer.Current.Position, scan.Current.Position + scan.Current.Value.Length,
@@ -112,12 +112,12 @@ public sealed partial class SqlQueryParser
             kind = SqlOnConflictTargetKind.Columns;
             // Inference accepts plain names only. Recognize the complete excluded form once.
             scan = lexer;
-            Advance(ref scan);
+            AdvancePastComments(ref scan);
             while (IsNameToken(ref scan))
             {
-                Advance(ref scan);
+                AdvancePastComments(ref scan);
                 if (scan.Current.Type != TokenType.Comma) { break; }
-                Advance(ref scan);
+                AdvancePastComments(ref scan);
             }
             if (scan.Current.Type is not (TokenType.RightParen or TokenType.Comma or TokenType.Semicolon) && !IsAtEnd(ref scan))
             {
@@ -201,12 +201,12 @@ public sealed partial class SqlQueryParser
     {
         var rows = new SqlSyntaxList<SqlSyntaxList<SqlExpression>>.Builder();
 
-        rows.Add(ParseSingleValueRow(ref lexer, SubqueryContext.InsertValue));
-
-        while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
+        while (true)
         {
-            Advance(ref lexer);
+            ChargeListEntry(ref lexer, rows.Count);
             rows.Add(ParseSingleValueRow(ref lexer, SubqueryContext.InsertValue));
+            if (lexer.Current.Type != TokenType.Comma) { break; }
+            Advance(ref lexer);
         }
 
         return rows.Build();
@@ -231,11 +231,12 @@ public sealed partial class SqlQueryParser
         }
         else
         {
-            values.Add(ParseDefaultableValue(ref lexer, context));
-            while (!IsAtEnd(ref lexer) && lexer.Current.Type == TokenType.Comma)
+            while (true)
             {
-                Advance(ref lexer);
+                ChargeListEntry(ref lexer, values.Count);
                 values.Add(ParseDefaultableValue(ref lexer, context));
+                if (lexer.Current.Type != TokenType.Comma) { break; }
+                Advance(ref lexer);
             }
         }
 

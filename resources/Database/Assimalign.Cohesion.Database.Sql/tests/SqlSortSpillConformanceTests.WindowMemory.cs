@@ -112,6 +112,7 @@ public sealed partial class SqlSortSpillConformanceTests
         builder.Options.StatementMemoryBudget = grant; builder.Options.StatementTempSpaceQuota = 536870912;
         builder.Options.BufferPoolCapacity = 1048576;
         await using var engine = await builder.BuildAsync();
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         await using var session = await (await engine.CreateDatabaseAsync("db")).CreateSessionAsync();
         await session.ExecuteAsync("CREATE TABLE t(id INT,note TEXT)");
         for (int first = 0; first < 32768; first += 128)

@@ -262,6 +262,18 @@ public sealed class SqlStorage : Assimalign.Cohesion.Database.Storage.Storage
         Flush();
     }
 
+    // A deferred bracket already appended its commit record. Preserve the fail-stop
+    // behavior of an inline commit even if a grouped notification itself throws.
+    internal void ConfirmDdlCommit(long lsn)
+    {
+        try { EnsureCommitDurable(lsn); }
+        catch (Exception failure) when (failure is not StorageOfflineException)
+        {
+            TakeOffline(StorageOfflineCause.WriteAheadFlushFailures, nameof(EnsureCommitDurable), failure);
+            throw OfflineError!;
+        }
+    }
+
     private sealed class DebugView
     {
         private readonly global::Assimalign.Cohesion.Database.Sql.Storage.SqlStorage _target;

@@ -35,10 +35,7 @@ public sealed class SqlCatalogCommitFailureTests
         {
             database.CatalogStorage.FlushPendingCommits();
             pending++;
-            if (schemaState || pending == 2)
-            {
-                throw new NotSupportedException("Injected grouped durability wait failure after the commit record.");
-            }
+            throw new NotSupportedException("Injected grouped durability wait failure after the commit record.");
         };
 
         // Act
@@ -55,7 +52,7 @@ public sealed class SqlCatalogCommitFailureTests
         }
 
         // Assert: every session and both file sets are fenced; a retry cannot reuse cached state.
-        pending.ShouldBe(schemaState ? 1 : 2);
+        pending.ShouldBe(1);
         database.IsOffline.ShouldBeTrue();
         database.DataStorage.IsOffline.ShouldBeTrue();
         database.CatalogStorage.IsOffline.ShouldBeTrue();

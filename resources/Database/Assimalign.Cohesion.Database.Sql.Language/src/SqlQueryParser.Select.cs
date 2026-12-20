@@ -102,6 +102,7 @@ public sealed partial class SqlQueryParser
                     break;
                 }
 
+                ChargeListEntry(ref lexer, groupBy.Count);
                 groupBy.Add(ParseGroupingExpression(ref lexer));
                 if (IsAtEnd(ref lexer) || lexer.Current.Type != TokenType.Comma)
                 {
@@ -192,6 +193,7 @@ public sealed partial class SqlQueryParser
             var keys = new SqlSyntaxList<SqlExpression>.Builder();
             do
             {
+                ChargeListEntry(ref lexer, keys.Count);
                 keys.Add(ParseExpression(ref lexer));
                 if (lexer.Current.Type != TokenType.Comma) { break; }
                 Advance(ref lexer);
@@ -633,17 +635,7 @@ public sealed partial class SqlQueryParser
     }
 
     private void AddUnsupportedSurfaceDiagnostic(int start, int end, string message)
-    {
-        _parseDiagnostics.Add(new Diagnostic
-        {
-            Code = "CK00001",
-            Message = message,
-            Start = start,
-            End = end,
-            Severity = DiagnosticSeverity.Error,
-            Location = DiagnosticLocation.Absolute,
-        });
-    }
+        => AddSyntaxDiagnostic(start, end, message, "CK00001");
 
     private SqlJoinType? TryParseJoinType(ref TokenLexer lexer)
     {
@@ -728,8 +720,10 @@ public sealed partial class SqlQueryParser
         }
     }
 
-    private SqlOrderByColumn ParseOrderByColumn(ref TokenLexer lexer, bool aggregateInput = false, bool locateDistinctOnKey = false)
+    private SqlOrderByColumn ParseOrderByColumn(ref TokenLexer lexer, int count, bool aggregateInput = false, bool locateDistinctOnKey = false)
     {
+        // SqlOrderByColumn wraps the expression in query, aggregate and window ordering.
+        ChargeListEntry(ref lexer, count, itemBytes: 32);
         var first = lexer;
         var expr = aggregateInput ? ParseOperand(ref lexer, OperandRule.Expression) : ParseExpression(ref lexer);
         if (locateDistinctOnKey && expr is SqlCollateExpression collate)

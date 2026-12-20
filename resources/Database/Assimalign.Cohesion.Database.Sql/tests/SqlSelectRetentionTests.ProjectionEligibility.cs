@@ -130,6 +130,7 @@ public sealed partial class SqlSelectRetentionTests
         var builder = SqlDatabaseEngine.CreateBuilder("retention-table-as");
         builder.Options.StatementMemoryBudget = 4096;
         await using var engine = await builder.BuildAsync(CancellationToken.None);
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await Execute(session, "CREATE TABLE t(k INT)");

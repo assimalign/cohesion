@@ -119,7 +119,7 @@ public sealed class SqlExpressionDepthTests
 
     /// <summary>
     /// A chain of AND (or OR) terms is one n-ary node, PostgreSQL's shape: it costs one level of
-    /// the limit however long it is, so 10,000 and the hostile 200,000 terms both parse.
+    /// the nesting limit however long it is. Give the 200,000-term tree enough parse memory.
     /// </summary>
     /// <param name="keyword">The chain's operator.</param>
     /// <param name="terms">How many comparisons the chain joins.</param>
@@ -133,9 +133,12 @@ public sealed class SqlExpressionDepthTests
     {
         // Arrange
         string predicate = string.Join($" {keyword} ", Enumerable.Range(1, terms).Select(term => $"id = {Number(term)}"));
+        var options = new SqlQueryParserOptions();
+        if (terms == hostile) { options.ParseMemoryLimit = 128L * 1024 * 1024; }
+        var parser = new SqlQueryParser(options);
 
         // Act
-        var statement = Parse($"SELECT id FROM t WHERE {predicate};");
+        var statement = (SqlQueryStatement)parser.Parse($"SELECT id FROM t WHERE {predicate};");
 
         // Assert
         Errors(statement).ShouldBeEmpty();

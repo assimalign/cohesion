@@ -215,6 +215,7 @@ public sealed class SqlFullJoinTests
     {
         // Arrange
         await using var engine = SqlDatabaseEngine.Create("full-budget", new() { StatementMemoryBudget = right == "b" ? 1024 : 8400 });
+        TestObjects.SqlExecutionBudget.UseDefaultParseLimit(engine);
         var database = await engine.CreateDatabaseAsync("db", CancellationToken.None);
         await using var session = await database.CreateSessionAsync(CancellationToken.None);
         await ExecAsync(session, "CREATE TABLE a(id INT); CREATE TABLE b(id INT); CREATE TABLE c(id INT); INSERT INTO c VALUES(1);");

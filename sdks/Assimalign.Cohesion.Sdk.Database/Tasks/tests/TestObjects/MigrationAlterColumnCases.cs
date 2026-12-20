@@ -113,6 +113,16 @@ internal static class MigrationAlterColumnCases
         }
     }
 
+    internal static IEnumerable<(string Name, CompiledSchemaColumn Previous, CompiledSchemaColumn Desired,
+        string From, string To)> AssignmentRefusals()
+    {
+        CompiledSchemaColumn flag = new("Value", DatabaseType.Boolean, true);
+        CompiledSchemaColumn date = new("Value", DatabaseType.Date, true);
+        yield return ("boolean-to-date", flag, date, "BOOLEAN", "DATE");
+        yield return ("domain-to-date", flag with { CustomType = "order_flag" }, date, "order_flag (BOOLEAN)", "DATE");
+        yield return ("text-to-int", new("Value", DatabaseType.String, true), new("Value", DatabaseType.Int32, true), "TEXT", "INT");
+    }
+
     // Raw operations cover payloads and metadata the validated declaration/planner cannot produce.
     internal static IEnumerable<(string Name, SqlSchemaMigrationPlan Plan)> RawPlans()
     {
