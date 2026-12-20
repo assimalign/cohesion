@@ -7,6 +7,7 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 internal static class SqlMigrationLoweringErrorMessages
 {
     internal static string GeneratorRequireMatchingNameFailure => ModelErrorMessages.GeneratorRequireMatchingNameFailure;
+    internal static string MigrationAssignmentCastMissing => ModelErrorMessages.MigrationAssignmentCastMissing;
     internal static string MigrationScriptGeneratorRenderFailure => ModelErrorMessages.MigrationScriptGeneratorRenderFailure;
     internal static string ProvisionerResolveColumnTypeDatabase2 => ModelErrorMessages.ProvisionerResolveColumnTypeDatabase2;
     internal static string RendererDecimalTypeNameDatabase => ModelErrorMessages.RendererDecimalTypeNameDatabase;
