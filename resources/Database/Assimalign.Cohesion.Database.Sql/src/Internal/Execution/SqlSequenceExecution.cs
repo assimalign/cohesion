@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
+using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Transactions;
 
 namespace Assimalign.Cohesion.Database.Sql.Internal;
@@ -274,7 +275,8 @@ internal sealed class SqlSequenceExecution : IDisposable
     internal static string Name(SqlTableReference name)
         => "\"" + (name.SchemaName ?? SqlPlanner.DefaultSchema).Replace("\"", "\"\"", StringComparison.Ordinal) + "\".\"" + name.TableName.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 
-    internal static bool IsFunction(string name) => name.ToUpperInvariant() is "NEXTVAL" or "CURRVAL" or "SETVAL" or "LASTVAL";
+    internal static bool IsFunction(string name) => SqlMigrationDefaultLiteral.IsSequenceFunction(name);
+
     internal static void CheckCall(SqlFunctionCallExpression call)
     {
         int count = call.Arguments.Count;
@@ -287,11 +289,7 @@ internal sealed class SqlSequenceExecution : IDisposable
     internal static Action? PersistedNodeVisited { get; set; }
 
     internal static void RefusePersistedNode(SqlExpression expression)
-    {
-        PersistedNodeVisited?.Invoke();
-        if (expression is SqlCastExpression cast && cast.TargetType.Equals("REGCLASS", StringComparison.OrdinalIgnoreCase) || expression is SqlNextValueExpression || expression is SqlFunctionCallExpression call && IsFunction(call.FunctionName))
-        { throw new SqlPlanningException("CS03074", ErrorMessages.SequencePersistedUnsupported, expression.Location); }
-    }
+        => SqlMigrationDefaultLiteral.RefusePersistedNode(expression);
 
     internal static void RefusePersisted(SqlExpression? expression)
     {

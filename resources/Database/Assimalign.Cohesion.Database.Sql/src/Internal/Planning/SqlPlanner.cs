@@ -8,6 +8,7 @@ using System.Threading;
 using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
+using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 using Assimalign.Cohesion.Database.Transactions;
 
@@ -2213,117 +2214,8 @@ internal sealed partial class SqlPlanner
     /// every node of every statement allocate nothing for most of them.
     /// </para>
     /// </remarks>
-    internal static IEnumerable<SqlExpression> Children(SqlExpression expression) => expression switch
-    {
-        SqlJsonFunctionExpression json => json.GetOperands(),
-        SqlWindowExpression window => WindowChildren(window),
-        SqlArrayExpression array => array.Elements,
-        SqlGroupingSetExpression grouping => grouping.Items,
-        SqlLogicalExpression logical => logical.Operands,
-        SqlFunctionCallExpression { Filter: not null } function => FilterOperands(function),
-        SqlFunctionCallExpression function => function.OrderBy.Count == 0 ? function.Arguments :
-            function.Arguments.Concat(function.OrderBy.Select(key => key.Expression)),
-        SqlCollateExpression or SqlBinaryExpression or SqlUnaryExpression or SqlDistinctExpression or SqlBooleanTestExpression or SqlIsJsonExpression or SqlIsNullExpression or SqlBetweenExpression
-            or SqlInExpression or SqlQuantifiedComparisonExpression or SqlLikeExpression or SqlCaseExpression or SqlCastExpression => Operands(expression),
-        SqlArraySubscriptExpression subscript => (subscript.LowerBound, subscript.UpperBound) switch
-        {
-            ({ } lower, { } upper) => new[] { subscript.Operand, lower, upper },
-            ({ } lower, null) => new[] { subscript.Operand, lower },
-            (null, { } upper) => new[] { subscript.Operand, upper },
-            _ => new[] { subscript.Operand },
-        },
-        SqlQuantifiedArrayComparisonExpression quantified => new[] { quantified.Operand, quantified.Array },
-        _ => [],
-    };
-
-    private static IEnumerable<SqlExpression> WindowChildren(SqlWindowExpression window)
-    {
-        foreach (var child in Children(window.Function)) { yield return child; }
-        if (window.Specification is not { } specification) { yield break; }
-        foreach (var key in specification.PartitionBy) { yield return key; }
-        foreach (var key in specification.OrderBy) { yield return key.Expression; }
-        if (specification.Frame?.Start.Offset is { } start) { yield return start; }
-        if (specification.Frame?.End.Offset is { } end) { yield return end; }
-    }
-
-    private static IEnumerable<SqlExpression> FilterOperands(SqlFunctionCallExpression call)
-    {
-        foreach (var argument in call.Arguments) { yield return argument; }
-        foreach (var key in call.OrderBy) { yield return key.Expression; }
-        yield return call.Filter!;
-    }
-
-    /// <summary>The operands of a node that has some, in source order (<see cref="Children"/>).</summary>
-    private static IEnumerable<SqlExpression> Operands(SqlExpression expression)
-    {
-        switch (expression)
-        {
-            case SqlCollateExpression collate:
-                yield return collate.Operand;
-                break;
-            case SqlBinaryExpression binary:
-                yield return binary.Left;
-                yield return binary.Right;
-                break;
-            case SqlUnaryExpression unary:
-                yield return unary.Operand;
-                break;
-            case SqlDistinctExpression distinct:
-                yield return distinct.Left;
-                yield return distinct.Right;
-                break;
-            case SqlBooleanTestExpression test:
-                yield return test.Operand;
-                break;
-            case SqlIsJsonExpression json:
-                yield return json.Operand;
-                break;
-            case SqlIsNullExpression isNull:
-                yield return isNull.Operand;
-                break;
-            case SqlBetweenExpression between:
-                yield return between.Operand;
-                yield return between.Low;
-                yield return between.High;
-                break;
-            case SqlQuantifiedComparisonExpression quantified:
-                yield return quantified.Operand;
-                break;
-            case SqlInExpression inExpression:
-                yield return inExpression.Operand;
-                if (inExpression.Values is not null)
-                {
-                    foreach (var value in inExpression.Values)
-                    {
-                        yield return value;
-                    }
-                }
-                break;
-            case SqlLikeExpression like:
-                yield return like.Operand;
-                yield return like.Pattern;
-                if (like.Escape is not null) { yield return like.Escape; }
-                break;
-            case SqlCaseExpression caseExpression:
-                if (caseExpression.Input is not null)
-                {
-                    yield return caseExpression.Input;
-                }
-                foreach (var when in caseExpression.WhenClauses)
-                {
-                    yield return when.Condition;
-                    yield return when.Result;
-                }
-                if (caseExpression.ElseResult is not null)
-                {
-                    yield return caseExpression.ElseResult;
-                }
-                break;
-            case SqlCastExpression cast:
-                yield return cast.Operand;
-                break;
-        }
-    }
+    internal static IEnumerable<SqlExpression> Children(SqlExpression expression)
+        => SqlPersistedExpressionWalk.Children(expression);
 
     private sealed class DebugView
     {

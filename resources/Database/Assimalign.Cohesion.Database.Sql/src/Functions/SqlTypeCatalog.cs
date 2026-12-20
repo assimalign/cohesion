@@ -8,6 +8,7 @@ using Assimalign.Cohesion.Database.Sql.Catalog;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
 using Assimalign.Cohesion.Database.Sql.Language.Internal;
+using Assimalign.Cohesion.Database.Sql.Schema.Internal;
 using Assimalign.Cohesion.Database.Types;
 
 namespace Assimalign.Cohesion.Database.Sql;
@@ -146,29 +147,13 @@ public sealed class SqlTypeCatalog : IReadOnlyCollection<SqlType>
         {
             return SqlType.ForStorage(array);
         }
-        if (!SqlTypeRules.TrySplit(text, out string name, out int? first, out int? second))
-        {
-            error = SqlTypeModifiers.ArgumentShape;
-            return null;
-        }
 
-        error = SqlTypeModifiers.GetError(name, first, second, isDelimited: text.TrimStart().StartsWith('"'));
-        if (error is not null)
-        {
-            return null;
-        }
-
-        if (SqlTypeRules.TryResolveBuiltIn(name, first, second, out var storage))
+        if (SqlMigrationLowering.ResolveBuiltIn(text, out string name, out error) is { } storage)
         {
             return SqlType.ForStorage(storage);
         }
 
-        if (!_domains.TryGetValue(name, out var domain))
-        {
-            return null;
-        }
-
-        return domain;
+        return error is null && _domains.TryGetValue(name, out var domain) ? domain : null;
     }
 
     /// <summary>
