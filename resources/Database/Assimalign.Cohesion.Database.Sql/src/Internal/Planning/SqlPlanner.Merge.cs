@@ -41,9 +41,11 @@ internal sealed partial class SqlPlanner
                 _ => evaluator,
             };
             SqlBoundExpression? condition = null;
-            var actionExpressions = clause.Assignments.Select(assignment => assignment.Value)
-                .Concat(clause.Values ?? []).ToList();
-            if (clause.Condition is { } predicate) { actionExpressions.Insert(0, predicate); }
+            var actionExpressions = new List<SqlExpression>(clause.Assignments.Count + (clause.Values?.Count ?? 0) +
+                (clause.Condition is null ? 0 : 1));
+            if (clause.Condition is { } predicate) { actionExpressions.Add(predicate); }
+            for (int i = 0; i < clause.Assignments.Count; i++) { actionExpressions.Add(clause.Assignments[i].Value); }
+            if (clause.Values is not null) { actionExpressions.AddRange(clause.Values); }
             var actionQueries = BindActionQueries(actionExpressions, merge.Table, scope);
             if (clause.Condition is { } filter)
             {
@@ -64,8 +66,12 @@ internal sealed partial class SqlPlanner
             var ordinals = new List<int>();
             if (clause.Action == SqlMergeAction.Insert)
             {
-                foreach (string name in clause.Columns ?? table.Columns.Select(column => column.Name).ToArray())
-                { ordinals.Add(TargetOrdinal(name, merge.Condition)); }
+                int count = clause.Columns?.Count ?? table.Columns.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    string name = clause.Columns is null ? table.Columns[i].Name : clause.Columns[i];
+                    ordinals.Add(TargetOrdinal(name, merge.Condition));
+                }
                 if (table.HasGeneratedColumns && clause.Columns is null && clause.Values is { } supplied && supplied.Count < ordinals.Count)
                 {
                     ordinals.RemoveRange(supplied.Count, ordinals.Count - supplied.Count);

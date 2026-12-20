@@ -497,12 +497,13 @@ internal sealed partial class SqlPlanner
             return SqlScanPath.Instance;
         }
 
-        IReadOnlyList<SqlBoundExpression>? restrictions = null;
+        SqlBoundExpression[]? restrictions = null;
         if (HasPartialIndexes(indexes))
         {
             scope ??= new SqlExpressionEvaluator(table.Columns, _parameters, defaultCollation: _catalog.DefaultCollation,
                 subquerySlots: _subquerySlots, functions: _functions, cancellationToken: _cancellationToken, foldConstants: false);
-            restrictions = conjuncts.Select(scope.BindPredicate).ToArray();
+            restrictions = new SqlBoundExpression[conjuncts.Count];
+            for (int i = 0; i < conjuncts.Count; i++) { restrictions[i] = scope.BindPredicate(conjuncts[i]); }
         }
         return SelectAccessPath(table, predicates, indexes, restrictions);
     }
