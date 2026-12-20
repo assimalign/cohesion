@@ -18,11 +18,12 @@ namespace Assimalign.Cohesion.Database.Sql.Schema.Internal;
 /// </summary>
 internal static partial class SqlMigrationLowering
 {
-    // The caller owns literal parsing and its diagnostic carrier. No callbacks or state are retained.
+    // Joint publication leaves assignment to the planner with the engine's full cast catalog.
     internal static void RenderAlterColumns(SqlSchemaMigrationOperation operation,
-        Action<SqlSchemaMigrationOperation, string, string?> emit, Func<string?, string?> canonicalDefault)
+        Action<SqlSchemaMigrationOperation, string, string?> emit, Func<string?, string?> canonicalDefault,
+        Func<DatabaseTypeInfo, DatabaseTypeInfo, bool>? canAssign = null)
     {
-        try { RenderAlterColumnsCore(operation, emit, canonicalDefault); }
+        try { RenderAlterColumnsCore(operation, emit, canonicalDefault, canAssign); }
         catch (SqlSchemaMigrationException) { throw; }
         catch (Exception exception) when (exception is DatabaseException or ArgumentException)
         {
@@ -34,7 +35,9 @@ internal static partial class SqlMigrationLowering
         }
     }
 
-    private static void RenderAlterColumnsCore(SqlSchemaMigrationOperation operation, Action<SqlSchemaMigrationOperation, string, string?> emit, Func<string?, string?> canonicalDefault)
+    private static void RenderAlterColumnsCore(SqlSchemaMigrationOperation operation,
+        Action<SqlSchemaMigrationOperation, string, string?> emit, Func<string?, string?> canonicalDefault,
+        Func<DatabaseTypeInfo, DatabaseTypeInfo, bool>? canAssign)
     {
         if (operation.Column is not { } column || operation.PreviousColumn is not { } previous)
         {
@@ -63,6 +66,14 @@ internal static partial class SqlMigrationLowering
         var typed = column with { IsNullable = previous.IsNullable, DefaultLiteral = null };
         if (rewrite)
         {
+            if (canAssign is not null && !canAssign(previousType, type))
+            {
+                throw InvalidDefinition("CS02064", string.Format(CultureInfo.CurrentCulture,
+                    ErrorMessages.MigrationAssignmentCastMissing, column.Name,
+                    previousDomain is null ? TypeName(previous) : $"{previousDomain} ({DiagnosticTypeName(previousType.Type)})",
+                    domain is null ? TypeName(column) : $"{domain} ({DiagnosticTypeName(type.Type)})"));
+            }
+
             // The complete declaration supplies the final default. Remove the old
             // override before TYPE so an obsolete expression cannot block conversion.
             if (previous.DefaultLiteral is not null)
@@ -105,6 +116,19 @@ internal static partial class SqlMigrationLowering
                 SetNullability(table, column),
                 SetNullability(table, typed));
         }
+    }
+
+    internal static bool CanAssign(DatabaseTypeInfo source, DatabaseTypeInfo target)
+    {
+        if (source.ElementType is { } element)
+        {
+            if (target.Type is DatabaseType.String or DatabaseType.Character) { return true; }
+            if (target.ElementType is not { } destination) { return false; }
+            source = element;
+            target = destination;
+        }
+        return source.Type == target.Type || SqlBuiltInCastRules.AutomaticContext(source.Type, target.Type,
+            implicitCast: true, assignmentCast: true, otherwise: false);
     }
 
     // Same-storage precision and widening length bounds need validation or metadata

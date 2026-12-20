@@ -189,7 +189,7 @@ internal sealed partial class SqlSchemaProvisioner
             try
             {
                 ValidateAdhocIndexDependencies(plan);
-                script = SqlMigrationScriptGenerator.Generate(renderedPlan, current);
+                script = SqlMigrationScriptGenerator.GenerateForJointPublication(renderedPlan, current);
             }
             catch (DatabaseException refusal) { throw PlanningRefusal(schema, renderedPlan.Operations.Count, refusal); }
             // All entry points prepare the complete target before one catalog commit.

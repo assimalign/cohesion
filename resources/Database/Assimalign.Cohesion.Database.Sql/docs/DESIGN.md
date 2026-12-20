@@ -9617,6 +9617,15 @@ binding keeps its exception carriers, diagnostics and literal tree round trip. T
 raises `DatabaseException` with the same SQL diagnostic codes and requires a render fixed point after ceiling
 reparsing. Both consumers parse forward and rollback statements at the ceiling. SDK files contain
 forward statements only and a joint-publication header, without an engine reference.
+
+`SqlMigrationScriptGenerator.Generate` and the SDK writer emit `ALTER COLUMN ... TYPE`
+without a conversion expression. Both require a built-in assignment path and refuse the
+change with `CS02064` if none exists. An explicit cast alone does not qualify.
+`SqlBuiltInCastRules` supplies the same cast contexts to both writers and to
+`SqlStandardCasts` when it registers the converters. The converters stay in the engine.
+Joint publication defers this check to the planner. It uses the engine's full cast catalog,
+so it can apply a change that requires an application assignment cast.
+
 The golden corpus pins forward/compensation SQL and refusals, including domains, DEFAULT-only
 changes and non-ALTER DDL. Differential readers, type resolution and structural persisted-node
 walk checks pin the engine's separate helpers to the shared rules. The shared-source guard checks

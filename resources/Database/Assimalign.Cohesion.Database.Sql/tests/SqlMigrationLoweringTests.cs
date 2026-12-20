@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -6,6 +7,7 @@ using System.Threading;
 
 using Shouldly;
 using Xunit;
+using Xunit.Abstractions;
 
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Language;
@@ -18,6 +20,97 @@ namespace Assimalign.Cohesion.Database.Sql.Tests;
 
 public sealed class SqlMigrationLoweringTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public SqlMigrationLoweringTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Built-in assignment matches the planner for every scalar and array pair")]
+    public void CanAssign_AllStoragePairs_ShouldMatchStandardCatalog()
+    {
+        // Arrange
+        var arrays = SqlType.BuiltIn.Where(type => type.Storage.Type is not (DatabaseType.Geometry or DatabaseType.Geography))
+            .Select(type => SqlType.ForStorage(new DatabaseTypeInfo(DatabaseType.Array, elementType: type.Storage)));
+        var types = SqlType.BuiltIn.Concat(arrays).ToArray();
+        int refused = 0;
+        foreach (var target in types)
+        {
+            var casts = SqlTypeCatalog.Standard.ResolveCasts(null, target);
+            var rejectedSources = new List<string>();
+            foreach (var source in types)
+            {
+                bool expected = SqlPlanner.CanAssign(source.Storage.Type, source.Storage.ElementType?.Type, target.Storage, casts);
+
+                // Act
+                bool actual = SqlMigrationLowering.CanAssign(source.Storage, target.Storage);
+
+                // Assert
+                actual.ShouldBe(expected, $"{source.Name} -> {target.Name}");
+                if (!expected) { rejectedSources.Add(source.Name); }
+            }
+            if (rejectedSources.Count > 0)
+            {
+                _output.WriteLine($"Refused for {target.Name} from {string.Join(", ", rejectedSources)}");
+            }
+            refused += rejectedSources.Count;
+        }
+
+        // 327 scalar, 252 array, 399 scalar-to-array and 361 array-to-scalar refusals.
+        (types.Length * types.Length, refused).ShouldBe((1600, 1339));
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Generate reports CS02064 for missing and explicit-only assignment casts")]
+    public void Generate_NoBuiltInAssignment_ShouldRefuseWithColumnAndTypes()
+    {
+        foreach (var item in MigrationAlterColumnCases.AssignmentRefusals())
+        {
+            // Arrange
+            var current = MigrationAlterColumnCases.Schema(item.Previous);
+            var desired = MigrationAlterColumnCases.Schema(item.Desired);
+            var plan = SqlSchemaMigrationPlanner.Plan(current, desired);
+
+            // Act
+            var failure = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan, current), item.Name);
+
+            // Assert
+            var diagnostic = failure.Diagnostics.ShouldHaveSingleItem();
+            diagnostic.Code.ShouldBe("CS02064");
+            string message = diagnostic.Message.ShouldNotBeNull();
+            message.ShouldContain($"column 'Value' from {item.From} to {item.To}", Case.Sensitive);
+            message.ShouldNotContain("USING", Case.Sensitive);
+            failure.Message.ShouldContain(message, Case.Sensitive);
+        }
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Generate keeps the integer widening statement")]
+    public void Generate_IntegerWidening_ShouldEmitBigInt()
+    {
+        // Arrange
+        var plan = MigrationAlterColumnCases.Plan(new("Value", DatabaseType.Int32, true), new("Value", DatabaseType.Int64, true));
+
+        // Act
+        var script = SqlMigrationScriptGenerator.Generate(plan);
+
+        // Assert
+        script.Steps.ShouldHaveSingleItem().StatementText.ShouldBe("ALTER TABLE dbo.Orders ALTER COLUMN Value TYPE BIGINT;");
+    }
+
+    [Fact(DisplayName = "Cohesion Test [Database.Sql] - Generate refuses raw array columns before assignment")]
+    public void Generate_RawArrayColumn_ShouldKeepUnsupportedTypeDiagnostic()
+    {
+        // Arrange
+        var array = new CompiledSchemaColumn("Value", DatabaseType.Array, true, CustomType: "BOOLEAN[]");
+        var plan = MigrationAlterColumnCases.Plan(array, new("Value", DatabaseType.String, true));
+
+        // Act
+        var failure = Should.Throw<SqlSchemaMigrationException>(() => SqlMigrationScriptGenerator.Generate(plan));
+
+        // Assert
+        failure.Diagnostics.ShouldHaveSingleItem().Code.ShouldBe("CS05057");
+    }
+
     [Fact(DisplayName = "Cohesion Test [Database.Sql] - ALTER types: all built-ins and corpus declarations match catalog resolution")]
     public void ResolveAlterColumnType_DeclaredSpellings_ShouldMatchCatalogRules()
     {

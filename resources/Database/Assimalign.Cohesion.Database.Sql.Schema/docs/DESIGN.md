@@ -453,8 +453,17 @@ statement; a separate default change follows it. Defaults compare canonical lite
 absent/NULL equivalence. Domains render with their declared names and effective metadata.
 In a full definition, forward and rollback statements double-quote a type named `TYPE` in any
 case, preserving its spelling. The other action words cannot name a type.
-Only an engine validates registrations, casts and stored values. The golden corpus pins forward/compensation SQL
-and refusals, plus non-ALTER DDL using the shared type/identifier renderer. SDK files contain
+
+Before emitting TYPE, both script writers check assignment using only built-in casts.
+The rule compares storage types. It uses a domain's base type and ignores changes to facets.
+It accepts identical storage and implicit or assignment casts. For two arrays it checks
+the element types. An array can also convert to TEXT or CHAR. Compiled schemas exclude arrays.
+Without an assignment path the writers report `CS02064`. They cannot supply a conversion
+expression. Joint publication checks the engine's catalog during preparation, so it can
+accept a change that requires an application cast. The engine validates stored values.
+
+The golden corpus pins forward and compensation SQL, refusals and non-ALTER DDL
+using the shared type and identifier renderer. SDK files contain
 forward statements only and explain joint typed publication in their header (#1778).
 Applied-history rollback classification remains an engine responsibility before rendering (#1779).
 Separate engine helpers remain in use for CREATE/ADD and reconciliation; removing those copies is tracked by #1861.
