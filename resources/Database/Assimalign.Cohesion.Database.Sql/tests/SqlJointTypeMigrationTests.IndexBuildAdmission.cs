@@ -247,13 +247,20 @@ public sealed partial class SqlJointTypeMigrationTests
         bool inChunk = false;
         long start = 0, committedLength = 0;
         var commits = new List<long>(); var deltas = new List<long>();
+        // Most chunks only append. A size checkpoint may flush and truncate at gate
+        // release, so also sample the journal during that flush before it shrinks.
         strategy.DurableStorageChanged = catalog =>
-        { if (!catalog && inChunk && database.DataStorage.HasActiveTransactions) { committedLength = Math.Max(committedLength, database.DataStorage.JournalLength); } };
+        { if (!catalog && inChunk) { committedLength = Math.Max(committedLength, database.DataStorage.JournalLength); } };
         SqlPlanExecutor.IndexBuildBoundary = (stage, _, length) =>
         {
             if (stage == "chunk-start") { start = length; committedLength = length; inChunk = true; }
             if (stage == "chunk-committed")
-            { inChunk = false; commits.Add(committedLength); deltas.Add(committedLength - start); }
+            {
+                inChunk = false;
+                committedLength = Math.Max(committedLength, length);
+                commits.Add(committedLength);
+                deltas.Add(committedLength - start);
+            }
         };
 
         // Act.

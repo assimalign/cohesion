@@ -14,6 +14,7 @@ using Assimalign.Cohesion.Database.Execution;
 using Assimalign.Cohesion.Database.Indexing;
 using Assimalign.Cohesion.Database.Sql.Internal;
 using Assimalign.Cohesion.Database.Sql.Tests.TestObjects;
+using Assimalign.Cohesion.Database.Storage;
 using Assimalign.Cohesion.Database.Transactions;
 using Assimalign.Cohesion.Database.Types;
 
@@ -124,7 +125,9 @@ public sealed class SqlSecondaryIndexTests : IDisposable
         const int count = 2000;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var token = timeout.Token;
-        var options = new SqlDatabaseEngineOptions { RootPath = _rootPath };
+        // Churn makes tens of thousands of commits. Per-commit durable flush cost depends
+        // on the platform. Separate tests pin durability while this one checks orderly restarts.
+        var options = new SqlDatabaseEngineOptions { RootPath = _rootPath, Durability = StorageCommitDurability.None };
         int[] original = [1, 148, 149, 1000, 1001, 1657, 2000];
         int[] changed = [1001, 1657, 2000, 2001, 2499, 3000];
 

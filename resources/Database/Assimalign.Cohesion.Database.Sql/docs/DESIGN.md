@@ -7595,6 +7595,39 @@ with that map; owners cannot alias a table, sequence, retired owner or another l
 recovered read-only preflight refuses earlier formats and malformed maps before writable open.
 Registration kinds 3 and 21 are retired. There is no compatibility reader or upgrade path.
 
+### DDL durability across the two journals
+
+Catalog and data commits have independent log sequence numbers. A wait covers earlier
+records only in its own journal. For ordinary CREATE TABLE and B-tree CREATE INDEX the
+ordering is as follows.
+
+1. CREATE TABLE appends its unpublished identity and generation. With no tree, the
+   catalog publication confirms both brackets. With a tree, the first catalog owner
+   reservation confirms both reservations, including the abandonment intent, before
+   root allocation. Public reservations, script receipts and prepared CTAS owners
+   each wait independently.
+2. The root and bounded build chunks append their data commits without waiting. After
+   validation, one data journal wait covers the whole tree before a catalog publication
+   can be appended. Each additional tree has its own owner reservation and build.
+   Prepared replacement trees and posting indexes retain their separate build waits.
+3. Catalog publication confirms the definition, registrations and removal of the intents
+   together before acknowledgement. An enrolled statement appends and confirms its own
+   logical commit in the data journal **after** publication. A heap-only CREATE has no
+   such record.
+
+The catalog lock serializes counter advances. A reservation leaves the name available
+and the definition invisible. A failed or canceled CREATE confirms any outstanding
+counter before returning, as does a public read of the durable generation. A crash
+before that wait can lose only an unused identity. The exclusive table lock protects
+the build. Any durable prefix of an unpublished tree has a durable intent for cleanup.
+Storage gates dirty page writes on the page LSN, including eviction and write-back,
+and flushes the journal before checkpoint writes. These paths and concurrent commits
+can confirm a prefix early. Synchronous waits flush directly, Grouped waits use the
+commit gate, and None drains writes for process restart without promising power-loss
+durability.
+
+### Owner lifetime and build bounds
+
 Before root allocation, the catalog reserves a monotonic identity and a kind-14 abandonment
 intent. Successful registration publication removes that intent in the same catalog commit.
 The preparation fence prevents reclamation even when the physical builder has committed
@@ -7611,7 +7644,7 @@ SQL shares the global 64-leaf prune grant across small per-tree managers, using 
 owner-page counts as conservative leaf-work bounds; a large tree retains the next full turn.
 No directory snapshot or page I/O occurs under the manager directory monitor.
 
-Inline, constraint and deferred builds share IndexBuildLoop: 64 retained rows per durable
+Inline, constraint and deferred builds share IndexBuildLoop with 64 retained rows per
 bracket, bounded statement-memory charging, preserved source MVCC stamps, cursor-based unique
 validation, and one catalog publication. IX-S1 deliberately adds build-budget refusals relative to
 1eefed274, which charged no build workspace: each chunk reserves 320 + 80 + 64 × 96 =
@@ -7795,12 +7828,11 @@ description + exported registrations), the engine binds them.
 
 - **DDL flow.** CREATE INDEX takes the table's Exclusive lock (DDL-blocking
   build — in-flight writers finish first, Indexing's documented no-online-rebuild
-  posture), builds inside bounded gated **durably committed** brackets (the
-  self-committing DDL posture: the catalog record commits independently and must
-  never describe a tree a crash could revert), walks **every stored version** and
+  posture), builds inside bounded gated brackets, walks **every stored version** and
   inserts entries carrying the version's original writer/deleter stamps — so
   snapshots older than the index read exactly what the row scan shows them —
-  then persists metadata + registrations in **one catalog self-commit** (the two
+  then confirms the data journal through the build and persists metadata and
+  registrations in **one catalog self-commit** (the two
   must never tear: a registration without a description is an unused tree; a
   description without a registration would promise uniqueness no tree enforces).
   Crash windows leave durable abandonment intents, never a half-attached index. DROP INDEX inverts the order (catalog first — the
@@ -8203,9 +8235,8 @@ writes the operating system already dropped. The engine stops the database, not 
   offline, so stale counter or chunk locations cannot be reused before recovery. A failure before
   the commit record rolls the bracket back and leaves its counters unchanged and online.
 - A DDL statement that meets the offline storage is classified exactly (#1272). DDL commits
-  durable brackets in the catalog and data file sets as it goes (catalog writes, and
-  `ApplyStatementAsync(..., durable: true)` for index builds), so a prefix of it may survive the
-  reopen. The rule counts what a reopened database **shows**, not every durable byte. Each
+  brackets in the catalog and data file sets, so a prefix may survive the reopen.
+  The rule counts the definitions a reopened database shows. Each
   catalog commit that publishes, alters or removes a definition (`PublishTableAsync`,
   `AddColumnAsync`, `DropConstraintAsync`, `DropColumnAsync`, `DropTableAsync`, the catalog's
   `CreateIndexAsync` and `DropIndexAsync`) is recorded on the statement's metrics
@@ -8217,17 +8248,10 @@ writes the operating system already dropped. The engine stops the database, not 
   One that met the offline storage before any of that (it waited for a lock while another
   statement's fsync failed, the database was already offline, its transaction's begin was
   refused, or only unreachable steps had committed) gets `DatabaseOfflineException`, and a retry
-  is safe. The unreachable steps are durable but are not recorded: CREATE TABLE's
-  `ReserveTableAsync` persists only the object-id counter (the table stays invisible until
-  `PublishTableAsync`, and a retry reserves a new identity), and the index trees CREATE TABLE,
-  ADD CONSTRAINT and CREATE INDEX build before their catalog commit are orphaned pages until it
-  (the build's own remarks call them a safe leak). Until #1272 every self-committing statement
-  that met the offline storage was reported as unconfirmed, so a caller looked for an effect that
-  could not exist; the first cut of #1272 still counted the reservation and the pre-publish trees,
-  which the engines-track review found and this rule removed. One conservative case remains: a
-  pre-publish tree bracket whose own commit record was written before its fsync failed is
-  reported unconfirmed through `CommitRecordWritten`, the rule every bracket follows, although
-  the table or index cannot survive. PostgreSQL draws the same line: only the commit record's
+  is safe. An unpublished table identity and a tree covered by an abandonment intent
+  do not count as visible changes. A failed wait on the appended build commits still
+  reports an unconfirmed outcome, just as an inline bracket does. PostgreSQL draws
+  the same line. Only the commit record's
   flush, inside the commit's critical section, leaves an outcome unknown
   (`RecordTransactionCommit`, `src/backend/access/transam/xact.c:1470-1583`, `XLogFlush` at
   `:1544`); an error before it aborts the transaction.
@@ -8938,7 +8962,7 @@ versioned table codec and recovered with the rest of the catalog (see
 Table creation reserves an unpublished object identity, durably builds its
 unique and primary-key backing trees, then publishes the table, constraints,
 index metadata and registrations in one catalog commit. A crash before publish
-can leave orphan tree pages, but cannot expose an unenforced declaration.
+leaves any surviving pages covered by their abandonment intents.
 Adding column constraints or table constraints uses the same atomic publication
 path after validating existing rows. Primary-key backing indexes carry an
 explicit catalog marker; schema reconciliation keeps them separate from the

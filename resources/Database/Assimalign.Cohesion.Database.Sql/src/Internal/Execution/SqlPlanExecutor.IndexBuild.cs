@@ -43,6 +43,9 @@ internal sealed partial class SqlPlanExecutor
             statement.ObserveCopyJournalStart(_storage.JournalLength);
             statement.CheckCopySpace(1);
             long journalStart = 0;
+            // Ordinary B-tree brackets share one data wait. Prepared replacements and
+            // posting builds have their own checkpoint and publication protocols.
+            bool waitPerBracket = physicalOwner != 0 || definition.Kind == IndexKind.Posting;
             PostingIndex? posting = null;
             var index = await WithMigrationAdmissionAsync(() => statement.Coordinator.ApplyStatementAsync(statement.Transaction,
                 async bracket =>
@@ -60,13 +63,13 @@ internal sealed partial class SqlPlanExecutor
                     var createdIndex = posting is not null ? null : physicalOwner == 0
                         ? await _indexManager.CreateIndexAsync(statement.Transaction, table.ObjectId, definition, cancellationToken, eventOwner).ConfigureAwait(false)
                         : await _indexManager.CreatePreparedAsync(statement.Transaction, table.ObjectId, physicalOwner, definition, cancellationToken).ConfigureAwait(false);
-                    // Track registration before the bracket's durable end can fail.
+                    // Track registration before the bracket's commit can fail.
                     created();
                     statement.AddCopyAllocations(allocationStart);
                     IndexBuildBoundary?.Invoke("root-before-commit", 0, _storage.JournalLength);
                     return createdIndex;
                 },
-                durable: true, cancellationToken, waitForAdmission: false), false, statement, cancellationToken,
+                durable: waitPerBracket, cancellationToken, waitForAdmission: false), false, statement, cancellationToken,
                 retryIndexAdmission: retryRootAdmission).ConfigureAwait(false);
             IndexBuildBoundary?.Invoke("root-committed", 0, _storage.JournalLength);
             await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
@@ -120,7 +123,7 @@ internal sealed partial class SqlPlanExecutor
                     statement.AddCopyAllocations(allocationStart);
                     IndexBuildBoundary?.Invoke("chunk-before-commit", included.Length, _storage.JournalLength);
                     return true;
-                }, durable: true, cancellationToken, waitForAdmission: false), false, statement, cancellationToken,
+                }, durable: waitPerBracket, cancellationToken, waitForAdmission: false), false, statement, cancellationToken,
                     retryIndexAdmission: true).ConfigureAwait(false);
                 IndexBuildBoundary?.Invoke("chunk-committed", batch.Length, _storage.JournalLength);
                 await CheckpointReplacementCopyAsync(statement, journalStart, cancellationToken).ConfigureAwait(false);
@@ -136,6 +139,16 @@ internal sealed partial class SqlPlanExecutor
             await ValidateBuiltUniqueIndexAsync(table, index!, statement, cancellationToken,
                 metadata is not null && (metadata.Predicate is not null || statement.ProvisioningProgress is null) ? ordinals : null,
                 metadata?.Predicate is not null).ConfigureAwait(false);
+            if (!waitPerBracket)
+            {
+                // The catalog has a separate journal. Cover the root (even for an
+                // empty table) and every chunk before publication can be appended.
+                try { _storage.ConfirmDdlCommit(_storage.WriteAheadJournal.LastLsn); }
+                catch (StorageOfflineException offline)
+                {
+                    throw DatabaseTransactionCommitUnconfirmedException.Create(SqlDatabase.OfflineCode, statement.DatabaseName, offline);
+                }
+            }
             statement.ProvisioningProgress?.Invoke(processed, processed);
             buildSucceeded = true;
         }
